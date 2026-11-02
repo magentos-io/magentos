@@ -18,6 +18,26 @@ Everything runs in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) wit
 
 Rust is pinned to `1.94`, matching `rust-version` in `Cargo.toml` and the `Dockerfile`, so CI also verifies the minimum supported version.
 
+## Coverage
+
+[`.github/workflows/coverage.yml`](../.github/workflows/coverage.yml) runs on every pull request and push to `main`, independently of the CI workflow:
+
+- runs the whole workspace test suite (with PostgreSQL) under `cargo-llvm-cov`;
+- prints the per-file summary in the job summary and uploads `lcov.info` plus an HTML report as the `coverage-report` artifact;
+- fails when line coverage drops below `MIN_LINE_COVERAGE` (set in the workflow's `env`); raise it as coverage grows, never lower it to make a change pass;
+- uploads to Codecov only if a `CODECOV_TOKEN` secret exists.
+
+`main.rs` entry points and the in-crate `tests.rs` modules are excluded. Add `Line coverage` to the required checks if the threshold should gate merges.
+
+Reproduce it locally (needs `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --locked`):
+
+```bash
+export DATABASE_URL='postgres://magentos:magentos@127.0.0.1:5432/magentos'
+cargo llvm-cov --workspace --ignore-filename-regex '(/main\.rs|/tests\.rs)$' --html --open
+```
+
+On Windows, use `[/\\]` instead of `/` in the regex, because paths use backslashes.
+
 ## Versioning
 
 Versions come from [Conventional Commits](https://www.conventionalcommits.org/), the same format required by `AGENTS.md`:

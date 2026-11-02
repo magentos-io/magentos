@@ -174,3 +174,54 @@ async fn append_event(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::request_hash;
+
+    #[test]
+    fn hash_is_deterministic() {
+        let input = json!({"name": "alpha"});
+
+        assert_eq!(
+            request_hash("projects.create", &input).unwrap(),
+            request_hash("projects.create", &input).unwrap()
+        );
+    }
+
+    #[test]
+    fn hash_changes_with_input() {
+        assert_ne!(
+            request_hash("projects.create", &json!({"name": "alpha"})).unwrap(),
+            request_hash("projects.create", &json!({"name": "beta"})).unwrap()
+        );
+    }
+
+    #[test]
+    fn hash_changes_with_scope() {
+        let input = json!({"name": "alpha"});
+
+        assert_ne!(
+            request_hash("projects.create", &input).unwrap(),
+            request_hash("tasks.create", &input).unwrap()
+        );
+    }
+
+    #[test]
+    fn scope_and_input_boundaries_cannot_collide() {
+        assert_ne!(
+            request_hash("a", &"bc").unwrap(),
+            request_hash("ab", &"c").unwrap()
+        );
+    }
+
+    #[test]
+    fn hash_is_a_sha256_hex_digest() {
+        let hash = request_hash("projects.create", &json!({})).unwrap();
+
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+}

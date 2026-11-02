@@ -62,3 +62,32 @@ pub(crate) async fn ensure_success(response: Response) -> Result<Response, CliEr
     let body = response.text().await?;
     Err(CliError::Api { status, body })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::idempotency_key;
+
+    #[test]
+    fn keeps_a_caller_supplied_key() {
+        assert_eq!(
+            idempotency_key(Some("retry-1".to_owned()), "claim"),
+            "retry-1"
+        );
+    }
+
+    #[test]
+    fn generates_a_prefixed_key_when_none_is_supplied() {
+        let key = idempotency_key(None, "claim");
+
+        assert!(key.starts_with("claim-"));
+        assert!(uuid::Uuid::parse_str(&key["claim-".len()..]).is_ok());
+    }
+
+    #[test]
+    fn generated_keys_are_unique_per_attempt() {
+        assert_ne!(
+            idempotency_key(None, "claim"),
+            idempotency_key(None, "claim")
+        );
+    }
+}

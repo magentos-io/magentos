@@ -1,6 +1,8 @@
 //! HTTP route registration.
 
 mod health;
+#[cfg(test)]
+mod tests;
 mod v1;
 
 use axum::{Router, routing::get};

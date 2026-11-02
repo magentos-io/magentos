@@ -1,0 +1,98 @@
+name: Coverage
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Matches `rust-version` in Cargo.toml and the Dockerfile builder image.
+  RUST_TOOLCHAIN: "1.94"
+  # Binary entry points and in-crate test modules are not product code.
+  IGNORE_FILES: '(/main\.rs|/tests\.rs)$'
+  # Fail the job when line coverage of the workspace drops below this value.
+  MIN_LINE_COVERAGE: "60"
+
+jobs:
+  coverage:
+    name: Line coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: magentos
+          POSTGRES_USER: magentos
+          POSTGRES_PASSWORD: magentos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U magentos -d magentos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Each test creates and migrates its own temporary database.
+      DATABASE_URL: postgres://magentos:magentos@localhost:5432/magentos
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Run tests with coverage instrumentation
+        run: >
+          cargo llvm-cov
+          --workspace --locked
+          --ignore-filename-regex "$IGNORE_FILES"
+          --lcov --output-path lcov.info
+
+      - name: Summarize coverage
+        run: |
+          {
+            echo "## Coverage"
+            echo
+            echo '```text'
+            cargo llvm-cov report --ignore-filename-regex "$IGNORE_FILES" --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce minimum line coverage
+        run: >
+          cargo llvm-cov report
+          --ignore-filename-regex "$IGNORE_FILES"
+          --fail-under-lines "$MIN_LINE_COVERAGE"
+
+      - name: Build HTML report
+        if: always()
+        run: cargo llvm-cov report --ignore-filename-regex "$IGNORE_FILES" --html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: |
+            lcov.info
+            target/llvm-cov/html
+          if-no-files-found: warn
+
+      # Optional: uploads to Codecov when a CODECOV_TOKEN secret exists.
+      - name: Upload to Codecov
+        if: env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ env.CODECOV_TOKEN }}
+          files: lcov.info
+          fail_ci_if_error: false

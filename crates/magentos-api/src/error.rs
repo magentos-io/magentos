@@ -5,6 +5,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use magentos_domain::ConnectionProviderError;
 use magentos_storage::StorageError;
 use serde_json::json;
 use thiserror::Error;
@@ -62,4 +63,108 @@ impl IntoResponse for ApiError {
         (status, body).into_response()
     }
 }
-use magentos_domain::ConnectionProviderError;
+
+#[cfg(test)]
+mod tests {
+    use axum::{body::to_bytes, http::StatusCode, response::IntoResponse};
+    use magentos_domain::ConnectionProviderError;
+    use magentos_storage::StorageError;
+    use serde_json::Value;
+
+    use super::ApiError;
+
+    async fn render(error: ApiError) -> (StatusCode, Value) {
+        let response = error.into_response();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn validation_errors_are_bad_requests() {
+        let (status, body) = render(ApiError::validation("name is required")).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "VALIDATION_FAILED");
+        assert_eq!(body["message"], "name is required");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[tokio::test]
+    async fn invalid_lease_duration_is_a_validation_failure() {
+        let (status, body) = render(StorageError::InvalidLeaseDuration.into()).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "VALIDATION_FAILED");
+    }
+
+    #[tokio::test]
+    async fn missing_tasks_are_not_found() {
+        let (status, body) = render(StorageError::TaskNotFound.into()).await;
+
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn missing_owners_and_projects_are_not_found() {
+        for error in [
+            StorageError::UserNotFound,
+            StorageError::OrganizationNotFound,
+            StorageError::ProjectNotFound,
+        ] {
+            let (status, body) = render(error.into()).await;
+
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["code"], "NOT_FOUND");
+        }
+    }
+
+    #[tokio::test]
+    async fn unusable_connections_conflict() {
+        let (status, body) = render(StorageError::ConnectionNotUsable.into()).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "CONFLICT");
+    }
+
+    #[tokio::test]
+    async fn provider_errors_are_validation_failures() {
+        let (status, body) = render(ConnectionProviderError::InvalidProviderKind.into()).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "VALIDATION_FAILED");
+    }
+
+    #[tokio::test]
+    async fn lease_conflicts_are_not_retryable() {
+        for error in [
+            StorageError::TaskAlreadyClaimed,
+            StorageError::TaskNotClaimable,
+        ] {
+            let (status, body) = render(error.into()).await;
+
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["code"], "CONFLICT");
+            assert_eq!(body["retryable"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn key_reuse_has_its_own_code() {
+        let (status, body) = render(StorageError::IdempotencyKeyReused.into()).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "IDEMPOTENCY_KEY_REUSED");
+    }
+
+    #[tokio::test]
+    async fn unexpected_failures_are_retryable_server_errors() {
+        let (status, body) =
+            render(StorageError::InvalidTaskState("unknown".to_owned()).into()).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], "INTERNAL_ERROR");
+        assert_eq!(body["retryable"], true);
+    }
+}

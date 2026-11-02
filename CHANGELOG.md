@@ -1,3 +1,11 @@
+# [1.1.0](https://github.com/magentos-io/magentos/compare/v1.0.0...v1.1.0) (2026-11-02)
+
+
+### Features
+
+* **api:** add github oauth localhost callback flow ([c22220d](https://github.com/magentos-io/magentos/commit/c22220def68bc0b8d8b3928bf5a7ab4076596984))
+* **api:** link tasks to git connections with fenced leases ([0895a3c](https://github.com/magentos-io/magentos/commit/0895a3c9fe101e621391803175e233d67b847c12))
+
 # 1.0.0 (2026-11-02)
 
 

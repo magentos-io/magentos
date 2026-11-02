@@ -1,0 +1,324 @@
+# Connections
+
+## Status
+
+The connection foundation is available. It provides principal and project
+ownership, connection metadata, provider/authentication validation, encrypted
+credential persistence, and repository-to-connection authorization.
+
+GitHub/GitLab OAuth authorization callbacks, token refresh, repository
+discovery, issue operations, connection revocation, and connection list/get
+operations are not implemented yet. Do not configure an OAuth connection as a
+substitute for a completed OAuth flow; use a provider personal access token
+until the callback flow is available.
+
+## Resource model
+
+Magentos resources have an internal UUID used for database relations and a
+canonical external Magentos Resource Name (MRN):
+
+```text
+mrn:magentos:{resource}:{uuid}
+```
+
+For example:
+
+```text
+mrn:magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44
+```
+
+The connection model has the following hierarchy:
+
+```text
+organization ─┐
+              ├── project ── repository
+user ─────────┘
+```
+
+- Organizations and users are top-level principals.
+- A project has exactly one direct owner: one organization or one user.
+- A repository belongs to exactly one project.
+- A connection can be owned by a user, organization, or project.
+- A repository may use a connection owned by its project or by the project's
+  direct user or organization owner.
+- A repository cannot use connections owned by unrelated projects, users, or
+  organizations.
+
+This is intentionally direct inheritance. Organization nesting, cross-project
+grants, user membership, and arbitrary connection sharing are not part of the
+current authorization model.
+
+## Authentication methods
+
+| Provider | Supported connection methods | Current use |
+|---|---|---|
+| GitHub | OAuth, personal access token | Metadata and encrypted credential storage |
+| GitLab | OAuth, personal access token | Metadata and encrypted credential storage |
+| Generic Git | Public, HTTPS token, SSH key | Metadata and encrypted credential storage |
+
+Validation rejects unsupported combinations. For example, GitHub SSH-key
+connections and generic-Git OAuth connections are invalid.
+
+`public` generic-Git connections must not include credential material. All
+other methods require a non-empty credential. The stored credential is opaque
+to the connection API; callers must supply the format expected by a future
+provider or Git adapter.
+
+## Creating resources
+
+Create the owner principal first. The API returns both an internal `id` and an
+MRN. The creation APIs currently use the UUID `id` for resource references.
+
+```bash
+magentos organizations create --name platform
+magentos users create --name quentin
+```
+
+Create a project with exactly one owner:
+
+```bash
+magentos projects create \
+  --name agent-control-plane \
+  --owner-type organization \
+  --owner-id "$ORGANIZATION_ID"
+```
+
+Use `--owner-type user` to create a user-owned project instead.
+
+Register a public generic-Git connection:
+
+```bash
+magentos connections create \
+  --name public-origin \
+  --owner-type project \
+  --owner-id "$PROJECT_ID" \
+  --provider generic-git \
+  --auth-method public
+```
+
+Register a GitHub personal access token without placing it in shell history:
+
+```bash
+printf '%s' "$GITHUB_TOKEN" | magentos connections create \
+  --name github-engineering \
+  --owner-type organization \
+  --owner-id "$ORGANIZATION_ID" \
+  --provider github \
+  --auth-method personal-access-token \
+  --credential-stdin
+```
+
+For an SSH private key, pipe the key from a protected file descriptor or
+secret-management command:
+
+```bash
+cat ~/.ssh/magentos_deploy_key | magentos connections create \
+  --name deployment-key \
+  --owner-type project \
+  --owner-id "$PROJECT_ID" \
+  --provider generic-git \
+  --auth-method ssh-key \
+  --credential-stdin
+```
+
+Avoid passing tokens or private keys in command arguments, configuration files,
+logs, CI output, or repository remote URLs.
+
+Register a repository with an authorized connection:
+
+```bash
+magentos repositories create \
+  --project-id "$PROJECT_ID" \
+  --name magentos \
+  --git-remote-url https://github.com/magentos-io/magentos.git \
+  --connection-id "$CONNECTION_ID"
+```
+
+The server rejects a `connection_id` that is not owned by the project or by its
+direct owner.
+
+## HTTP API
+
+All endpoints are under `/v1` and use JSON.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/organizations` | Create an organization |
+| `POST` | `/users` | Create a user |
+| `POST` | `/projects` | Create a user- or organization-owned project |
+| `POST` | `/connections` | Create a connection and optionally encrypt a credential |
+| `POST` | `/repositories` | Create a repository, optionally linked to a connection |
+
+Create an organization:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/organizations \
+  -H 'content-type: application/json' \
+  --data '{"name":"platform"}'
+```
+
+Create an organization-owned project:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/projects \
+  -H 'content-type: application/json' \
+  --data '{
+    "name": "agent-control-plane",
+    "owner": {
+      "owner_type": "organization",
+      "owner_id": "00000000-0000-4000-8000-000000000001"
+    }
+  }'
+```
+
+Create a generic HTTPS-token connection:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/connections \
+  -H 'content-type: application/json' \
+  --data '{
+    "name": "internal-git",
+    "owner": {
+      "owner_type": "project",
+      "owner_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "provider": "generic_git",
+    "auth_method": "https_token",
+    "credential": "supply-this-only-over-TLS"
+  }'
+```
+
+The last example demonstrates the wire format only. Prefer the CLI
+`--credential-stdin` path or a trusted API client that obtains the credential
+directly from secret management. Never record request bodies containing
+credentials.
+
+Connection responses omit credential material:
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000003",
+  "mrn": "mrn:magentos:connection:00000000-0000-4000-8000-000000000003",
+  "owner": {
+    "owner_type": "project",
+    "owner_id": "00000000-0000-4000-8000-000000000002"
+  },
+  "provider": "generic_git",
+  "auth_method": "https_token",
+  "name": "internal-git",
+  "status": "active",
+  "created_at": "2026-11-02T20:00:00Z"
+}
+```
+
+## Credential encryption
+
+The API requires these deployment variables:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `MAGENTOS_SECRET_KEY` | Yes | Base64-encoded, 32-byte root key |
+| `MAGENTOS_SECRET_KEY_VERSION` | No | Identifier persisted with new secrets; defaults to `v1` |
+
+Generate a local development key:
+
+```bash
+export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)"
+export MAGENTOS_SECRET_KEY_VERSION=v1
+```
+
+Each credential is encrypted with a new random data-encryption key using
+AES-256-GCM. Magentos then encrypts that data key with the configured root key
+and persists the ciphertext, both nonces, the wrapped key, algorithm, and key
+version. The root key itself is never stored in PostgreSQL.
+
+The current key version is recorded for rotation planning, but automatic
+re-wrapping and multi-key decryption are not implemented. Do not rotate or
+discard the configured root key until a migration path has been implemented and
+all existing secrets have been re-encrypted. Back up the key through approved
+deployment secret management; a database backup alone cannot recover
+credentials.
+
+## Deployment and operations
+
+### Startup
+
+The API exits on startup if `MAGENTOS_SECRET_KEY` is absent, invalid base64, or
+does not decode to exactly 32 bytes. Docker Compose receives the key from the
+host environment:
+
+```bash
+export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)"
+docker compose up --build
+```
+
+Validate the rendered Compose configuration with the variable set:
+
+```bash
+MAGENTOS_SECRET_KEY="$MAGENTOS_SECRET_KEY" docker compose config --quiet
+```
+
+### Backup and recovery
+
+Back up PostgreSQL and the corresponding root key using independent protected
+systems. Recovery requires both:
+
+1. The database, including `encrypted_secrets` and `connections`.
+2. The exact root key version that encrypted each saved credential.
+
+Treat loss of the root key as credential loss. Delete/replace the affected
+connections once deletion and rotation endpoints are implemented.
+
+### Logging and incident response
+
+- Never enable request-body logging for connection endpoints.
+- Treat tokens, SSH keys, authorization codes, and OAuth state as secrets.
+- Redact connection-create request bodies from application, proxy, tracing,
+  audit, and CI logs.
+- If a credential is exposed, revoke it at GitHub, GitLab, or the Git server
+  immediately. The current API has no connection-revocation endpoint.
+- Rotate the deployment root key only through a planned migration; changing it
+  now makes previously persisted credentials unreadable.
+
+## Provider setup guidance
+
+### GitHub
+
+Use a fine-grained personal access token with the narrowest repository
+permissions required by the future operation. For anticipated issue operations,
+grant only the repository issue permission needed by that operation. Do not use
+an account-wide classic token unless provider constraints require it.
+
+OAuth client registration, callback URL configuration, state/PKCE handling,
+and refresh-token processing are pending. Do not configure a callback URL for
+Magentos until those endpoints are available.
+
+### GitLab
+
+Use a project or group access token scoped to the intended repositories. Keep
+the role and API scopes as narrow as possible. For future issue operations,
+avoid granting broad administration or write scopes unless required.
+
+OAuth application setup and refresh-token processing are pending. Use a
+personal, project, or group access token only through the supported
+`personal_access_token` connection method until that work lands.
+
+### Generic Git
+
+Use `public` for unauthenticated remotes. For private remotes, prefer
+read-only HTTPS tokens or narrowly scoped deploy keys. Generic-Git connections
+do not provide GitHub/GitLab issue capabilities.
+
+## Roadmap
+
+The next connection-manager milestones are:
+
+1. OAuth authorization start/callback endpoints with state, PKCE, and
+   server-side token exchange.
+2. Refresh, reconnect-required, revoke, and rotation lifecycle handling.
+3. GitHub/GitLab adapters for repository discovery and normalized issue
+   operations.
+4. Connection list/get/revoke APIs and corresponding CLI commands.
+5. Authentication middleware and caller-to-owner authorization before provider
+   operations are exposed outside trusted control-plane callers.
+6. Durable idempotency records for every connection mutation.

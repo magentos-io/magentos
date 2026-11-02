@@ -41,6 +41,8 @@ services:
     environment:
       DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos
       MAGENTOS_BIND_ADDRESS: 0.0.0.0:8080
+      MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY:?set MAGENTOS_SECRET_KEY to a base64-encoded 32-byte root key}
+      MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
       RUST_LOG: magentos_api=debug,tower_http=info
     depends_on:
       postgres:

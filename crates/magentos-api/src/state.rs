@@ -1,6 +1,6 @@
 //! Shared application state injected into route handlers.
 
-use magentos_storage::Store;
+use magentos_storage::{SecretCipher, Store};
 use sqlx::PgPool;
 
 /// Dependencies required by API handlers.
@@ -11,9 +11,9 @@ pub(crate) struct AppState {
 
 impl AppState {
     /// Builds application state from the authoritative PostgreSQL pool.
-    pub(crate) fn new(pool: PgPool) -> Self {
+    pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
         Self {
-            store: Store::new(pool),
+            store: Store::new(pool, secret_cipher),
         }
     }
 }

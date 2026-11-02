@@ -33,10 +33,17 @@ impl IntoResponse for ApiError {
             Self::Validation(_) | Self::Storage(StorageError::InvalidLeaseDuration) => {
                 (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
             }
-            Self::Storage(StorageError::TaskNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
-            Self::Storage(StorageError::TaskAlreadyClaimed | StorageError::TaskNotClaimable) => {
-                (StatusCode::CONFLICT, "CONFLICT")
-            }
+            Self::Storage(
+                StorageError::TaskNotFound
+                | StorageError::UserNotFound
+                | StorageError::OrganizationNotFound
+                | StorageError::ProjectNotFound,
+            ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+            Self::Storage(
+                StorageError::TaskAlreadyClaimed
+                | StorageError::TaskNotClaimable
+                | StorageError::ConnectionNotUsable,
+            ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
             }

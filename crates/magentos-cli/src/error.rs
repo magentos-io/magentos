@@ -6,6 +6,9 @@ use thiserror::Error;
 /// Errors surfaced by the Magentos CLI.
 #[derive(Debug, Error)]
 pub enum CliError {
+    /// Reading credential material from standard input failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     /// HTTP client or response decoding failure.
     #[error(transparent)]
     Http(#[from] reqwest::Error),

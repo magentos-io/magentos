@@ -298,6 +298,37 @@ pub struct CreateTaskRequest {
     pub title: String,
     /// SHA-1 or SHA-256 Git object ID used as the immutable baseline.
     pub base_sha: String,
+    /// Optional ticket in an external tracker that this task mirrors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_link: Option<TaskExternalLinkRequest>,
+}
+
+/// Request-side link between a task and a ticket in an external tracker.
+///
+/// The connection must be usable by the repository's project, under the same
+/// direct-ownership rule that governs repository connections.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskExternalLinkRequest {
+    /// Connection used to reach the tracker.
+    pub connection_id: ConnectionId,
+    /// Ticket identifier in the tracker.
+    pub external_id: String,
+    /// Optional human-facing ticket URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<Url>,
+}
+
+/// Persisted tracker link returned with a task.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskExternalLinkResponse {
+    /// Provider kind of the connection that reaches the tracker.
+    pub provider: String,
+    /// Connection used to reach the tracker.
+    pub connection_id: ConnectionId,
+    /// Ticket identifier in the tracker.
+    pub external_id: String,
+    /// Optional human-facing ticket URL.
+    pub url: Option<String>,
 }
 
 /// Persisted task returned by the API.
@@ -341,6 +372,110 @@ pub struct ClaimTaskResponse {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Repository facts a runner or client needs to reach a task's source.
+///
+/// Credentials are never included; `connection_id` only identifies which
+/// permitted connection serves the repository.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskRepositoryResponse {
+    /// Repository containing the task's baseline.
+    pub id: RepositoryId,
+    /// Configured Git remote URL.
+    pub git_remote_url: String,
+    /// Default target ref for future integrations.
+    pub default_ref: String,
+    /// Connection used for authenticated Git access, if any.
+    pub connection_id: Option<ConnectionId>,
+}
+
+/// Current lease on a task.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct LeaseResponse {
+    /// Agent holding, or last holding, the lease.
+    pub holder_id: AgentId,
+    /// Monotonic fencing token of the lease.
+    pub epoch: i64,
+    /// Database-authoritative expiry time; past values mean the lease lapsed.
+    pub expires_at: DateTime<Utc>,
+}
+
+/// A task together with the authority chain that governs it.
+///
+/// The chain runs task, repository, project, direct owner, and the repository's
+/// Git connection.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskDetailResponse {
+    /// The task itself.
+    #[serde(flatten)]
+    pub task: TaskResponse,
+    /// Project that owns the task's repository.
+    pub project_id: ProjectId,
+    /// Principal that exclusively owns that project.
+    pub owner: ProjectOwner,
+    /// Repository and Git connection serving the task.
+    pub repository: TaskRepositoryResponse,
+    /// Current lease, if the task was ever claimed.
+    pub lease: Option<LeaseResponse>,
+    /// Tracker ticket mirrored by the task, if any.
+    pub external_link: Option<TaskExternalLinkResponse>,
+}
+
+/// Filters for listing tasks.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListTasksQuery {
+    /// Restrict to one repository.
+    pub repository_id: Option<RepositoryId>,
+    /// Restrict to one lifecycle state.
+    pub status: Option<String>,
+    /// Maximum number of tasks to return; the server applies a default and a cap.
+    pub limit: Option<u32>,
+}
+
+/// Tasks matching a [`ListTasksQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListTasksResponse {
+    /// Matching tasks.
+    pub tasks: Vec<TaskResponse>,
+}
+
+/// Request for extending a lease the caller still holds.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RenewTaskRequest {
+    /// Agent that holds the lease.
+    pub agent_id: AgentId,
+    /// Fencing epoch returned by the claim; stale epochs are rejected.
+    pub lease_epoch: i64,
+    /// Requested lease duration from now, capped by server policy.
+    pub requested_lease_seconds: u32,
+}
+
+/// Request for giving a claimed task back so another agent can claim it.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ReleaseTaskRequest {
+    /// Agent that holds the lease.
+    pub agent_id: AgentId,
+    /// Fencing epoch returned by the claim; stale epochs are rejected.
+    pub lease_epoch: i64,
+}
+
+/// Verifies that a fencing epoch is one the server could have issued.
+pub fn validate_lease_epoch(epoch: i64) -> Result<(), ValidationError> {
+    if epoch < 1 {
+        return Err(ValidationError::InvalidLeaseEpoch);
+    }
+
+    Ok(())
+}
+
+/// Verifies that an explicit list limit asks for at least one task.
+pub fn validate_list_limit(limit: Option<u32>) -> Result<(), ValidationError> {
+    if limit == Some(0) {
+        return Err(ValidationError::InvalidListLimit);
+    }
+
+    Ok(())
+}
+
 /// Verifies that an input contains non-whitespace content.
 pub fn validate_required(field: &'static str, value: &str) -> Result<(), ValidationError> {
     if value.trim().is_empty() {
@@ -374,13 +509,58 @@ pub enum ValidationError {
     /// A public connection cannot include secret material.
     #[error("public connections cannot include credential material")]
     UnexpectedCredential,
+    /// A fencing epoch was not a positive number.
+    #[error("lease_epoch must be a positive integer")]
+    InvalidLeaseEpoch,
+    /// A list limit of zero was requested.
+    #[error("limit must be greater than zero")]
+    InvalidListLimit,
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionAuthMethod, ConnectionProvider, validate_connection_credential, validate_git_sha,
+        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, ValidationError,
+        validate_connection_credential, validate_git_sha, validate_lease_epoch,
+        validate_list_limit,
     };
+
+    #[test]
+    fn lease_epochs_must_be_positive() {
+        assert!(validate_lease_epoch(1).is_ok());
+        assert_eq!(
+            validate_lease_epoch(0),
+            Err(ValidationError::InvalidLeaseEpoch)
+        );
+        assert_eq!(
+            validate_lease_epoch(-3),
+            Err(ValidationError::InvalidLeaseEpoch)
+        );
+    }
+
+    #[test]
+    fn list_limits_reject_only_zero() {
+        assert!(validate_list_limit(None).is_ok());
+        assert!(validate_list_limit(Some(1)).is_ok());
+        assert_eq!(
+            validate_list_limit(Some(0)),
+            Err(ValidationError::InvalidListLimit)
+        );
+    }
+
+    #[test]
+    fn task_requests_without_a_link_keep_their_serialized_form() {
+        let request: CreateTaskRequest = serde_json::from_value(serde_json::json!({
+            "repository_id": uuid::Uuid::nil(),
+            "title": "work",
+            "base_sha": "a".repeat(40),
+        }))
+        .unwrap();
+
+        assert!(request.external_link.is_none());
+        let encoded = serde_json::to_value(&request).unwrap();
+        assert!(encoded.get("external_link").is_none());
+    }
 
     #[test]
     fn accepts_sha1_and_sha256_git_object_ids() {

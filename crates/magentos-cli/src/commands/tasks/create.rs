@@ -1,7 +1,8 @@
 //! `magentos tasks create` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{CreateTaskRequest, RepositoryId};
+use magentos_contracts::{ConnectionId, CreateTaskRequest, RepositoryId, TaskExternalLinkRequest};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -21,6 +22,15 @@ pub(crate) struct Args {
     /// Immutable Git SHA-1 or SHA-256 baseline.
     #[arg(long)]
     base_sha: String,
+    /// Connection used to reach the external tracker; requires `--external-id`.
+    #[arg(long, requires = "external_id")]
+    external_connection_id: Option<Uuid>,
+    /// Ticket identifier in the external tracker; requires a connection.
+    #[arg(long, requires = "external_connection_id")]
+    external_id: Option<String>,
+    /// Human-facing ticket URL; requires `--external-id`.
+    #[arg(long, requires = "external_id")]
+    external_url: Option<Url>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -39,6 +49,13 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             repository_id: RepositoryId(args.repository_id),
             title: args.title,
             base_sha: args.base_sha,
+            external_link: args.external_connection_id.zip(args.external_id).map(
+                |(connection_id, external_id)| TaskExternalLinkRequest {
+                    connection_id: ConnectionId(connection_id),
+                    external_id,
+                    url: args.external_url,
+                },
+            ),
         })
         .send()
         .await?;

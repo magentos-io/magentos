@@ -86,6 +86,14 @@ async fn every_mutation_requires_an_idempotency_key() {
             format!("/v1/tasks/{id}/claim"),
             json!({"agent_id": id, "requested_lease_seconds": 60}),
         ),
+        (
+            format!("/v1/tasks/{id}/renew"),
+            json!({"agent_id": id, "lease_epoch": 1, "requested_lease_seconds": 60}),
+        ),
+        (
+            format!("/v1/tasks/{id}/release"),
+            json!({"agent_id": id, "lease_epoch": 1}),
+        ),
     ];
 
     for (path, body) in requests {
@@ -177,4 +185,294 @@ async fn claiming_a_missing_task_is_not_found(pool: PgPool) {
 
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(error["code"], "NOT_FOUND");
+}
+
+async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// Creates a project, a project-owned public connection, and a repository
+/// that uses it. Returns `(project_id, connection_id, repository_id)`.
+async fn seed_repository(app: &Router) -> (String, String, String) {
+    let (_, project) = post(app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let (status, connection) = post(
+        app,
+        "/v1/connections",
+        None,
+        json!({
+            "name": "public-git",
+            "owner": {"owner_type": "project", "owner_id": project_id},
+            "provider": "generic_git",
+            "auth_method": "public",
+            "provider_config": {},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let connection_id = connection["id"].as_str().unwrap().to_owned();
+    let (status, repository) = post(
+        app,
+        "/v1/repositories",
+        Some("repository"),
+        json!({
+            "project_id": project_id,
+            "name": "repo",
+            "git_remote_url": "https://example.com/repo.git",
+            "default_ref": null,
+            "connection_id": connection_id,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let repository_id = repository["id"].as_str().unwrap().to_owned();
+    (project_id, connection_id, repository_id)
+}
+
+#[tokio::test]
+async fn renewing_requires_a_positive_epoch() {
+    let (status, error) = post(
+        &offline_app(),
+        &format!("/v1/tasks/{}/renew", Uuid::new_v4()),
+        Some("key-1"),
+        json!({"agent_id": Uuid::new_v4(), "lease_epoch": 0, "requested_lease_seconds": 60}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "VALIDATION_FAILED");
+}
+
+#[tokio::test]
+async fn releasing_requires_a_positive_epoch() {
+    let (status, error) = post(
+        &offline_app(),
+        &format!("/v1/tasks/{}/release", Uuid::new_v4()),
+        Some("key-1"),
+        json!({"agent_id": Uuid::new_v4(), "lease_epoch": -1}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "VALIDATION_FAILED");
+}
+
+#[tokio::test]
+async fn listing_rejects_unknown_statuses_and_zero_limits() {
+    let app = offline_app();
+
+    for query in ["status=unknown", "limit=0", "limit=many"] {
+        let (status, error) = get(&app, &format!("/v1/tasks?{query}")).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{query}");
+    }
+}
+
+#[tokio::test]
+async fn blank_tracker_ticket_ids_are_rejected() {
+    let (status, error) = post(
+        &offline_app(),
+        "/v1/tasks",
+        Some("key-1"),
+        json!({
+            "repository_id": Uuid::new_v4(),
+            "title": "t",
+            "base_sha": "a".repeat(40),
+            "external_link": {"connection_id": Uuid::new_v4(), "external_id": "  "},
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "VALIDATION_FAILED");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn creating_a_task_for_a_missing_repository_is_not_found(pool: PgPool) {
+    let (status, error) = post(
+        &app(pool),
+        "/v1/tasks",
+        Some("key-1"),
+        json!({"repository_id": Uuid::new_v4(), "title": "t", "base_sha": "a".repeat(40)}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["code"], "NOT_FOUND");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_exposes_the_chain_from_owner_to_git_connection(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (project_id, connection_id, repository_id) = seed_repository(&app).await;
+    let (status, task) = post(
+        &app,
+        "/v1/tasks",
+        Some("task"),
+        json!({
+            "repository_id": repository_id,
+            "title": "t",
+            "base_sha": "a".repeat(40),
+            "external_link": {
+                "connection_id": connection_id,
+                "external_id": "PROJ-1",
+                "url": "https://tracker.example.com/PROJ-1",
+            },
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, detail) = get(&app, &format!("/v1/tasks/{}", task["id"].as_str().unwrap())).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["status"], "ready");
+    assert_eq!(detail["project_id"], project_id);
+    assert_eq!(detail["owner"]["owner_type"], "organization");
+    assert_eq!(detail["repository"]["id"], repository_id);
+    assert_eq!(detail["repository"]["connection_id"], connection_id);
+    assert_eq!(detail["lease"], Value::Null);
+    assert_eq!(detail["external_link"]["provider"], "generic_git");
+    assert_eq!(detail["external_link"]["connection_id"], connection_id);
+    assert_eq!(detail["external_link"]["external_id"], "PROJ-1");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn tracker_links_reject_connections_the_project_cannot_use(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (_, _, repository_id) = seed_repository(&app).await;
+    let (_, other_project) = post(&app, "/v1/projects", Some("other"), project_body("beta")).await;
+    let (_, foreign) = post(
+        &app,
+        "/v1/connections",
+        None,
+        json!({
+            "name": "foreign",
+            "owner": {"owner_type": "project", "owner_id": other_project["id"]},
+            "provider": "generic_git",
+            "auth_method": "public",
+            "provider_config": {},
+        }),
+    )
+    .await;
+
+    let (status, error) = post(
+        &app,
+        "/v1/tasks",
+        Some("task"),
+        json!({
+            "repository_id": repository_id,
+            "title": "t",
+            "base_sha": "a".repeat(40),
+            "external_link": {"connection_id": foreign["id"], "external_id": "PROJ-1"},
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "CONFLICT");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_lease_lifecycle_is_fenced_by_epoch(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (_, _, repository_id) = seed_repository(&app).await;
+    let (_, task) = post(
+        &app,
+        "/v1/tasks",
+        Some("task"),
+        json!({"repository_id": repository_id, "title": "t", "base_sha": "a".repeat(40)}),
+    )
+    .await;
+    let path = format!("/v1/tasks/{}", task["id"].as_str().unwrap());
+    let agent = Uuid::new_v4();
+
+    let (status, lease) = post(
+        &app,
+        &format!("{path}/claim"),
+        Some("claim-1"),
+        json!({"agent_id": agent, "requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lease["lease_epoch"], 1);
+
+    let (status, error) = post(
+        &app,
+        &format!("{path}/renew"),
+        Some("renew-stale"),
+        json!({"agent_id": agent, "lease_epoch": 7, "requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "STALE_LEASE");
+
+    let (status, renewed) = post(
+        &app,
+        &format!("{path}/renew"),
+        Some("renew-1"),
+        json!({"agent_id": agent, "lease_epoch": 1, "requested_lease_seconds": 120}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(renewed["lease_epoch"], 1);
+
+    let (status, released) = post(
+        &app,
+        &format!("{path}/release"),
+        Some("release-1"),
+        json!({"agent_id": agent, "lease_epoch": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(released["status"], "ready");
+
+    let (status, lease) = post(
+        &app,
+        &format!("{path}/claim"),
+        Some("claim-2"),
+        json!({"agent_id": Uuid::new_v4(), "requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lease["lease_epoch"], 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listing_filters_by_repository_and_status(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (_, _, repository_id) = seed_repository(&app).await;
+    for key in ["a", "b"] {
+        post(
+            &app,
+            "/v1/tasks",
+            Some(key),
+            json!({"repository_id": repository_id, "title": key, "base_sha": "a".repeat(40)}),
+        )
+        .await;
+    }
+
+    let (status, listed) = get(
+        &app,
+        &format!("/v1/tasks?repository_id={repository_id}&status=ready&limit=1"),
+    )
+    .await;
+    let (_, claimed) = get(&app, "/v1/tasks?status=claimed").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["tasks"][0]["title"], "a");
+    assert!(claimed["tasks"].as_array().unwrap().is_empty());
 }

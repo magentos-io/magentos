@@ -4,9 +4,11 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    AgentId, ClaimTaskRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    OrganizationId, ProjectOwner, TaskId,
+    AgentId, ClaimTaskRequest, ConnectionId, CreateProjectRequest, CreateRepositoryRequest,
+    CreateTaskRequest, OrganizationId, ProjectOwner, ReleaseTaskRequest, RenewTaskRequest,
+    RepositoryId, TaskExternalLinkRequest, TaskId,
 };
+use magentos_domain::TaskStatus;
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -61,6 +63,7 @@ async fn seed_task(store: &Store) -> TaskId {
                 repository_id: repository.id,
                 title: "seed task".to_owned(),
                 base_sha: "a".repeat(40),
+                external_link: None,
             },
             "seed-task",
         )
@@ -261,4 +264,524 @@ async fn commands_append_ordered_events_and_outbox_rows(pool: PgPool) {
         .await,
         count(&pool, "SELECT count(*) FROM events").await
     );
+}
+
+/// Creates a project and a repository without a connection.
+async fn seed_repository(
+    store: &Store,
+    label: &str,
+) -> (magentos_contracts::ProjectId, RepositoryId) {
+    let project = store
+        .create_project(project(label), &format!("{label}-project"))
+        .await
+        .unwrap();
+    let repository = store
+        .create_repository(
+            CreateRepositoryRequest {
+                project_id: project.id,
+                name: "repo".to_owned(),
+                git_remote_url: "https://example.com/repo.git".parse().unwrap(),
+                default_ref: None,
+                connection_id: None,
+            },
+            &format!("{label}-repository"),
+        )
+        .await
+        .unwrap();
+    (project.id, repository.id)
+}
+
+/// Inserts a public generic-Git connection owned by `project_id`.
+async fn seed_connection(
+    pool: &PgPool,
+    project_id: magentos_contracts::ProjectId,
+    name: &str,
+) -> ConnectionId {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO connections (id, project_id, provider, auth_method, name, status)
+         VALUES ($1, $2, 'generic_git', 'public', $3, 'active')",
+    )
+    .bind(id)
+    .bind(project_id.0)
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+    ConnectionId(id)
+}
+
+fn task_request(
+    repository_id: RepositoryId,
+    link: Option<TaskExternalLinkRequest>,
+) -> CreateTaskRequest {
+    CreateTaskRequest {
+        repository_id,
+        title: "task".to_owned(),
+        base_sha: "a".repeat(40),
+        external_link: link,
+    }
+}
+
+fn link(connection_id: ConnectionId, external_id: &str) -> TaskExternalLinkRequest {
+    TaskExternalLinkRequest {
+        connection_id,
+        external_id: external_id.to_owned(),
+        url: None,
+    }
+}
+
+fn renew(agent_id: Uuid, lease_epoch: i64) -> RenewTaskRequest {
+    RenewTaskRequest {
+        agent_id: AgentId(agent_id),
+        lease_epoch,
+        requested_lease_seconds: 60,
+    }
+}
+
+fn release(agent_id: Uuid, lease_epoch: i64) -> ReleaseTaskRequest {
+    ReleaseTaskRequest {
+        agent_id: AgentId(agent_id),
+        lease_epoch,
+    }
+}
+
+async fn expire_lease(pool: &PgPool, task_id: TaskId) {
+    sqlx::query(
+        "UPDATE leases SET expires_at = now() - interval '1 second' WHERE resource_id = $1",
+    )
+    .bind(task_id.0)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_needs_an_existing_repository(pool: PgPool) {
+    let store = Store::new(pool.clone());
+
+    let error = store
+        .create_task(task_request(RepositoryId(Uuid::new_v4()), None), "task-1")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::RepositoryNotFound));
+    assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_tracker_link_records_the_connection_provider(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let (project_id, repository_id) = seed_repository(&store, "alpha").await;
+    let connection_id = seed_connection(&pool, project_id, "tracker").await;
+
+    let task = store
+        .create_task(
+            task_request(repository_id, Some(link(connection_id, "PROJ-1"))),
+            "task-1",
+        )
+        .await
+        .unwrap();
+
+    let detail = store.get_task(task.id).await.unwrap();
+    let external = detail.external_link.unwrap();
+    assert_eq!(external.provider, "generic_git");
+    assert_eq!(external.connection_id, connection_id);
+    assert_eq!(external.external_id, "PROJ-1");
+    assert_eq!(detail.project_id, project_id);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_tracker_link_needs_a_connection_the_project_may_use(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let (_, repository_id) = seed_repository(&store, "alpha").await;
+    let (other_project, _) = seed_repository(&store, "beta").await;
+    let foreign = seed_connection(&pool, other_project, "foreign").await;
+
+    let error = store
+        .create_task(
+            task_request(repository_id, Some(link(foreign, "PROJ-1"))),
+            "task-1",
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::ConnectionNotUsable));
+    assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_ticket_links_to_one_task_only(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let (project_id, repository_id) = seed_repository(&store, "alpha").await;
+    let connection_id = seed_connection(&pool, project_id, "tracker").await;
+    store
+        .create_task(
+            task_request(repository_id, Some(link(connection_id, "PROJ-1"))),
+            "task-1",
+        )
+        .await
+        .unwrap();
+
+    let error = store
+        .create_task(
+            task_request(repository_id, Some(link(connection_id, "PROJ-1"))),
+            "task-2",
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::ExternalTicketAlreadyLinked));
+    assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_unexpired_lease_blocks_its_own_holder(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+
+    let error = store
+        .claim_task(task_id, claim(agent), "claim-2")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::TaskAlreadyClaimed));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn competing_claims_have_exactly_one_winner(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+
+    let calls: Vec<_> = (0..8)
+        .map(|index| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                store
+                    .claim_task(task_id, claim(Uuid::new_v4()), &format!("claim-{index}"))
+                    .await
+            })
+        })
+        .collect();
+
+    let mut winners = 0;
+    for call in calls {
+        match call.await.unwrap() {
+            Ok(_) => winners += 1,
+            Err(error) => assert!(matches!(error, StorageError::TaskAlreadyClaimed)),
+        }
+    }
+
+    assert_eq!(winners, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn renewing_extends_the_lease_and_keeps_the_epoch(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    let claimed = store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+
+    let renewed = store
+        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .await
+        .unwrap();
+
+    assert_eq!(renewed.lease_epoch, claimed.lease_epoch);
+    assert!(renewed.expires_at >= claimed.expires_at);
+    assert_eq!(renewed.status, "claimed");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn repeated_renew_replays_the_same_result(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+
+    let first = store
+        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .await
+        .unwrap();
+    let second = store
+        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .await
+        .unwrap();
+
+    assert_eq!(first.expires_at, second.expires_at);
+    let events = count(
+        &pool,
+        "SELECT count(*) FROM events WHERE event_type = 'magentos.task.lease_renewed.v1'",
+    )
+    .await;
+    assert_eq!(events, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_superseded_epoch_cannot_renew_or_release(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let first_agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(first_agent), "claim-1")
+        .await
+        .unwrap();
+    expire_lease(&pool, task_id).await;
+    let second = store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .await
+        .unwrap();
+    assert_eq!(second.lease_epoch, 2);
+
+    let renewed = store
+        .renew_task(task_id, renew(first_agent, 1), "renew-1")
+        .await
+        .unwrap_err();
+    let released = store
+        .release_task(task_id, release(first_agent, 1), "release-1")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(renewed, StorageError::StaleLeaseEpoch));
+    assert!(matches!(released, StorageError::StaleLeaseEpoch));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_expired_lease_cannot_be_renewed(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+    expire_lease(&pool, task_id).await;
+
+    let error = store
+        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::LeaseExpired));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn only_the_holder_can_renew_or_release(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .await
+        .unwrap();
+
+    let renewed = store
+        .renew_task(task_id, renew(Uuid::new_v4(), 1), "renew-1")
+        .await
+        .unwrap_err();
+    let released = store
+        .release_task(task_id, release(Uuid::new_v4(), 1), "release-1")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(renewed, StorageError::LeaseNotHeld));
+    assert!(matches!(released, StorageError::LeaseNotHeld));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_unclaimed_task_has_no_lease_to_renew_or_release(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+
+    let renewed = store
+        .renew_task(task_id, renew(Uuid::new_v4(), 1), "renew-1")
+        .await
+        .unwrap_err();
+    let released = store
+        .release_task(task_id, release(Uuid::new_v4(), 1), "release-1")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(renewed, StorageError::LeaseNotHeld));
+    assert!(matches!(released, StorageError::LeaseNotHeld));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn releasing_keeps_the_epoch_so_the_next_claim_continues_it(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+
+    let released = store
+        .release_task(task_id, release(agent, 1), "release-1")
+        .await
+        .unwrap();
+    let reclaimed = store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .await
+        .unwrap();
+
+    assert_eq!(released.status, TaskStatus::Ready.as_str());
+    assert_eq!(reclaimed.lease_epoch, 2);
+    let renewed = store
+        .renew_task(task_id, renew(agent, 1), "renew-late")
+        .await
+        .unwrap_err();
+    assert!(matches!(renewed, StorageError::StaleLeaseEpoch));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn repeated_release_replays_the_first_outcome(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+    let first = store
+        .release_task(task_id, release(agent, 1), "release-1")
+        .await
+        .unwrap();
+    store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .await
+        .unwrap();
+
+    let second = store
+        .release_task(task_id, release(agent, 1), "release-1")
+        .await
+        .unwrap();
+
+    assert_eq!(first.version, second.version);
+    assert_eq!(second.status, "ready");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_retry_budget_limits_how_often_a_task_is_claimed(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    sqlx::query("UPDATE tasks SET max_attempts = 2 WHERE id = $1")
+        .bind(task_id.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for attempt in 1..=2 {
+        let agent = Uuid::new_v4();
+        let lease = store
+            .claim_task(task_id, claim(agent), &format!("claim-{attempt}"))
+            .await
+            .unwrap();
+        store
+            .release_task(
+                task_id,
+                release(agent, lease.lease_epoch),
+                &format!("release-{attempt}"),
+            )
+            .await
+            .unwrap();
+    }
+
+    let error = store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-3")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StorageError::RetryBudgetExhausted));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listing_filters_by_repository_and_status(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let (_, first_repository) = seed_repository(&store, "alpha").await;
+    let (_, second_repository) = seed_repository(&store, "beta").await;
+    let ready = store
+        .create_task(task_request(first_repository, None), "task-1")
+        .await
+        .unwrap();
+    let claimed = store
+        .create_task(task_request(first_repository, None), "task-2")
+        .await
+        .unwrap();
+    store
+        .create_task(task_request(second_repository, None), "task-3")
+        .await
+        .unwrap();
+    store
+        .claim_task(claimed.id, claim(Uuid::new_v4()), "claim-1")
+        .await
+        .unwrap();
+
+    let in_repository = store
+        .list_tasks(Some(first_repository), None, None)
+        .await
+        .unwrap();
+    let only_ready = store
+        .list_tasks(Some(first_repository), Some(TaskStatus::Ready), None)
+        .await
+        .unwrap();
+    let everything = store.list_tasks(None, None, Some(2)).await.unwrap();
+
+    assert_eq!(in_repository.len(), 2);
+    assert_eq!(only_ready.len(), 1);
+    assert_eq!(only_ready[0].id, ready.id);
+    assert_eq!(everything.len(), 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_missing_task_cannot_be_read(pool: PgPool) {
+    let store = Store::new(pool);
+
+    let error = store.get_task(TaskId(Uuid::new_v4())).await.unwrap_err();
+
+    assert!(matches!(error, StorageError::TaskNotFound));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_reports_its_lease_and_repository_connection(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    let agent = Uuid::new_v4();
+    store
+        .claim_task(task_id, claim(agent), "claim-1")
+        .await
+        .unwrap();
+
+    let detail = store.get_task(task_id).await.unwrap();
+
+    let lease = detail.lease.unwrap();
+    assert_eq!(lease.holder_id.0, agent);
+    assert_eq!(lease.epoch, 1);
+    assert_eq!(detail.task.status, "claimed");
+    assert!(detail.repository.connection_id.is_none());
 }

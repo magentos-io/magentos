@@ -55,6 +55,38 @@ This is intentionally direct inheritance. Organization nesting, cross-project
 grants, user membership, and arbitrary connection sharing are not part of the
 current authorization model.
 
+## Tasks and connections
+
+Tasks reach their Git connection through the repository; a task stores no
+connection or owner of its own:
+
+```text
+task ── repository ── project ── owner (organization or user)
+            │
+            └── connection (project, or the project's direct owner)
+```
+
+`GET /v1/tasks/{task_id}` returns this chain: the project, its owner, the
+repository, and the repository's `connection_id`. It identifies which
+connection serves the repository but never returns credential material.
+Nothing hands a stored credential to a runner yet; issuing scoped,
+short-lived runner credentials from a connection is planned with runner
+execution and is not part of the task manager.
+
+A task can also mirror a ticket in an external tracker through
+`external_link`. The tracker connection follows the same rule as a repository
+connection: it must be owned by the repository's project or by that project's
+direct user or organization owner. The link stores the connection's provider
+and a foreign key to the connection, so the connection cannot be removed while
+tasks link to it. Magentos remains authoritative for execution state.
+
+```bash
+magentos tasks create   --repository-id "$repository_id"   --title "Fix login"   --base-sha "$base_sha"   --external-connection-id "$connection_id"   --external-id PROJ-1   --external-url https://tracker.example.com/PROJ-1
+```
+
+See [API conventions](API.md#tasks-and-the-authority-chain) for the response
+shape and lease behavior.
+
 ## Authentication methods
 
 | Provider | Supported connection methods | Current use |

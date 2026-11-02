@@ -13,6 +13,10 @@ pub(crate) async fn handler(
 ) -> Result<impl IntoResponse, ApiError> {
     validate_required("title", &request.title).map_err(ApiError::validation)?;
     validate_git_sha(&request.base_sha).map_err(ApiError::validation)?;
+    if let Some(link) = request.external_link.as_ref() {
+        validate_required("external_link.external_id", &link.external_id)
+            .map_err(ApiError::validation)?;
+    }
     let task = state.store.create_task(request, &idempotency_key).await?;
     Ok((StatusCode::CREATED, Json(task)))
 }

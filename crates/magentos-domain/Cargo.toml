@@ -1,0 +1,10 @@
+[package]
+name = "magentos-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+magentos-contracts = { path = "../magentos-contracts" }
+thiserror.workspace = true

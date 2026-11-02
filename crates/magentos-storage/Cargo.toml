@@ -1,0 +1,15 @@
+[package]
+name = "magentos-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+magentos-contracts = { path = "../magentos-contracts" }
+magentos-domain = { path = "../magentos-domain" }
+sqlx.workspace = true
+thiserror.workspace = true
+url.workspace = true
+uuid.workspace = true

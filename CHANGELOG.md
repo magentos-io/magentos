@@ -1,0 +1,14 @@
+# 1.0.0 (2026-11-02)
+
+
+### Features
+
+* adds .gitignore file ([54d81ec](https://github.com/magentos-io/magentos/commit/54d81ecdb83ac1d9acad45066c06d8e0a54d8738))
+* adds project foundation ([ac449bf](https://github.com/magentos-io/magentos/commit/ac449bf4b5107c478b3e2bd284b14c7bddab2e83))
+* adds README file ([f0ad32f](https://github.com/magentos-io/magentos/commit/f0ad32f2ed12271baabb3aaeddbf7a482bd0db56))
+* **api:** add ownership and connection primitives ([373caea](https://github.com/magentos-io/magentos/commit/373caeaf3f950e5cb729fb9025c45fd3fce9c3a3))
+* **cli:** add versioned command handlers and api client ([a6b5a53](https://github.com/magentos-io/magentos/commit/a6b5a5333fc93b56150506c01755c5664dda9d44))
+* **contracts:** support extensible connection providers ([966080d](https://github.com/magentos-io/magentos/commit/966080d0e3e741e24cf80d5a0716892264b79cb8))
+* **core:** establish versioned control-plane foundation ([e388c54](https://github.com/magentos-io/magentos/commit/e388c544215cfb721810b1543004f2fa545aec62))
+* edits README file ([88854e5](https://github.com/magentos-io/magentos/commit/88854e597abbe6a7c9a6ade1c33e39d8c53234b0))
+* **storage:** add idempotent transactional command foundation ([c4181bf](https://github.com/magentos-io/magentos/commit/c4181bf78f4c8238304e407f9a12b8315bd06031))

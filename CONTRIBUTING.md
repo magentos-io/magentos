@@ -16,7 +16,7 @@
 | `magentos-domain` | State-machine rules and domain invariants |
 | `magentos-storage` | PostgreSQL persistence and transactional operations |
 | `magentos-api` | Axum HTTP server, organized as `routes/v1/{resource}/{operation}.rs` |
-| `magentos-cli` | Command-line client |
+| `magentos-cli` | Command-line client, organized as `commands/{resource}/{operation}.rs`; `--api-version` selects endpoint version |
 
 ## Before opening a pull request
 

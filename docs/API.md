@@ -2,6 +2,13 @@
 
 The canonical API is versioned under `/v1`. CLI, MCP, and the Web UI must use these domain operations rather than duplicating business rules.
 
+The CLI keeps API versions out of its command syntax. Use `--api-version v1`
+(or `MAGENTOS_API_VERSION=v1`) to choose an endpoint version:
+
+```bash
+magentos --api-version v1 projects create --name example
+```
+
 ## Health
 
 ```bash

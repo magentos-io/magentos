@@ -9,6 +9,7 @@ use axum::{
 };
 use magentos_contracts::{
     ClaimTaskRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, TaskId,
+    validate_git_sha, validate_required,
 };
 use magentos_storage::{StorageError, Store};
 use serde_json::json;
@@ -89,7 +90,7 @@ async fn create_project(
     State(state): State<AppState>,
     Json(request): Json<CreateProjectRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    validate_required("name", &request.name)?;
+    validate_required("name", &request.name).map_err(ApiError::validation)?;
     let project = state.store.create_project(request).await?;
     Ok((StatusCode::CREATED, Json(project)))
 }
@@ -98,7 +99,7 @@ async fn create_repository(
     State(state): State<AppState>,
     Json(request): Json<CreateRepositoryRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    validate_required("name", &request.name)?;
+    validate_required("name", &request.name).map_err(ApiError::validation)?;
     let repository = state.store.create_repository(request).await?;
     Ok((StatusCode::CREATED, Json(repository)))
 }
@@ -107,8 +108,8 @@ async fn create_task(
     State(state): State<AppState>,
     Json(request): Json<CreateTaskRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    validate_required("title", &request.title)?;
-    validate_required("base_sha", &request.base_sha)?;
+    validate_required("title", &request.title).map_err(ApiError::validation)?;
+    validate_git_sha(&request.base_sha).map_err(ApiError::validation)?;
     let task = state.store.create_task(request).await?;
     Ok((StatusCode::CREATED, Json(task)))
 }
@@ -119,29 +120,20 @@ async fn claim_task(
     headers: HeaderMap,
     Json(request): Json<ClaimTaskRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    require_idempotency_key(&headers)?;
-    let lease = state.store.claim_task(task_id, request).await?;
+    let idempotency_key = require_idempotency_key(&headers)?;
+    let lease = state
+        .store
+        .claim_task(task_id, request, idempotency_key)
+        .await?;
     Ok((StatusCode::OK, Json(lease)))
 }
 
-fn validate_required(field: &'static str, value: &str) -> Result<(), ApiError> {
-    if value.trim().is_empty() {
-        return Err(ApiError::Validation(format!("{field} is required")));
-    }
-    Ok(())
-}
-
-fn require_idempotency_key(headers: &HeaderMap) -> Result<(), ApiError> {
-    if headers
+fn require_idempotency_key(headers: &HeaderMap) -> Result<&str, ApiError> {
+    headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
-        .is_none_or(str::is_empty)
-    {
-        return Err(ApiError::Validation(
-            "Idempotency-Key header is required".to_owned(),
-        ));
-    }
-    Ok(())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::Validation("Idempotency-Key header is required".to_owned()))
 }
 
 #[derive(Debug, Error)]
@@ -162,6 +154,9 @@ impl IntoResponse for ApiError {
             Self::Storage(StorageError::TaskAlreadyClaimed | StorageError::TaskNotClaimable) => {
                 (StatusCode::CONFLICT, "CONFLICT")
             }
+            Self::Storage(StorageError::IdempotencyKeyReused) => {
+                (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
+            }
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
         };
         let body = Json(json!({
@@ -170,6 +165,12 @@ impl IntoResponse for ApiError {
             "retryable": status.is_server_error(),
         }));
         (status, body).into_response()
+    }
+}
+
+impl ApiError {
+    fn validation(error: impl std::fmt::Display) -> Self {
+        Self::Validation(error.to_string())
     }
 }
 

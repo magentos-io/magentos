@@ -1,3 +1,5 @@
+//! PostgreSQL-backed implementations of Magentos coordination operations.
+
 use chrono::{DateTime, Duration, Utc};
 use magentos_contracts::{
     ClaimTaskRequest, ClaimTaskResponse, CreateProjectRequest, CreateRepositoryRequest,
@@ -5,6 +7,7 @@ use magentos_contracts::{
     TaskResponse,
 };
 use magentos_domain::TaskStatus;
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
@@ -18,15 +21,18 @@ pub struct Store {
 }
 
 impl Store {
+    /// Creates a store backed by the supplied PostgreSQL connection pool.
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
+    /// Performs a lightweight PostgreSQL query for readiness probes.
     pub async fn check_ready(&self) -> Result<(), StorageError> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
     }
 
+    /// Persists a new project and returns its server-assigned identity.
     pub async fn create_project(
         &self,
         request: CreateProjectRequest,
@@ -42,6 +48,7 @@ impl Store {
         Ok(row.into())
     }
 
+    /// Registers a repository under an existing project.
     pub async fn create_repository(
         &self,
         request: CreateRepositoryRequest,
@@ -66,6 +73,7 @@ impl Store {
         row.try_into()
     }
 
+    /// Creates a ready task against an immutable Git baseline.
     pub async fn create_task(
         &self,
         request: CreateTaskRequest,
@@ -86,10 +94,16 @@ impl Store {
         Ok(row.into())
     }
 
+    /// Claims a task with a bounded lease and durable idempotency record.
+    ///
+    /// Repeating the same task, request, and idempotency key returns the
+    /// original lease response. Reusing the key for different input is
+    /// rejected, and an active lease held by another agent cannot be replaced.
     pub async fn claim_task(
         &self,
         task_id: TaskId,
         request: ClaimTaskRequest,
+        idempotency_key: &str,
     ) -> Result<ClaimTaskResponse, StorageError> {
         if request.requested_lease_seconds == 0 {
             return Err(StorageError::InvalidLeaseDuration);
@@ -100,6 +114,14 @@ impl Store {
             .min(MAX_LEASE_DURATION_SECONDS);
         let mut transaction = self.pool.begin().await?;
         let status = lock_task(&mut transaction, task_id).await?;
+        let request_hash = claim_request_hash(task_id, &request);
+        if let Some(record) =
+            find_idempotent_claim(&mut transaction, idempotency_key, &request_hash).await?
+        {
+            transaction.commit().await?;
+            return Ok(record.response_body.0);
+        }
+
         let now = Utc::now();
         let current_lease = current_lease(&mut transaction, task_id).await?;
 
@@ -139,14 +161,29 @@ impl Store {
             .execute(&mut *transaction)
             .await?;
 
-        transaction.commit().await?;
-
-        Ok(ClaimTaskResponse {
+        let response = ClaimTaskResponse {
             task_id,
             status: TaskStatus::Claimed.as_str().to_owned(),
             lease_epoch: epoch,
             expires_at,
-        })
+        };
+        let idempotency_expires_at = now + Duration::hours(24);
+        sqlx::query(
+            "INSERT INTO idempotency_keys
+                (key, request_hash, response_status, response_body, expires_at)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(idempotency_key)
+        .bind(request_hash)
+        .bind(200_i16)
+        .bind(sqlx::types::Json(response.clone()))
+        .bind(idempotency_expires_at)
+        .execute(&mut *transaction)
+        .await?;
+
+        transaction.commit().await?;
+
+        Ok(response)
     }
 }
 
@@ -178,20 +215,60 @@ async fn current_lease(
     .await?)
 }
 
+async fn find_idempotent_claim(
+    transaction: &mut Transaction<'_, Postgres>,
+    idempotency_key: &str,
+    request_hash: &str,
+) -> Result<Option<IdempotencyRow>, StorageError> {
+    let record = sqlx::query_as::<_, IdempotencyRow>(
+        "SELECT request_hash, response_body
+         FROM idempotency_keys
+         WHERE key = $1 AND expires_at > now()
+         FOR UPDATE",
+    )
+    .bind(idempotency_key)
+    .fetch_optional(&mut **transaction)
+    .await?;
+
+    match record {
+        Some(record) if record.request_hash == request_hash => Ok(Some(record)),
+        Some(_) => Err(StorageError::IdempotencyKeyReused),
+        None => Ok(None),
+    }
+}
+
+fn claim_request_hash(task_id: TaskId, request: &ClaimTaskRequest) -> String {
+    let value = format!(
+        "{}:{}:{}",
+        task_id.0, request.agent_id.0, request.requested_lease_seconds
+    );
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
 #[derive(Debug, Error)]
 pub enum StorageError {
+    /// PostgreSQL rejected or failed to execute an operation.
     #[error("database operation failed")]
     Database(#[from] sqlx::Error),
+    /// The requested task is absent.
     #[error("task does not exist")]
     TaskNotFound,
+    /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,
+    /// The task is in a terminal or otherwise non-claimable lifecycle state.
     #[error("task cannot be claimed in its current state")]
     TaskNotClaimable,
+    /// A lease duration of zero was requested.
     #[error("requested lease duration must be greater than zero")]
     InvalidLeaseDuration,
+    /// An idempotency key was reused with a different logical request.
+    #[error("idempotency key was reused with a different request")]
+    IdempotencyKeyReused,
+    /// A persisted task status violates the domain state model.
     #[error("stored task state is invalid: {0}")]
     InvalidTaskState(String),
+    /// A persisted repository remote URL could not be parsed.
     #[error("stored repository URL is invalid: {0}")]
     InvalidRepositoryUrl(#[from] url::ParseError),
 }
@@ -268,4 +345,10 @@ struct LeaseRow {
     holder_id: Uuid,
     epoch: i64,
     expires_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct IdempotencyRow {
+    request_hash: String,
+    response_body: sqlx::types::Json<ClaimTaskResponse>,
 }

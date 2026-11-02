@@ -1,0 +1,55 @@
+# API Conventions
+
+The canonical API is versioned under `/v1`. CLI, MCP, and the Web UI must use these domain operations rather than duplicating business rules.
+
+## Health
+
+```bash
+curl -i http://127.0.0.1:8080/healthz
+curl -i http://127.0.0.1:8080/readyz
+```
+
+`/healthz` reports process liveness. `/readyz` also verifies PostgreSQL connectivity.
+
+## Foundation endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/v1/projects` | Create a project |
+| `POST` | `/v1/repositories` | Register a Git repository |
+| `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
+| `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
+
+`base_sha` must be a 40-character SHA-1 or 64-character SHA-256 hexadecimal Git object ID.
+
+## Idempotent task claims
+
+Every claim requires an `Idempotency-Key` header. Magentos stores successful claim responses for 24 hours.
+
+- Repeating the same task, agent, lease duration, and key returns the original lease response.
+- Reusing a key with different claim input returns `409 IDEMPOTENCY_KEY_REUSED`.
+- A different agent cannot claim a task with an unexpired lease.
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim" \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: claim-login-001' \
+  --data '{
+    "agent_id": "00000000-0000-4000-8000-000000000001",
+    "requested_lease_seconds": 120
+  }'
+```
+
+## Error envelope
+
+All current API failures return JSON in this shape:
+
+```json
+{
+  "code": "CONFLICT",
+  "message": "task already has an active lease",
+  "retryable": false
+}
+```
+
+Error codes are machine-readable. Clients must use the code and HTTP status for control flow, not the human-readable message.

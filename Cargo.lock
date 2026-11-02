@@ -1038,6 +1038,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
+ "thiserror",
  "url",
  "uuid",
 ]
@@ -1057,6 +1058,8 @@ dependencies = [
  "chrono",
  "magentos-contracts",
  "magentos-domain",
+ "serde_json",
+ "sha2",
  "sqlx",
  "thiserror",
  "url",

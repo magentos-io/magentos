@@ -1,0 +1,30 @@
+# Contributing
+
+## Architecture rules
+
+- Keep domain rules out of HTTP handlers, MCP tools, CLI commands, and UI components.
+- Make every state-changing API command idempotent and audit-ready.
+- Use PostgreSQL transactions for leases, state transitions, and accepted-ref changes.
+- Keep long-running model calls, Git operations, uploads, and validation outside database transactions.
+- Treat runners as untrusted executors. Do not grant them repository-wide or protected-ref credentials.
+
+## Rust workspace
+
+| Crate | Responsibility |
+|---|---|
+| `magentos-contracts` | Versioned shared request, response, identifier, and validation types |
+| `magentos-domain` | State-machine rules and domain invariants |
+| `magentos-storage` | PostgreSQL persistence and transactional operations |
+| `magentos-api` | Axum HTTP server |
+| `magentos-cli` | Command-line client |
+
+## Before opening a pull request
+
+```bash
+cargo fmt --check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+docker compose config --quiet
+```
+
+Add focused tests for new state transitions, validation rules, failure recovery, or concurrency behavior. Do not add mocks in place of PostgreSQL/Git integration tests when the behavior being tested depends on their real semantics.

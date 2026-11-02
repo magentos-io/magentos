@@ -37,3 +37,5 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+See [local development](docs/LOCAL_DEVELOPMENT.md), [API conventions](docs/API.md), and [contributor guidance](CONTRIBUTING.md) for setup and implementation rules.

@@ -9,6 +9,8 @@ license.workspace = true
 chrono.workspace = true
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
+serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 url.workspace = true

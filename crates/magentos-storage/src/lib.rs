@@ -1,18 +1,24 @@
 //! PostgreSQL-backed implementations of Magentos coordination operations.
 
+mod command;
+
 use chrono::{DateTime, Duration, Utc};
+use command::{Executed, NewEvent, request_hash};
 use magentos_contracts::{
     ClaimTaskRequest, ClaimTaskResponse, CreateProjectRequest, CreateRepositoryRequest,
     CreateTaskRequest, ProjectId, ProjectResponse, RepositoryId, RepositoryResponse, TaskId,
     TaskResponse,
 };
 use magentos_domain::TaskStatus;
-use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
 
 const TASK_LEASE_RESOURCE_TYPE: &str = "task";
+const PROJECT_CREATE_SCOPE: &str = "projects.create";
+const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
+const TASK_CREATE_SCOPE: &str = "tasks.create";
+const TASK_CLAIM_SCOPE: &str = "tasks.claim";
 const MAX_LEASE_DURATION_SECONDS: u32 = 300;
 
 #[derive(Clone)]
@@ -33,65 +39,131 @@ impl Store {
     }
 
     /// Persists a new project and returns its server-assigned identity.
+    ///
+    /// Repeating the same key and input returns the original project.
     pub async fn create_project(
         &self,
         request: CreateProjectRequest,
+        idempotency_key: &str,
     ) -> Result<ProjectResponse, StorageError> {
-        let row = sqlx::query_as::<_, ProjectRow>(
-            "INSERT INTO projects (id, name) VALUES ($1, $2) RETURNING id, name, created_at",
-        )
-        .bind(Uuid::new_v4())
-        .bind(request.name)
-        .fetch_one(&self.pool)
-        .await?;
+        let hash = request_hash(PROJECT_CREATE_SCOPE, &request)?;
+        self.run_command(
+            PROJECT_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, ProjectRow>(
+                    "INSERT INTO projects (id, name) VALUES ($1, $2)
+                     RETURNING id, name, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request.name)
+                .fetch_one(&mut **transaction)
+                .await?;
 
-        Ok(row.into())
+                let response = ProjectResponse::from(row);
+                let event = NewEvent::new(
+                    "project",
+                    response.id.0,
+                    "magentos.project.created.v1",
+                    &response,
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Registers a repository under an existing project.
+    ///
+    /// Repeating the same key and input returns the original repository.
     pub async fn create_repository(
         &self,
         request: CreateRepositoryRequest,
+        idempotency_key: &str,
     ) -> Result<RepositoryResponse, StorageError> {
-        let row = sqlx::query_as::<_, RepositoryRow>(
-            "INSERT INTO repositories (id, project_id, name, git_remote_url, default_ref)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, project_id, name, git_remote_url, default_ref, created_at",
-        )
-        .bind(Uuid::new_v4())
-        .bind(request.project_id.0)
-        .bind(request.name)
-        .bind(request.git_remote_url.to_string())
-        .bind(
-            request
-                .default_ref
-                .unwrap_or_else(|| "refs/heads/main".to_owned()),
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let hash = request_hash(REPOSITORY_CREATE_SCOPE, &request)?;
+        self.run_command(
+            REPOSITORY_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, RepositoryRow>(
+                    "INSERT INTO repositories (id, project_id, name, git_remote_url, default_ref)
+                     VALUES ($1, $2, $3, $4, $5)
+                     RETURNING id, project_id, name, git_remote_url, default_ref, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request.project_id.0)
+                .bind(request.name)
+                .bind(request.git_remote_url.to_string())
+                .bind(
+                    request
+                        .default_ref
+                        .unwrap_or_else(|| "refs/heads/main".to_owned()),
+                )
+                .fetch_one(&mut **transaction)
+                .await?;
 
-        row.try_into()
+                let response = RepositoryResponse::try_from(row)?;
+                let event = NewEvent::new(
+                    "repository",
+                    response.id.0,
+                    "magentos.repository.created.v1",
+                    &response,
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Creates a ready task against an immutable Git baseline.
+    ///
+    /// Repeating the same key and input returns the original task.
     pub async fn create_task(
         &self,
         request: CreateTaskRequest,
+        idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
-        let row = sqlx::query_as::<_, TaskRow>(
-            "INSERT INTO tasks (id, repository_id, title, base_sha, status)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, repository_id, title, base_sha, status, version, created_at",
-        )
-        .bind(Uuid::new_v4())
-        .bind(request.repository_id.0)
-        .bind(request.title)
-        .bind(request.base_sha)
-        .bind(TaskStatus::Ready.as_str())
-        .fetch_one(&self.pool)
-        .await?;
+        let hash = request_hash(TASK_CREATE_SCOPE, &request)?;
+        self.run_command(
+            TASK_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, TaskRow>(
+                    "INSERT INTO tasks (id, repository_id, title, base_sha, status)
+                     VALUES ($1, $2, $3, $4, $5)
+                     RETURNING id, repository_id, title, base_sha, status, version, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request.repository_id.0)
+                .bind(request.title)
+                .bind(request.base_sha)
+                .bind(TaskStatus::Ready.as_str())
+                .fetch_one(&mut **transaction)
+                .await?;
 
-        Ok(row.into())
+                let response = TaskResponse::from(row);
+                let event =
+                    NewEvent::new("task", response.id.0, "magentos.task.created.v1", &response)?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Claims a task with a bounded lease and durable idempotency record.
@@ -99,6 +171,7 @@ impl Store {
     /// Repeating the same task, request, and idempotency key returns the
     /// original lease response. Reusing the key for different input is
     /// rejected, and an active lease held by another agent cannot be replaced.
+    /// Lease expiry is evaluated against PostgreSQL time.
     pub async fn claim_task(
         &self,
         task_id: TaskId,
@@ -112,79 +185,87 @@ impl Store {
         let lease_seconds = request
             .requested_lease_seconds
             .min(MAX_LEASE_DURATION_SECONDS);
-        let mut transaction = self.pool.begin().await?;
-        let status = lock_task(&mut transaction, task_id).await?;
-        let request_hash = claim_request_hash(task_id, &request);
-        if let Some(record) =
-            find_idempotent_claim(&mut transaction, idempotency_key, &request_hash).await?
-        {
-            transaction.commit().await?;
-            return Ok(record.response_body.0);
-        }
+        let hash = request_hash(TASK_CLAIM_SCOPE, &(task_id, &request))?;
+        self.run_command(
+            TASK_CLAIM_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let status = lock_task(transaction, task_id).await?;
+                let now = database_now(transaction).await?;
+                let current_lease = current_lease(transaction, task_id).await?;
 
-        let now = Utc::now();
-        let current_lease = current_lease(&mut transaction, task_id).await?;
+                if !status.can_claim() {
+                    return Err(StorageError::TaskNotClaimable);
+                }
 
-        if !status.can_claim() {
-            return Err(StorageError::TaskNotClaimable);
-        }
+                if let Some(lease) = current_lease.as_ref()
+                    && lease.expires_at > now
+                    && lease.holder_id != request.agent_id.0
+                {
+                    return Err(StorageError::TaskAlreadyClaimed);
+                }
 
-        if let Some(lease) = current_lease.as_ref()
-            && lease.expires_at > now
-            && lease.holder_id != request.agent_id.0
-        {
-            return Err(StorageError::TaskAlreadyClaimed);
-        }
+                let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
+                let expires_at = now + Duration::seconds(i64::from(lease_seconds));
 
-        let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
-        let expires_at = now + Duration::seconds(i64::from(lease_seconds));
+                sqlx::query(
+                    "INSERT INTO leases (resource_type, resource_id, holder_id, epoch, expires_at)
+                     VALUES ($1, $2, $3, $4, $5)
+                     ON CONFLICT (resource_type, resource_id) DO UPDATE
+                     SET holder_id = EXCLUDED.holder_id,
+                         epoch = EXCLUDED.epoch,
+                         expires_at = EXCLUDED.expires_at",
+                )
+                .bind(TASK_LEASE_RESOURCE_TYPE)
+                .bind(task_id.0)
+                .bind(request.agent_id.0)
+                .bind(epoch)
+                .bind(expires_at)
+                .execute(&mut **transaction)
+                .await?;
 
-        sqlx::query(
-            "INSERT INTO leases (resource_type, resource_id, holder_id, epoch, expires_at)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (resource_type, resource_id) DO UPDATE
-             SET holder_id = EXCLUDED.holder_id,
-                 epoch = EXCLUDED.epoch,
-                 expires_at = EXCLUDED.expires_at",
+                sqlx::query("UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2")
+                    .bind(TaskStatus::Claimed.as_str())
+                    .bind(task_id.0)
+                    .execute(&mut **transaction)
+                    .await?;
+
+                let response = ClaimTaskResponse {
+                    task_id,
+                    status: TaskStatus::Claimed.as_str().to_owned(),
+                    lease_epoch: epoch,
+                    expires_at,
+                };
+                let event = NewEvent::new(
+                    "task",
+                    task_id.0,
+                    "magentos.task.claimed.v1",
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "agent_id": request.agent_id,
+                        "lease_epoch": epoch,
+                        "expires_at": expires_at,
+                    }),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
         )
-        .bind(TASK_LEASE_RESOURCE_TYPE)
-        .bind(task_id.0)
-        .bind(request.agent_id.0)
-        .bind(epoch)
-        .bind(expires_at)
-        .execute(&mut *transaction)
-        .await?;
-
-        sqlx::query("UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2")
-            .bind(TaskStatus::Claimed.as_str())
-            .bind(task_id.0)
-            .execute(&mut *transaction)
-            .await?;
-
-        let response = ClaimTaskResponse {
-            task_id,
-            status: TaskStatus::Claimed.as_str().to_owned(),
-            lease_epoch: epoch,
-            expires_at,
-        };
-        let idempotency_expires_at = now + Duration::hours(24);
-        sqlx::query(
-            "INSERT INTO idempotency_keys
-                (key, request_hash, response_status, response_body, expires_at)
-             VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind(idempotency_key)
-        .bind(request_hash)
-        .bind(200_i16)
-        .bind(sqlx::types::Json(response.clone()))
-        .bind(idempotency_expires_at)
-        .execute(&mut *transaction)
-        .await?;
-
-        transaction.commit().await?;
-
-        Ok(response)
+        .await
     }
+}
+
+/// Reads PostgreSQL's transaction timestamp, the authority for lease expiry.
+async fn database_now(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<DateTime<Utc>, StorageError> {
+    Ok(sqlx::query_scalar("SELECT now()")
+        .fetch_one(&mut **transaction)
+        .await?)
 }
 
 async fn lock_task(
@@ -215,36 +296,6 @@ async fn current_lease(
     .await?)
 }
 
-async fn find_idempotent_claim(
-    transaction: &mut Transaction<'_, Postgres>,
-    idempotency_key: &str,
-    request_hash: &str,
-) -> Result<Option<IdempotencyRow>, StorageError> {
-    let record = sqlx::query_as::<_, IdempotencyRow>(
-        "SELECT request_hash, response_body
-         FROM idempotency_keys
-         WHERE key = $1 AND expires_at > now()
-         FOR UPDATE",
-    )
-    .bind(idempotency_key)
-    .fetch_optional(&mut **transaction)
-    .await?;
-
-    match record {
-        Some(record) if record.request_hash == request_hash => Ok(Some(record)),
-        Some(_) => Err(StorageError::IdempotencyKeyReused),
-        None => Ok(None),
-    }
-}
-
-fn claim_request_hash(task_id: TaskId, request: &ClaimTaskRequest) -> String {
-    let value = format!(
-        "{}:{}:{}",
-        task_id.0, request.agent_id.0, request.requested_lease_seconds
-    );
-    format!("{:x}", Sha256::digest(value.as_bytes()))
-}
-
 #[derive(Debug, Error)]
 pub enum StorageError {
     /// PostgreSQL rejected or failed to execute an operation.
@@ -271,6 +322,9 @@ pub enum StorageError {
     /// A persisted repository remote URL could not be parsed.
     #[error("stored repository URL is invalid: {0}")]
     InvalidRepositoryUrl(#[from] url::ParseError),
+    /// A command input or response could not be encoded as JSON.
+    #[error("command payload could not be serialized")]
+    Serialization(#[from] serde_json::Error),
 }
 
 #[derive(FromRow)]
@@ -345,10 +399,4 @@ struct LeaseRow {
     holder_id: Uuid,
     epoch: i64,
     expires_at: DateTime<Utc>,
-}
-
-#[derive(FromRow)]
-struct IdempotencyRow {
-    request_hash: String,
-    response_body: sqlx::types::Json<ClaimTaskResponse>,
 }

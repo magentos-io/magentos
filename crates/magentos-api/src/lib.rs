@@ -1,6 +1,7 @@
 //! HTTP server and route composition for the Magentos control plane.
 
 mod error;
+mod idempotency;
 mod routes;
 mod state;
 

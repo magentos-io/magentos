@@ -45,6 +45,13 @@ impl ApiClient {
     }
 }
 
+/// Returns the caller's idempotency key, or a fresh one for a single attempt.
+///
+/// Pass `--idempotency-key` to retry a mutation whose outcome is uncertain.
+pub(crate) fn idempotency_key(provided: Option<String>, prefix: &str) -> String {
+    provided.unwrap_or_else(|| format!("{prefix}-{}", uuid::Uuid::new_v4()))
+}
+
 /// Converts non-success API responses into a typed CLI error.
 pub(crate) async fn ensure_success(response: Response) -> Result<Response, CliError> {
     if response.status().is_success() {

@@ -15,6 +15,14 @@ use crate::state::AppState;
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/connections", post(connections::create::handler))
+        .route(
+            "/connections/oauth/authorize",
+            post(connections::oauth::authorize),
+        )
+        .route(
+            "/connections/oauth/complete",
+            post(connections::oauth::complete),
+        )
         .route("/organizations", post(organizations::create::handler))
         .route("/users", post(users::create::handler))
         .route("/projects", post(projects::create::handler))

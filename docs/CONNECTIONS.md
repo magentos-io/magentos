@@ -6,11 +6,10 @@ The connection foundation is available. It provides principal and project
 ownership, connection metadata, provider/authentication validation, encrypted
 credential persistence, and repository-to-connection authorization.
 
-GitHub/GitLab OAuth authorization callbacks, token refresh, repository
-discovery, issue operations, connection revocation, and connection list/get
-operations are not implemented yet. Do not configure an OAuth connection as a
-substitute for a completed OAuth flow; use a provider personal access token
-until the callback flow is available.
+GitHub supports a browser-based localhost OAuth callback flow. GitLab OAuth
+authorization callbacks, token refresh, repository discovery, issue operations,
+connection revocation, and connection list/get operations are not implemented
+yet.
 
 Connection providers are resolved through a registry. GitHub, GitLab, and
 generic Git are built-in adapters; future providers can register an adapter
@@ -311,14 +310,45 @@ connections once deletion and rotation endpoints are implemented.
 
 ### GitHub
 
-Use a fine-grained personal access token with the narrowest repository
-permissions required by the future operation. For anticipated issue operations,
-grant only the repository issue permission needed by that operation. Do not use
-an account-wide classic token unless provider constraints require it.
+Register a GitHub OAuth App with this exact callback URL:
 
-OAuth client registration, callback URL configuration, state/PKCE handling,
-and refresh-token processing are pending. Do not configure a callback URL for
-Magentos until those endpoints are available.
+```text
+http://127.0.0.1:50209/callback
+```
+
+Configure the API with the app credentials and configuration-driven scopes:
+
+```bash
+MAGENTOS_OAUTH_GITHUB_CLIENT_ID=...
+MAGENTOS_OAUTH_GITHUB_CLIENT_SECRET=...
+MAGENTOS_OAUTH_GITHUB_AUTHORIZATION_URL=https://github.com/login/oauth/authorize
+MAGENTOS_OAUTH_GITHUB_TOKEN_URL=https://github.com/login/oauth/access_token
+MAGENTOS_OAUTH_GITHUB_SCOPES=repo
+MAGENTOS_OAUTH_GITHUB_REDIRECT_URI=http://127.0.0.1:50209/callback
+```
+
+Database provider configuration overrides these environment values. Its client
+secret must reference an encrypted secret; until a protected provider-config
+administration API exists, provision database overrides through trusted
+deployment tooling rather than an unauthenticated control-plane endpoint.
+
+Start the browser login:
+
+```bash
+magentos connections oauth \
+  --name github \
+  --owner-type organization \
+  --owner-id "$ORGANIZATION_ID" \
+  --provider github
+```
+
+The CLI starts a one-time listener on `127.0.0.1:50209`, opens and prints the
+authorization URL, accepts the callback once, then submits the authorization
+code to the API. The API performs the token exchange and stores the access
+token encrypted. The token is never printed by the CLI.
+
+Use a fine-grained personal access token with the narrowest repository
+permissions required by the future operation when OAuth cannot be used.
 
 ### GitLab
 

@@ -21,6 +21,9 @@ pub enum CliError {
     /// Provider configuration was not valid JSON.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// OAuth authorization did not complete successfully.
+    #[error("OAuth authorization failed: {0}")]
+    OAuth(String),
     /// API returned a structured non-success response.
     #[error("API request failed with {status}: {body}")]
     Api { status: StatusCode, body: String },

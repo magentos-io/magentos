@@ -5,7 +5,7 @@
 
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    TaskId,
+    OrganizationId, ProjectOwner, TaskId,
 };
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
@@ -14,7 +14,20 @@ use uuid::Uuid;
 fn project(name: &str) -> CreateProjectRequest {
     CreateProjectRequest {
         name: name.to_owned(),
+        owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
     }
+}
+
+async fn ensure_project_owner(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO organizations (id, name) VALUES ($1, $2)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(Uuid::nil())
+    .bind("test-organization")
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 fn claim(agent_id: Uuid) -> ClaimTaskRequest {
@@ -36,6 +49,7 @@ async fn seed_task(store: &Store) -> TaskId {
                 name: "repo".to_owned(),
                 git_remote_url: "https://example.com/repo.git".parse().unwrap(),
                 default_ref: None,
+                connection_id: None,
             },
             "seed-repository",
         )
@@ -62,6 +76,7 @@ async fn count(pool: &PgPool, sql: &str) -> i64 {
 #[sqlx::test(migrations = "../../migrations")]
 async fn repeated_create_replays_the_original_result(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
 
     let first = store
         .create_project(project("alpha"), "key-1")
@@ -81,6 +96,7 @@ async fn repeated_create_replays_the_original_result(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn key_reuse_with_different_input_is_rejected(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
     store
         .create_project(project("alpha"), "key-1")
         .await
@@ -97,7 +113,8 @@ async fn key_reuse_with_different_input_is_rejected(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_same_key_is_independent_across_operations(pool: PgPool) {
-    let store = Store::new(pool);
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
 
     let project = store
         .create_project(project("alpha"), "shared")
@@ -110,6 +127,7 @@ async fn the_same_key_is_independent_across_operations(pool: PgPool) {
                 name: "repo".to_owned(),
                 git_remote_url: "https://example.com/repo.git".parse().unwrap(),
                 default_ref: None,
+                connection_id: None,
             },
             "shared",
         )
@@ -121,6 +139,7 @@ async fn the_same_key_is_independent_across_operations(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn concurrent_calls_with_one_key_create_one_record(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
 
     let calls: Vec<_> = (0..6)
         .map(|_| {
@@ -145,6 +164,7 @@ async fn concurrent_calls_with_one_key_create_one_record(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn expired_keys_are_discarded_and_the_command_runs_again(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
     let first = store
         .create_project(project("alpha"), "key-1")
         .await
@@ -166,6 +186,7 @@ async fn expired_keys_are_discarded_and_the_command_runs_again(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn repeated_claim_replays_the_same_lease(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
 
@@ -186,6 +207,7 @@ async fn repeated_claim_replays_the_same_lease(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_rejected_claim_leaves_no_idempotency_record(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
         .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
@@ -208,6 +230,7 @@ async fn a_rejected_claim_leaves_no_idempotency_record(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn commands_append_ordered_events_and_outbox_rows(pool: PgPool) {
     let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
         .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")

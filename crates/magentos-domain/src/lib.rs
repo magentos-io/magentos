@@ -1,5 +1,9 @@
 //! Domain state machines and invariants independent of transports and storage.
 
+use std::{collections::HashMap, sync::Arc};
+
+use magentos_contracts::{ConnectionAuthMethod, ConnectionProvider};
+use serde_json::Value;
 use thiserror::Error;
 
 /// Lifecycle state of a logical unit of development work.
@@ -65,14 +69,238 @@ pub enum DomainError {
     UnknownTaskStatus(String),
 }
 
+/// Validates connection configuration for one external provider integration.
+pub trait ConnectionProviderAdapter: Send + Sync {
+    /// Registry key used to resolve this adapter.
+    fn kind(&self) -> &str;
+
+    /// Validates the credential method and non-secret provider configuration.
+    fn validate_connection(
+        &self,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError>;
+}
+
+/// Registry for built-in and future provider adapters.
+#[derive(Clone, Default)]
+pub struct ConnectionProviderRegistry {
+    adapters: HashMap<String, Arc<dyn ConnectionProviderAdapter>>,
+}
+
+impl ConnectionProviderRegistry {
+    /// Registers the built-in GitHub, GitLab, and generic-Git adapters.
+    pub fn with_builtin() -> Self {
+        let mut registry = Self::default();
+        registry
+            .register(GithubAdapter)
+            .expect("builtin provider kinds must be unique");
+        registry
+            .register(GitlabAdapter)
+            .expect("builtin provider kinds must be unique");
+        registry
+            .register(GenericGitAdapter)
+            .expect("builtin provider kinds must be unique");
+        registry
+    }
+
+    /// Registers an adapter for a provider kind.
+    pub fn register(
+        &mut self,
+        adapter: impl ConnectionProviderAdapter + 'static,
+    ) -> Result<(), ConnectionProviderError> {
+        let kind = adapter.kind().to_owned();
+        ConnectionProvider::new(&kind).map_err(|_| ConnectionProviderError::InvalidProviderKind)?;
+        if self
+            .adapters
+            .insert(kind.clone(), Arc::new(adapter))
+            .is_some()
+        {
+            return Err(ConnectionProviderError::DuplicateProvider(kind));
+        }
+        Ok(())
+    }
+
+    /// Validates a connection through its registered provider adapter.
+    pub fn validate_connection(
+        &self,
+        provider: &ConnectionProvider,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError> {
+        let adapter = self.adapters.get(provider.as_str()).ok_or_else(|| {
+            ConnectionProviderError::ProviderUnavailable(provider.as_str().to_owned())
+        })?;
+        adapter.validate_connection(auth_method, provider_config)
+    }
+}
+
+/// Errors raised by the connection provider registry and its adapters.
+#[derive(Debug, Error)]
+pub enum ConnectionProviderError {
+    /// The provider key cannot be registered.
+    #[error("provider kind is invalid")]
+    InvalidProviderKind,
+    /// Multiple adapters attempted to register the same provider key.
+    #[error("provider adapter already registered: {0}")]
+    DuplicateProvider(String),
+    /// No adapter has been registered for the requested provider.
+    #[error("provider adapter is unavailable: {0}")]
+    ProviderUnavailable(String),
+    /// The provider does not support the requested credential method.
+    #[error("provider does not support the requested authentication method")]
+    UnsupportedAuthenticationMethod,
+    /// The provider received non-object configuration.
+    #[error("provider configuration must be a JSON object")]
+    InvalidConfiguration,
+}
+
+struct GithubAdapter;
+
+impl ConnectionProviderAdapter for GithubAdapter {
+    fn kind(&self) -> &str {
+        "github"
+    }
+
+    fn validate_connection(
+        &self,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError> {
+        validate_provider_configuration(
+            auth_method,
+            provider_config,
+            &[
+                ConnectionAuthMethod::OAuth,
+                ConnectionAuthMethod::PersonalAccessToken,
+            ],
+        )
+    }
+}
+
+struct GitlabAdapter;
+
+impl ConnectionProviderAdapter for GitlabAdapter {
+    fn kind(&self) -> &str {
+        "gitlab"
+    }
+
+    fn validate_connection(
+        &self,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError> {
+        validate_provider_configuration(
+            auth_method,
+            provider_config,
+            &[
+                ConnectionAuthMethod::OAuth,
+                ConnectionAuthMethod::PersonalAccessToken,
+            ],
+        )
+    }
+}
+
+struct GenericGitAdapter;
+
+impl ConnectionProviderAdapter for GenericGitAdapter {
+    fn kind(&self) -> &str {
+        "generic_git"
+    }
+
+    fn validate_connection(
+        &self,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError> {
+        validate_provider_configuration(
+            auth_method,
+            provider_config,
+            &[
+                ConnectionAuthMethod::Public,
+                ConnectionAuthMethod::HttpsToken,
+                ConnectionAuthMethod::SshKey,
+            ],
+        )
+    }
+}
+
+fn validate_provider_configuration(
+    auth_method: ConnectionAuthMethod,
+    provider_config: &Value,
+    supported_methods: &[ConnectionAuthMethod],
+) -> Result<(), ConnectionProviderError> {
+    if !supported_methods.contains(&auth_method) {
+        return Err(ConnectionProviderError::UnsupportedAuthenticationMethod);
+    }
+    if !provider_config.is_object() {
+        return Err(ConnectionProviderError::InvalidConfiguration);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TaskStatus;
+    use magentos_contracts::{ConnectionAuthMethod, ConnectionProvider};
+    use serde_json::json;
+
+    use super::{
+        ConnectionProviderAdapter, ConnectionProviderError, ConnectionProviderRegistry, TaskStatus,
+    };
 
     #[test]
     fn only_ready_or_claimed_tasks_can_be_claimed() {
         assert!(TaskStatus::Ready.can_claim());
         assert!(TaskStatus::Claimed.can_claim());
         assert!(!TaskStatus::Completed.can_claim());
+    }
+
+    #[test]
+    fn builtins_validate_only_supported_authentication_methods() {
+        let registry = ConnectionProviderRegistry::with_builtin();
+        let github = ConnectionProvider::new("github").expect("builtin provider kind");
+        assert!(
+            registry
+                .validate_connection(
+                    &github,
+                    ConnectionAuthMethod::PersonalAccessToken,
+                    &json!({}),
+                )
+                .is_ok()
+        );
+        assert!(matches!(
+            registry.validate_connection(&github, ConnectionAuthMethod::SshKey, &json!({})),
+            Err(ConnectionProviderError::UnsupportedAuthenticationMethod)
+        ));
+    }
+
+    #[test]
+    fn registry_accepts_future_provider_adapters() {
+        struct TestAdapter;
+
+        impl ConnectionProviderAdapter for TestAdapter {
+            fn kind(&self) -> &str {
+                "test_provider"
+            }
+
+            fn validate_connection(
+                &self,
+                _auth_method: ConnectionAuthMethod,
+                _provider_config: &serde_json::Value,
+            ) -> Result<(), ConnectionProviderError> {
+                Ok(())
+            }
+        }
+
+        let mut registry = ConnectionProviderRegistry::with_builtin();
+        registry
+            .register(TestAdapter)
+            .expect("adapter must register");
+        let provider = ConnectionProvider::new("test_provider").expect("provider kind");
+        assert!(
+            registry
+                .validate_connection(&provider, ConnectionAuthMethod::OAuth, &json!({}))
+                .is_ok()
+        );
     }
 }

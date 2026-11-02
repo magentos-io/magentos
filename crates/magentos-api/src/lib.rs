@@ -7,6 +7,7 @@ mod state;
 
 use std::net::SocketAddr;
 
+use magentos_storage::SecretCipher;
 use routes::router;
 use sqlx::postgres::PgPoolOptions;
 use state::AppState;
@@ -20,7 +21,11 @@ use tower_http::{
 ///
 /// Production deployments should execute migrations through a controlled
 /// pre-deployment Job before starting horizontally scaled API replicas.
-pub async fn serve(database_url: &str, bind_address: SocketAddr) -> Result<(), sqlx::Error> {
+pub async fn serve(
+    database_url: &str,
+    bind_address: SocketAddr,
+    secret_cipher: SecretCipher,
+) -> Result<(), sqlx::Error> {
     let pool = PgPoolOptions::new()
         .max_connections(10)
         .connect(database_url)
@@ -28,7 +33,7 @@ pub async fn serve(database_url: &str, bind_address: SocketAddr) -> Result<(), s
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
     let app = router()
-        .with_state(AppState::new(pool))
+        .with_state(AppState::new(pool, secret_cipher))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(TraceLayer::new_for_http());

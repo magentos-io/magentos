@@ -9,6 +9,7 @@ license.workspace = true
 axum.workspace = true
 chrono.workspace = true
 magentos-contracts = { path = "../magentos-contracts" }
+magentos-domain = { path = "../magentos-domain" }
 magentos-storage = { path = "../magentos-storage" }
 serde.workspace = true
 serde_json.workspace = true

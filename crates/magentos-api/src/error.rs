@@ -18,6 +18,9 @@ pub(crate) enum ApiError {
     /// A durable coordination operation failed.
     #[error(transparent)]
     Storage(#[from] StorageError),
+    /// Connection provider validation failed.
+    #[error(transparent)]
+    ConnectionProvider(#[from] ConnectionProviderError),
 }
 
 impl ApiError {
@@ -30,13 +33,22 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
-            Self::Validation(_) | Self::Storage(StorageError::InvalidLeaseDuration) => {
+            Self::Validation(_)
+            | Self::ConnectionProvider(_)
+            | Self::Storage(StorageError::InvalidLeaseDuration) => {
                 (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
             }
-            Self::Storage(StorageError::TaskNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
-            Self::Storage(StorageError::TaskAlreadyClaimed | StorageError::TaskNotClaimable) => {
-                (StatusCode::CONFLICT, "CONFLICT")
-            }
+            Self::Storage(
+                StorageError::TaskNotFound
+                | StorageError::UserNotFound
+                | StorageError::OrganizationNotFound
+                | StorageError::ProjectNotFound,
+            ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+            Self::Storage(
+                StorageError::TaskAlreadyClaimed
+                | StorageError::TaskNotClaimable
+                | StorageError::ConnectionNotUsable,
+            ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
             }
@@ -50,3 +62,4 @@ impl IntoResponse for ApiError {
         (status, body).into_response()
     }
 }
+use magentos_domain::ConnectionProviderError;

@@ -8,9 +8,11 @@
 
 ## Run the stack
 
-Start the local dependencies and API:
+Generate a development-only encryption root key, then start the local
+dependencies and API:
 
 ```bash
+export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)"
 docker compose up --build
 ```
 
@@ -52,6 +54,12 @@ DATABASE_URL='postgres://magentos:magentos@127.0.0.1:5432/magentos' \
 MAGENTOS_BIND_ADDRESS='127.0.0.1:8080' \
 cargo run --package magentos-api
 ```
+
+Set `MAGENTOS_SECRET_KEY` to a base64-encoded 32-byte root key before starting
+the API, for example with `openssl rand -base64 32`. It wraps per-credential
+encryption keys and must be retained for as long as existing connection
+credentials need to be read. `MAGENTOS_SECRET_KEY_VERSION` defaults to `v1`
+and identifies the root key used for newly stored credentials.
 
 ## Quality checks
 

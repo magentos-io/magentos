@@ -1,7 +1,7 @@
 //! `magentos repositories create` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{CreateRepositoryRequest, ProjectId};
+use magentos_contracts::{ConnectionId, CreateRepositoryRequest, ProjectId};
 use url::Url;
 use uuid::Uuid;
 
@@ -25,6 +25,9 @@ pub(crate) struct Args {
     /// Default integration target.
     #[arg(long, default_value = "refs/heads/main")]
     default_ref: String,
+    /// Optional connection UUID for authenticated Git access.
+    #[arg(long)]
+    connection_id: Option<Uuid>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -44,6 +47,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             name: args.name,
             git_remote_url: args.git_remote_url,
             default_ref: Some(args.default_ref),
+            connection_id: args.connection_id.map(ConnectionId),
         })
         .send()
         .await?;

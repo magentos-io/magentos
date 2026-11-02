@@ -1,7 +1,9 @@
 //! `POST /v1/connections` handler.
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use magentos_contracts::{CreateConnectionRequest, validate_connection_auth, validate_required};
+use magentos_contracts::{
+    CreateConnectionRequest, validate_connection_credential, validate_required,
+};
 
 use crate::{error::ApiError, state::AppState};
 
@@ -11,12 +13,13 @@ pub(crate) async fn handler(
     Json(request): Json<CreateConnectionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_required("name", &request.name).map_err(ApiError::validation)?;
-    validate_connection_auth(
-        request.provider,
+    validate_connection_credential(request.auth_method, request.credential.as_deref())
+        .map_err(ApiError::validation)?;
+    state.connection_providers.validate_connection(
+        &request.provider,
         request.auth_method,
-        request.credential.as_deref(),
-    )
-    .map_err(ApiError::validation)?;
+        &request.provider_config,
+    )?;
     let connection = state.store.create_connection(request).await?;
     Ok((StatusCode::CREATED, Json(connection)))
 }

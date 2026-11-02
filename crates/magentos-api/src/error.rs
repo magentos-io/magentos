@@ -18,6 +18,9 @@ pub(crate) enum ApiError {
     /// A durable coordination operation failed.
     #[error(transparent)]
     Storage(#[from] StorageError),
+    /// Connection provider validation failed.
+    #[error(transparent)]
+    ConnectionProvider(#[from] ConnectionProviderError),
 }
 
 impl ApiError {
@@ -30,7 +33,9 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
-            Self::Validation(_) | Self::Storage(StorageError::InvalidLeaseDuration) => {
+            Self::Validation(_)
+            | Self::ConnectionProvider(_)
+            | Self::Storage(StorageError::InvalidLeaseDuration) => {
                 (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
             }
             Self::Storage(
@@ -57,3 +62,4 @@ impl IntoResponse for ApiError {
         (status, body).into_response()
     }
 }
+use magentos_domain::ConnectionProviderError;

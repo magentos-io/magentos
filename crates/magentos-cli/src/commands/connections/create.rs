@@ -23,12 +23,15 @@ pub(crate) struct Args {
     /// UUID of the user, organization, or project that owns the connection.
     #[arg(long)]
     owner_id: Uuid,
-    /// Provider supplying the connection.
-    #[arg(long, value_enum)]
-    provider: Provider,
+    /// Provider kind registered by the API, such as `github` or `generic_git`.
+    #[arg(long)]
+    provider: String,
     /// Credential method for the selected provider.
     #[arg(long, value_enum)]
     auth_method: AuthMethod,
+    /// Provider-specific non-secret JSON configuration.
+    #[arg(long, default_value = "{}")]
+    provider_config: String,
     /// Read credential material from standard input rather than command-line arguments.
     #[arg(long)]
     credential_stdin: bool,
@@ -43,17 +46,6 @@ enum OwnerType {
     Organization,
     /// A project owns the connection.
     Project,
-}
-
-/// Supported connection providers.
-#[derive(Clone, Copy, ValueEnum)]
-enum Provider {
-    /// GitHub.
-    Github,
-    /// GitLab.
-    Gitlab,
-    /// Generic Git.
-    GenericGit,
 }
 
 /// Supported credential methods.
@@ -85,11 +77,8 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         OwnerType::Organization => ConnectionOwner::Organization(OrganizationId(args.owner_id)),
         OwnerType::Project => ConnectionOwner::Project(ProjectId(args.owner_id)),
     };
-    let provider = match args.provider {
-        Provider::Github => ConnectionProvider::Github,
-        Provider::Gitlab => ConnectionProvider::Gitlab,
-        Provider::GenericGit => ConnectionProvider::GenericGit,
-    };
+    let provider = ConnectionProvider::new(args.provider)?;
+    let provider_config = serde_json::from_str(&args.provider_config)?;
     let auth_method = match args.auth_method {
         AuthMethod::OAuth => ConnectionAuthMethod::OAuth,
         AuthMethod::PersonalAccessToken => ConnectionAuthMethod::PersonalAccessToken,
@@ -105,6 +94,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             provider,
             auth_method,
             name: args.name,
+            provider_config,
             credential,
         })
         .send()

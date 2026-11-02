@@ -91,16 +91,30 @@ pub enum ProjectOwner {
     User(UserId),
 }
 
-/// Provider supplying source control and issue capabilities.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ConnectionProvider {
-    /// GitHub repositories and issues.
-    Github,
-    /// GitLab repositories and issues.
-    Gitlab,
-    /// A Git remote without a provider API.
-    GenericGit,
+/// Stable provider kind resolved through the connection provider registry.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ConnectionProvider(String);
+
+impl ConnectionProvider {
+    /// Validates and builds a provider kind.
+    pub fn new(value: impl Into<String>) -> Result<Self, ValidationError> {
+        let value = value.into();
+        let valid = !value.is_empty()
+            && value.len() <= 63
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+        if !valid {
+            return Err(ValidationError::InvalidConnectionProvider);
+        }
+        Ok(Self(value))
+    }
+
+    /// Returns the registry lookup key.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Credential type used by a provider connection.
@@ -142,6 +156,9 @@ pub struct CreateConnectionRequest {
     pub auth_method: ConnectionAuthMethod,
     /// Human-readable connection name, unique within its owner.
     pub name: String,
+    /// Provider-specific non-secret settings validated by the provider adapter.
+    #[serde(default)]
+    pub provider_config: serde_json::Value,
     /// Secret credential material. Public connections omit this field.
     pub credential: Option<String>,
 }
@@ -159,6 +176,8 @@ pub struct ConnectionResponse {
     pub provider: ConnectionProvider,
     /// Credential method used by the provider.
     pub auth_method: ConnectionAuthMethod,
+    /// Provider-specific non-secret settings.
+    pub provider_config: serde_json::Value,
     /// Human-readable connection name.
     pub name: String,
     /// Lifecycle status.
@@ -167,31 +186,11 @@ pub struct ConnectionResponse {
     pub created_at: DateTime<Utc>,
 }
 
-/// Validates the provider and credential method combination.
-pub fn validate_connection_auth(
-    provider: ConnectionProvider,
+/// Validates whether a credential is present for the selected method.
+pub fn validate_connection_credential(
     auth_method: ConnectionAuthMethod,
     credential: Option<&str>,
 ) -> Result<(), ValidationError> {
-    let allows = matches!(
-        (provider, auth_method),
-        (
-            ConnectionProvider::Github | ConnectionProvider::Gitlab,
-            ConnectionAuthMethod::OAuth
-        ) | (
-            ConnectionProvider::Github | ConnectionProvider::Gitlab,
-            ConnectionAuthMethod::PersonalAccessToken
-        ) | (ConnectionProvider::GenericGit, ConnectionAuthMethod::Public)
-            | (
-                ConnectionProvider::GenericGit,
-                ConnectionAuthMethod::HttpsToken
-            )
-            | (ConnectionProvider::GenericGit, ConnectionAuthMethod::SshKey)
-    );
-    if !allows {
-        return Err(ValidationError::UnsupportedConnectionAuth);
-    }
-
     match (auth_method, credential) {
         (ConnectionAuthMethod::Public, None) => Ok(()),
         (ConnectionAuthMethod::Public, Some(_)) => Err(ValidationError::UnexpectedCredential),
@@ -339,9 +338,9 @@ pub enum ValidationError {
     /// A source baseline was not a supported Git object ID.
     #[error("base_sha must be a 40- or 64-character hexadecimal Git object ID")]
     InvalidGitSha,
-    /// The provider does not support the requested credential method.
-    #[error("provider does not support the requested authentication method")]
-    UnsupportedConnectionAuth,
+    /// A provider kind was empty or not lower snake case.
+    #[error("provider must be a lower snake case identifier")]
+    InvalidConnectionProvider,
     /// A public connection cannot include secret material.
     #[error("public connections cannot include credential material")]
     UnexpectedCredential,
@@ -350,7 +349,7 @@ pub enum ValidationError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionAuthMethod, ConnectionProvider, validate_connection_auth, validate_git_sha,
+        ConnectionAuthMethod, ConnectionProvider, validate_connection_credential, validate_git_sha,
     };
 
     #[test]
@@ -366,38 +365,28 @@ mod tests {
     }
 
     #[test]
-    fn validates_provider_credential_combinations() {
+    fn validates_connection_credential_presence() {
         assert!(
-            validate_connection_auth(
-                ConnectionProvider::Github,
+            validate_connection_credential(
                 ConnectionAuthMethod::PersonalAccessToken,
-                Some("token"),
+                Some("token")
             )
             .is_ok()
         );
         assert!(
-            validate_connection_auth(
-                ConnectionProvider::GenericGit,
-                ConnectionAuthMethod::SshKey,
-                Some("private-key"),
-            )
-            .is_ok()
+            validate_connection_credential(ConnectionAuthMethod::SshKey, Some("private-key"))
+                .is_ok()
         );
         assert!(
-            validate_connection_auth(
-                ConnectionProvider::Github,
-                ConnectionAuthMethod::SshKey,
-                Some("private-key"),
-            )
-            .is_err()
+            validate_connection_credential(ConnectionAuthMethod::Public, Some("secret")).is_err()
         );
-        assert!(
-            validate_connection_auth(
-                ConnectionProvider::GenericGit,
-                ConnectionAuthMethod::Public,
-                Some("secret"),
-            )
-            .is_err()
-        );
+        assert!(validate_connection_credential(ConnectionAuthMethod::OAuth, None).is_err());
+    }
+
+    #[test]
+    fn accepts_extensible_provider_kinds() {
+        assert!(ConnectionProvider::new("github").is_ok());
+        assert!(ConnectionProvider::new("self_hosted_git").is_ok());
+        assert!(ConnectionProvider::new("GitHub").is_err());
     }
 }

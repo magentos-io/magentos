@@ -12,6 +12,14 @@ operations are not implemented yet. Do not configure an OAuth connection as a
 substitute for a completed OAuth flow; use a provider personal access token
 until the callback flow is available.
 
+Connection providers are resolved through a registry. GitHub, GitLab, and
+generic Git are built-in adapters; future providers can register an adapter
+with their provider kind and validation rules without changing the connection
+table or its API shape. Provider-specific, non-secret settings are persisted in
+`provider_config`; credentials remain separate and encrypted. Runtime-loaded
+third-party plugins are intentionally not supported because they would weaken
+deployment and secret-management controls.
+
 ## Resource model
 
 Magentos resources have an internal UUID used for database relations and a
@@ -107,6 +115,25 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
   --auth-method personal-access-token \
   --credential-stdin
 ```
+
+The CLI accepts any registered lower-snake-case provider key through
+`--provider`, plus non-secret provider configuration through
+`--provider-config`. For example:
+
+```bash
+magentos connections create \
+  --name custom-service \
+  --owner-type project \
+  --owner-id "$PROJECT_ID" \
+  --provider custom_service \
+  --provider-config '{"base_url":"https://git.example.test"}' \
+  --auth-method personal-access-token \
+  --credential-stdin
+```
+
+This command succeeds only after the control-plane deployment registers a
+`custom_service` adapter that accepts the supplied authentication method and
+configuration.
 
 For an SSH private key, pipe the key from a protected file descriptor or
 secret-management command:

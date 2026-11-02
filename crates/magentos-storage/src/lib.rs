@@ -15,7 +15,7 @@ use magentos_contracts::{
 };
 use magentos_domain::TaskStatus;
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
+use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -259,17 +259,18 @@ impl Store {
         };
         let row = sqlx::query_as::<_, ConnectionRow>(
             "INSERT INTO connections
-                (id, user_id, organization_id, project_id, provider, auth_method, name, status, secret_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8)
-             RETURNING id, user_id, organization_id, project_id, provider, auth_method, name, status, created_at",
+                (id, user_id, organization_id, project_id, provider, auth_method, name, provider_config, status, secret_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9)
+             RETURNING id, user_id, organization_id, project_id, provider, auth_method, name, provider_config, status, created_at",
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
         .bind(organization_id)
         .bind(project_id)
-        .bind(connection_provider_name(request.provider))
+        .bind(connection_provider_name(&request.provider))
         .bind(connection_auth_method_name(request.auth_method))
         .bind(request.name)
+        .bind(Json(request.provider_config))
         .bind(secret_id)
         .fetch_one(&mut *transaction)
         .await?;
@@ -522,12 +523,8 @@ fn claim_request_hash(task_id: TaskId, request: &ClaimTaskRequest) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
-fn connection_provider_name(provider: ConnectionProvider) -> &'static str {
-    match provider {
-        ConnectionProvider::Github => "github",
-        ConnectionProvider::Gitlab => "gitlab",
-        ConnectionProvider::GenericGit => "generic_git",
-    }
+fn connection_provider_name(provider: &ConnectionProvider) -> &str {
+    provider.as_str()
 }
 
 fn connection_auth_method_name(auth_method: ConnectionAuthMethod) -> &'static str {
@@ -725,6 +722,7 @@ struct ConnectionRow {
     provider: String,
     auth_method: String,
     name: String,
+    provider_config: Json<serde_json::Value>,
     status: String,
     created_at: DateTime<Utc>,
 }
@@ -739,12 +737,8 @@ impl TryFrom<ConnectionRow> for ConnectionResponse {
             (None, None, Some(id)) => ConnectionOwner::Project(ProjectId(id)),
             _ => return Err(StorageError::InvalidConnection),
         };
-        let provider = match row.provider.as_str() {
-            "github" => ConnectionProvider::Github,
-            "gitlab" => ConnectionProvider::Gitlab,
-            "generic_git" => ConnectionProvider::GenericGit,
-            _ => return Err(StorageError::InvalidConnection),
-        };
+        let provider =
+            ConnectionProvider::new(row.provider).map_err(|_| StorageError::InvalidConnection)?;
         let auth_method = match row.auth_method.as_str() {
             "oauth" => ConnectionAuthMethod::OAuth,
             "personal_access_token" => ConnectionAuthMethod::PersonalAccessToken,
@@ -760,6 +754,7 @@ impl TryFrom<ConnectionRow> for ConnectionResponse {
             provider,
             auth_method,
             name: row.name,
+            provider_config: row.provider_config.0,
             status: row.status,
             created_at: row.created_at,
         })

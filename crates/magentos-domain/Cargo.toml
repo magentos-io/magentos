@@ -7,4 +7,5 @@ license.workspace = true
 
 [dependencies]
 magentos-contracts = { path = "../magentos-contracts" }
+serde_json.workspace = true
 thiserror.workspace = true

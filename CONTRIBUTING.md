@@ -15,7 +15,7 @@
 | `magentos-contracts` | Versioned shared request, response, identifier, and validation types |
 | `magentos-domain` | State-machine rules and domain invariants |
 | `magentos-storage` | PostgreSQL persistence and transactional operations |
-| `magentos-api` | Axum HTTP server |
+| `magentos-api` | Axum HTTP server, organized as `routes/v1/{resource}/{operation}.rs` |
 | `magentos-cli` | Command-line client |
 
 ## Before opening a pull request

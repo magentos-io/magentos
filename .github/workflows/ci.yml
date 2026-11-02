@@ -95,7 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --release --locked
       - name: Validate Compose file
-        run: docker compose config --quiet
+        run: MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)" docker compose config --quiet
 
   docker:
     name: Docker image

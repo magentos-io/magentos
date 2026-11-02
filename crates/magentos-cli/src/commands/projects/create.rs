@@ -4,7 +4,10 @@ use clap::{Args as ClapArgs, ValueEnum};
 use magentos_contracts::{CreateProjectRequest, OrganizationId, ProjectOwner, UserId};
 use uuid::Uuid;
 
-use crate::{client::ApiClient, error::CliError};
+use crate::{
+    client::{ApiClient, idempotency_key},
+    error::CliError,
+};
 
 /// Arguments for creating a project.
 #[derive(ClapArgs)]
@@ -18,6 +21,9 @@ pub(crate) struct Args {
     /// UUID of the user or organization that owns the project.
     #[arg(long)]
     owner_id: Uuid,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
 }
 
 /// Supported project owner principal kinds.
@@ -38,6 +44,10 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     let response = client
         .http()
         .post(client.versioned_endpoint("projects")?)
+        .header(
+            "Idempotency-Key",
+            idempotency_key(args.idempotency_key, "project-create"),
+        )
         .json(&CreateProjectRequest {
             name: args.name,
             owner,

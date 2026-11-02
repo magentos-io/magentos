@@ -3,14 +3,18 @@
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use magentos_contracts::{CreateRepositoryRequest, validate_required};
 
-use crate::{error::ApiError, state::AppState};
+use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Registers a Git repository under an existing project.
 pub(crate) async fn handler(
     State(state): State<AppState>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
     Json(request): Json<CreateRepositoryRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_required("name", &request.name).map_err(ApiError::validation)?;
-    let repository = state.store.create_repository(request).await?;
+    let repository = state
+        .store
+        .create_repository(request, &idempotency_key)
+        .await?;
     Ok((StatusCode::CREATED, Json(repository)))
 }

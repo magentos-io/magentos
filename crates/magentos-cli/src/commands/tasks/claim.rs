@@ -4,7 +4,10 @@ use clap::Args as ClapArgs;
 use magentos_contracts::{AgentId, ClaimTaskRequest};
 use uuid::Uuid;
 
-use crate::{client::ApiClient, error::CliError};
+use crate::{
+    client::{ApiClient, idempotency_key},
+    error::CliError,
+};
 
 /// Arguments for claiming a task.
 #[derive(ClapArgs)]
@@ -25,9 +28,7 @@ pub(crate) struct Args {
 
 /// Calls the selected API version's task-claim endpoint.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
-    let idempotency_key = args
-        .idempotency_key
-        .unwrap_or_else(|| format!("claim-{}", Uuid::new_v4()));
+    let idempotency_key = idempotency_key(args.idempotency_key, "claim");
     let response = client
         .http()
         .post(client.versioned_endpoint(&format!("tasks/{}/claim", args.task_id))?)

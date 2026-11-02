@@ -11,9 +11,13 @@ base64.workspace = true
 chrono.workspace = true
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

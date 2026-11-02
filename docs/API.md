@@ -60,13 +60,24 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
   --credential-stdin
 ```
 
+## Idempotent mutations
+
+Every mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/tasks/{task_id}/claim`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
+
+- Keys are scoped per operation, so the same key may be used for a project and a task without conflict.
+- Repeating the same operation, input, and key returns the original response and creates nothing new.
+- Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
+- Concurrent requests with the same key are serialized; the later request receives the first request's result.
+- Failed requests are rolled back and leave no record, so they can be retried with the same key.
+- After 24 hours the key is discarded and the request runs again.
+
+Each successful mutation also appends an audit event (for example `magentos.task.claimed.v1`) and an outbox row in the same transaction.
+
 ## Idempotent task claims
 
-Every claim requires an `Idempotency-Key` header. Magentos stores successful claim responses for 24 hours.
-
 - Repeating the same task, agent, lease duration, and key returns the original lease response.
-- Reusing a key with different claim input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - A different agent cannot claim a task with an unexpired lease.
+- Lease expiry is evaluated with PostgreSQL time, not the API host clock.
 
 ```bash
 curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim" \

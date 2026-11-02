@@ -15,7 +15,7 @@ impl AppState {
     /// Builds application state from the authoritative PostgreSQL pool.
     pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
         Self {
-            store: Store::new(pool, secret_cipher),
+            store: Store::with_secret_cipher(pool, secret_cipher),
             connection_providers: ConnectionProviderRegistry::with_builtin(),
         }
     }

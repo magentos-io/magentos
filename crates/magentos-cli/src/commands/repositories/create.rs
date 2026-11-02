@@ -5,7 +5,10 @@ use magentos_contracts::{ConnectionId, CreateRepositoryRequest, ProjectId};
 use url::Url;
 use uuid::Uuid;
 
-use crate::{client::ApiClient, error::CliError};
+use crate::{
+    client::{ApiClient, idempotency_key},
+    error::CliError,
+};
 
 /// Arguments for registering a repository.
 #[derive(ClapArgs)]
@@ -25,6 +28,9 @@ pub(crate) struct Args {
     /// Optional connection UUID for authenticated Git access.
     #[arg(long)]
     connection_id: Option<Uuid>,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
 }
 
 /// Calls the selected API version's repository creation endpoint.
@@ -32,6 +38,10 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     let response = client
         .http()
         .post(client.versioned_endpoint("repositories")?)
+        .header(
+            "Idempotency-Key",
+            idempotency_key(args.idempotency_key, "repository-create"),
+        )
         .json(&CreateRepositoryRequest {
             project_id: ProjectId(args.project_id),
             name: args.name,

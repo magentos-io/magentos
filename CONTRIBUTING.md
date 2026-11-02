@@ -27,4 +27,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 docker compose config --quiet
 ```
 
+Every commit in a pull request follows Conventional Commits (`feat(scope): summary`); releases are cut automatically from them. See [docs/CI_AND_RELEASES.md](docs/CI_AND_RELEASES.md).
+
 Add focused tests for new state transitions, validation rules, failure recovery, or concurrency behavior. Do not add mocks in place of PostgreSQL/Git integration tests when the behavior being tested depends on their real semantics.

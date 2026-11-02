@@ -5,8 +5,9 @@ Magentos is a Rust-based control plane for coordinating AI coding agents working
 The initial foundation provides:
 
 - a Cargo workspace with contracts, domain, storage, API, and CLI crates;
-- PostgreSQL-backed projects, repositories, tasks, and task leases;
-- protected lease epochs for stale-worker rejection;
+- PostgreSQL-backed organizations, users, projects, repositories, Git connections, tasks, and task leases;
+- tasks that resolve to their repository's owner and Git connection, with optional tracker links;
+- lease claim, renew, and release fenced by monotonic epochs for stale-worker rejection;
 - an Axum API and a Rust CLI;
 - Docker Compose services for PostgreSQL, NATS JetStream, MinIO, and the API.
 
@@ -18,11 +19,14 @@ Start the local dependencies:
 docker compose up --build
 ```
 
-In a second terminal, create a project:
+In a second terminal, create an organization, then a project it owns:
 
 ```bash
-cargo run --package magentos-cli -- project create --name example
+cargo run --package magentos-cli -- organizations create --name example
+cargo run --package magentos-cli -- projects create --name example \n  --owner-type organization --owner-id <organization-id>
 ```
+
+A task, its lease, and its Git connection are covered in [API conventions](docs/API.md#tasks-and-the-authority-chain).
 
 Check the API:
 

@@ -7,7 +7,10 @@ mod repositories;
 mod tasks;
 mod users;
 
-use axum::{Router, routing::post};
+use axum::{
+    Router,
+    routing::{get, post},
+};
 
 use crate::state::AppState;
 
@@ -27,6 +30,12 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/users", post(users::create::handler))
         .route("/projects", post(projects::create::handler))
         .route("/repositories", post(repositories::create::handler))
-        .route("/tasks", post(tasks::create::handler))
+        .route(
+            "/tasks",
+            post(tasks::create::handler).get(tasks::list::handler),
+        )
+        .route("/tasks/{task_id}", get(tasks::get::handler))
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
+        .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
+        .route("/tasks/{task_id}/release", post(tasks::release::handler))
 }

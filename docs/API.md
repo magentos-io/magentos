@@ -9,7 +9,7 @@ The CLI keeps API versions out of its command syntax. Use `--api-version v1`
 (or `MAGENTOS_API_VERSION=v1`) to choose an endpoint version:
 
 ```bash
-magentos --api-version v1 projects create --name example
+magentos --api-version v1 projects create --name example \n  --owner-type organization --owner-id "$organization_id"
 ```
 
 ## Health
@@ -33,7 +33,11 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/connections/oauth/authorize` | Begin a PKCE OAuth authorization |
 | `POST` | `/v1/connections/oauth/complete` | Exchange a localhost-captured OAuth code |
 | `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
+| `GET` | `/v1/tasks` | List tasks, optionally filtered by repository and state |
+| `GET` | `/v1/tasks/{task_id}` | Read a task with its owner, repository, Git connection, and lease |
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
+| `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
+| `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
 
 `base_sha` must be a 40-character SHA-1 or 64-character SHA-256 hexadecimal Git object ID.
 
@@ -64,9 +68,11 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
 
 ## Idempotent mutations
 
-Every mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/tasks/{task_id}/claim`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
+Every project, repository, and task mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/tasks/{task_id}/claim`, `/renew`, and `/release`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
 
-- Keys are scoped per operation, so the same key may be used for a project and a task without conflict.
+Organization, user, and connection creation do not take an idempotency key yet (see the [connection roadmap](CONNECTIONS.md)).
+
+- Keys are scoped per operation (`projects.create`, `repositories.create`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`), so the same key may be used for a project and a task without conflict.
 - Repeating the same operation, input, and key returns the original response and creates nothing new.
 - Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Concurrent requests with the same key are serialized; the later request receives the first request's result.
@@ -75,21 +81,86 @@ Every mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/t
 
 Each successful mutation also appends an audit event (for example `magentos.task.claimed.v1`) and an outbox row in the same transaction.
 
-## Idempotent task claims
+## Tasks and the authority chain
 
-- Repeating the same task, agent, lease duration, and key returns the original lease response.
-- A different agent cannot claim a task with an unexpired lease.
+A task points at a repository and a fixed `base_sha`. Authority is reached
+through the chain task, repository, project, direct owner, and the repository's
+Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
+`GET /v1/tasks/{task_id}` returns the task fields together with that chain:
+
+```json
+{
+  "id": "...", "status": "claimed", "base_sha": "...", "version": 2,
+  "project_id": "...",
+  "owner": {"owner_type": "organization", "owner_id": "..."},
+  "repository": {
+    "id": "...", "git_remote_url": "https://example.com/repo.git",
+    "default_ref": "refs/heads/main", "connection_id": "..."
+  },
+  "lease": {"holder_id": "...", "epoch": 1, "expires_at": "..."},
+  "external_link": null
+}
+```
+
+Credential material is never returned. `lease` is `null` until the first claim;
+after a release or expiry it still shows the last holder, with a past
+`expires_at`.
+
+`POST /v1/tasks` fails with `404 NOT_FOUND` when the repository does not exist.
+It accepts an optional tracker link:
+
+```json
+{
+  "repository_id": "...", "title": "Fix login", "base_sha": "...",
+  "external_link": {
+    "connection_id": "...", "external_id": "PROJ-1",
+    "url": "https://tracker.example.com/PROJ-1"
+  }
+}
+```
+
+The connection must be owned by the repository's project or by that project's
+direct user or organization owner; otherwise the request fails with
+`409 CONFLICT`. A ticket (provider, connection, `external_id`) can be linked to
+one task only. Magentos stays authoritative for execution state; the link only
+identifies the ticket.
+
+`GET /v1/tasks` accepts `repository_id`, `status` (`ready`, `claimed`,
+`running`, `blocked`, `change_proposed`, `completed`, `failed`, `cancelled`),
+and `limit` (default 50, maximum 200, zero is rejected). Tasks are returned
+oldest first as `{"tasks": [...]}`.
+
+## Task leases
+
+A lease gives one agent exclusive authority over a task. Every claim issues a
+monotonic **fencing epoch**: `1` on the first claim, then one more for each
+later claim. Operations that act on a lease must present the epoch they were
+issued, and the server rejects any other epoch.
+
+- **Claim.** Repeating the same task, agent, lease duration, and key returns the original lease response. An unexpired lease blocks every claimant, its holder included; the holder extends it with renew. An expired lease can be claimed by anyone, and the epoch increases.
+- **Renew.** Extends the lease to now plus the requested duration. The epoch does not change. A stale epoch fails with `409 STALE_LEASE`; an expired lease fails with `409 CONFLICT` and cannot be revived. A caller that does not hold the lease also receives `409 CONFLICT`.
+- **Release.** Returns the task to `ready` and expires the lease immediately. The epoch is kept, so the next claim continues the sequence. A holder whose lease lapsed but was not taken over may still release.
+- **Duration.** Requested durations are capped at 300 seconds, and zero is rejected with `400 VALIDATION_FAILED`.
+- **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim" \
-  -H 'content-type: application/json' \
-  -H 'Idempotency-Key: claim-login-001' \
-  --data '{
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim"   -H 'content-type: application/json'   -H 'Idempotency-Key: claim-login-001'   --data '{
     "agent_id": "00000000-0000-4000-8000-000000000001",
     "requested_lease_seconds": 120
   }'
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew"   -H 'content-type: application/json'   -H 'Idempotency-Key: renew-login-001'   --data '{
+    "agent_id": "00000000-0000-4000-8000-000000000001",
+    "lease_epoch": 1,
+    "requested_lease_seconds": 120
+  }'
 ```
+
+The equivalent CLI commands are `tasks create|get|list|claim|renew|release`.
+Each mutation emits an audit event: `magentos.task.created.v1`,
+`magentos.task.claimed.v1`, `magentos.task.lease_renewed.v1`, and
+`magentos.task.released.v1`.
 
 ## Error envelope
 
@@ -102,5 +173,14 @@ All current API failures return JSON in this shape:
   "retryable": false
 }
 ```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | Invalid input, or a missing or oversized idempotency key |
+| `NOT_FOUND` | 404 | The task, repository, project, user, or organization does not exist |
+| `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable connection, or an already-linked ticket |
+| `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |
+| `IDEMPOTENCY_KEY_REUSED` | 409 | The key was used with different input |
+| `INTERNAL_ERROR` | 500 | Unexpected failure |
 
 Error codes are machine-readable. Clients must use the code and HTTP status for control flow, not the human-readable message.

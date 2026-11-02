@@ -23,6 +23,8 @@ pub enum TaskStatus {
     Completed,
     /// Retry policy is exhausted or the task reached a terminal failure.
     Failed,
+    /// The task was withdrawn before completion.
+    Cancelled,
 }
 
 impl TaskStatus {
@@ -36,6 +38,7 @@ impl TaskStatus {
             Self::ChangeProposed => "change_proposed",
             Self::Completed => "completed",
             Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -49,6 +52,7 @@ impl TaskStatus {
             "change_proposed" => Ok(Self::ChangeProposed),
             "completed" => Ok(Self::Completed),
             "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
             _ => Err(DomainError::UnknownTaskStatus(value.to_owned())),
         }
     }
@@ -59,6 +63,20 @@ impl TaskStatus {
     /// existing lease has expired or belongs to the idempotent caller.
     pub fn can_claim(self) -> bool {
         matches!(self, Self::Ready | Self::Claimed)
+    }
+
+    /// Returns whether the holder of a lease can extend it.
+    ///
+    /// Storage additionally verifies holder, fencing epoch, and expiry.
+    pub fn can_renew(self) -> bool {
+        matches!(self, Self::Claimed | Self::Running)
+    }
+
+    /// Returns whether the holder of a lease can give the task back.
+    ///
+    /// Releasing returns the task to [`TaskStatus::Ready`].
+    pub fn can_release(self) -> bool {
+        matches!(self, Self::Claimed | Self::Running)
     }
 }
 
@@ -253,6 +271,47 @@ mod tests {
         assert!(TaskStatus::Ready.can_claim());
         assert!(TaskStatus::Claimed.can_claim());
         assert!(!TaskStatus::Completed.can_claim());
+    }
+
+    #[test]
+    fn only_leased_tasks_can_be_renewed_or_released() {
+        for status in [TaskStatus::Claimed, TaskStatus::Running] {
+            assert!(status.can_renew());
+            assert!(status.can_release());
+        }
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Blocked,
+            TaskStatus::ChangeProposed,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
+            assert!(!status.can_renew());
+            assert!(!status.can_release());
+        }
+    }
+
+    #[test]
+    fn every_status_round_trips_through_its_persisted_form() {
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Claimed,
+            TaskStatus::Running,
+            TaskStatus::Blocked,
+            TaskStatus::ChangeProposed,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
+            assert_eq!(TaskStatus::parse(status.as_str()).unwrap(), status);
+        }
+        assert!(TaskStatus::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn cancelled_tasks_cannot_be_claimed() {
+        assert!(!TaskStatus::Cancelled.can_claim());
     }
 
     #[test]

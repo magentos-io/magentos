@@ -50,12 +50,18 @@ impl IntoResponse for ApiError {
                 StorageError::TaskNotFound
                 | StorageError::UserNotFound
                 | StorageError::OrganizationNotFound
-                | StorageError::ProjectNotFound,
+                | StorageError::ProjectNotFound
+                | StorageError::RepositoryNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+            Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
                 StorageError::TaskAlreadyClaimed
                 | StorageError::TaskNotClaimable
-                | StorageError::ConnectionNotUsable,
+                | StorageError::ConnectionNotUsable
+                | StorageError::LeaseNotHeld
+                | StorageError::LeaseExpired
+                | StorageError::RetryBudgetExhausted
+                | StorageError::ExternalTicketAlreadyLinked,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
@@ -119,6 +125,7 @@ mod tests {
             StorageError::UserNotFound,
             StorageError::OrganizationNotFound,
             StorageError::ProjectNotFound,
+            StorageError::RepositoryNotFound,
         ] {
             let (status, body) = render(error.into()).await;
 
@@ -148,6 +155,31 @@ mod tests {
         for error in [
             StorageError::TaskAlreadyClaimed,
             StorageError::TaskNotClaimable,
+        ] {
+            let (status, body) = render(error.into()).await;
+
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["code"], "CONFLICT");
+            assert_eq!(body["retryable"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_epochs_have_their_own_code() {
+        let (status, body) = render(StorageError::StaleLeaseEpoch.into()).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "STALE_LEASE");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[tokio::test]
+    async fn lease_and_budget_failures_conflict() {
+        for error in [
+            StorageError::LeaseNotHeld,
+            StorageError::LeaseExpired,
+            StorageError::RetryBudgetExhausted,
+            StorageError::ExternalTicketAlreadyLinked,
         ] {
             let (status, body) = render(error.into()).await;
 

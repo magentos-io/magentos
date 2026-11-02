@@ -9,12 +9,14 @@ mod command;
 use chrono::{DateTime, Duration, Utc};
 use command::{Executed, NewEvent, request_hash};
 use magentos_contracts::{
-    ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod, ConnectionId, ConnectionOwner,
-    ConnectionProvider, ConnectionResponse, CreateConnectionRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest,
-    OrganizationId, OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, RepositoryId,
-    RepositoryResponse, StartOAuthConnectionRequest, StartOAuthConnectionResponse, TaskId,
-    TaskResponse, UserId, UserResponse,
+    AgentId, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod, ConnectionId,
+    ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
+    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
+    CreateUserRequest, LeaseResponse, OrganizationId, OrganizationResponse, ProjectId,
+    ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    RepositoryResponse, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskRepositoryResponse, TaskResponse,
+    UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
 use sha2::{Digest, Sha256};
@@ -28,6 +30,10 @@ const PROJECT_CREATE_SCOPE: &str = "projects.create";
 const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
 const TASK_CREATE_SCOPE: &str = "tasks.create";
 const TASK_CLAIM_SCOPE: &str = "tasks.claim";
+const TASK_RENEW_SCOPE: &str = "tasks.renew";
+const TASK_RELEASE_SCOPE: &str = "tasks.release";
+const DEFAULT_TASK_LIST_LIMIT: u32 = 50;
+const MAX_TASK_LIST_LIMIT: u32 = 200;
 const MAX_LEASE_DURATION_SECONDS: u32 = 300;
 const OAUTH_AUTHORIZATION_TTL_MINUTES: i64 = 10;
 
@@ -85,6 +91,18 @@ async fn connection_usable_by_project(
     .bind(project_id)
     .fetch_one(pool)
     .await?)
+}
+
+async fn repository_project_id(
+    pool: &PgPool,
+    repository_id: Uuid,
+) -> Result<Option<Uuid>, StorageError> {
+    Ok(
+        sqlx::query_scalar("SELECT project_id FROM repositories WHERE id = $1")
+            .bind(repository_id)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 async fn organization_exists(pool: &PgPool, id: Uuid) -> Result<bool, StorageError> {
@@ -700,12 +718,23 @@ impl Store {
 
     /// Creates a ready task against an immutable Git baseline.
     ///
-    /// Repeating the same key and input returns the original task.
+    /// The repository must exist. An optional tracker link must use a
+    /// connection that the repository's project may use, the same rule that
+    /// governs repository connections. Repeating the same key and input
+    /// returns the original task.
     pub async fn create_task(
         &self,
         request: CreateTaskRequest,
         idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
+        let project_id = repository_project_id(&self.pool, request.repository_id.0)
+            .await?
+            .ok_or(StorageError::RepositoryNotFound)?;
+        if let Some(link) = request.external_link.as_ref()
+            && !connection_usable_by_project(&self.pool, link.connection_id.0, project_id).await?
+        {
+            return Err(StorageError::ConnectionNotUsable);
+        }
         let hash = request_hash(TASK_CREATE_SCOPE, &request)?;
         self.run_command(
             TASK_CREATE_SCOPE,
@@ -713,18 +742,39 @@ impl Store {
             &hash,
             201,
             async |transaction| {
+                let task_id = Uuid::new_v4();
                 let row = sqlx::query_as::<_, TaskRow>(
                     "INSERT INTO tasks (id, repository_id, title, base_sha, status)
                      VALUES ($1, $2, $3, $4, $5)
                      RETURNING id, repository_id, title, base_sha, status, version, created_at",
                 )
-                .bind(Uuid::new_v4())
+                .bind(task_id)
                 .bind(request.repository_id.0)
                 .bind(request.title)
                 .bind(request.base_sha)
                 .bind(TaskStatus::Ready.as_str())
                 .fetch_one(&mut **transaction)
                 .await?;
+
+                if let Some(link) = request.external_link {
+                    sqlx::query(
+                        "INSERT INTO task_external_links
+                            (task_id, provider, connection_id, external_id, url)
+                         SELECT $1, provider, id, $3, $4 FROM connections WHERE id = $2",
+                    )
+                    .bind(task_id)
+                    .bind(link.connection_id.0)
+                    .bind(link.external_id)
+                    .bind(link.url.map(|url| url.to_string()))
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(|error| match error {
+                        sqlx::Error::Database(database) if database.is_unique_violation() => {
+                            StorageError::ExternalTicketAlreadyLinked
+                        }
+                        other => StorageError::Database(other),
+                    })?;
+                }
 
                 let response = TaskResponse::from(row);
                 let event =
@@ -764,19 +814,24 @@ impl Store {
             &hash,
             200,
             async |transaction| {
-                let status = lock_task(transaction, task_id).await?;
+                let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let current_lease = current_lease(transaction, task_id).await?;
 
-                if !status.can_claim() {
+                if !task.status.can_claim() {
                     return Err(StorageError::TaskNotClaimable);
                 }
 
+                // An unexpired lease excludes every claimant, its holder
+                // included: the holder extends it through `renew_task`.
                 if let Some(lease) = current_lease.as_ref()
                     && lease.expires_at > now
-                    && lease.holder_id != request.agent_id.0
                 {
                     return Err(StorageError::TaskAlreadyClaimed);
+                }
+
+                if task.attempts >= task.max_attempts {
+                    return Err(StorageError::RetryBudgetExhausted);
                 }
 
                 let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
@@ -798,11 +853,15 @@ impl Store {
                 .execute(&mut **transaction)
                 .await?;
 
-                sqlx::query("UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2")
-                    .bind(TaskStatus::Claimed.as_str())
-                    .bind(task_id.0)
-                    .execute(&mut **transaction)
-                    .await?;
+                sqlx::query(
+                    "UPDATE tasks
+                     SET status = $1, version = version + 1, attempts = attempts + 1
+                     WHERE id = $2",
+                )
+                .bind(TaskStatus::Claimed.as_str())
+                .bind(task_id.0)
+                .execute(&mut **transaction)
+                .await?;
 
                 let response = ClaimTaskResponse {
                     task_id,
@@ -829,6 +888,211 @@ impl Store {
         )
         .await
     }
+
+    /// Extends a lease that the caller still holds.
+    ///
+    /// The request must carry the fencing epoch issued by the claim. A
+    /// superseded epoch is rejected, as is a lease that already expired in
+    /// PostgreSQL time: an expired lease may be claimed by anyone and is never
+    /// revived. The epoch is unchanged by a renewal.
+    pub async fn renew_task(
+        &self,
+        task_id: TaskId,
+        request: RenewTaskRequest,
+        idempotency_key: &str,
+    ) -> Result<ClaimTaskResponse, StorageError> {
+        if request.requested_lease_seconds == 0 {
+            return Err(StorageError::InvalidLeaseDuration);
+        }
+
+        let lease_seconds = request
+            .requested_lease_seconds
+            .min(MAX_LEASE_DURATION_SECONDS);
+        let hash = request_hash(TASK_RENEW_SCOPE, &(task_id, &request))?;
+        self.run_command(
+            TASK_RENEW_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let task = lock_task(transaction, task_id).await?;
+                let now = database_now(transaction).await?;
+                let lease = current_lease(transaction, task_id).await?;
+                let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+
+                if !task.status.can_renew() {
+                    return Err(StorageError::LeaseNotHeld);
+                }
+                if lease.expires_at <= now {
+                    return Err(StorageError::LeaseExpired);
+                }
+
+                let expires_at = now + Duration::seconds(i64::from(lease_seconds));
+                sqlx::query(
+                    "UPDATE leases SET expires_at = $3
+                     WHERE resource_type = $1 AND resource_id = $2",
+                )
+                .bind(TASK_LEASE_RESOURCE_TYPE)
+                .bind(task_id.0)
+                .bind(expires_at)
+                .execute(&mut **transaction)
+                .await?;
+
+                let response = ClaimTaskResponse {
+                    task_id,
+                    status: task.status.as_str().to_owned(),
+                    lease_epoch: lease.epoch,
+                    expires_at,
+                };
+                let event = NewEvent::new(
+                    "task",
+                    task_id.0,
+                    "magentos.task.lease_renewed.v1",
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "agent_id": request.agent_id,
+                        "lease_epoch": lease.epoch,
+                        "expires_at": expires_at,
+                    }),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// Gives a claimed task back so that another agent can claim it.
+    ///
+    /// The request must carry the fencing epoch issued by the claim. The lease
+    /// row is kept with its expiry set to now, so the next claim continues the
+    /// epoch sequence instead of restarting it. A holder whose lease lapsed but
+    /// was not yet taken over may still release it.
+    pub async fn release_task(
+        &self,
+        task_id: TaskId,
+        request: ReleaseTaskRequest,
+        idempotency_key: &str,
+    ) -> Result<TaskResponse, StorageError> {
+        let hash = request_hash(TASK_RELEASE_SCOPE, &(task_id, &request))?;
+        self.run_command(
+            TASK_RELEASE_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let task = lock_task(transaction, task_id).await?;
+                let now = database_now(transaction).await?;
+                let lease = current_lease(transaction, task_id).await?;
+                let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+
+                if !task.status.can_release() {
+                    return Err(StorageError::LeaseNotHeld);
+                }
+
+                sqlx::query(
+                    "UPDATE leases SET expires_at = LEAST(expires_at, $3)
+                     WHERE resource_type = $1 AND resource_id = $2",
+                )
+                .bind(TASK_LEASE_RESOURCE_TYPE)
+                .bind(task_id.0)
+                .bind(now)
+                .execute(&mut **transaction)
+                .await?;
+
+                let row = sqlx::query_as::<_, TaskRow>(
+                    "UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2
+                     RETURNING id, repository_id, title, base_sha, status, version, created_at",
+                )
+                .bind(TaskStatus::Ready.as_str())
+                .bind(task_id.0)
+                .fetch_one(&mut **transaction)
+                .await?;
+
+                let response = TaskResponse::from(row);
+                let event = NewEvent::new(
+                    "task",
+                    task_id.0,
+                    "magentos.task.released.v1",
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "agent_id": request.agent_id,
+                        "lease_epoch": lease.epoch,
+                    }),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// Returns a task with the authority chain that governs it.
+    ///
+    /// The chain is task, repository, project, direct owner, and the
+    /// repository's Git connection. Credential material is never read.
+    pub async fn get_task(&self, task_id: TaskId) -> Result<TaskDetailResponse, StorageError> {
+        sqlx::query_as::<_, TaskDetailRow>(
+            "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
+                    task.version, task.created_at,
+                    project.id AS project_id,
+                    project.organization_id, project.user_id,
+                    repository.git_remote_url, repository.default_ref,
+                    repository.connection_id AS repository_connection_id,
+                    lease.holder_id AS lease_holder_id,
+                    lease.epoch AS lease_epoch,
+                    lease.expires_at AS lease_expires_at,
+                    link.provider AS link_provider,
+                    link.connection_id AS link_connection_id,
+                    link.external_id AS link_external_id,
+                    link.url AS link_url
+             FROM tasks task
+             JOIN repositories repository ON repository.id = task.repository_id
+             JOIN projects project ON project.id = repository.project_id
+             LEFT JOIN leases lease
+                    ON lease.resource_type = $2 AND lease.resource_id = task.id
+             LEFT JOIN task_external_links link ON link.task_id = task.id
+             WHERE task.id = $1",
+        )
+        .bind(task_id.0)
+        .bind(TASK_LEASE_RESOURCE_TYPE)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::TaskNotFound)?
+        .try_into()
+    }
+
+    /// Lists tasks oldest first, optionally filtered by repository and state.
+    ///
+    /// The limit defaults to 50 and is capped at 200.
+    pub async fn list_tasks(
+        &self,
+        repository_id: Option<RepositoryId>,
+        status: Option<TaskStatus>,
+        limit: Option<u32>,
+    ) -> Result<Vec<TaskResponse>, StorageError> {
+        let limit = limit
+            .unwrap_or(DEFAULT_TASK_LIST_LIMIT)
+            .clamp(1, MAX_TASK_LIST_LIMIT);
+        let rows = sqlx::query_as::<_, TaskRow>(
+            "SELECT id, repository_id, title, base_sha, status, version, created_at
+             FROM tasks
+             WHERE ($1::uuid IS NULL OR repository_id = $1)
+               AND ($2::text IS NULL OR status = $2)
+             ORDER BY created_at, id
+             LIMIT $3",
+        )
+        .bind(repository_id.map(|id| id.0))
+        .bind(status.map(TaskStatus::as_str))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(TaskResponse::from).collect())
+    }
 }
 
 /// Reads PostgreSQL's transaction timestamp, the authority for lease expiry.
@@ -840,18 +1104,50 @@ async fn database_now(
         .await?)
 }
 
+/// A task row locked for the rest of the transaction.
+struct LockedTask {
+    status: TaskStatus,
+    attempts: i32,
+    max_attempts: i32,
+}
+
 async fn lock_task(
     transaction: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
-) -> Result<TaskStatus, StorageError> {
-    let status = sqlx::query("SELECT status FROM tasks WHERE id = $1 FOR UPDATE")
-        .bind(task_id.0)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .ok_or(StorageError::TaskNotFound)?
-        .get::<String, _>("status");
+) -> Result<LockedTask, StorageError> {
+    let row =
+        sqlx::query("SELECT status, attempts, max_attempts FROM tasks WHERE id = $1 FOR UPDATE")
+            .bind(task_id.0)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .ok_or(StorageError::TaskNotFound)?;
 
-    TaskStatus::parse(&status).map_err(|error| StorageError::InvalidTaskState(error.to_string()))
+    let status = TaskStatus::parse(&row.get::<String, _>("status"))
+        .map_err(|error| StorageError::InvalidTaskState(error.to_string()))?;
+    Ok(LockedTask {
+        status,
+        attempts: row.get("attempts"),
+        max_attempts: row.get("max_attempts"),
+    })
+}
+
+/// Checks that `agent_id` holds the lease at the fencing epoch it presents.
+///
+/// The epoch is compared first so that a superseded holder is told its epoch
+/// is stale rather than that it never held a lease.
+fn verify_lease_holder(
+    lease: Option<LeaseRow>,
+    agent_id: Uuid,
+    lease_epoch: i64,
+) -> Result<LeaseRow, StorageError> {
+    let lease = lease.ok_or(StorageError::LeaseNotHeld)?;
+    if lease.epoch != lease_epoch {
+        return Err(StorageError::StaleLeaseEpoch);
+    }
+    if lease.holder_id != agent_id {
+        return Err(StorageError::LeaseNotHeld);
+    }
+    Ok(lease)
 }
 
 async fn current_lease(
@@ -899,12 +1195,30 @@ pub enum StorageError {
     /// The requested project is absent.
     #[error("project does not exist")]
     ProjectNotFound,
+    /// The requested repository is absent.
+    #[error("repository does not exist")]
+    RepositoryNotFound,
     /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,
     /// The task is in a terminal or otherwise non-claimable lifecycle state.
     #[error("task cannot be claimed in its current state")]
     TaskNotClaimable,
+    /// The caller presented a fencing epoch other than the current one.
+    #[error("lease epoch is stale")]
+    StaleLeaseEpoch,
+    /// The caller does not hold a usable lease on the task.
+    #[error("caller does not hold the task lease")]
+    LeaseNotHeld,
+    /// The caller's lease expired before it could be renewed.
+    #[error("task lease has expired")]
+    LeaseExpired,
+    /// The task used every attempt allowed by its retry budget.
+    #[error("task retry budget is exhausted")]
+    RetryBudgetExhausted,
+    /// The tracker ticket is already linked to a task.
+    #[error("external ticket is already linked to a task")]
+    ExternalTicketAlreadyLinked,
     /// A lease duration of zero was requested.
     #[error("requested lease duration must be greater than zero")]
     InvalidLeaseDuration,
@@ -1066,6 +1380,86 @@ impl From<TaskRow> for TaskResponse {
             version: row.version,
             created_at: row.created_at,
         }
+    }
+}
+
+#[derive(FromRow)]
+struct TaskDetailRow {
+    id: Uuid,
+    repository_id: Uuid,
+    title: String,
+    base_sha: String,
+    status: String,
+    version: i64,
+    created_at: DateTime<Utc>,
+    project_id: Uuid,
+    organization_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+    git_remote_url: String,
+    default_ref: String,
+    repository_connection_id: Option<Uuid>,
+    lease_holder_id: Option<Uuid>,
+    lease_epoch: Option<i64>,
+    lease_expires_at: Option<DateTime<Utc>>,
+    link_provider: Option<String>,
+    link_connection_id: Option<Uuid>,
+    link_external_id: Option<String>,
+    link_url: Option<String>,
+}
+
+impl TryFrom<TaskDetailRow> for TaskDetailResponse {
+    type Error = StorageError;
+
+    fn try_from(row: TaskDetailRow) -> Result<Self, Self::Error> {
+        let owner = match (row.organization_id, row.user_id) {
+            (Some(id), None) => ProjectOwner::Organization(OrganizationId(id)),
+            (None, Some(id)) => ProjectOwner::User(UserId(id)),
+            _ => return Err(StorageError::InvalidProjectOwner),
+        };
+        let lease = match (row.lease_holder_id, row.lease_epoch, row.lease_expires_at) {
+            (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseResponse {
+                holder_id: AgentId(holder_id),
+                epoch,
+                expires_at,
+            }),
+            _ => None,
+        };
+        let external_link = match (
+            row.link_provider,
+            row.link_connection_id,
+            row.link_external_id,
+        ) {
+            (Some(provider), Some(connection_id), Some(external_id)) => {
+                Some(TaskExternalLinkResponse {
+                    provider,
+                    connection_id: ConnectionId(connection_id),
+                    external_id,
+                    url: row.link_url,
+                })
+            }
+            _ => None,
+        };
+        Ok(Self {
+            task: TaskResponse {
+                id: TaskId(row.id),
+                repository_id: RepositoryId(row.repository_id),
+                title: row.title,
+                base_sha: row.base_sha,
+                status: row.status,
+                version: row.version,
+                created_at: row.created_at,
+            },
+            project_id: ProjectId(row.project_id),
+            owner,
+            repository: TaskRepositoryResponse {
+                id: RepositoryId(row.repository_id),
+                git_remote_url: row.git_remote_url,
+                default_ref: row.default_ref,
+                connection_id: row.repository_connection_id.map(ConnectionId),
+            },
+            lease,
+            external_link,
+        })
     }
 }
 

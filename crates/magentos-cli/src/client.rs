@@ -1,0 +1,57 @@
+//! Shared HTTP client utilities for command handlers.
+
+use reqwest::Response;
+use url::Url;
+
+use crate::{ApiVersion, error::CliError};
+
+/// Thin client wrapper that centralizes API URL handling and response output.
+pub(crate) struct ApiClient {
+    base_url: Url,
+    api_version: ApiVersion,
+    http: reqwest::Client,
+}
+
+impl ApiClient {
+    /// Creates a client for one Magentos API base URL.
+    pub(crate) fn new(base_url: Url, api_version: ApiVersion) -> Self {
+        Self {
+            base_url,
+            api_version,
+            http: reqwest::Client::new(),
+        }
+    }
+
+    /// Resolves an API path relative to the configured base URL.
+    pub(crate) fn endpoint(&self, path: &str) -> Result<Url, CliError> {
+        Ok(self.base_url.join(path)?)
+    }
+
+    /// Resolves a versioned API path relative to the configured base URL.
+    pub(crate) fn versioned_endpoint(&self, path: &str) -> Result<Url, CliError> {
+        self.endpoint(&format!("{}/{path}", self.api_version.path_prefix()))
+    }
+
+    /// Returns the shared HTTP client.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Prints a successful JSON response without presentation-specific changes.
+    pub(crate) async fn print_response(&self, response: Response) -> Result<(), CliError> {
+        let response = ensure_success(response).await?;
+        println!("{}", response.text().await?);
+        Ok(())
+    }
+}
+
+/// Converts non-success API responses into a typed CLI error.
+pub(crate) async fn ensure_success(response: Response) -> Result<Response, CliError> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+
+    let status = response.status();
+    let body = response.text().await?;
+    Err(CliError::Api { status, body })
+}

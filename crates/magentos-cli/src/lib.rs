@@ -1,0 +1,53 @@
+//! Command-line interface for the Magentos control plane.
+
+mod client;
+mod commands;
+mod error;
+
+use clap::Parser;
+use clap::ValueEnum;
+use url::Url;
+
+pub use error::CliError;
+
+/// Top-level Magentos CLI configuration and command dispatch.
+#[derive(Parser)]
+#[command(name = "magentos", about = "Magentos development control plane CLI")]
+pub struct Cli {
+    /// Base URL for the Magentos HTTP API.
+    #[arg(
+        long,
+        env = "MAGENTOS_API_URL",
+        default_value = "http://localhost:8080"
+    )]
+    api_url: Url,
+    /// API version used to construct command endpoints.
+    #[arg(long, env = "MAGENTOS_API_VERSION", default_value = "v1")]
+    api_version: ApiVersion,
+    #[command(subcommand)]
+    command: commands::Command,
+}
+
+impl Cli {
+    /// Dispatches a parsed CLI command through the versioned command hierarchy.
+    pub async fn run(self) -> Result<(), CliError> {
+        let client = client::ApiClient::new(self.api_url, self.api_version);
+        self.command.run(&client).await
+    }
+}
+
+/// Supported public API versions.
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum ApiVersion {
+    /// Version 1 of the Magentos HTTP API.
+    #[default]
+    V1,
+}
+
+impl ApiVersion {
+    pub(crate) fn path_prefix(self) -> &'static str {
+        match self {
+            Self::V1 => "v1",
+        }
+    }
+}

@@ -12,7 +12,8 @@ Generate a development-only encryption root key, then start the local
 dependencies and API:
 
 ```bash
-export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)"
+cp .env.example .env
+# Replace MAGENTOS_SECRET_KEY in .env with: openssl rand -base64 32
 docker compose up --build
 ```
 

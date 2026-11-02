@@ -13,11 +13,14 @@ use magentos_contracts::{
     ConnectionProvider, ConnectionResponse, CreateConnectionRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest,
     OrganizationId, OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, RepositoryId,
-    RepositoryResponse, TaskId, TaskResponse, UserId, UserResponse,
+    RepositoryResponse, StartOAuthConnectionRequest, StartOAuthConnectionResponse, TaskId,
+    TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
+use url::Url;
 use uuid::Uuid;
 
 const TASK_LEASE_RESOURCE_TYPE: &str = "task";
@@ -26,6 +29,32 @@ const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
 const TASK_CREATE_SCOPE: &str = "tasks.create";
 const TASK_CLAIM_SCOPE: &str = "tasks.claim";
 const MAX_LEASE_DURATION_SECONDS: u32 = 300;
+const OAUTH_AUTHORIZATION_TTL_MINUTES: i64 = 10;
+
+/// OAuth client configuration resolved from the database or deployment environment.
+#[derive(Clone)]
+pub struct OAuthProviderConfiguration {
+    /// OAuth client identifier.
+    pub client_id: String,
+    /// OAuth client secret retained only on the API server.
+    pub client_secret: String,
+    /// Provider authorization endpoint.
+    pub authorization_url: Url,
+    /// Provider token endpoint.
+    pub token_url: Url,
+    /// Requested OAuth scopes.
+    pub scopes: Vec<String>,
+    /// Registered local callback URL.
+    pub redirect_uri: Url,
+}
+
+/// A state-validated OAuth callback ready for server-side token exchange.
+pub struct PendingOAuthAuthorization {
+    /// Connection metadata that receives the exchanged access token.
+    pub connection: CreateConnectionRequest,
+    /// PKCE verifier associated with the authorization request.
+    pub code_verifier: String,
+}
 
 /// Encrypts credentials with a per-secret data key wrapped by the configured root key.
 #[derive(Clone)]
@@ -85,6 +114,60 @@ async fn project_exists(pool: &PgPool, id: Uuid) -> Result<bool, StorageError> {
     )
 }
 
+async fn ensure_connection_owner_exists(
+    pool: &PgPool,
+    owner: &ConnectionOwner,
+) -> Result<(), StorageError> {
+    let exists = match owner {
+        ConnectionOwner::User(id) => user_exists(pool, id.0).await?,
+        ConnectionOwner::Organization(id) => organization_exists(pool, id.0).await?,
+        ConnectionOwner::Project(id) => project_exists(pool, id.0).await?,
+    };
+    if exists {
+        return Ok(());
+    }
+    Err(match owner {
+        ConnectionOwner::User(_) => StorageError::UserNotFound,
+        ConnectionOwner::Organization(_) => StorageError::OrganizationNotFound,
+        ConnectionOwner::Project(_) => StorageError::ProjectNotFound,
+    })
+}
+
+fn connection_owner_ids(owner: &ConnectionOwner) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+    match owner {
+        ConnectionOwner::User(id) => (Some(id.0), None, None),
+        ConnectionOwner::Organization(id) => (None, Some(id.0), None),
+        ConnectionOwner::Project(id) => (None, None, Some(id.0)),
+    }
+}
+
+fn connection_owner_from_ids(
+    user_id: Option<Uuid>,
+    organization_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+) -> Result<ConnectionOwner, StorageError> {
+    match (user_id, organization_id, project_id) {
+        (Some(id), None, None) => Ok(ConnectionOwner::User(UserId(id))),
+        (None, Some(id), None) => Ok(ConnectionOwner::Organization(OrganizationId(id))),
+        (None, None, Some(id)) => Ok(ConnectionOwner::Project(ProjectId(id))),
+        _ => Err(StorageError::OAuthAuthorizationInvalid),
+    }
+}
+
+fn random_url_safe_value() -> String {
+    let mut value = [0_u8; 32];
+    rand::thread_rng().fill_bytes(&mut value);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value)
+}
+
+fn hash_value(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn hash_url_safe(value: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(value.as_bytes()))
+}
+
 impl SecretCipher {
     /// Builds a cipher from the base64-encoded 32-byte root key supplied by deployment config.
     pub fn from_base64(root_key: &str, key_version: String) -> Result<Self, StorageError> {
@@ -132,7 +215,6 @@ impl SecretCipher {
         })
     }
 
-    #[cfg(test)]
     fn decrypt(&self, secret: &EncryptedSecret) -> Result<Vec<u8>, StorageError> {
         let root_cipher = Aes256Gcm::new_from_slice(&self.root_key)
             .map_err(|_| StorageError::SecretEncryption)?;
@@ -155,6 +237,57 @@ struct EncryptedSecret {
     nonce: [u8; 12],
     wrapped_key: Vec<u8>,
     wrapping_nonce: [u8; 12],
+}
+
+async fn insert_encrypted_secret(
+    transaction: &mut Transaction<'_, Postgres>,
+    secret_id: Uuid,
+    encrypted: EncryptedSecret,
+    key_version: &str,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO encrypted_secrets
+            (id, ciphertext, nonce, wrapped_key, wrapping_nonce, algorithm, key_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(secret_id)
+    .bind(encrypted.ciphertext)
+    .bind(encrypted.nonce.to_vec())
+    .bind(encrypted.wrapped_key)
+    .bind(encrypted.wrapping_nonce.to_vec())
+    .bind("aes-256-gcm")
+    .bind(key_version)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn load_encrypted_secret(
+    transaction: &mut Transaction<'_, Postgres>,
+    secret_id: Uuid,
+) -> Result<EncryptedSecret, StorageError> {
+    let row = sqlx::query_as::<_, EncryptedSecretRow>(
+        "SELECT ciphertext, nonce, wrapped_key, wrapping_nonce
+         FROM encrypted_secrets WHERE id = $1",
+    )
+    .bind(secret_id)
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or(StorageError::OAuthConfigurationInvalid)?;
+    let nonce: [u8; 12] = row
+        .nonce
+        .try_into()
+        .map_err(|_| StorageError::SecretEncryption)?;
+    let wrapping_nonce: [u8; 12] = row
+        .wrapping_nonce
+        .try_into()
+        .map_err(|_| StorageError::SecretEncryption)?;
+    Ok(EncryptedSecret {
+        ciphertext: row.ciphertext,
+        nonce,
+        wrapped_key: row.wrapped_key,
+        wrapping_nonce,
+    })
 }
 
 #[derive(Clone)]
@@ -297,6 +430,157 @@ impl Store {
         transaction.commit().await?;
 
         row.try_into()
+    }
+
+    /// Begins a single-use PKCE OAuth authorization and returns the provider URL.
+    pub async fn start_oauth_authorization(
+        &self,
+        request: StartOAuthConnectionRequest,
+        configuration: &OAuthProviderConfiguration,
+    ) -> Result<StartOAuthConnectionResponse, StorageError> {
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        ensure_connection_owner_exists(&self.pool, &request.owner).await?;
+
+        let state = random_url_safe_value();
+        let code_verifier = random_url_safe_value();
+        let state_hash = hash_value(&state);
+        let code_challenge = hash_url_safe(&code_verifier);
+        let (user_id, organization_id, project_id) = connection_owner_ids(&request.owner);
+        let encrypted = secret_cipher.encrypt(code_verifier.as_bytes())?;
+        let verifier_secret_id = Uuid::new_v4();
+        let mut transaction = self.pool.begin().await?;
+        insert_encrypted_secret(
+            &mut transaction,
+            verifier_secret_id,
+            encrypted,
+            secret_cipher.key_version(),
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO oauth_authorizations
+                (state_hash, user_id, organization_id, project_id, provider, name, provider_config,
+                 code_verifier_secret_id, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(mins => $9))",
+        )
+        .bind(state_hash)
+        .bind(user_id)
+        .bind(organization_id)
+        .bind(project_id)
+        .bind(request.provider.as_str())
+        .bind(request.name)
+        .bind(Json(request.provider_config))
+        .bind(verifier_secret_id)
+        .bind(OAUTH_AUTHORIZATION_TTL_MINUTES as i32)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+
+        let mut authorization_url = configuration.authorization_url.clone();
+        authorization_url
+            .query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", &configuration.client_id)
+            .append_pair("redirect_uri", configuration.redirect_uri.as_str())
+            .append_pair("scope", &configuration.scopes.join(" "))
+            .append_pair("state", &state)
+            .append_pair("code_challenge", &code_challenge)
+            .append_pair("code_challenge_method", "S256");
+        Ok(StartOAuthConnectionResponse { authorization_url })
+    }
+
+    /// Consumes a single-use OAuth state before an external token exchange.
+    pub async fn consume_oauth_authorization(
+        &self,
+        state: &str,
+    ) -> Result<PendingOAuthAuthorization, StorageError> {
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        let state_hash = hash_value(state);
+        let mut transaction = self.pool.begin().await?;
+        let row = sqlx::query_as::<_, OAuthAuthorizationRow>(
+            "SELECT user_id, organization_id, project_id, provider, name, provider_config,
+                    code_verifier_secret_id
+             FROM oauth_authorizations
+             WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > now()
+             FOR UPDATE",
+        )
+        .bind(&state_hash)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(StorageError::OAuthAuthorizationInvalid)?;
+        sqlx::query("UPDATE oauth_authorizations SET consumed_at = now() WHERE state_hash = $1")
+            .bind(state_hash)
+            .execute(&mut *transaction)
+            .await?;
+        let secret = load_encrypted_secret(&mut transaction, row.code_verifier_secret_id).await?;
+        transaction.commit().await?;
+        let code_verifier = String::from_utf8(secret_cipher.decrypt(&secret)?)
+            .map_err(|_| StorageError::InvalidSecretEncoding)?;
+        let owner = connection_owner_from_ids(row.user_id, row.organization_id, row.project_id)?;
+        let provider =
+            ConnectionProvider::new(row.provider).map_err(|_| StorageError::InvalidConnection)?;
+        Ok(PendingOAuthAuthorization {
+            connection: CreateConnectionRequest {
+                owner,
+                provider,
+                auth_method: ConnectionAuthMethod::OAuth,
+                name: row.name,
+                provider_config: row.provider_config.0,
+                credential: None,
+            },
+            code_verifier,
+        })
+    }
+
+    /// Looks up a database-managed OAuth provider configuration.
+    pub async fn oauth_provider_configuration(
+        &self,
+        provider: &ConnectionProvider,
+    ) -> Result<Option<OAuthProviderConfiguration>, StorageError> {
+        let row = sqlx::query_as::<_, OAuthProviderConfigurationRow>(
+            "SELECT client_id, client_secret_id, authorization_url, token_url, scopes, redirect_uri
+             FROM oauth_provider_configurations WHERE provider = $1",
+        )
+        .bind(provider.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let secret_id = row
+            .client_secret_id
+            .ok_or(StorageError::OAuthConfigurationInvalid)?;
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        let mut transaction = self.pool.begin().await?;
+        let secret = load_encrypted_secret(&mut transaction, secret_id).await?;
+        transaction.commit().await?;
+        let client_secret = String::from_utf8(secret_cipher.decrypt(&secret)?)
+            .map_err(|_| StorageError::InvalidSecretEncoding)?;
+        Ok(Some(OAuthProviderConfiguration {
+            client_id: row.client_id,
+            client_secret,
+            authorization_url: row
+                .authorization_url
+                .parse()
+                .map_err(StorageError::InvalidOAuthUrl)?,
+            token_url: row
+                .token_url
+                .parse()
+                .map_err(StorageError::InvalidOAuthUrl)?,
+            scopes: row.scopes.0,
+            redirect_uri: row
+                .redirect_uri
+                .parse()
+                .map_err(StorageError::InvalidOAuthUrl)?,
+        }))
     }
 
     /// Persists a new project and returns its server-assigned identity.
@@ -645,6 +929,18 @@ pub enum StorageError {
     /// Connection credentials require a configured secret cipher.
     #[error("credential encryption is not configured")]
     SecretCipherNotConfigured,
+    /// OAuth state was expired, consumed, or unknown.
+    #[error("OAuth authorization is invalid or expired")]
+    OAuthAuthorizationInvalid,
+    /// OAuth provider configuration is missing or malformed.
+    #[error("OAuth provider configuration is invalid")]
+    OAuthConfigurationInvalid,
+    /// A persisted OAuth endpoint URL is invalid.
+    #[error("stored OAuth URL is invalid: {0}")]
+    InvalidOAuthUrl(url::ParseError),
+    /// An encrypted secret did not contain UTF-8 text.
+    #[error("encrypted secret has an invalid text encoding")]
+    InvalidSecretEncoding,
     /// A persisted connection contains unsupported values.
     #[error("stored connection is invalid")]
     InvalidConnection,
@@ -791,6 +1087,35 @@ struct ConnectionRow {
     provider_config: Json<serde_json::Value>,
     status: String,
     created_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct EncryptedSecretRow {
+    ciphertext: Vec<u8>,
+    nonce: Vec<u8>,
+    wrapped_key: Vec<u8>,
+    wrapping_nonce: Vec<u8>,
+}
+
+#[derive(FromRow)]
+struct OAuthAuthorizationRow {
+    user_id: Option<Uuid>,
+    organization_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+    provider: String,
+    name: String,
+    provider_config: Json<serde_json::Value>,
+    code_verifier_secret_id: Uuid,
+}
+
+#[derive(FromRow)]
+struct OAuthProviderConfigurationRow {
+    client_id: String,
+    client_secret_id: Option<Uuid>,
+    authorization_url: String,
+    token_url: String,
+    scopes: Json<Vec<String>>,
+    redirect_uri: String,
 }
 
 impl TryFrom<ConnectionRow> for ConnectionResponse {

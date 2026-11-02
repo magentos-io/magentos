@@ -22,6 +22,12 @@ pub(crate) enum ApiError {
     /// Connection provider validation failed.
     #[error(transparent)]
     ConnectionProvider(#[from] ConnectionProviderError),
+    /// OAuth provider configuration is absent or invalid.
+    #[error("{0}")]
+    OAuthConfiguration(String),
+    /// OAuth provider token exchange failed.
+    #[error("OAuth provider token exchange failed")]
+    OAuthExchange(#[source] reqwest::Error),
 }
 
 impl ApiError {
@@ -36,9 +42,10 @@ impl IntoResponse for ApiError {
         let (status, code) = match &self {
             Self::Validation(_)
             | Self::ConnectionProvider(_)
-            | Self::Storage(StorageError::InvalidLeaseDuration) => {
-                (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
-            }
+            | Self::OAuthConfiguration(_)
+            | Self::Storage(
+                StorageError::InvalidLeaseDuration | StorageError::OAuthAuthorizationInvalid,
+            ) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
             Self::Storage(
                 StorageError::TaskNotFound
                 | StorageError::UserNotFound

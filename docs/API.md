@@ -30,6 +30,8 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/projects` | Create a project |
 | `POST` | `/v1/repositories` | Register a Git repository |
 | `POST` | `/v1/connections` | Register a provider or generic Git connection |
+| `POST` | `/v1/connections/oauth/authorize` | Begin a PKCE OAuth authorization |
+| `POST` | `/v1/connections/oauth/complete` | Exchange a localhost-captured OAuth code |
 | `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 

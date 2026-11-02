@@ -55,12 +55,17 @@ cargo run --package magentos-api
 
 ## Quality checks
 
+The storage integration tests run against a real PostgreSQL. Point `DATABASE_URL` at a server whose role may create databases (the local PostgreSQL above qualifies); each test creates and migrates its own temporary database, so it never touches your development data.
+
 ```bash
+export DATABASE_URL='postgres://magentos:magentos@127.0.0.1:5432/magentos'
 cargo fmt --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 docker compose config --quiet
 ```
+
+Without `DATABASE_URL`, `cargo test --workspace` fails in `magentos-storage`.
 
 ## Stop local services
 

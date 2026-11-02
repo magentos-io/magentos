@@ -1058,10 +1058,12 @@ dependencies = [
  "chrono",
  "magentos-contracts",
  "magentos-domain",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "thiserror",
+ "tokio",
  "url",
  "uuid",
 ]

@@ -1,0 +1,176 @@
+//! Transactional command execution shared by every mutation.
+//!
+//! A command runs inside one PostgreSQL transaction that also records the
+//! idempotency key, the audit events, and their outbox rows, so a mutation and
+//! its durable side records commit or roll back together.
+
+use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use sqlx::{Postgres, Transaction, types::Json};
+use uuid::Uuid;
+
+use crate::{StorageError, Store};
+
+const IDEMPOTENCY_TTL_HOURS: i32 = 24;
+const EVENT_BUS_DESTINATION: &str = "event_bus";
+
+/// Audit event appended to an aggregate's history by a successful command.
+pub(crate) struct NewEvent {
+    aggregate_type: &'static str,
+    aggregate_id: Uuid,
+    event_type: &'static str,
+    payload: serde_json::Value,
+}
+
+impl NewEvent {
+    /// Builds an event whose payload is the JSON form of `payload`.
+    pub(crate) fn new(
+        aggregate_type: &'static str,
+        aggregate_id: Uuid,
+        event_type: &'static str,
+        payload: &impl Serialize,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            aggregate_type,
+            aggregate_id,
+            event_type,
+            payload: serde_json::to_value(payload)?,
+        })
+    }
+}
+
+/// Result of a command body: the durable response and the events it produced.
+pub(crate) struct Executed<T> {
+    pub(crate) response: T,
+    pub(crate) events: Vec<NewEvent>,
+}
+
+/// Hashes the logical input of a command so key reuse can be detected.
+pub(crate) fn request_hash(scope: &str, input: &impl Serialize) -> Result<String, StorageError> {
+    let mut digest = Sha256::new();
+    digest.update(scope.as_bytes());
+    digest.update([0]);
+    digest.update(serde_json::to_vec(input)?);
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+impl Store {
+    /// Runs `execute` once per `(scope, key)` and replays its stored response
+    /// on repeats.
+    ///
+    /// Concurrent calls with the same key are serialized by a transaction-level
+    /// advisory lock, so the loser observes the winner's committed result.
+    /// Failed commands are rolled back and leave no idempotency record.
+    pub(crate) async fn run_command<T, F>(
+        &self,
+        scope: &'static str,
+        idempotency_key: &str,
+        request_hash: &str,
+        response_status: i16,
+        execute: F,
+    ) -> Result<T, StorageError>
+    where
+        T: Serialize + DeserializeOwned,
+        F: AsyncFnOnce(&mut Transaction<'_, Postgres>) -> Result<Executed<T>, StorageError>,
+    {
+        let mut transaction = self.pool.begin().await?;
+
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{scope}:{idempotency_key}"))
+            .execute(&mut *transaction)
+            .await?;
+
+        if let Some(response) =
+            find_replay::<T>(&mut transaction, scope, idempotency_key, request_hash).await?
+        {
+            transaction.commit().await?;
+            return Ok(response);
+        }
+
+        let Executed { response, events } = execute(&mut transaction).await?;
+        for event in &events {
+            append_event(&mut transaction, event).await?;
+        }
+
+        sqlx::query(
+            "INSERT INTO idempotency_keys
+                (scope, key, request_hash, response_status, response_body, expires_at)
+             VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6))",
+        )
+        .bind(scope)
+        .bind(idempotency_key)
+        .bind(request_hash)
+        .bind(response_status)
+        .bind(Json(&response))
+        .bind(IDEMPOTENCY_TTL_HOURS)
+        .execute(&mut *transaction)
+        .await?;
+
+        transaction.commit().await?;
+        Ok(response)
+    }
+}
+
+/// Returns the stored response for a repeated command, rejecting key reuse
+/// with different input. Expired records are discarded.
+async fn find_replay<T: DeserializeOwned>(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: &str,
+    idempotency_key: &str,
+    request_hash: &str,
+) -> Result<Option<T>, StorageError> {
+    sqlx::query(
+        "DELETE FROM idempotency_keys WHERE scope = $1 AND key = $2 AND expires_at <= now()",
+    )
+    .bind(scope)
+    .bind(idempotency_key)
+    .execute(&mut **transaction)
+    .await?;
+
+    let record = sqlx::query_as::<_, (String, Json<serde_json::Value>)>(
+        "SELECT request_hash, response_body FROM idempotency_keys WHERE scope = $1 AND key = $2",
+    )
+    .bind(scope)
+    .bind(idempotency_key)
+    .fetch_optional(&mut **transaction)
+    .await?;
+
+    match record {
+        Some((stored_hash, Json(response))) if stored_hash == request_hash => {
+            Ok(Some(serde_json::from_value(response)?))
+        }
+        Some(_) => Err(StorageError::IdempotencyKeyReused),
+        None => Ok(None),
+    }
+}
+
+/// Appends an event to its aggregate history and queues it in the outbox.
+///
+/// Callers hold a lock on the aggregate (or create it), so per-aggregate
+/// sequence numbers cannot race.
+async fn append_event(
+    transaction: &mut Transaction<'_, Postgres>,
+    event: &NewEvent,
+) -> Result<(), StorageError> {
+    let event_id: i64 = sqlx::query_scalar(
+        "INSERT INTO events (aggregate_type, aggregate_id, sequence, event_type, payload)
+         SELECT $1::text, $2::uuid, COALESCE(MAX(sequence), 0) + 1, $3::text, $4::jsonb
+         FROM events WHERE aggregate_type = $1 AND aggregate_id = $2
+         RETURNING id",
+    )
+    .bind(event.aggregate_type)
+    .bind(event.aggregate_id)
+    .bind(event.event_type)
+    .bind(Json(&event.payload))
+    .fetch_one(&mut **transaction)
+    .await?;
+
+    sqlx::query("INSERT INTO outbox (id, event_id, destination) VALUES ($1, $2, $3)")
+        .bind(Uuid::new_v4())
+        .bind(event_id)
+        .bind(EVENT_BUS_DESTINATION)
+        .execute(&mut **transaction)
+        .await?;
+
+    Ok(())
+}

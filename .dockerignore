@@ -3,3 +3,5 @@
 .DS_Store
 idocs
 target
+node_modules
+.github

@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/magentos-io/magentos/compare/v1.2.0...v1.2.1) (2026-11-03)
+
+
+### Bug Fixes
+
+* **contracts:** allow missing owners for legacy projects ([f12cd54](https://github.com/magentos-io/magentos/commit/f12cd541b958f9118bea806967a3f02a5f9a410d))
+
 # [1.2.0](https://github.com/magentos-io/magentos/compare/v1.1.0...v1.2.0) (2026-11-03)
 
 

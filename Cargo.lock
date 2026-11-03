@@ -1075,7 +1075,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "magentos-api"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "chrono",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "clap",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-contracts"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-domain"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "magentos-contracts",
  "serde_json",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-storage"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

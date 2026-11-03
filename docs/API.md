@@ -38,7 +38,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
-| `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, or task |
+| `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, task, or group |
 | `GET` | `/v1/tree/{resource}/{id}` | Return the typed ownership-context tree |
 
 `base_sha` must be a 40-character SHA-1 or 64-character SHA-256 hexadecimal Git object ID.
@@ -67,6 +67,62 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
   --auth-method personal-access-token \
   --credential-stdin
 ```
+
+## Groups
+
+A group belongs to one organization and may nest under a parent in the same organization. The parent is set at creation and cannot change, so the hierarchy cannot contain a cycle. Names are unique among siblings; a duplicate returns `409 CONFLICT`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/groups` | Create a group with `organization_id`, `name`, and optional `parent_group_id` |
+| `GET /v1/groups` | List groups, filtered by `organization_id`, `parent_group_id`, or direct member `user_id` |
+| `GET /v1/groups/{group_id}` | Read one group |
+| `DELETE /v1/groups/{group_id}` | Delete a group; `?force=true` is required when it has nested groups or members, and removes them |
+| `GET /v1/groups/{group_id}/members` | List members; `?include_descendants=true` adds the members of nested groups, each user once |
+| `PUT /v1/groups/{group_id}/members/{user_id}` | Add a member; adding an existing member changes nothing |
+| `DELETE /v1/groups/{group_id}/members/{user_id}` | Remove a direct membership |
+
+Deleting a user removes that user's memberships without `force`. An organization with groups requires `force` to delete, and `force` removes its groups. `GET /v1/tree/organization/{id}` and `GET /v1/tree/group/{id}` show groups, but not their members.
+
+```bash
+magentos groups create --name engineering --organization-id <organization-id>
+magentos groups create --name platform --organization-id <organization-id> --parent-group-id <group-id>
+magentos groups add-member --group-id <group-id> --user-id <user-id>
+magentos groups members --group-id <group-id> --include-descendants
+```
+
+## Tags
+
+Projects, repositories, and tasks carry key/value tags. A key is unique on its resource, and setting it again replaces its value. Keys are at most 63 lower-case letters, digits, `_`, `.`, or `-`, starting with a letter or digit. Values are at most 255 characters without control characters, and may be empty for a bare tag.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/tags/{resource}/{id}` | List a resource's tags by key |
+| `PUT /v1/tags/{resource}/{id}/{key}` | Set a tag from a `{"value": "..."}` body |
+| `DELETE /v1/tags/{resource}/{id}/{key}` | Remove a tag |
+
+`{resource}` is `project`, `repository`, or `task`. `GET /v1/projects`, `/v1/repositories`, and `/v1/tasks` accept one `tag` filter: `tag=key` matches any value and `tag=key=value` matches exactly. URL-encode the inner `=` if your client requires it. Tags never block deleting their resource and are removed with it. Setting a tag does not change a task's `version`.
+
+```bash
+magentos tags set task <task-id> team=payments
+magentos tags remove task <task-id> team
+magentos get tasks --tag team=payments
+```
+
+## Selected user
+
+The API has no authentication. A client may name the user it acts as in the `X-Magentos-User` header, which must be a UUID. The value is **an unverified claim**: the API records it as `actor` on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. Group deletion and every other mutation do not record it yet.
+
+The CLI sends the header on every request. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
+
+```bash
+magentos users use <user-id>     # checks the user exists, stores it in the config directory
+magentos users current
+magentos users clear
+MAGENTOS_USER_ID=<user-id> magentos get groups --mine
+```
+
+The selection is stored in `$XDG_CONFIG_HOME/magentos/context.json`, or `~/.config/magentos/context.json`. `groups add-member` and `groups remove-member` default to the selected user, and `get --mine` uses it as `--user-id`. `--mine` on groups returns direct memberships only.
 
 ## Reading from trackers
 

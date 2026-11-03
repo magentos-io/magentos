@@ -4,6 +4,7 @@
 //! idempotency key, the audit events, and their outbox rows, so a mutation and
 //! its durable side records commit or roll back together.
 
+use magentos_contracts::UserId;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction, types::Json};
@@ -36,6 +37,21 @@ impl NewEvent {
             event_type,
             payload: serde_json::to_value(payload)?,
         })
+    }
+}
+
+/// Event payload that records which user the caller claimed to act as.
+#[derive(Serialize)]
+pub(crate) struct Audited<'a, T> {
+    actor: Option<UserId>,
+    #[serde(flatten)]
+    record: &'a T,
+}
+
+impl<'a, T> Audited<'a, T> {
+    /// Pairs a record with the caller-selected user.
+    pub(crate) fn new(actor: Option<UserId>, record: &'a T) -> Self {
+        Self { actor, record }
     }
 }
 

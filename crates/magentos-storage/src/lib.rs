@@ -6,6 +6,8 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod command;
+mod groups;
+mod tags;
 use chrono::{DateTime, Duration, Utc};
 use command::{Executed, NewEvent, request_hash};
 use magentos_contracts::{
@@ -15,7 +17,7 @@ use magentos_contracts::{
     CreateUserRequest, DeleteResourceResponse, LeaseResponse, OrganizationId, OrganizationResponse,
     ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
     RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TaskDetailResponse,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagSelector, TaskDetailResponse,
     TaskExternalLinkResponse, TaskId, TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
@@ -905,11 +907,12 @@ impl Store {
         row.try_into()
     }
 
-    /// Lists projects oldest first, optionally filtered by direct owner.
+    /// Lists projects oldest first, optionally filtered by direct owner or tag.
     pub async fn list_projects(
         &self,
         organization_id: Option<OrganizationId>,
         user_id: Option<UserId>,
+        tag: Option<&TagSelector>,
         limit: Option<u32>,
     ) -> Result<Vec<ProjectResponse>, StorageError> {
         let rows = sqlx::query_as::<_, ProjectRow>(
@@ -917,11 +920,18 @@ impl Store {
              FROM projects
              WHERE ($1::uuid IS NULL OR organization_id = $1)
                AND ($2::uuid IS NULL OR user_id = $2)
+               AND ($3::text IS NULL OR EXISTS (
+                   SELECT 1 FROM resource_tags tag
+                   WHERE tag.project_id = projects.id AND tag.key = $3
+                     AND ($4::text IS NULL OR tag.value = $4)
+               ))
              ORDER BY created_at, id
-             LIMIT $3",
+             LIMIT $5",
         )
         .bind(organization_id.map(|id| id.0))
         .bind(user_id.map(|id| id.0))
+        .bind(tag.map(|tag| tag.key.as_str()))
+        .bind(tag.and_then(|tag| tag.value.as_deref()))
         .bind(i64::from(list_limit(limit)))
         .fetch_all(&self.pool)
         .await?;
@@ -1003,20 +1013,28 @@ impl Store {
         row.try_into()
     }
 
-    /// Lists repositories oldest first, optionally filtered by project.
+    /// Lists repositories oldest first, optionally filtered by project or tag.
     pub async fn list_repositories(
         &self,
         project_id: Option<ProjectId>,
+        tag: Option<&TagSelector>,
         limit: Option<u32>,
     ) -> Result<Vec<RepositoryResponse>, StorageError> {
         let rows = sqlx::query_as::<_, RepositoryRow>(
             "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
              FROM repositories
              WHERE ($1::uuid IS NULL OR project_id = $1)
+               AND ($2::text IS NULL OR EXISTS (
+                   SELECT 1 FROM resource_tags tag
+                   WHERE tag.repository_id = repositories.id AND tag.key = $2
+                     AND ($3::text IS NULL OR tag.value = $3)
+               ))
              ORDER BY created_at, id
-             LIMIT $2",
+             LIMIT $4",
         )
         .bind(project_id.map(|id| id.0))
+        .bind(tag.map(|tag| tag.key.as_str()))
+        .bind(tag.and_then(|tag| tag.value.as_deref()))
         .bind(i64::from(list_limit(limit)))
         .fetch_all(&self.pool)
         .await?;
@@ -1373,13 +1391,14 @@ impl Store {
         .try_into()
     }
 
-    /// Lists tasks oldest first, optionally filtered by repository and state.
+    /// Lists tasks oldest first, optionally filtered by repository, state, and tag.
     ///
     /// The limit defaults to 50 and is capped at 200.
     pub async fn list_tasks(
         &self,
         repository_id: Option<RepositoryId>,
         status: Option<TaskStatus>,
+        tag: Option<&TagSelector>,
         limit: Option<u32>,
     ) -> Result<Vec<TaskResponse>, StorageError> {
         let limit = limit
@@ -1390,11 +1409,18 @@ impl Store {
              FROM tasks
              WHERE ($1::uuid IS NULL OR repository_id = $1)
                AND ($2::text IS NULL OR status = $2)
+               AND ($3::text IS NULL OR EXISTS (
+                   SELECT 1 FROM resource_tags tag
+                   WHERE tag.task_id = tasks.id AND tag.key = $3
+                     AND ($4::text IS NULL OR tag.value = $4)
+               ))
              ORDER BY created_at, id
-             LIMIT $3",
+             LIMIT $5",
         )
         .bind(repository_id.map(|id| id.0))
         .bind(status.map(TaskStatus::as_str))
+        .bind(tag.map(|tag| tag.key.as_str()))
+        .bind(tag.and_then(|tag| tag.value.as_deref()))
         .bind(i64::from(limit))
         .fetch_all(&self.pool)
         .await?;
@@ -1598,6 +1624,12 @@ impl Store {
                     .fetch_optional(&self.pool)
                     .await?
             }
+            ResourceKind::Group => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM groups WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
         };
         Ok(row.map(|(id, name)| ResourceTreeNode {
             resource,
@@ -1629,6 +1661,16 @@ impl Store {
                 .await?
                 .into_iter()
                 .map(|(id,)| (ResourceKind::Connection, id)),
+            )
+            .chain(
+                sqlx::query_as::<_, (Uuid,)>(
+                    "SELECT id FROM groups WHERE organization_id=$1 AND parent_group_id IS NULL ORDER BY created_at,id",
+                )
+                .bind(node.id)
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|(id,)| (ResourceKind::Group, id)),
             )
             .collect(),
             ResourceKind::User => sqlx::query_as::<_, (Uuid,)>(
@@ -1678,6 +1720,15 @@ impl Store {
             .into_iter()
             .map(|(id,)| (ResourceKind::Task, id))
             .collect(),
+            ResourceKind::Group => sqlx::query_as::<_, (Uuid,)>(
+                "SELECT id FROM groups WHERE parent_group_id=$1 ORDER BY created_at,id",
+            )
+            .bind(node.id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(id,)| (ResourceKind::Group, id))
+            .collect(),
             ResourceKind::Connection | ResourceKind::Task => Vec::new(),
         };
         for (resource, id) in children {
@@ -1704,6 +1755,7 @@ fn not_found(resource: ResourceKind) -> StorageError {
         ResourceKind::Repository => StorageError::RepositoryNotFound,
         ResourceKind::Connection => StorageError::ConnectionNotFound,
         ResourceKind::Task => StorageError::TaskNotFound,
+        ResourceKind::Group => StorageError::GroupNotFound,
     }
 }
 
@@ -1714,7 +1766,7 @@ async fn has_dependents(
 ) -> Result<bool, StorageError> {
     let query = match resource {
         ResourceKind::Organization => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
         }
         ResourceKind::User => {
             "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
@@ -1728,6 +1780,9 @@ async fn has_dependents(
         }
         ResourceKind::Task => {
             "SELECT EXISTS(SELECT 1 FROM task_external_links WHERE task_id=$1 UNION ALL SELECT 1 FROM task_dependencies WHERE task_id=$1 OR depends_on_task_id=$1 UNION ALL SELECT 1 FROM leases WHERE resource_type='task' AND resource_id=$1)"
+        }
+        ResourceKind::Group => {
+            "SELECT EXISTS(SELECT 1 FROM groups WHERE parent_group_id=$1 UNION ALL SELECT 1 FROM group_members WHERE group_id=$1)"
         }
     };
     Ok(sqlx::query_scalar(query)
@@ -1753,9 +1808,9 @@ async fn remove_dependents(
         }
         ResourceKind::Repository => "repository_id=$1",
         ResourceKind::Task => "id=$1",
-        ResourceKind::Connection => "",
+        ResourceKind::Connection | ResourceKind::Group => "",
     };
-    if resource != ResourceKind::Connection {
+    if !matches!(resource, ResourceKind::Connection | ResourceKind::Group) {
         let task_ids = format!("SELECT id FROM tasks WHERE {task_predicate}");
         for query in [
             format!(
@@ -1811,6 +1866,12 @@ async fn remove_dependents(
             .bind(id)
             .execute(&mut **transaction)
             .await?;
+            if resource == ResourceKind::Organization {
+                sqlx::query("DELETE FROM groups WHERE organization_id=$1")
+                    .bind(id)
+                    .execute(&mut **transaction)
+                    .await?;
+            }
             if resource != ResourceKind::Project {
                 sqlx::query(&format!("DELETE FROM repositories WHERE project_id IN (SELECT id FROM projects WHERE {project_filter})"))
                     .bind(id).execute(&mut **transaction).await?;
@@ -1834,6 +1895,20 @@ async fn remove_dependents(
                 .bind(id)
                 .execute(&mut **transaction)
                 .await?;
+        }
+        ResourceKind::Group => {
+            sqlx::query(
+                "WITH RECURSIVE subtree AS (
+                     SELECT id FROM groups WHERE parent_group_id=$1
+                     UNION ALL
+                     SELECT child.id FROM groups child
+                     JOIN subtree ON child.parent_group_id = subtree.id
+                 )
+                 DELETE FROM groups WHERE id IN (SELECT id FROM subtree)",
+            )
+            .bind(id)
+            .execute(&mut **transaction)
+            .await?;
         }
         ResourceKind::Repository | ResourceKind::Task => {}
     }
@@ -1965,6 +2040,21 @@ pub enum StorageError {
     /// The requested connection is absent.
     #[error("connection does not exist")]
     ConnectionNotFound,
+    /// The requested group is absent, or is outside the required organization.
+    #[error("group does not exist")]
+    GroupNotFound,
+    /// The user is not a direct member of the group.
+    #[error("user is not a member of the group")]
+    GroupMemberNotFound,
+    /// The resource does not carry the requested tag.
+    #[error("tag does not exist")]
+    TagNotFound,
+    /// A persisted tag violates the tag contract.
+    #[error("stored tag is invalid")]
+    InvalidTag,
+    /// A sibling group already uses the requested name.
+    #[error("a sibling group already uses this name")]
+    GroupNameTaken,
     /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,

@@ -3,12 +3,14 @@
 pub(crate) mod connections;
 pub(crate) mod delete;
 pub(crate) mod get;
+pub(crate) mod groups;
 pub(crate) mod health;
 pub(crate) mod inspect;
 pub(crate) mod issues;
 pub(crate) mod organizations;
 pub(crate) mod projects;
 pub(crate) mod repositories;
+pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
 pub(crate) mod users;
@@ -39,9 +41,12 @@ pub(crate) enum Command {
     /// Manage organizations.
     #[command(subcommand)]
     Organizations(organizations::Command),
-    /// Manage users.
+    /// Manage users and the selected user.
     #[command(subcommand)]
     Users(users::Command),
+    /// Manage nested groups and their members.
+    #[command(subcommand)]
+    Groups(groups::Command),
     /// Manage projects.
     #[command(subcommand)]
     Projects(projects::Command),
@@ -51,6 +56,9 @@ pub(crate) enum Command {
     /// Manage tasks.
     #[command(subcommand)]
     Tasks(tasks::Command),
+    /// Manage tags on projects, repositories, and tasks.
+    #[command(subcommand)]
+    Tags(tags::Command),
 }
 
 impl Command {
@@ -66,9 +74,11 @@ impl Command {
             Self::Issues(command) => command.run(client).await,
             Self::Organizations(command) => command.run(client).await,
             Self::Users(command) => command.run(client).await,
+            Self::Groups(command) => command.run(client).await,
             Self::Projects(command) => command.run(client).await,
             Self::Repositories(command) => command.run(client).await,
             Self::Tasks(command) => command.run(client).await,
+            Self::Tags(command) => command.run(client).await,
         }
     }
 }

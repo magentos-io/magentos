@@ -1,7 +1,12 @@
 //! Shared HTTP client utilities for command handlers.
 
-use reqwest::Response;
+use magentos_contracts::ACTOR_HEADER;
+use reqwest::{
+    Response,
+    header::{HeaderMap, HeaderValue},
+};
 use url::Url;
+use uuid::Uuid;
 
 use crate::{ApiVersion, error::CliError};
 
@@ -9,17 +14,39 @@ use crate::{ApiVersion, error::CliError};
 pub(crate) struct ApiClient {
     base_url: Url,
     api_version: ApiVersion,
+    selected_user: Option<Uuid>,
     http: reqwest::Client,
 }
 
 impl ApiClient {
-    /// Creates a client for one Magentos API base URL.
-    pub(crate) fn new(base_url: Url, api_version: ApiVersion) -> Self {
-        Self {
+    /// Creates a client for one Magentos API base URL that identifies every
+    /// request with the selected user, when there is one.
+    pub(crate) fn new(
+        base_url: Url,
+        api_version: ApiVersion,
+        selected_user: Option<Uuid>,
+    ) -> Result<Self, CliError> {
+        let mut headers = HeaderMap::new();
+        if let Some(user_id) = selected_user {
+            let value = HeaderValue::from_str(&user_id.to_string())
+                .expect("a UUID is a valid header value");
+            headers.insert(ACTOR_HEADER, value);
+        }
+        Ok(Self {
             base_url,
             api_version,
-            http: reqwest::Client::new(),
-        }
+            selected_user,
+            http: reqwest::Client::builder()
+                .default_headers(headers)
+                .build()?,
+        })
+    }
+
+    /// Returns the explicit user, falling back to the selected one.
+    pub(crate) fn require_user(&self, explicit: Option<Uuid>) -> Result<Uuid, CliError> {
+        explicit
+            .or(self.selected_user)
+            .ok_or(CliError::NoUserSelected)
     }
 
     /// Resolves an API path relative to the configured base URL.
@@ -65,7 +92,36 @@ pub(crate) async fn ensure_success(response: Response) -> Result<Response, CliEr
 
 #[cfg(test)]
 mod tests {
-    use super::idempotency_key;
+    use url::Url;
+    use uuid::Uuid;
+
+    use super::{ApiClient, idempotency_key};
+    use crate::{ApiVersion, error::CliError};
+
+    fn client(selected_user: Option<Uuid>) -> ApiClient {
+        let url = Url::parse("http://localhost:8080").unwrap();
+        ApiClient::new(url, ApiVersion::V1, selected_user).unwrap()
+    }
+
+    #[test]
+    fn an_explicit_user_wins_over_the_selected_one() {
+        let selected = Uuid::new_v4();
+        let explicit = Uuid::new_v4();
+
+        assert_eq!(
+            client(Some(selected)).require_user(Some(explicit)).unwrap(),
+            explicit
+        );
+        assert_eq!(client(Some(selected)).require_user(None).unwrap(), selected);
+    }
+
+    #[test]
+    fn a_user_is_required_when_none_is_selected() {
+        assert!(matches!(
+            client(None).require_user(None),
+            Err(CliError::NoUserSelected)
+        ));
+    }
 
     #[test]
     fn keeps_a_caller_supplied_key() {

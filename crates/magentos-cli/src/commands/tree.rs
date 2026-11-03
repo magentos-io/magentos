@@ -23,6 +23,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         Resource::Repositories => "repository",
         Resource::Connections => "connection",
         Resource::Tasks => "task",
+        Resource::Groups => "group",
     };
     let response = client
         .http()

@@ -2,15 +2,17 @@
 
 mod connections;
 mod delete;
+mod groups;
 mod organizations;
 mod projects;
 mod repositories;
+mod tags;
 mod tasks;
 mod users;
 
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 
 use crate::state::AppState;
@@ -55,6 +57,19 @@ pub(crate) fn router() -> Router<AppState> {
             get(organizations::get::handler).delete(delete::organization),
         )
         .route(
+            "/groups",
+            post(groups::create::handler).get(groups::list::handler),
+        )
+        .route(
+            "/groups/{group_id}",
+            get(groups::get::handler).delete(delete::group),
+        )
+        .route("/groups/{group_id}/members", get(groups::members::list))
+        .route(
+            "/groups/{group_id}/members/{user_id}",
+            put(groups::members::add).delete(groups::members::remove),
+        )
+        .route(
             "/users",
             post(users::create::handler).get(users::list::handler),
         )
@@ -87,6 +102,11 @@ pub(crate) fn router() -> Router<AppState> {
             get(tasks::get::handler).delete(delete::task),
         )
         .route("/tree/{resource}/{id}", get(delete::tree))
+        .route("/tags/{resource}/{id}", get(tags::list))
+        .route(
+            "/tags/{resource}/{id}/{key}",
+            put(tags::set).delete(tags::remove),
+        )
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))

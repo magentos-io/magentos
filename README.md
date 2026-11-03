@@ -6,6 +6,7 @@ The initial foundation provides:
 
 - a Cargo workspace with contracts, domain, storage, API, and CLI crates;
 - PostgreSQL-backed organizations, users, projects, repositories, Git connections, tasks, and task leases;
+- nested groups of users inside organizations, and key/value tags on projects, repositories, and tasks;
 - tasks that resolve to their repository's owner and Git connection, with optional tracker links;
 - lease claim, renew, and release fenced by monotonic epochs for stale-worker rejection;
 - an Axum API and a Rust CLI;

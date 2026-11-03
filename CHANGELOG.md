@@ -1,3 +1,10 @@
+# [1.4.0](https://github.com/magentos-io/magentos/compare/v1.3.0...v1.4.0) (2026-11-03)
+
+
+### Features
+
+* **providers:** add github issue reads and discovery endpoints ([a1de6d9](https://github.com/magentos-io/magentos/commit/a1de6d92fb67f8c08179638db30ee60c0c6fada8))
+
 # [1.3.0](https://github.com/magentos-io/magentos/compare/v1.2.1...v1.3.0) (2026-11-03)
 
 

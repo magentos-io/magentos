@@ -374,8 +374,9 @@ pub struct ProjectResponse {
     pub mrn: Mrn,
     /// Human-readable project name.
     pub name: String,
-    /// Principal that exclusively owns the project.
-    pub owner: ProjectOwner,
+    /// Principal that owns the project. Projects created before ownership was
+    /// introduced have no recorded owner.
+    pub owner: Option<ProjectOwner>,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
 }
@@ -571,8 +572,8 @@ pub struct TaskDetailResponse {
     pub task: TaskResponse,
     /// Project that owns the task's repository.
     pub project_id: ProjectId,
-    /// Principal that exclusively owns that project.
-    pub owner: ProjectOwner,
+    /// Principal that owns that project, if recorded.
+    pub owner: Option<ProjectOwner>,
     /// Repository and Git connection serving the task.
     pub repository: TaskRepositoryResponse,
     /// Current lease, if the task was ever claimed.

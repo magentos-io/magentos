@@ -77,7 +77,8 @@ impl IntoResponse for ApiError {
                 | StorageError::ConnectionNotFound
                 | StorageError::GroupNotFound
                 | StorageError::GroupMemberNotFound
-                | StorageError::TagNotFound,
+                | StorageError::TagNotFound
+                | StorageError::ChangeLogEntryNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -171,6 +172,7 @@ mod tests {
             StorageError::GroupNotFound,
             StorageError::GroupMemberNotFound,
             StorageError::TagNotFound,
+            StorageError::ChangeLogEntryNotFound,
         ] {
             let (status, body) = render(error.into()).await;
 

@@ -7,10 +7,12 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod change_log;
 mod groups;
 mod tags;
 mod tracker;
 
+pub use change_log::*;
 pub use groups::*;
 pub use tags::*;
 pub use tracker::{

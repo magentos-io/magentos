@@ -43,6 +43,19 @@ impl Resource {
             Self::Groups => "groups",
         }
     }
+
+    /// Returns the singular name used in resource-scoped API paths.
+    pub(crate) fn singular(&self) -> &'static str {
+        match self {
+            Self::Organizations => "organization",
+            Self::Users => "user",
+            Self::Projects => "project",
+            Self::Repositories => "repository",
+            Self::Connections => "connection",
+            Self::Tasks => "task",
+            Self::Groups => "group",
+        }
+    }
 }
 
 /// Arguments shared by resource reads and lists.
@@ -135,13 +148,13 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     client.print_response(response).await
 }
 
-fn append_uuid(url: &mut url::Url, name: &str, value: Option<Uuid>) {
+pub(crate) fn append_uuid(url: &mut url::Url, name: &str, value: Option<Uuid>) {
     if let Some(value) = value {
         append_string(url, name, Some(&value.to_string()));
     }
 }
 
-fn append_string(url: &mut url::Url, name: &str, value: Option<&str>) {
+pub(crate) fn append_string(url: &mut url::Url, name: &str, value: Option<&str>) {
     if let Some(value) = value {
         url.query_pairs_mut().append_pair(name, value);
     }

@@ -78,6 +78,33 @@ mod tests {
     }
 
     #[test]
+    fn parses_log_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+
+        for args in [
+            vec!["logs", "list"],
+            vec!["logs", "list", "--table", "tasks", "--change", "update"],
+            vec![
+                "logs",
+                "list",
+                "--actor",
+                id,
+                "--since",
+                "2026-01-01T00:00:00Z",
+            ],
+            vec![
+                "logs", "resource", "task", id, "--before", "9", "--limit", "5",
+            ],
+            vec!["logs", "resource", "repo", id, "--operation", "tasks.claim"],
+            vec!["logs", "show", "42"],
+        ] {
+            let command = std::iter::once("magentos").chain(args.iter().copied());
+            assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
+        assert!(Cli::try_parse_from(["magentos", "logs", "list", "--change", "nope"]).is_err());
+    }
+
+    #[test]
     fn parses_group_and_user_selection_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
 

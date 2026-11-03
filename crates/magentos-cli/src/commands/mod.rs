@@ -7,6 +7,7 @@ pub(crate) mod groups;
 pub(crate) mod health;
 pub(crate) mod inspect;
 pub(crate) mod issues;
+pub(crate) mod logs;
 pub(crate) mod organizations;
 pub(crate) mod projects;
 pub(crate) mod repositories;
@@ -32,6 +33,9 @@ pub(crate) enum Command {
     Delete(delete::Args),
     /// Display the ownership context below one resource.
     Tree(tree::Args),
+    /// Read the change log of every modification.
+    #[command(subcommand)]
+    Logs(logs::Command),
     /// Manage provider and Git connections.
     #[command(subcommand)]
     Connections(connections::Command),
@@ -70,6 +74,7 @@ impl Command {
             Self::Inspect(args) => inspect::run(client, args).await,
             Self::Delete(args) => delete::run(client, args).await,
             Self::Tree(args) => tree::run(client, args).await,
+            Self::Logs(command) => command.run(client).await,
             Self::Connections(command) => command.run(client).await,
             Self::Issues(command) => command.run(client).await,
             Self::Organizations(command) => command.run(client).await,

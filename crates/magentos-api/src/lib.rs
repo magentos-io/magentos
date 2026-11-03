@@ -1,6 +1,7 @@
 //! HTTP server and route composition for the Magentos control plane.
 
 mod actor;
+mod change_context;
 mod error;
 mod idempotency;
 mod routes;
@@ -40,8 +41,8 @@ pub async fn serve(
 
     let app = router()
         .with_state(AppState::with_policy(pool, secret_cipher, tracker_policy))
-        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http());
 
     let listener = tokio::net::TcpListener::bind(bind_address).await?;

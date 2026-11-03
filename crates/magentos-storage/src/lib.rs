@@ -2050,8 +2050,9 @@ impl TryFrom<ProjectRow> for ProjectResponse {
 
     fn try_from(row: ProjectRow) -> Result<Self, Self::Error> {
         let owner = match (row.organization_id, row.user_id) {
-            (Some(id), None) => ProjectOwner::Organization(OrganizationId(id)),
-            (None, Some(id)) => ProjectOwner::User(UserId(id)),
+            (Some(id), None) => Some(ProjectOwner::Organization(OrganizationId(id))),
+            (None, Some(id)) => Some(ProjectOwner::User(UserId(id))),
+            (None, None) => None,
             _ => return Err(StorageError::InvalidProjectOwner),
         };
         Ok(Self {
@@ -2182,8 +2183,9 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
 
     fn try_from(row: TaskDetailRow) -> Result<Self, Self::Error> {
         let owner = match (row.organization_id, row.user_id) {
-            (Some(id), None) => ProjectOwner::Organization(OrganizationId(id)),
-            (None, Some(id)) => ProjectOwner::User(UserId(id)),
+            (Some(id), None) => Some(ProjectOwner::Organization(OrganizationId(id))),
+            (None, Some(id)) => Some(ProjectOwner::User(UserId(id))),
+            (None, None) => None,
             _ => return Err(StorageError::InvalidProjectOwner),
         };
         let lease = match (row.lease_holder_id, row.lease_epoch, row.lease_expires_at) {
@@ -2324,8 +2326,10 @@ impl TryFrom<ConnectionRow> for ConnectionResponse {
 #[cfg(test)]
 mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use chrono::Utc;
+    use uuid::Uuid;
 
-    use super::SecretCipher;
+    use super::{ProjectResponse, ProjectRow, SecretCipher};
 
     #[test]
     fn encrypts_credentials_with_distinct_ciphertext_and_round_trips() {
@@ -2343,6 +2347,20 @@ mod tests {
             cipher.decrypt(&second).expect("decryption must succeed"),
             b"token"
         );
+    }
+
+    #[test]
+    fn legacy_projects_without_owners_remain_readable() {
+        let project = ProjectResponse::try_from(ProjectRow {
+            id: Uuid::nil(),
+            name: "legacy".to_owned(),
+            organization_id: None,
+            user_id: None,
+            created_at: Utc::now(),
+        })
+        .expect("legacy project must be representable");
+
+        assert!(project.owner.is_none());
     }
 
     #[test]

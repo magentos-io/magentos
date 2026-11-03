@@ -1,3 +1,11 @@
+# [1.5.0](https://github.com/magentos-io/magentos/compare/v1.4.0...v1.5.0) (2026-11-03)
+
+
+### Features
+
+* adds logging system ([3ca2308](https://github.com/magentos-io/magentos/commit/3ca230822ee1021d89a5fe87ea4c4153c2323093))
+* **api:** add nested groups, resource tags, and user selection ([95b0857](https://github.com/magentos-io/magentos/commit/95b0857d21475a46dc001e4afd77c0c27f5d8a9f))
+
 # [1.4.0](https://github.com/magentos-io/magentos/compare/v1.3.0...v1.4.0) (2026-11-03)
 
 

@@ -24,6 +24,7 @@ Keep application rules out of HTTP handlers, CLI commands, and future MCP/Web UI
 - Require idempotency keys for mutation endpoints and persist/replay their durable outcomes.
 - Use PostgreSQL transactions for state transitions, leases, evidence acceptance, and accepted-ref changes.
 - Keep model calls, Git commands, artifact uploads, and validation execution outside database transactions.
+- Open every writing transaction with `Store::begin_change` so the change log can attribute it, and give every new state table a `record_change` trigger that strips secret columns.
 - Treat runners as untrusted. Do not grant them repository-wide or protected-ref credentials.
 - Add focused tests for new validation, state-machine, idempotency, recovery, or concurrency behavior.
 

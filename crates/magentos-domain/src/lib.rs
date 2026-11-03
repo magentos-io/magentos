@@ -7,8 +7,10 @@ use serde_json::Value;
 use thiserror::Error;
 
 mod base_url;
+mod change_delta;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
+pub use change_delta::field_delta;
 
 /// Lifecycle state of a logical unit of development work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

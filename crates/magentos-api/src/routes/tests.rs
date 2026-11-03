@@ -952,3 +952,94 @@ async fn the_default_policy_rejects_connections_that_target_private_hosts() {
         assert_eq!(error["code"], "VALIDATION_FAILED", "{base_url}");
     }
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
+    let app = app(pool);
+    let actor = Uuid::new_v4();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/organizations")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(magentos_contracts::ACTOR_HEADER, actor.to_string())
+                .header("x-request-id", "request-1")
+                .body(Body::from(json!({"name": "org"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let organization: Value = serde_json::from_slice(&body).unwrap();
+    let id = organization["id"].as_str().unwrap();
+
+    let (status, log) = get(&app, "/v1/logs?request_id=request-1").await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = &log["entries"][0];
+    assert_eq!(entry["table"], "organizations");
+    assert_eq!(entry["change"], "insert");
+    assert_eq!(entry["actor"], actor.to_string());
+    assert_eq!(entry["operation"], "organizations.create");
+    assert_eq!(entry["delta"]["name"]["after"], "org");
+
+    let (status, shown) = get(&app, &format!("/v1/logs/{}", entry["id"])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&shown, entry);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::delete(format!("/v1/organizations/{id}"))
+                .header("Idempotency-Key", "delete")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let (status, log) = get(&app, &format!("/v1/logs/organization/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(log["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(log["entries"][0]["change"], "delete");
+    assert!(log["next_before"].is_null());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_missing_log_entry_is_not_found(pool: PgPool) {
+    let (status, body) = get(&app(pool), "/v1/logs/999").await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn log_reads_are_validated_before_storage() {
+    let app = offline_app();
+    let id = Uuid::new_v4();
+
+    for path in [
+        "/v1/logs?limit=0".to_owned(),
+        format!("/v1/logs/task/{id}?limit=0"),
+    ] {
+        let (status, body) = get(&app, &path).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(body["code"], "VALIDATION_FAILED", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_actor_is_rejected_on_every_v1_route() {
+    let response = offline_app()
+        .oneshot(
+            Request::get("/v1/logs")
+                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}

@@ -89,7 +89,7 @@ impl Store {
         T: Serialize + DeserializeOwned,
         F: AsyncFnOnce(&mut Transaction<'_, Postgres>) -> Result<Executed<T>, StorageError>,
     {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_change(scope).await?;
 
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(format!("{scope}:{idempotency_key}"))

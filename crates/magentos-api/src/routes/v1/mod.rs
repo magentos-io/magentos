@@ -3,6 +3,7 @@
 mod connections;
 mod delete;
 mod groups;
+mod logs;
 mod organizations;
 mod projects;
 mod repositories;
@@ -12,10 +13,11 @@ mod users;
 
 use axum::{
     Router,
+    middleware::from_fn,
     routing::{get, post, put},
 };
 
-use crate::state::AppState;
+use crate::{change_context::attribute_changes, state::AppState};
 
 /// Registers version 1 resources under the `/v1` path prefix.
 pub(crate) fn router() -> Router<AppState> {
@@ -110,4 +112,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
+        .route("/logs", get(logs::list))
+        .route("/logs/{entry_id}", get(logs::get))
+        .route("/logs/{resource}/{id}", get(logs::resource))
+        .route_layer(from_fn(attribute_changes))
 }

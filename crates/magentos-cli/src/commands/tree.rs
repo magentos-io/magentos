@@ -16,18 +16,13 @@ pub(crate) struct Args {
 
 /// Calls the API tree endpoint and prints its typed JSON response.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
-    let singular = match args.resource {
-        Resource::Organizations => "organization",
-        Resource::Users => "user",
-        Resource::Projects => "project",
-        Resource::Repositories => "repository",
-        Resource::Connections => "connection",
-        Resource::Tasks => "task",
-        Resource::Groups => "group",
-    };
     let response = client
         .http()
-        .get(client.versioned_endpoint(&format!("tree/{singular}/{}", args.id))?)
+        .get(client.versioned_endpoint(&format!(
+            "tree/{}/{}",
+            args.resource.singular(),
+            args.id
+        ))?)
         .send()
         .await?;
     client.print_response(response).await

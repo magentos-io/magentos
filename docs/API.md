@@ -111,7 +111,7 @@ magentos get tasks --tag team=payments
 
 ## Selected user
 
-The API has no authentication. A client may name the user it acts as in the `X-Magentos-User` header, which must be a UUID. The value is **an unverified claim**: the API records it as `actor` on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. Group deletion and every other mutation do not record it yet.
+The API has no authentication. A client may name the user it acts as in the `X-Magentos-User` header, which must be a UUID. The value is **an unverified claim**: the API records it as `actor` on every [change log](#change-log) entry and on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. A malformed value is rejected with `400` on every `/v1` route, reads included.
 
 The CLI sends the header on every request. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
 
@@ -123,6 +123,53 @@ MAGENTOS_USER_ID=<user-id> magentos get groups --mine
 ```
 
 The selection is stored in `$XDG_CONFIG_HOME/magentos/context.json`, or `~/.config/magentos/context.json`. `groups add-member` and `groups remove-member` default to the selected user, and `get --mine` uses it as `--user-id`. `--mine` on groups returns direct memberships only.
+
+## Change log
+
+The change log is the book of every modification. PostgreSQL row triggers write it in the same transaction as the change, so cascades, forced deletes, and manual SQL are all recorded, and a rolled-back change leaves no entry. Failed requests and reads are not recorded. History starts when migration `0012` runs: earlier changes are not backfilled.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/logs` | Read everything, newest first |
+| `GET /v1/logs/{resource}/{id}` | Read one resource's history |
+| `GET /v1/logs/{entry_id}` | Read one entry |
+
+`{resource}` is any public resource kind. A resource's history stays readable after it is deleted, so an unknown ID returns an empty page rather than `404`. It contains the row's own changes and those of rows that directly reference it, such as a task's tags and leases or a project's repositories. Tasks therefore appear under their repository but not under its project. A change stays filed under a parent it was detached from.
+
+Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operation` (such as `tasks.claim`), `actor`, `request_id`, `since`, `until` (RFC 3339, `since` inclusive, `until` exclusive), `before`, and `limit` (default 50, maximum 200). Pass a page's `next_before` as `before` to read the next page. A page does not include transactions still in flight, whose entries may later appear behind your cursor.
+
+```json
+{
+  "id": 42,
+  "occurred_at": "2026-11-04T10:15:00Z",
+  "transaction_id": 9182,
+  "table": "tasks",
+  "record_key": "0f3c...",
+  "change": "update",
+  "resources": ["0f3c...", "a71e..."],
+  "actor": "5d2b...",
+  "request_id": "6c1f...",
+  "operation": "tasks.claim",
+  "before": {"status": "ready", "version": 1},
+  "after": {"status": "claimed", "version": 2},
+  "delta": {
+    "status": {"before": "ready", "after": "claimed"},
+    "version": {"before": 1, "after": 2}
+  }
+}
+```
+
+`before` and `after` hold the full row (shortened above), and `delta` lists the fields that differ. `request_id` matches the `X-Request-Id` response header. `operation` and `request_id` are empty for manual SQL. Updates that change nothing are not recorded. Every lease renewal is an entry, so the log grows with agent heartbeats.
+
+Credential material never enters the log: the triggers strip ciphertext, nonces, wrapped keys, and OAuth state hashes before writing. The log does keep ordinary fields such as user names after a resource is deleted. Triggers reject `UPDATE`, `DELETE`, and `TRUNCATE` on the table, which stops application mistakes but not a database administrator.
+
+```bash
+magentos logs list --table tasks --change update
+magentos logs resource task <task-id>
+magentos logs show 42
+```
+
+Audit events and the change log answer different questions: events record domain intent and feed the outbox, while the change log records resulting state.
 
 ## Reading from trackers
 

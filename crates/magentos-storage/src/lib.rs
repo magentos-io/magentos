@@ -5,9 +5,11 @@ use aes_gcm::{
     aead::{Aead, KeyInit, OsRng, rand_core::RngCore},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod change_log;
 mod command;
 mod groups;
 mod tags;
+pub use change_log::{ChangeContext, with_change_context};
 use chrono::{DateTime, Duration, Utc};
 use command::{Executed, NewEvent, request_hash};
 use magentos_contracts::{
@@ -28,6 +30,11 @@ use url::Url;
 use uuid::Uuid;
 
 const TASK_LEASE_RESOURCE_TYPE: &str = "task";
+const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";
+const USER_CREATE_SCOPE: &str = "users.create";
+const CONNECTION_CREATE_SCOPE: &str = "connections.create";
+const OAUTH_START_SCOPE: &str = "connections.oauth.start";
+const OAUTH_CONSUME_SCOPE: &str = "connections.oauth.consume";
 const PROJECT_CREATE_SCOPE: &str = "projects.create";
 const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
 const TASK_CREATE_SCOPE: &str = "tasks.create";
@@ -400,14 +407,16 @@ impl Store {
         &self,
         request: CreateOrganizationRequest,
     ) -> Result<OrganizationResponse, StorageError> {
+        let mut transaction = self.begin_change(ORGANIZATION_CREATE_SCOPE).await?;
         let row = sqlx::query_as::<_, OrganizationRow>(
             "INSERT INTO organizations (id, name) VALUES ($1, $2)
              RETURNING id, name, created_at",
         )
         .bind(Uuid::new_v4())
         .bind(request.name)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *transaction)
         .await?;
+        transaction.commit().await?;
 
         Ok(row.into())
     }
@@ -446,14 +455,16 @@ impl Store {
         &self,
         request: CreateUserRequest,
     ) -> Result<UserResponse, StorageError> {
+        let mut transaction = self.begin_change(USER_CREATE_SCOPE).await?;
         let row = sqlx::query_as::<_, UserRow>(
             "INSERT INTO users (id, name) VALUES ($1, $2)
              RETURNING id, name, created_at",
         )
         .bind(Uuid::new_v4())
         .bind(request.name)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *transaction)
         .await?;
+        transaction.commit().await?;
 
         Ok(row.into())
     }
@@ -511,7 +522,7 @@ impl Store {
             ConnectionOwner::Organization(id) => (None, Some(id.0), None),
             ConnectionOwner::Project(id) => (None, None, Some(id.0)),
         };
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_change(CONNECTION_CREATE_SCOPE).await?;
         let secret_id = match request.credential {
             Some(credential) => {
                 let encrypted = secret_cipher.encrypt(credential.as_bytes())?;
@@ -704,7 +715,7 @@ impl Store {
         let (user_id, organization_id, project_id) = connection_owner_ids(&request.owner);
         let encrypted = secret_cipher.encrypt(code_verifier.as_bytes())?;
         let verifier_secret_id = Uuid::new_v4();
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_change(OAUTH_START_SCOPE).await?;
         insert_encrypted_secret(
             &mut transaction,
             verifier_secret_id,
@@ -754,7 +765,7 @@ impl Store {
             .as_ref()
             .ok_or(StorageError::SecretCipherNotConfigured)?;
         let state_hash = hash_value(state);
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_change(OAUTH_CONSUME_SCOPE).await?;
         let row = sqlx::query_as::<_, OAuthAuthorizationRow>(
             "SELECT user_id, organization_id, project_id, provider, name, provider_config,
                     code_verifier_secret_id
@@ -2049,6 +2060,12 @@ pub enum StorageError {
     /// The resource does not carry the requested tag.
     #[error("tag does not exist")]
     TagNotFound,
+    /// The requested change log entry is absent.
+    #[error("change log entry does not exist")]
+    ChangeLogEntryNotFound,
+    /// A persisted change log entry has an unknown kind.
+    #[error("invalid change kind: {0}")]
+    InvalidChangeKind(String),
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,

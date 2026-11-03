@@ -93,10 +93,44 @@ shape and lease behavior.
 |---|---|---|
 | GitHub | OAuth, personal access token | Metadata and encrypted credential storage |
 | GitLab | OAuth, personal access token | Metadata and encrypted credential storage |
+| Jira (Cloud) | Personal access token (API token) | Metadata and encrypted credential storage |
 | Generic Git | Public, HTTPS token, SSH key | Metadata and encrypted credential storage |
 
 Validation rejects unsupported combinations. For example, GitHub SSH-key
-connections and generic-Git OAuth connections are invalid.
+connections, Jira OAuth connections, and generic-Git OAuth connections are
+invalid.
+
+### Provider `base_url`
+
+GitHub (Enterprise Server), GitLab (self-hosted), and Jira accept a `base_url`
+in `provider_config`. Because the control plane sends authenticated requests to
+that host, it is validated when the connection is registered:
+
+- it must use `https`;
+- it must not embed credentials, a query string, or a fragment;
+- it must not name `localhost`, `*.localhost`, `*.local`, `*.internal`, or a
+  loopback, private, link-local (including cloud metadata), shared
+  (`100.64.0.0/10`), or otherwise non-public IP address.
+
+Jira requires `base_url` (the site, for example `https://acme.atlassian.net`)
+and the account `email`; the API token is the connection credential:
+
+```bash
+printf '%s' "$JIRA_API_TOKEN" | magentos connections create \
+  --name jira \
+  --owner-type organization \
+  --owner-id "$ORGANIZATION_ID" \
+  --provider jira \
+  --auth-method personal-access-token \
+  --provider-config '{"base_url":"https://acme.atlassian.net","email":"dev@acme.test"}' \
+  --credential-stdin
+```
+
+Registering a connection only validates its settings. Magentos does not yet
+call Jira, GitHub, or GitLab on the connection's behalf.
+
+The database accepts any provider key matching `^[a-z0-9_]{1,63}$`; which
+providers are usable is decided by the adapters registered in the API.
 
 `public` generic-Git connections must not include credential material. All
 other methods require a non-empty credential. The stored credential is opaque

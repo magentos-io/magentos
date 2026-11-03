@@ -51,7 +51,8 @@ impl IntoResponse for ApiError {
                 | StorageError::UserNotFound
                 | StorageError::OrganizationNotFound
                 | StorageError::ProjectNotFound
-                | StorageError::RepositoryNotFound,
+                | StorageError::RepositoryNotFound
+                | StorageError::ConnectionNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -61,7 +62,8 @@ impl IntoResponse for ApiError {
                 | StorageError::LeaseNotHeld
                 | StorageError::LeaseExpired
                 | StorageError::RetryBudgetExhausted
-                | StorageError::ExternalTicketAlreadyLinked,
+                | StorageError::ExternalTicketAlreadyLinked
+                | StorageError::ResourceHasDependents,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")

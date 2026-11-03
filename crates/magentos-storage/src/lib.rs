@@ -12,11 +12,11 @@ use magentos_contracts::{
     AgentId, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod, ConnectionId,
     ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    CreateUserRequest, LeaseResponse, OrganizationId, OrganizationResponse, ProjectId,
-    ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    RepositoryResponse, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskRepositoryResponse, TaskResponse,
-    UserId, UserResponse,
+    CreateUserRequest, DeleteResourceResponse, LeaseResponse, OrganizationId, OrganizationResponse,
+    ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TaskDetailResponse,
+    TaskExternalLinkResponse, TaskId, TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
 use sha2::{Digest, Sha256};
@@ -32,8 +32,16 @@ const TASK_CREATE_SCOPE: &str = "tasks.create";
 const TASK_CLAIM_SCOPE: &str = "tasks.claim";
 const TASK_RENEW_SCOPE: &str = "tasks.renew";
 const TASK_RELEASE_SCOPE: &str = "tasks.release";
+const ORGANIZATION_DELETE_SCOPE: &str = "organizations.delete";
+const USER_DELETE_SCOPE: &str = "users.delete";
+const PROJECT_DELETE_SCOPE: &str = "projects.delete";
+const REPOSITORY_DELETE_SCOPE: &str = "repositories.delete";
+const CONNECTION_DELETE_SCOPE: &str = "connections.delete";
+const TASK_DELETE_SCOPE: &str = "tasks.delete";
 const DEFAULT_TASK_LIST_LIMIT: u32 = 50;
 const MAX_TASK_LIST_LIMIT: u32 = 200;
+const DEFAULT_LIST_LIMIT: u32 = 50;
+const MAX_LIST_LIMIT: u32 = 200;
 const MAX_LEASE_DURATION_SECONDS: u32 = 300;
 const OAUTH_AUTHORIZATION_TTL_MINUTES: i64 = 10;
 
@@ -357,6 +365,35 @@ impl Store {
         Ok(row.into())
     }
 
+    /// Returns an organization by its stable identifier.
+    pub async fn get_organization(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<OrganizationResponse, StorageError> {
+        let row = sqlx::query_as::<_, OrganizationRow>(
+            "SELECT id, name, created_at FROM organizations WHERE id = $1",
+        )
+        .bind(organization_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::OrganizationNotFound)?;
+        Ok(row.into())
+    }
+
+    /// Lists organizations oldest first.
+    pub async fn list_organizations(
+        &self,
+        limit: Option<u32>,
+    ) -> Result<Vec<OrganizationResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, OrganizationRow>(
+            "SELECT id, name, created_at FROM organizations ORDER BY created_at, id LIMIT $1",
+        )
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(OrganizationResponse::from).collect())
+    }
+
     /// Persists a user that can own projects and connections.
     pub async fn create_user(
         &self,
@@ -372,6 +409,28 @@ impl Store {
         .await?;
 
         Ok(row.into())
+    }
+
+    /// Returns a user by its stable identifier.
+    pub async fn get_user(&self, user_id: UserId) -> Result<UserResponse, StorageError> {
+        let row =
+            sqlx::query_as::<_, UserRow>("SELECT id, name, created_at FROM users WHERE id = $1")
+                .bind(user_id.0)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(StorageError::UserNotFound)?;
+        Ok(row.into())
+    }
+
+    /// Lists users oldest first.
+    pub async fn list_users(&self, limit: Option<u32>) -> Result<Vec<UserResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, UserRow>(
+            "SELECT id, name, created_at FROM users ORDER BY created_at, id LIMIT $1",
+        )
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(UserResponse::from).collect())
     }
 
     /// Persists a provider or generic Git connection and encrypts any supplied credential.
@@ -448,6 +507,56 @@ impl Store {
         transaction.commit().await?;
 
         row.try_into()
+    }
+
+    /// Returns a connection by its stable identifier without credential material.
+    pub async fn get_connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<ConnectionResponse, StorageError> {
+        let row = sqlx::query_as::<_, ConnectionRow>(
+            "SELECT id, user_id, organization_id, project_id, provider, auth_method, name,
+                    provider_config, status, created_at
+             FROM connections WHERE id = $1",
+        )
+        .bind(connection_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::ConnectionNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists connections oldest first, optionally filtered by owner, provider, or status.
+    pub async fn list_connections(
+        &self,
+        user_id: Option<UserId>,
+        organization_id: Option<OrganizationId>,
+        project_id: Option<ProjectId>,
+        provider: Option<String>,
+        status: Option<String>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ConnectionResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, ConnectionRow>(
+            "SELECT id, user_id, organization_id, project_id, provider, auth_method, name,
+                    provider_config, status, created_at
+             FROM connections
+             WHERE ($1::uuid IS NULL OR user_id = $1)
+               AND ($2::uuid IS NULL OR organization_id = $2)
+               AND ($3::uuid IS NULL OR project_id = $3)
+               AND ($4::text IS NULL OR provider = $4)
+               AND ($5::text IS NULL OR status = $5)
+             ORDER BY created_at, id
+             LIMIT $6",
+        )
+        .bind(user_id.map(|id| id.0))
+        .bind(organization_id.map(|id| id.0))
+        .bind(project_id.map(|id| id.0))
+        .bind(provider)
+        .bind(status)
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(ConnectionResponse::try_from).collect()
     }
 
     /// Begins a single-use PKCE OAuth authorization and returns the provider URL.
@@ -657,6 +766,44 @@ impl Store {
         .await
     }
 
+    /// Returns a project by its stable identifier.
+    pub async fn get_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<ProjectResponse, StorageError> {
+        let row = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, name, organization_id, user_id, created_at FROM projects WHERE id = $1",
+        )
+        .bind(project_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::ProjectNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists projects oldest first, optionally filtered by direct owner.
+    pub async fn list_projects(
+        &self,
+        organization_id: Option<OrganizationId>,
+        user_id: Option<UserId>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ProjectResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, name, organization_id, user_id, created_at
+             FROM projects
+             WHERE ($1::uuid IS NULL OR organization_id = $1)
+               AND ($2::uuid IS NULL OR user_id = $2)
+             ORDER BY created_at, id
+             LIMIT $3",
+        )
+        .bind(organization_id.map(|id| id.0))
+        .bind(user_id.map(|id| id.0))
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(ProjectResponse::try_from).collect()
+    }
+
     /// Registers a repository under an existing project.
     ///
     /// Repeating the same key and input returns the original repository.
@@ -714,6 +861,42 @@ impl Store {
             },
         )
         .await
+    }
+
+    /// Returns a repository by its stable identifier.
+    pub async fn get_repository(
+        &self,
+        repository_id: RepositoryId,
+    ) -> Result<RepositoryResponse, StorageError> {
+        let row = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
+             FROM repositories WHERE id = $1",
+        )
+        .bind(repository_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::RepositoryNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists repositories oldest first, optionally filtered by project.
+    pub async fn list_repositories(
+        &self,
+        project_id: Option<ProjectId>,
+        limit: Option<u32>,
+    ) -> Result<Vec<RepositoryResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
+             FROM repositories
+             WHERE ($1::uuid IS NULL OR project_id = $1)
+             ORDER BY created_at, id
+             LIMIT $2",
+        )
+        .bind(project_id.map(|id| id.0))
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(RepositoryResponse::try_from).collect()
     }
 
     /// Creates a ready task against an immutable Git baseline.
@@ -1093,6 +1276,449 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(TaskResponse::from).collect())
     }
+
+    /// Deletes an organization and, when requested, its owned resource context.
+    pub async fn delete_organization(
+        &self,
+        id: OrganizationId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(
+            ResourceKind::Organization,
+            id.0,
+            force,
+            key,
+            ORGANIZATION_DELETE_SCOPE,
+        )
+        .await
+    }
+
+    /// Deletes a user and, when requested, its owned resource context.
+    pub async fn delete_user(
+        &self,
+        id: UserId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(ResourceKind::User, id.0, force, key, USER_DELETE_SCOPE)
+            .await
+    }
+
+    /// Deletes a project and, when requested, its owned resource context.
+    pub async fn delete_project(
+        &self,
+        id: ProjectId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(
+            ResourceKind::Project,
+            id.0,
+            force,
+            key,
+            PROJECT_DELETE_SCOPE,
+        )
+        .await
+    }
+
+    /// Deletes a repository and, when requested, its tasks.
+    pub async fn delete_repository(
+        &self,
+        id: RepositoryId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(
+            ResourceKind::Repository,
+            id.0,
+            force,
+            key,
+            REPOSITORY_DELETE_SCOPE,
+        )
+        .await
+    }
+
+    /// Deletes a connection and safely detaches its references when forced.
+    pub async fn delete_connection(
+        &self,
+        id: ConnectionId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(
+            ResourceKind::Connection,
+            id.0,
+            force,
+            key,
+            CONNECTION_DELETE_SCOPE,
+        )
+        .await
+    }
+
+    /// Deletes a task and its coordination records when forced.
+    pub async fn delete_task(
+        &self,
+        id: TaskId,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        self.delete_resource(ResourceKind::Task, id.0, force, key, TASK_DELETE_SCOPE)
+            .await
+    }
+
+    async fn delete_resource(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        force: bool,
+        key: &str,
+        scope: &'static str,
+    ) -> Result<DeleteResourceResponse, StorageError> {
+        let hash = request_hash(scope, &(id, force))?;
+        self.run_command(scope, key, &hash, 200, async |transaction| {
+            let exists = sqlx::query_scalar::<_, bool>(&format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE id = $1 FOR UPDATE)",
+                resource.path()
+            ))
+            .bind(id)
+            .fetch_one(&mut **transaction)
+            .await?;
+            if !exists {
+                return Err(not_found(resource));
+            }
+            let has_dependents = has_dependents(transaction, resource, id).await?;
+            if has_dependents && !force {
+                return Err(StorageError::ResourceHasDependents);
+            }
+            if force {
+                remove_dependents(transaction, resource, id).await?;
+            }
+            let affected = sqlx::query(&format!("DELETE FROM {} WHERE id = $1", resource.path()))
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?
+                .rows_affected();
+            if affected != 1 {
+                return Err(not_found(resource));
+            }
+            sqlx::query(
+                "DELETE FROM encrypted_secrets secret WHERE NOT EXISTS (SELECT 1 FROM connections WHERE secret_id=secret.id)
+                 AND NOT EXISTS (SELECT 1 FROM oauth_authorizations WHERE code_verifier_secret_id=secret.id)
+                 AND NOT EXISTS (SELECT 1 FROM oauth_provider_configurations WHERE client_secret_id=secret.id)",
+            ).execute(&mut **transaction).await?;
+            let response = DeleteResourceResponse { resource, id, forced: force };
+            let event = NewEvent::new(
+                resource.aggregate_type(), id, "magentos.resource.deleted.v1", &response,
+            )?;
+            Ok(Executed { response, events: vec![event] })
+        }).await
+    }
+
+    /// Returns the ownership context below a resource without credential material.
+    pub async fn resource_tree(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+    ) -> Result<ResourceTreeResponse, StorageError> {
+        let root = self
+            .tree_node(resource, id)
+            .await?
+            .ok_or_else(|| not_found(resource))?;
+        Ok(ResourceTreeResponse {
+            root: self.populate_tree(root).await?,
+        })
+    }
+
+    async fn tree_node(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+    ) -> Result<Option<ResourceTreeNode>, StorageError> {
+        let row = match resource {
+            ResourceKind::Organization => {
+                sqlx::query_as::<_, (Uuid, String)>(
+                    "SELECT id, name FROM organizations WHERE id=$1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            ResourceKind::User => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM users WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+            ResourceKind::Project => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM projects WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+            ResourceKind::Repository => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM repositories WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+            ResourceKind::Connection => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM connections WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+            ResourceKind::Task => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, title FROM tasks WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+        };
+        Ok(row.map(|(id, name)| ResourceTreeNode {
+            resource,
+            id,
+            name,
+            children: Vec::new(),
+        }))
+    }
+
+    async fn populate_tree(
+        &self,
+        mut node: ResourceTreeNode,
+    ) -> Result<ResourceTreeNode, StorageError> {
+        let children: Vec<(ResourceKind, Uuid)> = match node.resource {
+            ResourceKind::Organization => sqlx::query_as::<_, (Uuid,)>(
+                "SELECT id FROM projects WHERE organization_id=$1 ORDER BY created_at,id",
+            )
+            .bind(node.id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(id,)| (ResourceKind::Project, id))
+            .chain(
+                sqlx::query_as::<_, (Uuid,)>(
+                    "SELECT id FROM connections WHERE organization_id=$1 ORDER BY created_at,id",
+                )
+                .bind(node.id)
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|(id,)| (ResourceKind::Connection, id)),
+            )
+            .collect(),
+            ResourceKind::User => sqlx::query_as::<_, (Uuid,)>(
+                "SELECT id FROM projects WHERE user_id=$1 ORDER BY created_at,id",
+            )
+            .bind(node.id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(id,)| (ResourceKind::Project, id))
+            .chain(
+                sqlx::query_as::<_, (Uuid,)>(
+                    "SELECT id FROM connections WHERE user_id=$1 ORDER BY created_at,id",
+                )
+                .bind(node.id)
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|(id,)| (ResourceKind::Connection, id)),
+            )
+            .collect(),
+            ResourceKind::Project => sqlx::query_as::<_, (Uuid,)>(
+                "SELECT id FROM repositories WHERE project_id=$1 ORDER BY created_at,id",
+            )
+            .bind(node.id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(id,)| (ResourceKind::Repository, id))
+            .chain(
+                sqlx::query_as::<_, (Uuid,)>(
+                    "SELECT id FROM connections WHERE project_id=$1 ORDER BY created_at,id",
+                )
+                .bind(node.id)
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|(id,)| (ResourceKind::Connection, id)),
+            )
+            .collect(),
+            ResourceKind::Repository => sqlx::query_as::<_, (Uuid,)>(
+                "SELECT id FROM tasks WHERE repository_id=$1 ORDER BY created_at,id",
+            )
+            .bind(node.id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|(id,)| (ResourceKind::Task, id))
+            .collect(),
+            ResourceKind::Connection | ResourceKind::Task => Vec::new(),
+        };
+        for (resource, id) in children {
+            let child = self
+                .tree_node(resource, id)
+                .await?
+                .expect("selected child exists");
+            node.children
+                .push(Box::pin(self.populate_tree(child)).await?);
+        }
+        Ok(node)
+    }
+}
+
+fn list_limit(limit: Option<u32>) -> u32 {
+    limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT)
+}
+
+fn not_found(resource: ResourceKind) -> StorageError {
+    match resource {
+        ResourceKind::Organization => StorageError::OrganizationNotFound,
+        ResourceKind::User => StorageError::UserNotFound,
+        ResourceKind::Project => StorageError::ProjectNotFound,
+        ResourceKind::Repository => StorageError::RepositoryNotFound,
+        ResourceKind::Connection => StorageError::ConnectionNotFound,
+        ResourceKind::Task => StorageError::TaskNotFound,
+    }
+}
+
+async fn has_dependents(
+    transaction: &mut Transaction<'_, Postgres>,
+    resource: ResourceKind,
+    id: Uuid,
+) -> Result<bool, StorageError> {
+    let query = match resource {
+        ResourceKind::Organization => {
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1)"
+        }
+        ResourceKind::User => {
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
+        }
+        ResourceKind::Project => {
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1)"
+        }
+        ResourceKind::Repository => "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1)",
+        ResourceKind::Connection => {
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE connection_id=$1 UNION ALL SELECT 1 FROM task_external_links WHERE connection_id=$1)"
+        }
+        ResourceKind::Task => {
+            "SELECT EXISTS(SELECT 1 FROM task_external_links WHERE task_id=$1 UNION ALL SELECT 1 FROM task_dependencies WHERE task_id=$1 OR depends_on_task_id=$1 UNION ALL SELECT 1 FROM leases WHERE resource_type='task' AND resource_id=$1)"
+        }
+    };
+    Ok(sqlx::query_scalar(query)
+        .bind(id)
+        .fetch_one(&mut **transaction)
+        .await?)
+}
+
+async fn remove_dependents(
+    transaction: &mut Transaction<'_, Postgres>,
+    resource: ResourceKind,
+    id: Uuid,
+) -> Result<(), StorageError> {
+    let task_predicate = match resource {
+        ResourceKind::Organization => {
+            "repository_id IN (SELECT repository.id FROM repositories repository JOIN projects project ON project.id=repository.project_id WHERE project.organization_id=$1)"
+        }
+        ResourceKind::User => {
+            "repository_id IN (SELECT repository.id FROM repositories repository JOIN projects project ON project.id=repository.project_id WHERE project.user_id=$1)"
+        }
+        ResourceKind::Project => {
+            "repository_id IN (SELECT id FROM repositories WHERE project_id=$1)"
+        }
+        ResourceKind::Repository => "repository_id=$1",
+        ResourceKind::Task => "id=$1",
+        ResourceKind::Connection => "",
+    };
+    if resource != ResourceKind::Connection {
+        let task_ids = format!("SELECT id FROM tasks WHERE {task_predicate}");
+        for query in [
+            format!(
+                "DELETE FROM task_dependencies WHERE task_id IN ({task_ids}) OR depends_on_task_id IN ({task_ids})"
+            ),
+            format!("DELETE FROM task_external_links WHERE task_id IN ({task_ids})"),
+            format!(
+                "DELETE FROM leases WHERE resource_type='task' AND resource_id IN ({task_ids})"
+            ),
+            format!("DELETE FROM tasks WHERE {task_predicate}"),
+        ] {
+            sqlx::query(&query)
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?;
+        }
+    }
+    match resource {
+        ResourceKind::Organization | ResourceKind::User | ResourceKind::Project => {
+            let owner_column = match resource {
+                ResourceKind::Organization => "organization_id",
+                ResourceKind::User => "user_id",
+                ResourceKind::Project => "project_id",
+                _ => unreachable!(),
+            };
+            let project_filter = match resource {
+                ResourceKind::Organization => "organization_id=$1",
+                ResourceKind::User => "user_id=$1",
+                ResourceKind::Project => "id=$1",
+                _ => unreachable!(),
+            };
+            let connection_ids = match resource {
+                ResourceKind::Project => {
+                    "SELECT id FROM connections WHERE project_id=$1".to_owned()
+                }
+                _ => format!(
+                    "SELECT id FROM connections WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"
+                ),
+            };
+            sqlx::query(&format!("DELETE FROM oauth_authorizations WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
+                .bind(id).execute(&mut **transaction).await?;
+            sqlx::query(&format!("UPDATE repositories SET connection_id=NULL WHERE connection_id IN ({connection_ids})"))
+                .bind(id).execute(&mut **transaction).await?;
+            sqlx::query(&format!(
+                "DELETE FROM task_external_links WHERE connection_id IN ({connection_ids})"
+            ))
+            .bind(id)
+            .execute(&mut **transaction)
+            .await?;
+            sqlx::query(&format!(
+                "DELETE FROM connections WHERE id IN ({connection_ids})"
+            ))
+            .bind(id)
+            .execute(&mut **transaction)
+            .await?;
+            if resource != ResourceKind::Project {
+                sqlx::query(&format!("DELETE FROM repositories WHERE project_id IN (SELECT id FROM projects WHERE {project_filter})"))
+                    .bind(id).execute(&mut **transaction).await?;
+                sqlx::query(&format!("DELETE FROM projects WHERE {project_filter}"))
+                    .bind(id)
+                    .execute(&mut **transaction)
+                    .await?;
+            } else {
+                sqlx::query("DELETE FROM repositories WHERE project_id=$1")
+                    .bind(id)
+                    .execute(&mut **transaction)
+                    .await?;
+            }
+        }
+        ResourceKind::Connection => {
+            sqlx::query("UPDATE repositories SET connection_id=NULL WHERE connection_id=$1")
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?;
+            sqlx::query("DELETE FROM task_external_links WHERE connection_id=$1")
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?;
+        }
+        ResourceKind::Repository | ResourceKind::Task => {}
+    }
+    sqlx::query(
+        "DELETE FROM encrypted_secrets secret WHERE NOT EXISTS (SELECT 1 FROM connections WHERE secret_id=secret.id)
+         AND NOT EXISTS (SELECT 1 FROM oauth_authorizations WHERE code_verifier_secret_id=secret.id)
+         AND NOT EXISTS (SELECT 1 FROM oauth_provider_configurations WHERE client_secret_id=secret.id)",
+    ).execute(&mut **transaction).await?;
+    Ok(())
 }
 
 /// Reads PostgreSQL's transaction timestamp, the authority for lease expiry.
@@ -1198,6 +1824,12 @@ pub enum StorageError {
     /// The requested repository is absent.
     #[error("repository does not exist")]
     RepositoryNotFound,
+    /// The resource has dependent records and requires an explicit force delete.
+    #[error("resource has dependent records; retry with force")]
+    ResourceHasDependents,
+    /// The requested connection is absent.
+    #[error("connection does not exist")]
+    ConnectionNotFound,
     /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,

@@ -6,6 +6,10 @@ use magentos_contracts::{ConnectionAuthMethod, ConnectionProvider};
 use serde_json::Value;
 use thiserror::Error;
 
+mod base_url;
+
+pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
+
 /// Lifecycle state of a logical unit of development work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskStatus {
@@ -107,14 +111,23 @@ pub struct ConnectionProviderRegistry {
 }
 
 impl ConnectionProviderRegistry {
-    /// Registers the built-in GitHub, GitLab, and generic-Git adapters.
+    /// Registers the built-in GitHub, GitLab, Jira, and generic-Git adapters
+    /// with the strict [`BaseUrlPolicy`].
     pub fn with_builtin() -> Self {
+        Self::with_builtin_policy(BaseUrlPolicy::default())
+    }
+
+    /// Registers the built-in adapters with an explicit `base_url` policy.
+    pub fn with_builtin_policy(policy: BaseUrlPolicy) -> Self {
         let mut registry = Self::default();
         registry
-            .register(GithubAdapter)
+            .register(GithubAdapter { policy })
             .expect("builtin provider kinds must be unique");
         registry
-            .register(GitlabAdapter)
+            .register(GitlabAdapter { policy })
+            .expect("builtin provider kinds must be unique");
+        registry
+            .register(JiraAdapter { policy })
             .expect("builtin provider kinds must be unique");
         registry
             .register(GenericGitAdapter)
@@ -171,9 +184,17 @@ pub enum ConnectionProviderError {
     /// The provider received non-object configuration.
     #[error("provider configuration must be a JSON object")]
     InvalidConfiguration,
+    /// The configured `base_url` is malformed or names a disallowed host.
+    #[error("provider base_url {0}")]
+    InvalidBaseUrl(&'static str),
+    /// A setting the provider requires is absent or malformed.
+    #[error("provider configuration requires {0}")]
+    MissingSetting(&'static str),
 }
 
-struct GithubAdapter;
+struct GithubAdapter {
+    policy: BaseUrlPolicy,
+}
 
 impl ConnectionProviderAdapter for GithubAdapter {
     fn kind(&self) -> &str {
@@ -192,11 +213,14 @@ impl ConnectionProviderAdapter for GithubAdapter {
                 ConnectionAuthMethod::OAuth,
                 ConnectionAuthMethod::PersonalAccessToken,
             ],
-        )
+        )?;
+        validate_optional_base_url(provider_config, self.policy)
     }
 }
 
-struct GitlabAdapter;
+struct GitlabAdapter {
+    policy: BaseUrlPolicy,
+}
 
 impl ConnectionProviderAdapter for GitlabAdapter {
     fn kind(&self) -> &str {
@@ -215,7 +239,60 @@ impl ConnectionProviderAdapter for GitlabAdapter {
                 ConnectionAuthMethod::OAuth,
                 ConnectionAuthMethod::PersonalAccessToken,
             ],
-        )
+        )?;
+        validate_optional_base_url(provider_config, self.policy)
+    }
+}
+
+/// Jira Cloud authenticated with an account email and an API token.
+///
+/// `provider_config` must carry the site `base_url` and the account `email`;
+/// the API token is the connection credential. OAuth is not supported yet.
+struct JiraAdapter {
+    policy: BaseUrlPolicy,
+}
+
+impl ConnectionProviderAdapter for JiraAdapter {
+    fn kind(&self) -> &str {
+        "jira"
+    }
+
+    fn validate_connection(
+        &self,
+        auth_method: ConnectionAuthMethod,
+        provider_config: &Value,
+    ) -> Result<(), ConnectionProviderError> {
+        validate_provider_configuration(
+            auth_method,
+            provider_config,
+            &[ConnectionAuthMethod::PersonalAccessToken],
+        )?;
+        if provider_config.get("base_url").is_none() {
+            return Err(ConnectionProviderError::MissingSetting("base_url"));
+        }
+        validate_optional_base_url(provider_config, self.policy)?;
+        let email = provider_config
+            .get("email")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+            .ok_or(ConnectionProviderError::MissingSetting("email"))?;
+        if !email.contains('@') {
+            return Err(ConnectionProviderError::MissingSetting("a valid email"));
+        }
+        Ok(())
+    }
+}
+
+/// Validates `base_url` when the configuration supplies one.
+fn validate_optional_base_url(
+    provider_config: &Value,
+    policy: BaseUrlPolicy,
+) -> Result<(), ConnectionProviderError> {
+    match provider_config.get("base_url") {
+        None => Ok(()),
+        Some(Value::String(value)) => validate_base_url(value, policy).map(|_| ()),
+        Some(_) => Err(ConnectionProviderError::InvalidBaseUrl("must be a string")),
     }
 }
 
@@ -331,6 +408,117 @@ mod tests {
             registry.validate_connection(&github, ConnectionAuthMethod::SshKey, &json!({})),
             Err(ConnectionProviderError::UnsupportedAuthenticationMethod)
         ));
+    }
+
+    fn validate(
+        provider: &str,
+        auth_method: ConnectionAuthMethod,
+        config: serde_json::Value,
+    ) -> Result<(), ConnectionProviderError> {
+        ConnectionProviderRegistry::with_builtin().validate_connection(
+            &ConnectionProvider::new(provider).expect("provider kind"),
+            auth_method,
+            &config,
+        )
+    }
+
+    #[test]
+    fn jira_needs_an_api_token_a_site_url_and_an_email() {
+        let pat = ConnectionAuthMethod::PersonalAccessToken;
+        let config = json!({"base_url": "https://acme.atlassian.net", "email": "dev@acme.test"});
+        assert!(validate("jira", pat, config).is_ok());
+
+        assert!(matches!(
+            validate(
+                "jira",
+                ConnectionAuthMethod::OAuth,
+                json!({"base_url": "https://acme.atlassian.net", "email": "dev@acme.test"}),
+            ),
+            Err(ConnectionProviderError::UnsupportedAuthenticationMethod)
+        ));
+        assert!(matches!(
+            validate("jira", pat, json!({"email": "dev@acme.test"})),
+            Err(ConnectionProviderError::MissingSetting("base_url"))
+        ));
+        assert!(matches!(
+            validate(
+                "jira",
+                pat,
+                json!({"base_url": "https://acme.atlassian.net"})
+            ),
+            Err(ConnectionProviderError::MissingSetting("email"))
+        ));
+        assert!(matches!(
+            validate(
+                "jira",
+                pat,
+                json!({"base_url": "https://acme.atlassian.net", "email": "not-an-email"}),
+            ),
+            Err(ConnectionProviderError::MissingSetting(_))
+        ));
+    }
+
+    #[test]
+    fn jira_rejects_unsafe_site_urls() {
+        let pat = ConnectionAuthMethod::PersonalAccessToken;
+        for base_url in [
+            "http://acme.atlassian.net",
+            "https://169.254.169.254",
+            "https://localhost",
+        ] {
+            assert!(
+                matches!(
+                    validate(
+                        "jira",
+                        pat,
+                        json!({"base_url": base_url, "email": "dev@acme.test"})
+                    ),
+                    Err(ConnectionProviderError::InvalidBaseUrl(_))
+                ),
+                "{base_url}"
+            );
+        }
+    }
+
+    #[test]
+    fn github_and_gitlab_validate_an_optional_base_url() {
+        let pat = ConnectionAuthMethod::PersonalAccessToken;
+        for provider in ["github", "gitlab"] {
+            assert!(validate(provider, pat, json!({})).is_ok());
+            assert!(
+                validate(
+                    provider,
+                    pat,
+                    json!({"base_url": "https://git.example.com"})
+                )
+                .is_ok()
+            );
+            assert!(matches!(
+                validate(provider, pat, json!({"base_url": "http://git.example.com"})),
+                Err(ConnectionProviderError::InvalidBaseUrl(_))
+            ));
+            assert!(matches!(
+                validate(provider, pat, json!({"base_url": 7})),
+                Err(ConnectionProviderError::InvalidBaseUrl(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn the_development_policy_lets_adapters_target_local_trackers() {
+        let registry = ConnectionProviderRegistry::with_builtin_policy(super::BaseUrlPolicy {
+            allow_private_hosts: true,
+        });
+        let github = ConnectionProvider::new("github").expect("provider kind");
+        assert!(
+            registry
+                .validate_connection(
+                    &github,
+                    ConnectionAuthMethod::PersonalAccessToken,
+                    &json!({"base_url": "http://127.0.0.1:9999"}),
+                )
+                .is_ok()
+        );
     }
 
     #[test]

@@ -59,6 +59,7 @@ impl IntoResponse for ApiError {
                 StorageError::TaskAlreadyClaimed
                 | StorageError::TaskNotClaimable
                 | StorageError::ConnectionNotUsable
+                | StorageError::ConnectionNotActive
                 | StorageError::LeaseNotHeld
                 | StorageError::LeaseExpired
                 | StorageError::RetryBudgetExhausted
@@ -138,10 +139,15 @@ mod tests {
 
     #[tokio::test]
     async fn unusable_connections_conflict() {
-        let (status, body) = render(StorageError::ConnectionNotUsable.into()).await;
+        for error in [
+            StorageError::ConnectionNotUsable,
+            StorageError::ConnectionNotActive,
+        ] {
+            let (status, body) = render(error.into()).await;
 
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["code"], "CONFLICT");
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["code"], "CONFLICT");
+        }
     }
 
     #[tokio::test]

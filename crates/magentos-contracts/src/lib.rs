@@ -7,6 +7,15 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod tracker;
+
+pub use tracker::{
+    DEFAULT_TRACKER_PAGE_SIZE, MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE,
+    MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue, TrackerContainer, TrackerContainerKind,
+    TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState, validate_new_tracker_issue,
+    validate_tracker_page,
+};
+
 macro_rules! id_type {
     ($name:ident) => {
         #[doc = concat!("Opaque identifier for a ", stringify!($name), " resource.")]
@@ -677,6 +686,14 @@ pub enum ValidationError {
     /// A list limit of zero was requested.
     #[error("limit must be greater than zero")]
     InvalidListLimit,
+    /// A field exceeded its maximum length.
+    #[error("{field} must be at most {max} characters")]
+    TooLong {
+        /// Name of the offending field.
+        field: &'static str,
+        /// Maximum accepted length.
+        max: usize,
+    },
 }
 
 #[cfg(test)]

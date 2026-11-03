@@ -70,6 +70,43 @@ pub struct PendingOAuthAuthorization {
     pub code_verifier: String,
 }
 
+/// A connection's decrypted credential for server-side provider calls.
+///
+/// This value exists only inside the API and worker processes. Its `Debug`
+/// output is redacted, and it must never be serialized, logged, returned from
+/// an endpoint, or handed to a runner.
+#[derive(Clone)]
+pub struct ConnectionCredential {
+    /// Connection the credential belongs to.
+    pub connection_id: ConnectionId,
+    /// Provider kind that selects the adapter.
+    pub provider: ConnectionProvider,
+    /// Credential method used by the connection.
+    pub auth_method: ConnectionAuthMethod,
+    /// Non-secret provider settings, such as `base_url` or `email`.
+    pub provider_config: serde_json::Value,
+    secret: Option<String>,
+}
+
+impl ConnectionCredential {
+    /// Returns the decrypted secret, absent for public connections.
+    pub fn secret(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+}
+
+impl std::fmt::Debug for ConnectionCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ConnectionCredential")
+            .field("connection_id", &self.connection_id)
+            .field("provider", &self.provider)
+            .field("auth_method", &self.auth_method)
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Encrypts credentials with a per-secret data key wrapped by the configured root key.
 #[derive(Clone)]
 pub struct SecretCipher {
@@ -300,20 +337,28 @@ async fn load_encrypted_secret(
     .fetch_optional(&mut **transaction)
     .await?
     .ok_or(StorageError::OAuthConfigurationInvalid)?;
-    let nonce: [u8; 12] = row
-        .nonce
-        .try_into()
-        .map_err(|_| StorageError::SecretEncryption)?;
-    let wrapping_nonce: [u8; 12] = row
-        .wrapping_nonce
-        .try_into()
-        .map_err(|_| StorageError::SecretEncryption)?;
-    Ok(EncryptedSecret {
-        ciphertext: row.ciphertext,
-        nonce,
-        wrapped_key: row.wrapped_key,
-        wrapping_nonce,
-    })
+    EncryptedSecret::try_from(row)
+}
+
+impl TryFrom<EncryptedSecretRow> for EncryptedSecret {
+    type Error = StorageError;
+
+    fn try_from(row: EncryptedSecretRow) -> Result<Self, Self::Error> {
+        let nonce: [u8; 12] = row
+            .nonce
+            .try_into()
+            .map_err(|_| StorageError::SecretEncryption)?;
+        let wrapping_nonce: [u8; 12] = row
+            .wrapping_nonce
+            .try_into()
+            .map_err(|_| StorageError::SecretEncryption)?;
+        Ok(Self {
+            ciphertext: row.ciphertext,
+            nonce,
+            wrapped_key: row.wrapped_key,
+            wrapping_nonce,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -524,6 +569,85 @@ impl Store {
         .await?
         .ok_or(StorageError::ConnectionNotFound)?;
         row.try_into()
+    }
+
+    /// Loads and decrypts a connection's credential for a server-side provider call.
+    ///
+    /// This performs no ownership check: the caller must already have authorized
+    /// the operation. Prefer [`Self::connection_credential_for_project`] whenever
+    /// the operation acts on behalf of a project. Revoked connections and
+    /// connections awaiting reconnection are rejected with
+    /// [`StorageError::ConnectionNotActive`].
+    pub async fn connection_credential(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<ConnectionCredential, StorageError> {
+        let row = sqlx::query_as::<_, ConnectionCredentialRow>(
+            "SELECT c.provider, c.auth_method, c.provider_config, c.status,
+                    s.ciphertext, s.nonce, s.wrapped_key, s.wrapping_nonce
+             FROM connections c
+             LEFT JOIN encrypted_secrets s ON s.id = c.secret_id
+             WHERE c.id = $1",
+        )
+        .bind(connection_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::ConnectionNotFound)?;
+        if row.status != "active" {
+            return Err(StorageError::ConnectionNotActive);
+        }
+
+        let provider =
+            ConnectionProvider::new(row.provider).map_err(|_| StorageError::InvalidConnection)?;
+        let auth_method = parse_connection_auth_method(&row.auth_method)?;
+        let secret = match (
+            row.ciphertext,
+            row.nonce,
+            row.wrapped_key,
+            row.wrapping_nonce,
+        ) {
+            (Some(ciphertext), Some(nonce), Some(wrapped_key), Some(wrapping_nonce)) => {
+                let cipher = self
+                    .secret_cipher
+                    .as_ref()
+                    .ok_or(StorageError::SecretCipherNotConfigured)?;
+                let encrypted = EncryptedSecret::try_from(EncryptedSecretRow {
+                    ciphertext,
+                    nonce,
+                    wrapped_key,
+                    wrapping_nonce,
+                })?;
+                let plaintext = cipher.decrypt(&encrypted)?;
+                Some(
+                    String::from_utf8(plaintext)
+                        .map_err(|_| StorageError::InvalidSecretEncoding)?,
+                )
+            }
+            _ => None,
+        };
+
+        Ok(ConnectionCredential {
+            connection_id,
+            provider,
+            auth_method,
+            provider_config: row.provider_config.0,
+            secret,
+        })
+    }
+
+    /// Like [`Self::connection_credential`], but only when the project may use the connection.
+    ///
+    /// A connection is usable by a project when the project, or the project's
+    /// direct user or organization owner, owns it.
+    pub async fn connection_credential_for_project(
+        &self,
+        connection_id: ConnectionId,
+        project_id: ProjectId,
+    ) -> Result<ConnectionCredential, StorageError> {
+        if !connection_usable_by_project(&self.pool, connection_id.0, project_id.0).await? {
+            return Err(StorageError::ConnectionNotUsable);
+        }
+        self.connection_credential(connection_id).await
     }
 
     /// Lists connections oldest first, optionally filtered by owner, provider, or status.
@@ -1804,6 +1928,17 @@ fn connection_auth_method_name(auth_method: ConnectionAuthMethod) -> &'static st
     }
 }
 
+fn parse_connection_auth_method(value: &str) -> Result<ConnectionAuthMethod, StorageError> {
+    Ok(match value {
+        "oauth" => ConnectionAuthMethod::OAuth,
+        "personal_access_token" => ConnectionAuthMethod::PersonalAccessToken,
+        "public" => ConnectionAuthMethod::Public,
+        "https_token" => ConnectionAuthMethod::HttpsToken,
+        "ssh_key" => ConnectionAuthMethod::SshKey,
+        _ => return Err(StorageError::InvalidConnection),
+    })
+}
+
 #[derive(Debug, Error)]
 pub enum StorageError {
     /// PostgreSQL rejected or failed to execute an operation.
@@ -1893,6 +2028,9 @@ pub enum StorageError {
     /// The connection is not owned by the repository's project or its direct owner.
     #[error("connection cannot be used by the repository project")]
     ConnectionNotUsable,
+    /// The connection is revoked or needs to be reconnected before use.
+    #[error("connection is not active")]
+    ConnectionNotActive,
     /// A command input or response could not be encoded as JSON.
     #[error("command payload could not be serialized")]
     Serialization(#[from] serde_json::Error),
@@ -2126,6 +2264,18 @@ struct EncryptedSecretRow {
 }
 
 #[derive(FromRow)]
+struct ConnectionCredentialRow {
+    provider: String,
+    auth_method: String,
+    provider_config: Json<serde_json::Value>,
+    status: String,
+    ciphertext: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    wrapped_key: Option<Vec<u8>>,
+    wrapping_nonce: Option<Vec<u8>>,
+}
+
+#[derive(FromRow)]
 struct OAuthAuthorizationRow {
     user_id: Option<Uuid>,
     organization_id: Option<Uuid>,
@@ -2158,14 +2308,7 @@ impl TryFrom<ConnectionRow> for ConnectionResponse {
         };
         let provider =
             ConnectionProvider::new(row.provider).map_err(|_| StorageError::InvalidConnection)?;
-        let auth_method = match row.auth_method.as_str() {
-            "oauth" => ConnectionAuthMethod::OAuth,
-            "personal_access_token" => ConnectionAuthMethod::PersonalAccessToken,
-            "public" => ConnectionAuthMethod::Public,
-            "https_token" => ConnectionAuthMethod::HttpsToken,
-            "ssh_key" => ConnectionAuthMethod::SshKey,
-            _ => return Err(StorageError::InvalidConnection),
-        };
+        let auth_method = parse_connection_auth_method(&row.auth_method)?;
         Ok(Self {
             id: ConnectionId(row.id),
             mrn: magentos_contracts::Mrn::new("connection", row.id),

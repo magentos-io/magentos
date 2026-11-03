@@ -24,6 +24,12 @@ pub enum CliError {
     /// OAuth authorization did not complete successfully.
     #[error("OAuth authorization failed: {0}")]
     OAuth(String),
+    /// The selected-user context could not be resolved.
+    #[error("{0}")]
+    Context(String),
+    /// A command needs a user and none was given or selected.
+    #[error("no user selected; run `magentos users use <id>` or set MAGENTOS_USER_ID")]
+    NoUserSelected,
     /// API returned a structured non-success response.
     #[error("API request failed with {status}: {body}")]
     Api { status: StatusCode, body: String },

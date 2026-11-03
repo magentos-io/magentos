@@ -52,7 +52,10 @@ impl IntoResponse for ApiError {
                 | StorageError::OrganizationNotFound
                 | StorageError::ProjectNotFound
                 | StorageError::RepositoryNotFound
-                | StorageError::ConnectionNotFound,
+                | StorageError::ConnectionNotFound
+                | StorageError::GroupNotFound
+                | StorageError::GroupMemberNotFound
+                | StorageError::TagNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -63,6 +66,7 @@ impl IntoResponse for ApiError {
                 | StorageError::LeaseExpired
                 | StorageError::RetryBudgetExhausted
                 | StorageError::ExternalTicketAlreadyLinked
+                | StorageError::GroupNameTaken
                 | StorageError::ResourceHasDependents,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
@@ -128,6 +132,9 @@ mod tests {
             StorageError::OrganizationNotFound,
             StorageError::ProjectNotFound,
             StorageError::RepositoryNotFound,
+            StorageError::GroupNotFound,
+            StorageError::GroupMemberNotFound,
+            StorageError::TagNotFound,
         ] {
             let (status, body) = render(error.into()).await;
 
@@ -182,6 +189,7 @@ mod tests {
             StorageError::LeaseExpired,
             StorageError::RetryBudgetExhausted,
             StorageError::ExternalTicketAlreadyLinked,
+            StorageError::GroupNameTaken,
         ] {
             let (status, body) = render(error.into()).await;
 

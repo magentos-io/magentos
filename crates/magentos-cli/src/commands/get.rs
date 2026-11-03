@@ -26,6 +26,9 @@ pub(crate) enum Resource {
     /// Tasks.
     #[value(alias = "task")]
     Tasks,
+    /// Groups.
+    #[value(alias = "group")]
+    Groups,
 }
 
 impl Resource {
@@ -37,6 +40,7 @@ impl Resource {
             Self::Repositories => "repositories",
             Self::Connections => "connections",
             Self::Tasks => "tasks",
+            Self::Groups => "groups",
         }
     }
 }
@@ -49,12 +53,18 @@ pub(crate) struct Args {
     /// Read one resource by ID. Omit to list matching resources.
     #[arg(long)]
     pub(crate) id: Option<Uuid>,
-    /// Restrict projects or connections to this organization owner.
+    /// Restrict projects, connections, or groups to this organization.
     #[arg(long)]
     pub(crate) organization_id: Option<Uuid>,
-    /// Restrict projects or connections to this user owner.
+    /// Restrict projects or connections to this user owner, or groups to this direct member.
     #[arg(long)]
     pub(crate) user_id: Option<Uuid>,
+    /// Use the selected user as --user-id.
+    #[arg(long, conflicts_with = "user_id")]
+    pub(crate) mine: bool,
+    /// Restrict groups to the direct children of this group.
+    #[arg(long)]
+    pub(crate) parent_group_id: Option<Uuid>,
     /// Restrict repositories to this project, or connections to this project owner.
     #[arg(long)]
     pub(crate) project_id: Option<Uuid>,
@@ -64,6 +74,9 @@ pub(crate) struct Args {
     /// Restrict tasks to a lifecycle state.
     #[arg(long)]
     pub(crate) status: Option<String>,
+    /// Restrict projects, repositories, or tasks to a `key` or `key=value` tag.
+    #[arg(long)]
+    pub(crate) tag: Option<String>,
     /// Restrict connections to a provider kind.
     #[arg(long)]
     pub(crate) provider: Option<String>,
@@ -79,16 +92,25 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         None => args.resource.path().to_owned(),
     };
     let mut url = client.versioned_endpoint(&path)?;
+    let user_id = if args.mine {
+        Some(client.require_user(None)?)
+    } else {
+        args.user_id
+    };
     if args.id.is_none() {
         match args.resource {
             Resource::Projects => {
                 append_uuid(&mut url, "organization_id", args.organization_id);
-                append_uuid(&mut url, "user_id", args.user_id);
+                append_uuid(&mut url, "user_id", user_id);
+                append_string(&mut url, "tag", args.tag.as_deref());
             }
-            Resource::Repositories => append_uuid(&mut url, "project_id", args.project_id),
+            Resource::Repositories => {
+                append_uuid(&mut url, "project_id", args.project_id);
+                append_string(&mut url, "tag", args.tag.as_deref());
+            }
             Resource::Connections => {
                 append_uuid(&mut url, "organization_id", args.organization_id);
-                append_uuid(&mut url, "user_id", args.user_id);
+                append_uuid(&mut url, "user_id", user_id);
                 append_uuid(&mut url, "project_id", args.project_id);
                 append_string(&mut url, "provider", args.provider.as_deref());
                 append_string(&mut url, "status", args.status.as_deref());
@@ -96,6 +118,12 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             Resource::Tasks => {
                 append_uuid(&mut url, "repository_id", args.repository_id);
                 append_string(&mut url, "status", args.status.as_deref());
+                append_string(&mut url, "tag", args.tag.as_deref());
+            }
+            Resource::Groups => {
+                append_uuid(&mut url, "organization_id", args.organization_id);
+                append_uuid(&mut url, "parent_group_id", args.parent_group_id);
+                append_uuid(&mut url, "user_id", user_id);
             }
             Resource::Organizations | Resource::Users => {}
         }

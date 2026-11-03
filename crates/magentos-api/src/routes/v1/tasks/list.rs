@@ -8,9 +8,9 @@ use axum::{
 use magentos_contracts::{ListTasksQuery, ListTasksResponse, validate_list_limit};
 use magentos_domain::TaskStatus;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{error::ApiError, routes::v1::tags::selector, state::AppState};
 
-/// Lists tasks, oldest first, filtered by repository and lifecycle state.
+/// Lists tasks, oldest first, filtered by repository, lifecycle state, and tag.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     query: Result<Query<ListTasksQuery>, QueryRejection>,
@@ -23,9 +23,10 @@ pub(crate) async fn handler(
         .map(TaskStatus::parse)
         .transpose()
         .map_err(ApiError::validation)?;
+    let tag = selector(query.tag.as_deref())?;
     let tasks = state
         .store
-        .list_tasks(query.repository_id, status, query.limit)
+        .list_tasks(query.repository_id, status, tag.as_ref(), query.limit)
         .await?;
     Ok(Json(ListTasksResponse { tasks }))
 }

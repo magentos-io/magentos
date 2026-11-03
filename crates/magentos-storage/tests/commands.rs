@@ -838,14 +838,14 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
         .unwrap();
 
     let in_repository = store
-        .list_tasks(Some(first_repository), None, None)
+        .list_tasks(Some(first_repository), None, None, None)
         .await
         .unwrap();
     let only_ready = store
-        .list_tasks(Some(first_repository), Some(TaskStatus::Ready), None)
+        .list_tasks(Some(first_repository), Some(TaskStatus::Ready), None, None)
         .await
         .unwrap();
-    let everything = store.list_tasks(None, None, Some(2)).await.unwrap();
+    let everything = store.list_tasks(None, None, None, Some(2)).await.unwrap();
 
     assert_eq!(in_repository.len(), 2);
     assert_eq!(only_ready.len(), 1);

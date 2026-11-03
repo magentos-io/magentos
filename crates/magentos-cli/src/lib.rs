@@ -2,6 +2,7 @@
 
 mod client;
 mod commands;
+mod context;
 mod error;
 
 use clap::Parser;
@@ -31,7 +32,8 @@ pub struct Cli {
 impl Cli {
     /// Dispatches a parsed CLI command through the versioned command hierarchy.
     pub async fn run(self) -> Result<(), CliError> {
-        let client = client::ApiClient::new(self.api_url, self.api_version);
+        let selected_user = context::selected_user()?;
+        let client = client::ApiClient::new(self.api_url, self.api_version, selected_user)?;
         self.command.run(&client).await
     }
 }
@@ -57,6 +59,57 @@ mod tests {
     use clap::Parser;
 
     use super::Cli;
+
+    #[test]
+    fn parses_tag_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+
+        for args in [
+            vec!["tags", "set", "task", id, "team=payments"],
+            vec!["tags", "set", "repo", id, "urgent"],
+            vec!["tags", "remove", "project", id, "team"],
+            vec!["tags", "list", "repository", id],
+            vec!["get", "tasks", "--tag", "team=payments"],
+        ] {
+            let command = std::iter::once("magentos").chain(args.iter().copied());
+            assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
+        assert!(Cli::try_parse_from(["magentos", "tags", "list", "group", id]).is_err());
+    }
+
+    #[test]
+    fn parses_group_and_user_selection_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+
+        for args in [
+            vec!["users", "use", id],
+            vec!["users", "current"],
+            vec!["users", "clear"],
+            vec!["groups", "create", "--name", "a", "--organization-id", id],
+            vec![
+                "groups",
+                "create",
+                "--name",
+                "a",
+                "--organization-id",
+                id,
+                "--parent-group-id",
+                id,
+            ],
+            vec!["groups", "add-member", "--group-id", id],
+            vec!["groups", "remove-member", "--group-id", id, "--user-id", id],
+            vec![
+                "groups",
+                "members",
+                "--group-id",
+                id,
+                "--include-descendants",
+            ],
+        ] {
+            let command = std::iter::once("magentos").chain(args.iter().copied());
+            assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
+    }
 
     #[test]
     fn parses_kubectl_style_get_and_inspect_commands() {
@@ -88,6 +141,17 @@ mod tests {
                 "magentos",
                 "tree",
                 "organization",
+                "00000000-0000-0000-0000-000000000000",
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["magentos", "get", "groups", "--mine"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
+                "get",
+                "group",
+                "--parent-group-id",
                 "00000000-0000-0000-0000-000000000000",
             ])
             .is_ok()

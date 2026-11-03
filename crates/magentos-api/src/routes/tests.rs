@@ -70,6 +70,10 @@ async fn every_mutation_requires_an_idempotency_key() {
     let requests = [
         ("/v1/projects".to_owned(), project_body("alpha")),
         (
+            "/v1/groups".to_owned(),
+            json!({"organization_id": id, "name": "team"}),
+        ),
+        (
             "/v1/repositories".to_owned(),
             json!({
                 "project_id": id,
@@ -567,4 +571,112 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
     assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(listed["tasks"][0]["title"], "a");
     assert!(claimed["tasks"].as_array().unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn groups_nest_and_report_conflicts_over_http(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let org = Uuid::nil();
+
+    let (status, root) = post(
+        &app,
+        "/v1/groups",
+        Some("root"),
+        json!({"organization_id": org, "name": "root"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        root["mrn"],
+        format!("mrn:magentos:group:{}", root["id"].as_str().unwrap())
+    );
+
+    let (status, child) = post(
+        &app,
+        "/v1/groups",
+        Some("child"),
+        json!({"organization_id": org, "parent_group_id": root["id"], "name": "child"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(child["parent_group_id"], root["id"]);
+
+    let (status, body) = post(
+        &app,
+        "/v1/groups",
+        Some("duplicate"),
+        json!({"organization_id": org, "name": "root"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "CONFLICT");
+}
+
+#[tokio::test]
+async fn group_requests_are_validated_before_storage() {
+    let app = offline_app();
+
+    let (status, body) = post(
+        &app,
+        "/v1/groups",
+        Some("blank"),
+        json!({"organization_id": Uuid::nil(), "name": "  "}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+
+    let response = app
+        .oneshot(
+            Request::post("/v1/groups")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("Idempotency-Key", "bad-actor")
+                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
+                .body(Body::from(
+                    json!({"organization_id": Uuid::nil(), "name": "team"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn tag_requests_are_validated_before_storage() {
+    let app = offline_app();
+    let id = Uuid::new_v4();
+
+    for (path, body) in [
+        (format!("/v1/tags/task/{id}/Bad.Key"), json!({"value": "a"})),
+        (format!("/v1/tags/task/{id}/team"), json!({"value": "a\nb"})),
+        (format!("/v1/tags/group/{id}/team"), json!({"value": "a"})),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::put(path.as_str())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("Idempotency-Key", "key")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
+
+    for path in [
+        "/v1/tasks?tag=Bad",
+        "/v1/projects?tag=Bad",
+        "/v1/repositories?tag=Bad",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
 }

@@ -7,6 +7,12 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod groups;
+mod tags;
+
+pub use groups::*;
+pub use tags::*;
+
 macro_rules! id_type {
     ($name:ident) => {
         #[doc = concat!("Opaque identifier for a ", stringify!($name), " resource.")]
@@ -23,6 +29,11 @@ id_type!(AgentId);
 id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
+id_type!(GroupId);
+
+/// Header carrying the caller-selected user. It is an unverified claim until
+/// authentication exists, so it may label audit records but never grant access.
+pub const ACTOR_HEADER: &str = "x-magentos-user";
 
 /// Public resource kinds supported by destructive and context operations.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -40,6 +51,8 @@ pub enum ResourceKind {
     Connection,
     /// Tasks.
     Task,
+    /// Groups.
+    Group,
 }
 
 impl ResourceKind {
@@ -52,6 +65,7 @@ impl ResourceKind {
             Self::Repository => "repositories",
             Self::Connection => "connections",
             Self::Task => "tasks",
+            Self::Group => "groups",
         }
     }
 
@@ -64,6 +78,7 @@ impl ResourceKind {
             Self::Repository => "repository",
             Self::Connection => "connection",
             Self::Task => "task",
+            Self::Group => "group",
         }
     }
 }
@@ -388,6 +403,8 @@ pub struct ListProjectsQuery {
     pub organization_id: Option<OrganizationId>,
     /// Restrict to projects owned by this user.
     pub user_id: Option<UserId>,
+    /// Restrict to projects carrying a `key` or `key=value` tag.
+    pub tag: Option<String>,
     /// Maximum number of projects to return.
     pub limit: Option<u32>,
 }
@@ -440,6 +457,8 @@ pub struct RepositoryResponse {
 pub struct ListRepositoriesQuery {
     /// Restrict to one project.
     pub project_id: Option<ProjectId>,
+    /// Restrict to repositories carrying a `key` or `key=value` tag.
+    pub tag: Option<String>,
     /// Maximum number of repositories to return.
     pub limit: Option<u32>,
 }
@@ -589,6 +608,8 @@ pub struct ListTasksQuery {
     pub repository_id: Option<RepositoryId>,
     /// Restrict to one lifecycle state.
     pub status: Option<String>,
+    /// Restrict to tasks carrying a `key` or `key=value` tag.
+    pub tag: Option<String>,
     /// Maximum number of tasks to return; the server applies a default and a cap.
     pub limit: Option<u32>,
 }
@@ -677,6 +698,17 @@ pub enum ValidationError {
     /// A list limit of zero was requested.
     #[error("limit must be greater than zero")]
     InvalidListLimit,
+    /// The resource kind cannot carry tags.
+    #[error("only projects, repositories, and tasks can carry tags")]
+    ResourceNotTaggable,
+    /// A tag key was empty, too long, or used unsupported characters.
+    #[error(
+        "tag key must be at most 63 lower-case letters, digits, '_', '.', or '-', starting with a letter or digit"
+    )]
+    InvalidTagKey,
+    /// A tag value was too long or contained control characters.
+    #[error("tag value must be at most 255 characters without control characters")]
+    InvalidTagValue,
 }
 
 #[cfg(test)]

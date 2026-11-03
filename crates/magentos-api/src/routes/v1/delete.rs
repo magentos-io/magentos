@@ -6,7 +6,7 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    ConnectionId, OrganizationId, ProjectId, RepositoryId, ResourceKind, TaskId, UserId,
+    ConnectionId, GroupId, OrganizationId, ProjectId, RepositoryId, ResourceKind, TaskId, UserId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -84,6 +84,15 @@ pub(crate) async fn task(
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.store.delete_task(id, query.force, &key).await?))
+}
+
+pub(crate) async fn group(
+    State(state): State<AppState>,
+    Path(id): Path<GroupId>,
+    Query(query): Query<DeleteQuery>,
+    IdempotencyKey(key): IdempotencyKey,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.store.delete_group(id, query.force, &key).await?))
 }
 
 /// Returns an ownership-context tree rooted at the requested public resource.

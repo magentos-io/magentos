@@ -104,6 +104,64 @@ impl TrackerPageRequest {
     }
 }
 
+/// Longest accepted `target` or `external_id`.
+pub const MAX_TRACKER_REFERENCE_LENGTH: usize = 512;
+
+/// Query for listing the issues of one repository or project.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ListTrackerIssuesQuery {
+    /// Repository or project to read, as returned by discovery.
+    pub target: String,
+    /// Restrict to one normalized state; absent means every state.
+    #[serde(default)]
+    pub state: Option<TrackerState>,
+    /// Maximum items to return; the server applies a default and a cap.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// Cursor returned by a previous page.
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl ListTrackerIssuesQuery {
+    /// Returns the pagination controls of this query.
+    pub fn page(&self) -> TrackerPageRequest {
+        TrackerPageRequest {
+            limit: self.limit,
+            cursor: self.cursor.clone(),
+        }
+    }
+}
+
+/// Query for reading one issue.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GetTrackerIssueQuery {
+    /// Canonical provider identifier, such as `owner/repo#42`.
+    pub external_id: String,
+}
+
+/// Verifies a repository or project reference before it reaches a tracker.
+pub fn validate_tracker_target(target: &str) -> Result<(), ValidationError> {
+    validate_tracker_reference("target", target)
+}
+
+/// Verifies an issue reference before it reaches a tracker.
+pub fn validate_tracker_external_id(external_id: &str) -> Result<(), ValidationError> {
+    validate_tracker_reference("external_id", external_id)
+}
+
+fn validate_tracker_reference(field: &'static str, value: &str) -> Result<(), ValidationError> {
+    validate_required(field, value)?;
+    if value.len() > MAX_TRACKER_REFERENCE_LENGTH {
+        return Err(ValidationError::TooLong {
+            field,
+            max: MAX_TRACKER_REFERENCE_LENGTH,
+        });
+    }
+
+    Ok(())
+}
+
 /// Content for an issue that Magentos creates in a tracker.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NewTrackerIssue {
@@ -219,6 +277,39 @@ mod tests {
                 max: MAX_TRACKER_TITLE_LENGTH,
             })
         );
+    }
+
+    #[test]
+    fn references_are_required_and_bounded() {
+        use super::{
+            MAX_TRACKER_REFERENCE_LENGTH, validate_tracker_external_id, validate_tracker_target,
+        };
+
+        assert_eq!(validate_tracker_target("acme/app"), Ok(()));
+        assert_eq!(validate_tracker_external_id("acme/app#1"), Ok(()));
+        assert_eq!(
+            validate_tracker_target(" "),
+            Err(ValidationError::Required("target"))
+        );
+        assert_eq!(
+            validate_tracker_external_id(&"x".repeat(MAX_TRACKER_REFERENCE_LENGTH + 1)),
+            Err(ValidationError::TooLong {
+                field: "external_id",
+                max: MAX_TRACKER_REFERENCE_LENGTH,
+            })
+        );
+    }
+
+    #[test]
+    fn issue_queries_carry_their_page_controls() {
+        use super::ListTrackerIssuesQuery;
+
+        let query: ListTrackerIssuesQuery =
+            serde_json::from_value(serde_json::json!({"target": "acme/app", "limit": 5})).unwrap();
+
+        assert_eq!(query.state, None);
+        assert_eq!(query.page().limit, Some(5));
+        assert_eq!(query.page().cursor, None);
     }
 
     #[test]

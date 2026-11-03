@@ -27,6 +27,18 @@ pub(crate) fn router() -> Router<AppState> {
             get(connections::get::handler).delete(delete::connection),
         )
         .route(
+            "/connections/{connection_id}/discover",
+            get(connections::discover::handler),
+        )
+        .route(
+            "/connections/{connection_id}/issues",
+            get(connections::list_issues::handler),
+        )
+        .route(
+            "/connections/{connection_id}/issue",
+            get(connections::get_issue::handler),
+        )
+        .route(
             "/connections/oauth/authorize",
             post(connections::oauth::authorize),
         )

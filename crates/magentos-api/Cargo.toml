@@ -10,6 +10,7 @@ axum.workspace = true
 chrono.workspace = true
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
+magentos-providers = { path = "../magentos-providers" }
 magentos-storage = { path = "../magentos-storage" }
 reqwest.workspace = true
 serde.workspace = true
@@ -25,3 +26,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 tower.workspace = true
+wiremock.workspace = true

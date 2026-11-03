@@ -68,6 +68,51 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
   --credential-stdin
 ```
 
+## Reading from trackers
+
+Connections can read repositories and issues from the external tracker they
+point at. The reads are synchronous, mutate nothing, and decrypt the
+connection's credential only for the duration of the request; it is never
+returned. Today only `github` connections have an adapter; other providers
+return `422 UNSUPPORTED_OPERATION`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/connections/{connection_id}/discover` | List the repositories (or projects) the connection can reach |
+| `GET` | `/v1/connections/{connection_id}/issues` | List issues of one repository or project |
+| `GET` | `/v1/connections/{connection_id}/issue` | Read one issue |
+
+Results are normalized across providers. Lists return
+`{"items": [...], "next_cursor": "..."}`; pass `next_cursor` back as `cursor`
+to read the next page (it is absent on the last page and must be treated as
+opaque). `limit` defaults to 30 and is capped at 100.
+
+- `discover` items have `kind` (`repository` or `project`), `target`, `name`,
+  `url`, and `default_ref`. Pass `target` to `issues`.
+- `issues` requires `target` (for GitHub, `owner/repo`) and accepts `state`
+  (`open`, `in_progress`, or `done`; omitted means every state), `limit`, and
+  `cursor`. GitHub pull requests are not returned.
+- `issue` requires `external_id`, the canonical identifier returned in issue
+  results (for GitHub, `owner/repo#42`). URL-encode `#` as `%23`.
+- An issue has `external_id`, `title`, `description`, `state`, `url`, `labels`,
+  `assignees`, `updated_at`, and `version` (an opaque change marker).
+
+GitHub issues are either open or done, so `state=in_progress` returns
+`422 UNSUPPORTED_OPERATION`. For GitHub Enterprise Server, set the
+connection's `base_url` to its REST API root (for example
+`https://ghe.example.com/api/v3`).
+
+```bash
+magentos connections discover --connection-id "$connection_id"
+magentos issues list --connection-id "$connection_id" --target acme/app --state open
+magentos issues get --connection-id "$connection_id" --external-id 'acme/app#42'
+```
+
+Failures are reported with the codes in the [error envelope](#error-envelope).
+Until request authentication exists (see the
+[connection roadmap](CONNECTIONS.md#roadmap)), anyone who can reach the API can
+read through any connection, like every other endpoint.
+
 ## Idempotent mutations
 
 Every project, repository, and task mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/tasks/{task_id}/claim`, `/renew`, and `/release`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
@@ -190,9 +235,16 @@ All current API failures return JSON in this shape:
 |---|---|---|
 | `VALIDATION_FAILED` | 400 | Invalid input, or a missing or oversized idempotency key |
 | `NOT_FOUND` | 404 | The task, repository, project, user, or organization does not exist |
-| `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable connection, or an already-linked ticket |
+| `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, or an already-linked ticket |
 | `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The key was used with different input |
+| `UNSUPPORTED_OPERATION` | 422 | The connection's provider has no adapter for the operation, or the provider cannot express the request (for example `in_progress` on GitHub) |
+| `PROVIDER_ERROR` | 502 | The tracker rejected the connection's credentials or denied access (`retryable: false`; reconnect the connection), or was unreachable or returned an unexpected response (`retryable: true`) |
+| `PROVIDER_RATE_LIMITED` | 503 | The tracker throttled the request; `Retry-After` carries the wait in seconds when the tracker supplied it |
 | `INTERNAL_ERROR` | 500 | Unexpected failure |
+
+A tracker reporting that a repository or issue does not exist is returned as
+`404 NOT_FOUND`, and a request the tracker rejects as malformed is returned as
+`400 VALIDATION_FAILED`.
 
 Error codes are machine-readable. Clients must use the code and HTTP status for control flow, not the human-readable message.

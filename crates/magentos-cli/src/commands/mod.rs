@@ -1,7 +1,9 @@
 //! CLI command registration.
 
 pub(crate) mod connections;
+pub(crate) mod get;
 pub(crate) mod health;
+pub(crate) mod inspect;
 pub(crate) mod organizations;
 pub(crate) mod projects;
 pub(crate) mod repositories;
@@ -17,6 +19,10 @@ use crate::{client::ApiClient, error::CliError};
 pub(crate) enum Command {
     /// Check API process liveness.
     Health,
+    /// List resources or fetch one resource by ID.
+    Get(get::Args),
+    /// Read a single resource in detail.
+    Inspect(inspect::Args),
     /// Manage provider and Git connections.
     #[command(subcommand)]
     Connections(connections::Command),
@@ -42,6 +48,8 @@ impl Command {
     pub(crate) async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
             Self::Health => health::run(client).await,
+            Self::Get(args) => get::run(client, args).await,
+            Self::Inspect(args) => inspect::run(client, args).await,
             Self::Connections(command) => command.run(client).await,
             Self::Organizations(command) => command.run(client).await,
             Self::Users(command) => command.run(client).await,

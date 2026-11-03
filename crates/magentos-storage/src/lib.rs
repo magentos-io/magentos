@@ -34,6 +34,8 @@ const TASK_RENEW_SCOPE: &str = "tasks.renew";
 const TASK_RELEASE_SCOPE: &str = "tasks.release";
 const DEFAULT_TASK_LIST_LIMIT: u32 = 50;
 const MAX_TASK_LIST_LIMIT: u32 = 200;
+const DEFAULT_LIST_LIMIT: u32 = 50;
+const MAX_LIST_LIMIT: u32 = 200;
 const MAX_LEASE_DURATION_SECONDS: u32 = 300;
 const OAUTH_AUTHORIZATION_TTL_MINUTES: i64 = 10;
 
@@ -357,6 +359,35 @@ impl Store {
         Ok(row.into())
     }
 
+    /// Returns an organization by its stable identifier.
+    pub async fn get_organization(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<OrganizationResponse, StorageError> {
+        let row = sqlx::query_as::<_, OrganizationRow>(
+            "SELECT id, name, created_at FROM organizations WHERE id = $1",
+        )
+        .bind(organization_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::OrganizationNotFound)?;
+        Ok(row.into())
+    }
+
+    /// Lists organizations oldest first.
+    pub async fn list_organizations(
+        &self,
+        limit: Option<u32>,
+    ) -> Result<Vec<OrganizationResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, OrganizationRow>(
+            "SELECT id, name, created_at FROM organizations ORDER BY created_at, id LIMIT $1",
+        )
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(OrganizationResponse::from).collect())
+    }
+
     /// Persists a user that can own projects and connections.
     pub async fn create_user(
         &self,
@@ -372,6 +403,28 @@ impl Store {
         .await?;
 
         Ok(row.into())
+    }
+
+    /// Returns a user by its stable identifier.
+    pub async fn get_user(&self, user_id: UserId) -> Result<UserResponse, StorageError> {
+        let row =
+            sqlx::query_as::<_, UserRow>("SELECT id, name, created_at FROM users WHERE id = $1")
+                .bind(user_id.0)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(StorageError::UserNotFound)?;
+        Ok(row.into())
+    }
+
+    /// Lists users oldest first.
+    pub async fn list_users(&self, limit: Option<u32>) -> Result<Vec<UserResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, UserRow>(
+            "SELECT id, name, created_at FROM users ORDER BY created_at, id LIMIT $1",
+        )
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(UserResponse::from).collect())
     }
 
     /// Persists a provider or generic Git connection and encrypts any supplied credential.
@@ -448,6 +501,56 @@ impl Store {
         transaction.commit().await?;
 
         row.try_into()
+    }
+
+    /// Returns a connection by its stable identifier without credential material.
+    pub async fn get_connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<ConnectionResponse, StorageError> {
+        let row = sqlx::query_as::<_, ConnectionRow>(
+            "SELECT id, user_id, organization_id, project_id, provider, auth_method, name,
+                    provider_config, status, created_at
+             FROM connections WHERE id = $1",
+        )
+        .bind(connection_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::ConnectionNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists connections oldest first, optionally filtered by owner, provider, or status.
+    pub async fn list_connections(
+        &self,
+        user_id: Option<UserId>,
+        organization_id: Option<OrganizationId>,
+        project_id: Option<ProjectId>,
+        provider: Option<String>,
+        status: Option<String>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ConnectionResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, ConnectionRow>(
+            "SELECT id, user_id, organization_id, project_id, provider, auth_method, name,
+                    provider_config, status, created_at
+             FROM connections
+             WHERE ($1::uuid IS NULL OR user_id = $1)
+               AND ($2::uuid IS NULL OR organization_id = $2)
+               AND ($3::uuid IS NULL OR project_id = $3)
+               AND ($4::text IS NULL OR provider = $4)
+               AND ($5::text IS NULL OR status = $5)
+             ORDER BY created_at, id
+             LIMIT $6",
+        )
+        .bind(user_id.map(|id| id.0))
+        .bind(organization_id.map(|id| id.0))
+        .bind(project_id.map(|id| id.0))
+        .bind(provider)
+        .bind(status)
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(ConnectionResponse::try_from).collect()
     }
 
     /// Begins a single-use PKCE OAuth authorization and returns the provider URL.
@@ -657,6 +760,44 @@ impl Store {
         .await
     }
 
+    /// Returns a project by its stable identifier.
+    pub async fn get_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<ProjectResponse, StorageError> {
+        let row = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, name, organization_id, user_id, created_at FROM projects WHERE id = $1",
+        )
+        .bind(project_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::ProjectNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists projects oldest first, optionally filtered by direct owner.
+    pub async fn list_projects(
+        &self,
+        organization_id: Option<OrganizationId>,
+        user_id: Option<UserId>,
+        limit: Option<u32>,
+    ) -> Result<Vec<ProjectResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, name, organization_id, user_id, created_at
+             FROM projects
+             WHERE ($1::uuid IS NULL OR organization_id = $1)
+               AND ($2::uuid IS NULL OR user_id = $2)
+             ORDER BY created_at, id
+             LIMIT $3",
+        )
+        .bind(organization_id.map(|id| id.0))
+        .bind(user_id.map(|id| id.0))
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(ProjectResponse::try_from).collect()
+    }
+
     /// Registers a repository under an existing project.
     ///
     /// Repeating the same key and input returns the original repository.
@@ -714,6 +855,42 @@ impl Store {
             },
         )
         .await
+    }
+
+    /// Returns a repository by its stable identifier.
+    pub async fn get_repository(
+        &self,
+        repository_id: RepositoryId,
+    ) -> Result<RepositoryResponse, StorageError> {
+        let row = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
+             FROM repositories WHERE id = $1",
+        )
+        .bind(repository_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::RepositoryNotFound)?;
+        row.try_into()
+    }
+
+    /// Lists repositories oldest first, optionally filtered by project.
+    pub async fn list_repositories(
+        &self,
+        project_id: Option<ProjectId>,
+        limit: Option<u32>,
+    ) -> Result<Vec<RepositoryResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
+             FROM repositories
+             WHERE ($1::uuid IS NULL OR project_id = $1)
+             ORDER BY created_at, id
+             LIMIT $2",
+        )
+        .bind(project_id.map(|id| id.0))
+        .bind(i64::from(list_limit(limit)))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(RepositoryResponse::try_from).collect()
     }
 
     /// Creates a ready task against an immutable Git baseline.
@@ -1095,6 +1272,10 @@ impl Store {
     }
 }
 
+fn list_limit(limit: Option<u32>) -> u32 {
+    limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT)
+}
+
 /// Reads PostgreSQL's transaction timestamp, the authority for lease expiry.
 async fn database_now(
     transaction: &mut Transaction<'_, Postgres>,
@@ -1198,6 +1379,9 @@ pub enum StorageError {
     /// The requested repository is absent.
     #[error("repository does not exist")]
     RepositoryNotFound,
+    /// The requested connection is absent.
+    #[error("connection does not exist")]
+    ConnectionNotFound,
     /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,

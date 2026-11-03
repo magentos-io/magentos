@@ -61,6 +61,20 @@ pub struct OrganizationResponse {
     pub created_at: DateTime<Utc>,
 }
 
+/// Filters for listing organizations.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListOrganizationsQuery {
+    /// Maximum number of organizations to return.
+    pub limit: Option<u32>,
+}
+
+/// Organizations matching a [`ListOrganizationsQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListOrganizationsResponse {
+    /// Matching organizations.
+    pub organizations: Vec<OrganizationResponse>,
+}
+
 /// Request for creating a Magentos user.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateUserRequest {
@@ -79,6 +93,20 @@ pub struct UserResponse {
     pub name: String,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
+}
+
+/// Filters for listing users.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListUsersQuery {
+    /// Maximum number of users to return.
+    pub limit: Option<u32>,
+}
+
+/// Users matching a [`ListUsersQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListUsersResponse {
+    /// Matching users.
+    pub users: Vec<UserResponse>,
 }
 
 /// Exactly one principal that owns a project.
@@ -186,6 +214,30 @@ pub struct ConnectionResponse {
     pub created_at: DateTime<Utc>,
 }
 
+/// Filters for listing connections.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListConnectionsQuery {
+    /// Restrict to a user owner.
+    pub user_id: Option<UserId>,
+    /// Restrict to an organization owner.
+    pub organization_id: Option<OrganizationId>,
+    /// Restrict to a project owner.
+    pub project_id: Option<ProjectId>,
+    /// Restrict to a provider kind.
+    pub provider: Option<String>,
+    /// Restrict to a lifecycle status.
+    pub status: Option<String>,
+    /// Maximum number of connections to return.
+    pub limit: Option<u32>,
+}
+
+/// Connections matching a [`ListConnectionsQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListConnectionsResponse {
+    /// Matching connections. Credential material is never returned.
+    pub connections: Vec<ConnectionResponse>,
+}
+
 /// Request to begin a browser-based OAuth connection.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct StartOAuthConnectionRequest {
@@ -253,6 +305,24 @@ pub struct ProjectResponse {
     pub created_at: DateTime<Utc>,
 }
 
+/// Filters for listing projects.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListProjectsQuery {
+    /// Restrict to projects owned by this organization.
+    pub organization_id: Option<OrganizationId>,
+    /// Restrict to projects owned by this user.
+    pub user_id: Option<UserId>,
+    /// Maximum number of projects to return.
+    pub limit: Option<u32>,
+}
+
+/// Projects matching a [`ListProjectsQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListProjectsResponse {
+    /// Matching projects.
+    pub projects: Vec<ProjectResponse>,
+}
+
 /// Request for registering a Git repository in a project.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateRepositoryRequest {
@@ -287,6 +357,22 @@ pub struct RepositoryResponse {
     pub connection_id: Option<ConnectionId>,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
+}
+
+/// Filters for listing repositories.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ListRepositoriesQuery {
+    /// Restrict to one project.
+    pub project_id: Option<ProjectId>,
+    /// Maximum number of repositories to return.
+    pub limit: Option<u32>,
+}
+
+/// Repositories matching a [`ListRepositoriesQuery`], oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListRepositoriesResponse {
+    /// Matching repositories.
+    pub repositories: Vec<RepositoryResponse>,
 }
 
 /// Request for creating a task from a fixed Git object.

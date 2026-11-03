@@ -17,7 +17,14 @@ use crate::state::AppState;
 /// Registers version 1 resources under the `/v1` path prefix.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        .route("/connections", post(connections::create::handler))
+        .route(
+            "/connections",
+            post(connections::create::handler).get(connections::list::handler),
+        )
+        .route(
+            "/connections/{connection_id}",
+            get(connections::get::handler),
+        )
         .route(
             "/connections/oauth/authorize",
             post(connections::oauth::authorize),
@@ -26,10 +33,32 @@ pub(crate) fn router() -> Router<AppState> {
             "/connections/oauth/complete",
             post(connections::oauth::complete),
         )
-        .route("/organizations", post(organizations::create::handler))
-        .route("/users", post(users::create::handler))
-        .route("/projects", post(projects::create::handler))
-        .route("/repositories", post(repositories::create::handler))
+        .route(
+            "/organizations",
+            post(organizations::create::handler).get(organizations::list::handler),
+        )
+        .route(
+            "/organizations/{organization_id}",
+            get(organizations::get::handler),
+        )
+        .route(
+            "/users",
+            post(users::create::handler).get(users::list::handler),
+        )
+        .route("/users/{user_id}", get(users::get::handler))
+        .route(
+            "/projects",
+            post(projects::create::handler).get(projects::list::handler),
+        )
+        .route("/projects/{project_id}", get(projects::get::handler))
+        .route(
+            "/repositories",
+            post(repositories::create::handler).get(repositories::list::handler),
+        )
+        .route(
+            "/repositories/{repository_id}",
+            get(repositories::get::handler),
+        )
         .route(
             "/tasks",
             post(tasks::create::handler).get(tasks::list::handler),

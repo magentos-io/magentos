@@ -198,6 +198,98 @@ async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
+#[sqlx::test(migrations = "../../migrations")]
+async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
+    let app = app(pool);
+    let (status, organization) = post(
+        &app,
+        "/v1/organizations",
+        None,
+        json!({"name": "read-organization"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let organization_id = organization["id"].as_str().unwrap();
+
+    let (status, user) = post(&app, "/v1/users", None, json!({"name": "read-user"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let user_id = user["id"].as_str().unwrap();
+
+    let (status, project) = post(
+        &app,
+        "/v1/projects",
+        Some("read-project"),
+        json!({
+            "name": "read-project",
+            "owner": {"owner_type": "user", "owner_id": user_id},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = project["id"].as_str().unwrap();
+
+    let (status, repository) = post(
+        &app,
+        "/v1/repositories",
+        Some("read-repository"),
+        json!({
+            "project_id": project_id,
+            "name": "read-repository",
+            "git_remote_url": "https://example.com/read-repository.git",
+            "default_ref": null,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let repository_id = repository["id"].as_str().unwrap();
+
+    let (status, connection) = post(
+        &app,
+        "/v1/connections",
+        None,
+        json!({
+            "name": "read-connection",
+            "owner": {"owner_type": "user", "owner_id": user_id},
+            "provider": "generic_git",
+            "auth_method": "public",
+            "provider_config": {},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let connection_id = connection["id"].as_str().unwrap();
+
+    for (path, id) in [
+        ("/v1/organizations", organization_id),
+        ("/v1/users", user_id),
+        ("/v1/projects", project_id),
+        ("/v1/repositories", repository_id),
+        ("/v1/connections", connection_id),
+    ] {
+        let (status, resource) = get(&app, &format!("{path}/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(resource["id"], id, "{path}");
+    }
+
+    for (path, collection) in [
+        ("/v1/organizations?limit=1", "organizations"),
+        ("/v1/users?limit=1", "users"),
+        (&format!("/v1/projects?user_id={user_id}"), "projects"),
+        (
+            &format!("/v1/repositories?project_id={project_id}"),
+            "repositories",
+        ),
+        (
+            &format!("/v1/connections?user_id={user_id}&provider=generic_git&status=active"),
+            "connections",
+        ),
+    ] {
+        let (status, result) = get(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(result[collection].as_array().unwrap().len(), 1, "{path}");
+    }
+}
+
 /// Creates a project, a project-owned public connection, and a repository
 /// that uses it. Returns `(project_id, connection_id, repository_id)`.
 async fn seed_repository(app: &Router) -> (String, String, String) {

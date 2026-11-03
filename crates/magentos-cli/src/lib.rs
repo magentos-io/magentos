@@ -51,3 +51,36 @@ impl ApiVersion {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    #[test]
+    fn parses_kubectl_style_get_and_inspect_commands() {
+        assert!(Cli::try_parse_from(["magentos", "get", "repositories"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
+                "get",
+                "tasks",
+                "--repository-id",
+                "00000000-0000-0000-0000-000000000000",
+                "--status",
+                "ready",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
+                "inspect",
+                "task",
+                "00000000-0000-0000-0000-000000000000",
+            ])
+            .is_ok()
+        );
+    }
+}

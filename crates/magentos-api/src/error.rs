@@ -2,10 +2,11 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
 use magentos_domain::ConnectionProviderError;
+use magentos_providers::ProviderError;
 use magentos_storage::StorageError;
 use serde_json::json;
 use thiserror::Error;
@@ -28,6 +29,9 @@ pub(crate) enum ApiError {
     /// OAuth provider token exchange failed.
     #[error("OAuth provider token exchange failed")]
     OAuthExchange(#[source] reqwest::Error),
+    /// An external issue tracker call failed.
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
 }
 
 impl ApiError {
@@ -39,7 +43,25 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let mut retry_after = None;
         let (status, code) = match &self {
+            Self::Provider(error) => match error {
+                ProviderError::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+                ProviderError::InvalidRequest(_) | ProviderError::InvalidBaseUrl(_) => {
+                    (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
+                }
+                ProviderError::Unsupported(_) => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "UNSUPPORTED_OPERATION")
+                }
+                ProviderError::RateLimited { retry_after: wait } => {
+                    retry_after = wait.map(|wait| wait.as_secs().max(1));
+                    (StatusCode::SERVICE_UNAVAILABLE, "PROVIDER_RATE_LIMITED")
+                }
+                ProviderError::Unauthorized
+                | ProviderError::Forbidden
+                | ProviderError::Upstream(_)
+                | ProviderError::Network(_) => (StatusCode::BAD_GATEWAY, "PROVIDER_ERROR"),
+            },
             Self::Validation(_)
             | Self::ConnectionProvider(_)
             | Self::OAuthConfiguration(_)
@@ -71,12 +93,25 @@ impl IntoResponse for ApiError {
             }
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
         };
+        // Rejected credentials need a person to reconnect the connection, so
+        // retrying the same request cannot help.
+        let retryable = status.is_server_error()
+            && !matches!(
+                self,
+                Self::Provider(ProviderError::Unauthorized | ProviderError::Forbidden)
+            );
         let body = Json(json!({
             "code": code,
             "message": self.to_string(),
-            "retryable": status.is_server_error(),
+            "retryable": retryable,
         }));
-        (status, body).into_response()
+        let mut response = (status, body).into_response();
+        if let Some(seconds) = retry_after {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
 }
 
@@ -148,6 +183,71 @@ mod tests {
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(body["code"], "CONFLICT");
         }
+    }
+
+    #[tokio::test]
+    async fn tracker_failures_map_to_distinct_statuses_and_codes() {
+        use std::time::Duration;
+
+        use magentos_providers::ProviderError;
+
+        let cases = [
+            (ProviderError::NotFound, 404, "NOT_FOUND", false),
+            (
+                ProviderError::InvalidRequest("bad".into()),
+                400,
+                "VALIDATION_FAILED",
+                false,
+            ),
+            (
+                ProviderError::Unsupported("nope".into()),
+                422,
+                "UNSUPPORTED_OPERATION",
+                false,
+            ),
+            (ProviderError::Unauthorized, 502, "PROVIDER_ERROR", false),
+            (ProviderError::Forbidden, 502, "PROVIDER_ERROR", false),
+            (
+                ProviderError::Upstream("status 500".into()),
+                502,
+                "PROVIDER_ERROR",
+                true,
+            ),
+            (
+                ProviderError::RateLimited {
+                    retry_after: Some(Duration::from_secs(9)),
+                },
+                503,
+                "PROVIDER_RATE_LIMITED",
+                true,
+            ),
+        ];
+
+        for (error, status, code, retryable) in cases {
+            let label = format!("{error:?}");
+            let (actual, body) = render(error.into()).await;
+
+            assert_eq!(actual.as_u16(), status, "{label}");
+            assert_eq!(body["code"], code, "{label}");
+            assert_eq!(body["retryable"], retryable, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rate_limits_advertise_when_to_retry() {
+        use std::time::Duration;
+
+        use magentos_providers::ProviderError;
+
+        let response = ApiError::from(ProviderError::RateLimited {
+            retry_after: Some(Duration::from_secs(9)),
+        })
+        .into_response();
+        assert_eq!(response.headers()["retry-after"], "9");
+
+        let response =
+            ApiError::from(ProviderError::RateLimited { retry_after: None }).into_response();
+        assert!(response.headers().get("retry-after").is_none());
     }
 
     #[tokio::test]

@@ -10,10 +10,11 @@ use uuid::Uuid;
 mod tracker;
 
 pub use tracker::{
-    DEFAULT_TRACKER_PAGE_SIZE, MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE,
+    DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,
+    MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_REFERENCE_LENGTH,
     MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue, TrackerContainer, TrackerContainerKind,
     TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState, validate_new_tracker_issue,
-    validate_tracker_page,
+    validate_tracker_external_id, validate_tracker_page, validate_tracker_target,
 };
 
 macro_rules! id_type {

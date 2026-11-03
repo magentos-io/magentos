@@ -1,3 +1,10 @@
+# [1.3.0](https://github.com/magentos-io/magentos/compare/v1.2.1...v1.3.0) (2026-11-03)
+
+
+### Features
+
+* **domain:** add jira adapter and tracker connection foundations ([8969ffc](https://github.com/magentos-io/magentos/commit/8969ffcd383e3b60f1f2feff25bd381ec2cfabcc))
+
 ## [1.2.1](https://github.com/magentos-io/magentos/compare/v1.2.0...v1.2.1) (2026-11-03)
 
 

@@ -6,6 +6,7 @@ pub(crate) mod get;
 pub(crate) mod groups;
 pub(crate) mod health;
 pub(crate) mod inspect;
+pub(crate) mod issues;
 pub(crate) mod organizations;
 pub(crate) mod projects;
 pub(crate) mod repositories;
@@ -34,6 +35,9 @@ pub(crate) enum Command {
     /// Manage provider and Git connections.
     #[command(subcommand)]
     Connections(connections::Command),
+    /// Read issues from the external tracker behind a connection.
+    #[command(subcommand)]
+    Issues(issues::Command),
     /// Manage organizations.
     #[command(subcommand)]
     Organizations(organizations::Command),
@@ -67,6 +71,7 @@ impl Command {
             Self::Delete(args) => delete::run(client, args).await,
             Self::Tree(args) => tree::run(client, args).await,
             Self::Connections(command) => command.run(client).await,
+            Self::Issues(command) => command.run(client).await,
             Self::Organizations(command) => command.run(client).await,
             Self::Users(command) => command.run(client).await,
             Self::Groups(command) => command.run(client).await,

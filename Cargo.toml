@@ -4,12 +4,13 @@ members = [
   "crates/magentos-cli",
   "crates/magentos-contracts",
   "crates/magentos-domain",
+  "crates/magentos-providers",
   "crates/magentos-storage",
 ]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0"
@@ -17,6 +18,7 @@ authors = ["Magentos Contributors"]
 
 [workspace.dependencies]
 aes-gcm = { version = "0.10", features = ["getrandom"] }
+async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -35,3 +37,4 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"] }
+wiremock = "0.6"

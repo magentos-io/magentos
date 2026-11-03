@@ -6,12 +6,14 @@ The connection foundation is available. It provides principal and project
 ownership, connection metadata, provider/authentication validation, encrypted
 credential persistence, and repository-to-connection authorization.
 
-GitHub supports a browser-based localhost OAuth callback flow. GitLab OAuth
-authorization callbacks, token refresh, repository discovery, issue operations,
-connection revocation, and connection list/get operations are not implemented
-yet.
+GitHub supports a browser-based localhost OAuth callback flow. GitHub
+connections can also read repositories and issues from the tracker (see
+[Reading from trackers](API.md#reading-from-trackers)). GitLab and Jira
+repository and issue reads, issue writes (create, comment, transition), GitLab
+OAuth authorization callbacks, token refresh, and connection revocation are not
+implemented yet.
 
-Connection providers are resolved through a registry. GitHub, GitLab, and
+Connection providers are resolved through a registry. GitHub, GitLab, Jira, and
 generic Git are built-in adapters; future providers can register an adapter
 with their provider kind and validation rules without changing the connection
 table or its API shape. Provider-specific, non-secret settings are persisted in
@@ -93,10 +95,64 @@ shape and lease behavior.
 |---|---|---|
 | GitHub | OAuth, personal access token | Metadata and encrypted credential storage |
 | GitLab | OAuth, personal access token | Metadata and encrypted credential storage |
+| Jira (Cloud) | Personal access token (API token) | Metadata and encrypted credential storage |
 | Generic Git | Public, HTTPS token, SSH key | Metadata and encrypted credential storage |
 
 Validation rejects unsupported combinations. For example, GitHub SSH-key
-connections and generic-Git OAuth connections are invalid.
+connections, Jira OAuth connections, and generic-Git OAuth connections are
+invalid.
+
+### Provider `base_url`
+
+GitHub (Enterprise Server), GitLab (self-hosted), and Jira accept a `base_url`
+in `provider_config`. Because the control plane sends authenticated requests to
+that host, it is validated when the connection is registered:
+
+- it must use `https`;
+- it must not embed credentials, a query string, or a fragment;
+- it must not name `localhost`, `*.localhost`, `*.local`, `*.internal`, or a
+  loopback, private, link-local (including cloud metadata), shared
+  (`100.64.0.0/10`), or otherwise non-public IP address.
+
+Jira requires `base_url` (the site, for example `https://acme.atlassian.net`)
+and the account `email`; the API token is the connection credential:
+
+```bash
+printf '%s' "$JIRA_API_TOKEN" | magentos connections create \
+  --name jira \
+  --owner-type organization \
+  --owner-id "$ORGANIZATION_ID" \
+  --provider jira \
+  --auth-method personal-access-token \
+  --provider-config '{"base_url":"https://acme.atlassian.net","email":"dev@acme.test"}' \
+  --credential-stdin
+```
+
+Registering a connection only validates its settings; it does not contact the
+provider. Today only GitHub connections are read from; Jira and GitLab
+connections are stored and validated but have no tracker adapter yet.
+
+### Tracker calls and the host policy
+
+When Magentos reads from a tracker it enforces the `base_url` rules again,
+because stored configuration is not trusted to still satisfy them, and it
+hardens the transport:
+
+- redirects are never followed;
+- connections time out (10 s to connect, 30 s in total) and responses are
+  capped at 5 MiB;
+- host names are resolved by a resolver that returns only publicly routable
+  addresses, so a name that points at a private or metadata address cannot be
+  reached, even if its DNS answer changes after registration.
+
+For local development against a tracker on `localhost` or a private network,
+start the API with `MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS=1` (or `true`). This
+allows `http` and private hosts for connection validation and for tracker
+calls, and the API logs a warning at startup. Never set it in a deployment
+that accepts connections from untrusted owners.
+
+The database accepts any provider key matching `^[a-z0-9_]{1,63}$`; which
+providers are usable is decided by the adapters registered in the API.
 
 `public` generic-Git connections must not include credential material. All
 other methods require a non-empty credential. The stored credential is opaque
@@ -405,8 +461,9 @@ The next connection-manager milestones are:
 1. OAuth authorization start/callback endpoints with state, PKCE, and
    server-side token exchange.
 2. Refresh, reconnect-required, revoke, and rotation lifecycle handling.
-3. GitHub/GitLab adapters for repository discovery and normalized issue
-   operations.
+3. GitHub/GitLab/Jira adapters for repository discovery and normalized issue
+   operations. GitHub reads are done; GitLab and Jira reads, importing an issue
+   as a task, and asynchronous issue writes through a worker are next.
 4. Connection list/get/revoke APIs and corresponding CLI commands.
 5. Authentication middleware and caller-to-owner authorization before provider
    operations are exposed outside trusted control-plane callers.

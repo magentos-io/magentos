@@ -9,11 +9,16 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
 };
+use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{header, method, path, query_param},
+};
 
 use super::router;
 use crate::state::AppState;
@@ -678,5 +683,272 @@ async fn tag_requests_are_validated_before_storage() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
+}
+
+/// App whose tracker transport may reach the loopback mock servers of these tests.
+fn tracker_app(pool: PgPool) -> Router {
+    let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
+    let policy = BaseUrlPolicy {
+        allow_private_hosts: true,
+    };
+    router().with_state(AppState::with_policy(pool, cipher, policy))
+}
+
+async fn get_response(app: &Router, path: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, headers, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// Registers a token connection owned by the test organization and returns its id.
+async fn seed_tracker_connection(app: &Router, provider: &str, provider_config: Value) -> String {
+    let (status, connection) = post(
+        app,
+        "/v1/connections",
+        None,
+        json!({
+            "name": format!("{provider}-connection"),
+            "owner": {"owner_type": "organization", "owner_id": Uuid::nil()},
+            "provider": provider,
+            "auth_method": "personal_access_token",
+            "provider_config": provider_config,
+            "credential": "ghp_test_token",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{connection}");
+    connection["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn tracker_reads_use_the_connection_and_never_expose_its_credential(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/user/repos"))
+        .and(header("authorization", "Bearer ghp_test_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "full_name": "acme/app",
+            "name": "app",
+            "html_url": "https://github.com/acme/app",
+            "default_branch": "main",
+        }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/issues"))
+        .and(query_param("state", "closed"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "number": 3,
+            "title": "Fix login",
+            "body": "It fails",
+            "state": "closed",
+            "html_url": "https://github.com/acme/app/issues/3",
+            "labels": [],
+            "assignees": [],
+            "updated_at": "2026-11-01T10:00:00Z",
+        }])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/issues/3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number": 3,
+            "title": "Fix login",
+            "body": "It fails",
+            "state": "open",
+            "labels": [],
+            "assignees": [],
+        })))
+        .mount(&server)
+        .await;
+    let connection_id =
+        seed_tracker_connection(&app, "github", json!({"base_url": server.uri()})).await;
+
+    let (status, _, discovered) =
+        get_response(&app, &format!("/v1/connections/{connection_id}/discover")).await;
+    let (list_status, _, issues) = get_response(
+        &app,
+        &format!("/v1/connections/{connection_id}/issues?target=acme/app&state=done&limit=10"),
+    )
+    .await;
+    let (issue_status, _, issue) = get_response(
+        &app,
+        &format!("/v1/connections/{connection_id}/issue?external_id=acme/app%233"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{discovered}");
+    assert_eq!(discovered["items"][0]["target"], "acme/app");
+    assert_eq!(discovered["items"][0]["kind"], "repository");
+    assert_eq!(discovered["next_cursor"], Value::Null);
+    assert_eq!(list_status, StatusCode::OK, "{issues}");
+    assert_eq!(issues["items"][0]["external_id"], "acme/app#3");
+    assert_eq!(issues["items"][0]["state"], "done");
+    assert_eq!(issue_status, StatusCode::OK, "{issue}");
+    assert_eq!(issue["state"], "open");
+    for body in [&discovered, &issues, &issue] {
+        assert!(!body.to_string().contains("ghp_test_token"));
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn provider_rate_limits_surface_as_retryable_service_errors(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "12"))
+        .mount(&server)
+        .await;
+    let connection_id =
+        seed_tracker_connection(&app, "github", json!({"base_url": server.uri()})).await;
+
+    let (status, headers, error) =
+        get_response(&app, &format!("/v1/connections/{connection_id}/discover")).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error["code"], "PROVIDER_RATE_LIMITED");
+    assert_eq!(error["retryable"], true);
+    assert_eq!(headers["retry-after"], "12");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn rejected_provider_credentials_are_a_bad_gateway_that_retrying_cannot_fix(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    let connection_id =
+        seed_tracker_connection(&app, "github", json!({"base_url": server.uri()})).await;
+
+    let (status, _, error) =
+        get_response(&app, &format!("/v1/connections/{connection_id}/discover")).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(error["code"], "PROVIDER_ERROR");
+    assert_eq!(error["retryable"], false);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_missing_provider_issue_is_not_found(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let connection_id =
+        seed_tracker_connection(&app, "github", json!({"base_url": server.uri()})).await;
+
+    let (status, _, error) = get_response(
+        &app,
+        &format!("/v1/connections/{connection_id}/issue?external_id=acme/app%2399"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["code"], "NOT_FOUND");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn connections_without_a_tracker_adapter_are_unsupported(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool);
+    let connection_id = seed_tracker_connection(&app, "gitlab", json!({})).await;
+
+    let (status, _, error) =
+        get_response(&app, &format!("/v1/connections/{connection_id}/discover")).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error["code"], "UNSUPPORTED_OPERATION");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn unknown_and_inactive_connections_cannot_serve_tracker_reads(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool.clone());
+    let connection_id = seed_tracker_connection(&app, "github", json!({})).await;
+
+    let (missing, _, missing_error) = get_response(
+        &app,
+        &format!("/v1/connections/{}/discover", Uuid::new_v4()),
+    )
+    .await;
+    sqlx::query("UPDATE connections SET status = 'revoked'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (revoked, _, revoked_error) =
+        get_response(&app, &format!("/v1/connections/{connection_id}/discover")).await;
+
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+    assert_eq!(missing_error["code"], "NOT_FOUND");
+    assert_eq!(revoked, StatusCode::CONFLICT);
+    assert_eq!(revoked_error["code"], "CONFLICT");
+}
+
+#[tokio::test]
+async fn tracker_reads_reject_malformed_queries_before_touching_storage() {
+    let app = offline_app();
+    let id = Uuid::new_v4();
+    let paths = [
+        format!("/v1/connections/{id}/issues"),
+        format!("/v1/connections/{id}/issues?target=%20"),
+        format!("/v1/connections/{id}/issues?target=acme/app&state=bogus"),
+        format!("/v1/connections/{id}/issues?target=acme/app&limit=0"),
+        format!("/v1/connections/{id}/issues?target=acme/app&cursor=%20"),
+        format!("/v1/connections/{id}/issue"),
+        format!("/v1/connections/{id}/issue?external_id=%20"),
+        format!("/v1/connections/{id}/discover?limit=0"),
+        format!("/v1/connections/{id}/discover?limit=abc"),
+    ];
+
+    for path in paths {
+        let (status, _, error) = get_response(&app, &path).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_default_policy_rejects_connections_that_target_private_hosts() {
+    let app = offline_app();
+
+    for base_url in [
+        "http://github.example.com",
+        "https://127.0.0.1",
+        "https://169.254.169.254",
+    ] {
+        let (status, error) = post(
+            &app,
+            "/v1/connections",
+            None,
+            json!({
+                "name": "bad",
+                "owner": {"owner_type": "organization", "owner_id": Uuid::nil()},
+                "provider": "github",
+                "auth_method": "personal_access_token",
+                "provider_config": {"base_url": base_url},
+                "credential": "token",
+            }),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{base_url}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{base_url}");
     }
 }

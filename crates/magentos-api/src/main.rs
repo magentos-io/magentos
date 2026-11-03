@@ -1,6 +1,7 @@
 use std::{env, net::SocketAddr};
 
 use magentos_api::serve;
+use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -26,7 +27,18 @@ async fn main() {
     let secret_cipher = SecretCipher::from_base64(&secret_key, secret_key_version)
         .expect("MAGENTOS_SECRET_KEY must be a base64-encoded 32-byte root key");
 
-    serve(&database_url, bind_address, secret_cipher)
+    let tracker_policy = BaseUrlPolicy {
+        allow_private_hosts: env::var("MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS")
+            .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true")),
+    };
+    if tracker_policy.allow_private_hosts {
+        tracing::warn!(
+            "MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS is set: tracker connections may target \
+             http and private hosts; use it for local development only"
+        );
+    }
+
+    serve(&database_url, bind_address, secret_cipher, tracker_policy)
         .await
         .expect("Magentos API must run");
 }

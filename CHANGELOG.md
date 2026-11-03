@@ -1,3 +1,33 @@
+# [1.3.0](https://github.com/magentos-io/magentos/compare/v1.2.1...v1.3.0) (2026-11-03)
+
+
+### Features
+
+* **domain:** add jira adapter and tracker connection foundations ([8969ffc](https://github.com/magentos-io/magentos/commit/8969ffcd383e3b60f1f2feff25bd381ec2cfabcc))
+
+## [1.2.1](https://github.com/magentos-io/magentos/compare/v1.2.0...v1.2.1) (2026-11-03)
+
+
+### Bug Fixes
+
+* **contracts:** allow missing owners for legacy projects ([f12cd54](https://github.com/magentos-io/magentos/commit/f12cd541b958f9118bea806967a3f02a5f9a410d))
+
+# [1.2.0](https://github.com/magentos-io/magentos/compare/v1.1.0...v1.2.0) (2026-11-03)
+
+
+### Features
+
+* **api:** add force-gated delete and resource tree endpoints ([3418bd9](https://github.com/magentos-io/magentos/commit/3418bd96185012f2c588377074a39844849149bc))
+* **api:** add resource get/list endpoints and cli reads ([c422270](https://github.com/magentos-io/magentos/commit/c42227042db7b33ed25d94a7430dc3659b806821))
+
+# [1.1.0](https://github.com/magentos-io/magentos/compare/v1.0.0...v1.1.0) (2026-11-02)
+
+
+### Features
+
+* **api:** add github oauth localhost callback flow ([c22220d](https://github.com/magentos-io/magentos/commit/c22220def68bc0b8d8b3928bf5a7ab4076596984))
+* **api:** link tasks to git connections with fenced leases ([0895a3c](https://github.com/magentos-io/magentos/commit/0895a3c9fe101e621391803175e233d67b847c12))
+
 # 1.0.0 (2026-11-02)
 
 

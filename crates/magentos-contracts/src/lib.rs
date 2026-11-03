@@ -9,9 +9,17 @@ use uuid::Uuid;
 
 mod groups;
 mod tags;
+mod tracker;
 
 pub use groups::*;
 pub use tags::*;
+pub use tracker::{
+    DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,
+    MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_REFERENCE_LENGTH,
+    MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue, TrackerContainer, TrackerContainerKind,
+    TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState, validate_new_tracker_issue,
+    validate_tracker_external_id, validate_tracker_page, validate_tracker_target,
+};
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -709,6 +717,14 @@ pub enum ValidationError {
     /// A tag value was too long or contained control characters.
     #[error("tag value must be at most 255 characters without control characters")]
     InvalidTagValue,
+    /// A field exceeded its maximum length.
+    #[error("{field} must be at most {max} characters")]
+    TooLong {
+        /// Name of the offending field.
+        field: &'static str,
+        /// Maximum accepted length.
+        max: usize,
+    },
 }
 
 #[cfg(test)]

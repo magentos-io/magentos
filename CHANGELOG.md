@@ -1,3 +1,11 @@
+# [1.2.0](https://github.com/magentos-io/magentos/compare/v1.1.0...v1.2.0) (2026-11-03)
+
+
+### Features
+
+* **api:** add force-gated delete and resource tree endpoints ([3418bd9](https://github.com/magentos-io/magentos/commit/3418bd96185012f2c588377074a39844849149bc))
+* **api:** add resource get/list endpoints and cli reads ([c422270](https://github.com/magentos-io/magentos/commit/c42227042db7b33ed25d94a7430dc3659b806821))
+
 # [1.1.0](https://github.com/magentos-io/magentos/compare/v1.0.0...v1.1.0) (2026-11-02)
 
 

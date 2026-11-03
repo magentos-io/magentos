@@ -62,7 +62,8 @@ impl IntoResponse for ApiError {
                 | StorageError::LeaseNotHeld
                 | StorageError::LeaseExpired
                 | StorageError::RetryBudgetExhausted
-                | StorageError::ExternalTicketAlreadyLinked,
+                | StorageError::ExternalTicketAlreadyLinked
+                | StorageError::ResourceHasDependents,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")

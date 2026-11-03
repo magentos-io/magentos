@@ -38,6 +38,8 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
+| `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, or task |
+| `GET` | `/v1/tree/{resource}/{id}` | Return the typed ownership-context tree |
 
 `base_sha` must be a 40-character SHA-1 or 64-character SHA-256 hexadecimal Git object ID.
 
@@ -80,6 +82,16 @@ Organization, user, and connection creation do not take an idempotency key yet (
 - After 24 hours the key is discarded and the request runs again.
 
 Each successful mutation also appends an audit event (for example `magentos.task.claimed.v1`) and an outbox row in the same transaction.
+
+## Resource deletion and context trees
+
+`DELETE` requires an `Idempotency-Key`. A delete with dependent records returns
+`409 CONFLICT`; append `?force=true` to explicitly remove owned descendants or
+detach references (for example repository and tracker-link connection
+references). Audit events are retained and a delete event is appended.
+
+Use `magentos delete <resource> <id> [--force]` for deletion and
+`magentos tree <resource> <id>` for the corresponding typed context hierarchy.
 
 ## Tasks and the authority chain
 

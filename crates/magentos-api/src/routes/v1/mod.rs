@@ -1,6 +1,7 @@
 //! Version 1 of the public HTTP API.
 
 mod connections;
+mod delete;
 mod organizations;
 mod projects;
 mod repositories;
@@ -23,7 +24,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route(
             "/connections/{connection_id}",
-            get(connections::get::handler),
+            get(connections::get::handler).delete(delete::connection),
         )
         .route(
             "/connections/oauth/authorize",
@@ -39,31 +40,41 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route(
             "/organizations/{organization_id}",
-            get(organizations::get::handler),
+            get(organizations::get::handler).delete(delete::organization),
         )
         .route(
             "/users",
             post(users::create::handler).get(users::list::handler),
         )
-        .route("/users/{user_id}", get(users::get::handler))
+        .route(
+            "/users/{user_id}",
+            get(users::get::handler).delete(delete::user),
+        )
         .route(
             "/projects",
             post(projects::create::handler).get(projects::list::handler),
         )
-        .route("/projects/{project_id}", get(projects::get::handler))
+        .route(
+            "/projects/{project_id}",
+            get(projects::get::handler).delete(delete::project),
+        )
         .route(
             "/repositories",
             post(repositories::create::handler).get(repositories::list::handler),
         )
         .route(
             "/repositories/{repository_id}",
-            get(repositories::get::handler),
+            get(repositories::get::handler).delete(delete::repository),
         )
         .route(
             "/tasks",
             post(tasks::create::handler).get(tasks::list::handler),
         )
-        .route("/tasks/{task_id}", get(tasks::get::handler))
+        .route(
+            "/tasks/{task_id}",
+            get(tasks::get::handler).delete(delete::task),
+        )
+        .route("/tree/{resource}/{id}", get(delete::tree))
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))

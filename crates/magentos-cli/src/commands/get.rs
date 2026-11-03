@@ -29,7 +29,7 @@ pub(crate) enum Resource {
 }
 
 impl Resource {
-    fn path(&self) -> &'static str {
+    pub(crate) fn path(&self) -> &'static str {
         match self {
             Self::Organizations => "organizations",
             Self::Users => "users",

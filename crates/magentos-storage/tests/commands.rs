@@ -6,7 +6,7 @@
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, ConnectionId, CreateProjectRequest, CreateRepositoryRequest,
     CreateTaskRequest, OrganizationId, ProjectOwner, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, TaskExternalLinkRequest, TaskId,
+    RepositoryId, ResourceKind, TaskExternalLinkRequest, TaskId,
 };
 use magentos_domain::TaskStatus;
 use magentos_storage::{StorageError, Store};
@@ -137,6 +137,102 @@ async fn the_same_key_is_independent_across_operations(pool: PgPool) {
         .await;
 
     assert!(repository.is_ok());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn force_deleting_a_project_removes_its_owned_context_and_keeps_audit_events(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let project = store
+        .create_project(project("force-delete"), "force-project")
+        .await
+        .unwrap();
+    let repository = store
+        .create_repository(
+            CreateRepositoryRequest {
+                project_id: project.id,
+                name: "force-repo".to_owned(),
+                git_remote_url: "https://example.com/force.git".parse().unwrap(),
+                default_ref: None,
+                connection_id: None,
+            },
+            "force-repository",
+        )
+        .await
+        .unwrap();
+    store
+        .create_task(
+            CreateTaskRequest {
+                repository_id: repository.id,
+                title: "force task".to_owned(),
+                base_sha: "b".repeat(40),
+                external_link: None,
+            },
+            "force-task",
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        store
+            .delete_project(project.id, false, "delete-rejected")
+            .await,
+        Err(StorageError::ResourceHasDependents)
+    ));
+    let deleted = store
+        .delete_project(project.id, true, "delete-forced")
+        .await
+        .unwrap();
+
+    assert_eq!(deleted.resource, ResourceKind::Project);
+    assert!(deleted.forced);
+    assert_eq!(count(&pool, "SELECT count(*) FROM projects").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM repositories").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM events").await, 4);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn resource_trees_follow_project_repository_task_ownership(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let project = store
+        .create_project(project("tree"), "tree-project")
+        .await
+        .unwrap();
+    let repository = store
+        .create_repository(
+            CreateRepositoryRequest {
+                project_id: project.id,
+                name: "tree-repo".to_owned(),
+                git_remote_url: "https://example.com/tree.git".parse().unwrap(),
+                default_ref: None,
+                connection_id: None,
+            },
+            "tree-repository",
+        )
+        .await
+        .unwrap();
+    let task = store
+        .create_task(
+            CreateTaskRequest {
+                repository_id: repository.id,
+                title: "tree task".to_owned(),
+                base_sha: "c".repeat(40),
+                external_link: None,
+            },
+            "tree-task",
+        )
+        .await
+        .unwrap();
+
+    let tree = store
+        .resource_tree(ResourceKind::Project, project.id.0)
+        .await
+        .unwrap();
+    assert_eq!(tree.root.id, project.id.0);
+    assert_eq!(tree.root.children[0].id, repository.id.0);
+    assert_eq!(tree.root.children[0].children[0].id, task.id.0);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

@@ -24,6 +24,81 @@ id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
 
+/// Public resource kinds supported by destructive and context operations.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKind {
+    /// Organizations.
+    Organization,
+    /// Users.
+    User,
+    /// Projects.
+    Project,
+    /// Repositories.
+    Repository,
+    /// Connections.
+    Connection,
+    /// Tasks.
+    Task,
+}
+
+impl ResourceKind {
+    /// Returns the plural HTTP path component for the resource.
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Organization => "organizations",
+            Self::User => "users",
+            Self::Project => "projects",
+            Self::Repository => "repositories",
+            Self::Connection => "connections",
+            Self::Task => "tasks",
+        }
+    }
+
+    /// Returns the singular audit aggregate type.
+    pub fn aggregate_type(self) -> &'static str {
+        match self {
+            Self::Organization => "organization",
+            Self::User => "user",
+            Self::Project => "project",
+            Self::Repository => "repository",
+            Self::Connection => "connection",
+            Self::Task => "task",
+        }
+    }
+}
+
+/// Outcome of deleting a resource.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DeleteResourceResponse {
+    /// Deleted resource kind.
+    pub resource: ResourceKind,
+    /// Deleted stable resource identity.
+    pub id: Uuid,
+    /// Whether dependent records were removed or detached.
+    pub forced: bool,
+}
+
+/// A context-oriented node in a resource hierarchy.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ResourceTreeNode {
+    /// Resource represented by this node.
+    pub resource: ResourceKind,
+    /// Stable resource identity.
+    pub id: Uuid,
+    /// Human-readable name or task title.
+    pub name: String,
+    /// Descendants in ownership context order.
+    pub children: Vec<Self>,
+}
+
+/// Context hierarchy rooted at a public resource.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ResourceTreeResponse {
+    /// Requested resource and all of its owned context.
+    pub root: ResourceTreeNode,
+}
+
 /// Stable public Magentos resource name.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]

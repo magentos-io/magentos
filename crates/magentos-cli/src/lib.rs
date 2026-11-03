@@ -76,6 +76,25 @@ mod tests {
         assert!(
             Cli::try_parse_from([
                 "magentos",
+                "delete",
+                "project",
+                "00000000-0000-0000-0000-000000000000",
+                "--force",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
+                "tree",
+                "organization",
+                "00000000-0000-0000-0000-000000000000",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
                 "inspect",
                 "task",
                 "00000000-0000-0000-0000-000000000000",

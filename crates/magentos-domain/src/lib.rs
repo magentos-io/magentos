@@ -8,9 +8,11 @@ use thiserror::Error;
 
 mod base_url;
 mod change_delta;
+mod change_status;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
 pub use change_delta::field_delta;
+pub use change_status::ChangeStatus;
 
 /// Lifecycle state of a logical unit of development work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +86,14 @@ impl TaskStatus {
     pub fn can_release(self) -> bool {
         matches!(self, Self::Claimed | Self::Running)
     }
+
+    /// Returns whether the holder of a lease can publish a change for the task.
+    ///
+    /// Proposing moves the task to [`TaskStatus::ChangeProposed`]. Storage
+    /// additionally verifies holder, fencing epoch, and expiry.
+    pub fn can_propose(self) -> bool {
+        matches!(self, Self::Claimed | Self::Running)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -91,6 +101,17 @@ pub enum DomainError {
     /// A database value does not map to a supported task lifecycle state.
     #[error("unknown task status: {0}")]
     UnknownTaskStatus(String),
+    /// A database value does not map to a supported change lifecycle state.
+    #[error("unknown change status: {0}")]
+    UnknownChangeStatus(String),
+    /// A change was asked to skip or reverse its lifecycle.
+    #[error("a change cannot move from {from} to {to}")]
+    InvalidChangeTransition {
+        /// State the change is in.
+        from: ChangeStatus,
+        /// State that was requested.
+        to: ChangeStatus,
+    },
 }
 
 /// Validates connection configuration for one external provider integration.
@@ -368,6 +389,23 @@ mod tests {
         ] {
             assert!(!status.can_renew());
             assert!(!status.can_release());
+        }
+    }
+
+    #[test]
+    fn only_leased_tasks_can_propose_a_change() {
+        for status in [TaskStatus::Claimed, TaskStatus::Running] {
+            assert!(status.can_propose());
+        }
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Blocked,
+            TaskStatus::ChangeProposed,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
+            assert!(!status.can_propose());
         }
     }
 

@@ -61,6 +61,16 @@ impl TrackerHttp {
         self.client.get(url)
     }
 
+    /// Starts a `POST` request.
+    pub(crate) fn post(&self, url: Url) -> RequestBuilder {
+        self.client.post(url)
+    }
+
+    /// Starts a `PUT` request.
+    pub(crate) fn put(&self, url: Url) -> RequestBuilder {
+        self.client.put(url)
+    }
+
     /// Resolves the API root: the connection's `base_url`, else `default`.
     ///
     /// The result is validated against the transport's policy even though the
@@ -80,6 +90,19 @@ impl TrackerHttp {
         &self,
         request: RequestBuilder,
     ) -> Result<ProviderResponse, ProviderError> {
+        self.send_accepting(request, &[]).await
+    }
+
+    /// Like [`send`](Self::send), but returns the statuses in `accepted` as
+    /// responses instead of errors.
+    ///
+    /// For operations where a refusal is an expected outcome the caller
+    /// interprets, such as a merge the provider declines.
+    pub(crate) async fn send_accepting(
+        &self,
+        request: RequestBuilder,
+        accepted: &[StatusCode],
+    ) -> Result<ProviderResponse, ProviderError> {
         let mut response = request.send().await.map_err(network_error)?;
         let status = response.status();
         let headers = response.headers().clone();
@@ -92,10 +115,14 @@ impl TrackerHttp {
             }
             body.extend_from_slice(&chunk);
         }
-        if !status.is_success() {
+        if !status.is_success() && !accepted.contains(&status) {
             return Err(classify(status, &headers, &body));
         }
-        Ok(ProviderResponse { headers, body })
+        Ok(ProviderResponse {
+            status,
+            headers,
+            body,
+        })
     }
 }
 
@@ -106,11 +133,22 @@ fn network_error(error: reqwest::Error) -> ProviderError {
 
 /// A successful tracker response.
 pub(crate) struct ProviderResponse {
+    status: StatusCode,
     headers: HeaderMap,
     body: Vec<u8>,
 }
 
 impl ProviderResponse {
+    /// Returns the HTTP status the provider answered with.
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// Returns the provider's own explanation, bounded in length, if it gave one.
+    pub(crate) fn message(&self) -> Option<String> {
+        provider_message(&self.body)
+    }
+
     /// Parses the body as JSON.
     pub(crate) fn json(&self) -> Result<Value, ProviderError> {
         serde_json::from_slice(&self.body)

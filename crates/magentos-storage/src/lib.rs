@@ -6,10 +6,12 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod change_log;
+mod changes;
 mod command;
 mod groups;
 mod tags;
 pub use change_log::{ChangeContext, with_change_context};
+pub use changes::ChangeProposalTarget;
 use chrono::{DateTime, Duration, Utc};
 use command::{Executed, NewEvent, request_hash};
 use magentos_contracts::{
@@ -1790,7 +1792,7 @@ async fn has_dependents(
             "SELECT EXISTS(SELECT 1 FROM repositories WHERE connection_id=$1 UNION ALL SELECT 1 FROM task_external_links WHERE connection_id=$1)"
         }
         ResourceKind::Task => {
-            "SELECT EXISTS(SELECT 1 FROM task_external_links WHERE task_id=$1 UNION ALL SELECT 1 FROM task_dependencies WHERE task_id=$1 OR depends_on_task_id=$1 UNION ALL SELECT 1 FROM leases WHERE resource_type='task' AND resource_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM task_external_links WHERE task_id=$1 UNION ALL SELECT 1 FROM task_dependencies WHERE task_id=$1 OR depends_on_task_id=$1 UNION ALL SELECT 1 FROM leases WHERE resource_type='task' AND resource_id=$1 UNION ALL SELECT 1 FROM changes WHERE task_id=$1)"
         }
         ResourceKind::Group => {
             "SELECT EXISTS(SELECT 1 FROM groups WHERE parent_group_id=$1 UNION ALL SELECT 1 FROM group_members WHERE group_id=$1)"
@@ -1823,16 +1825,22 @@ async fn remove_dependents(
     };
     if !matches!(resource, ResourceKind::Connection | ResourceKind::Group) {
         let task_ids = format!("SELECT id FROM tasks WHERE {task_predicate}");
-        for query in [
+        let mut queries = vec![
             format!(
                 "DELETE FROM task_dependencies WHERE task_id IN ({task_ids}) OR depends_on_task_id IN ({task_ids})"
             ),
             format!("DELETE FROM task_external_links WHERE task_id IN ({task_ids})"),
+            format!("DELETE FROM changes WHERE task_id IN ({task_ids})"),
             format!(
                 "DELETE FROM leases WHERE resource_type='task' AND resource_id IN ({task_ids})"
             ),
-            format!("DELETE FROM tasks WHERE {task_predicate}"),
-        ] {
+        ];
+        // Deleting a task is `delete_resource`'s own last step: removing the row
+        // here too would leave it nothing to delete and fail as "not found".
+        if resource != ResourceKind::Task {
+            queries.push(format!("DELETE FROM tasks WHERE {task_predicate}"));
+        }
+        for query in queries {
             sqlx::query(&query)
                 .bind(id)
                 .execute(&mut **transaction)
@@ -1943,6 +1951,7 @@ async fn database_now(
 /// A task row locked for the rest of the transaction.
 struct LockedTask {
     status: TaskStatus,
+    base_sha: String,
     attempts: i32,
     max_attempts: i32,
 }
@@ -1951,17 +1960,19 @@ async fn lock_task(
     transaction: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
 ) -> Result<LockedTask, StorageError> {
-    let row =
-        sqlx::query("SELECT status, attempts, max_attempts FROM tasks WHERE id = $1 FOR UPDATE")
-            .bind(task_id.0)
-            .fetch_optional(&mut **transaction)
-            .await?
-            .ok_or(StorageError::TaskNotFound)?;
+    let row = sqlx::query(
+        "SELECT status, base_sha, attempts, max_attempts FROM tasks WHERE id = $1 FOR UPDATE",
+    )
+    .bind(task_id.0)
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or(StorageError::TaskNotFound)?;
 
     let status = TaskStatus::parse(&row.get::<String, _>("status"))
         .map_err(|error| StorageError::InvalidTaskState(error.to_string()))?;
     Ok(LockedTask {
         status,
+        base_sha: row.get("base_sha"),
         attempts: row.get("attempts"),
         max_attempts: row.get("max_attempts"),
     })
@@ -2033,6 +2044,9 @@ pub enum StorageError {
     /// The requested task is absent.
     #[error("task does not exist")]
     TaskNotFound,
+    /// The requested change is absent.
+    #[error("change does not exist")]
+    ChangeNotFound,
     /// The requested user is absent.
     #[error("user does not exist")]
     UserNotFound,
@@ -2078,6 +2092,18 @@ pub enum StorageError {
     /// The task is in a terminal or otherwise non-claimable lifecycle state.
     #[error("task cannot be claimed in its current state")]
     TaskNotClaimable,
+    /// The task is not in a state that accepts a proposed change.
+    #[error("task cannot receive a change in its current state")]
+    TaskNotProposable,
+    /// The result commit was already proposed for the task.
+    #[error("this result was already proposed for the task")]
+    ChangeAlreadyProposed,
+    /// The task already has a change that has not reached a final state.
+    #[error("task already has an open change")]
+    TaskHasOpenChange,
+    /// A proposed change failed validation against the task it belongs to.
+    #[error("{0}")]
+    InvalidChange(magentos_contracts::ValidationError),
     /// The caller presented a fencing epoch other than the current one.
     #[error("lease epoch is stale")]
     StaleLeaseEpoch,

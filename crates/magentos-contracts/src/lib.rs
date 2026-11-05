@@ -8,11 +8,13 @@ use url::Url;
 use uuid::Uuid;
 
 mod change_log;
+mod changes;
 mod groups;
 mod tags;
 mod tracker;
 
 pub use change_log::*;
+pub use changes::*;
 pub use groups::*;
 pub use tags::*;
 pub use tracker::{
@@ -40,6 +42,7 @@ id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
 id_type!(GroupId);
+id_type!(ChangeId);
 
 /// Header carrying the caller-selected user. It is an unverified claim until
 /// authentication exists, so it may label audit records but never grant access.
@@ -376,8 +379,17 @@ pub fn validate_connection_credential(
     match (auth_method, credential) {
         (ConnectionAuthMethod::Public, None) => Ok(()),
         (ConnectionAuthMethod::Public, Some(_)) => Err(ValidationError::UnexpectedCredential),
-        (_, Some(value)) if !value.trim().is_empty() => Ok(()),
-        _ => Err(ValidationError::Required("credential")),
+        (_, Some(value)) if value.trim().is_empty() => Err(ValidationError::Required("credential")),
+        // A private key is multi-line text and keeps its final line break.
+        (ConnectionAuthMethod::SshKey, Some(_)) => Ok(()),
+        // A token is a single word. One that carries a line break, usually added
+        // by a shell piping it in, cannot be sent as an HTTP header and would
+        // fail every later call in a confusing way.
+        (_, Some(value)) if value.chars().any(|c| c.is_whitespace() || c.is_control()) => {
+            Err(ValidationError::CredentialNotAToken)
+        }
+        (_, Some(_)) => Ok(()),
+        (_, None) => Err(ValidationError::Required("credential")),
     }
 }
 
@@ -699,9 +711,27 @@ pub enum ValidationError {
     /// A provider kind was empty or not lower snake case.
     #[error("provider must be a lower snake case identifier")]
     InvalidConnectionProvider,
+    /// A token credential held whitespace or control characters.
+    #[error(
+        "a token credential cannot contain spaces, line breaks, or control characters; \
+         remove any trailing newline"
+    )]
+    CredentialNotAToken,
     /// A public connection cannot include secret material.
     #[error("public connections cannot include credential material")]
     UnexpectedCredential,
+    /// A change result was not a supported Git object ID.
+    #[error("result_sha must be a 40- or 64-character hexadecimal Git object ID")]
+    InvalidResultSha,
+    /// A change result used a different hash algorithm than its base.
+    #[error("result_sha must use the same hash algorithm as the task's base_sha")]
+    MismatchedGitObjectFormat,
+    /// A change result was the task's own baseline.
+    #[error("result_sha must differ from the task's base_sha")]
+    ChangeDoesNotAdvanceBase,
+    /// A branch name was empty, too long, or not a safe short Git branch name.
+    #[error("branch must be a short Git branch name without spaces or special characters")]
+    InvalidBranchName,
     /// A fencing epoch was not a positive number.
     #[error("lease_epoch must be a positive integer")]
     InvalidLeaseEpoch,
@@ -803,6 +833,51 @@ mod tests {
             validate_connection_credential(ConnectionAuthMethod::Public, Some("secret")).is_err()
         );
         assert!(validate_connection_credential(ConnectionAuthMethod::OAuth, None).is_err());
+    }
+
+    #[test]
+    fn token_credentials_must_be_a_single_word() {
+        for method in [
+            ConnectionAuthMethod::PersonalAccessToken,
+            ConnectionAuthMethod::HttpsToken,
+            ConnectionAuthMethod::OAuth,
+        ] {
+            assert!(validate_connection_credential(method, Some("ghp_abc123")).is_ok());
+            for bad in [
+                "ghp_abc123\n",
+                "ghp_abc123\r\n",
+                " ghp_abc123",
+                "ghp abc",
+                "ghp_\tabc",
+                "ghp_abc\u{0}",
+            ] {
+                assert_eq!(
+                    validate_connection_credential(method, Some(bad)),
+                    Err(ValidationError::CredentialNotAToken),
+                    "{method:?} {bad:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_credential_is_still_reported_as_missing() {
+        for blank in ["", "   ", "\r\n"] {
+            assert_eq!(
+                validate_connection_credential(
+                    ConnectionAuthMethod::PersonalAccessToken,
+                    Some(blank)
+                ),
+                Err(ValidationError::Required("credential"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_key_keeps_its_line_breaks() {
+        let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n";
+
+        assert!(validate_connection_credential(ConnectionAuthMethod::SshKey, Some(key)).is_ok());
     }
 
     #[test]

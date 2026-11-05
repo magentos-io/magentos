@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use magentos_domain::ConnectionProviderError;
-use magentos_providers::ProviderError;
+use magentos_providers::{BranchCheckError, ProviderError};
 use magentos_storage::StorageError;
 use serde_json::json;
 use thiserror::Error;
@@ -32,6 +32,9 @@ pub(crate) enum ApiError {
     /// An external issue tracker call failed.
     #[error(transparent)]
     Provider(#[from] ProviderError),
+    /// The Git host does not hold the result an agent proposed.
+    #[error(transparent)]
+    Branch(#[from] BranchCheckError),
 }
 
 impl ApiError {
@@ -43,6 +46,12 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // The client is told only that the provider was unreachable, so the cause
+        // (refused connection, DNS, TLS, proxy) would otherwise be lost. The
+        // transport strips the URL from this error, so logging it leaks nothing.
+        if let Self::Provider(error @ ProviderError::Network(_)) = &self {
+            tracing::warn!(?error, "a provider call failed before a response arrived");
+        }
         let mut retry_after = None;
         let (status, code) = match &self {
             Self::Provider(error) => match error {
@@ -62,11 +71,15 @@ impl IntoResponse for ApiError {
                 | ProviderError::Upstream(_)
                 | ProviderError::Network(_) => (StatusCode::BAD_GATEWAY, "PROVIDER_ERROR"),
             },
+            // The request is well formed; the repository is not in the state it claims.
+            Self::Branch(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Validation(_)
             | Self::ConnectionProvider(_)
             | Self::OAuthConfiguration(_)
             | Self::Storage(
-                StorageError::InvalidLeaseDuration | StorageError::OAuthAuthorizationInvalid,
+                StorageError::InvalidLeaseDuration
+                | StorageError::OAuthAuthorizationInvalid
+                | StorageError::InvalidChange(_),
             ) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
             Self::Storage(
                 StorageError::TaskNotFound
@@ -78,7 +91,8 @@ impl IntoResponse for ApiError {
                 | StorageError::GroupNotFound
                 | StorageError::GroupMemberNotFound
                 | StorageError::TagNotFound
-                | StorageError::ChangeLogEntryNotFound,
+                | StorageError::ChangeLogEntryNotFound
+                | StorageError::ChangeNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -91,7 +105,10 @@ impl IntoResponse for ApiError {
                 | StorageError::RetryBudgetExhausted
                 | StorageError::ExternalTicketAlreadyLinked
                 | StorageError::GroupNameTaken
-                | StorageError::ResourceHasDependents,
+                | StorageError::ResourceHasDependents
+                | StorageError::TaskNotProposable
+                | StorageError::ChangeAlreadyProposed
+                | StorageError::TaskHasOpenChange,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
@@ -124,6 +141,7 @@ impl IntoResponse for ApiError {
 mod tests {
     use axum::{body::to_bytes, http::StatusCode, response::IntoResponse};
     use magentos_domain::ConnectionProviderError;
+    use magentos_providers::BranchCheckError;
     use magentos_storage::StorageError;
     use serde_json::Value;
 
@@ -173,6 +191,7 @@ mod tests {
             StorageError::GroupMemberNotFound,
             StorageError::TagNotFound,
             StorageError::ChangeLogEntryNotFound,
+            StorageError::ChangeNotFound,
         ] {
             let (status, body) = render(error.into()).await;
 
@@ -305,6 +324,58 @@ mod tests {
             assert_eq!(body["code"], "CONFLICT");
             assert_eq!(body["retryable"], false);
         }
+    }
+
+    #[tokio::test]
+    async fn change_proposal_conflicts_are_not_retryable() {
+        for error in [
+            StorageError::TaskNotProposable,
+            StorageError::ChangeAlreadyProposed,
+            StorageError::TaskHasOpenChange,
+        ] {
+            let (status, body) = render(error.into()).await;
+
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["code"], "CONFLICT");
+            assert_eq!(body["retryable"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_does_not_hold_the_result_conflicts() {
+        for error in [
+            BranchCheckError::HeadDiffers {
+                actual: "c".repeat(40),
+            },
+            BranchCheckError::NoNewCommits,
+            BranchCheckError::BaseNotAncestor,
+        ] {
+            let message = error.to_string();
+
+            let (status, body) = render(error.into()).await;
+
+            assert_eq!(status, StatusCode::CONFLICT, "{message}");
+            assert_eq!(body["code"], "CONFLICT");
+            assert_eq!(body["message"], message);
+            assert_eq!(body["retryable"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_that_fails_validation_is_a_validation_failure() {
+        let error = StorageError::InvalidChange(
+            magentos_contracts::ValidationError::ChangeDoesNotAdvanceBase,
+        );
+
+        let (status, body) = render(error.into()).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            body["message"],
+            "result_sha must differ from the task's base_sha"
+        );
+        assert_eq!(body["retryable"], false);
     }
 
     #[tokio::test]

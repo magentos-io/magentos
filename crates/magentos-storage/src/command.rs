@@ -151,12 +151,46 @@ async fn find_replay<T: DeserializeOwned>(
     .fetch_optional(&mut **transaction)
     .await?;
 
+    replay_from_record(record, request_hash)
+}
+
+/// Interprets a stored idempotency record against the hash of the current request.
+fn replay_from_record<T: DeserializeOwned>(
+    record: Option<(String, Json<serde_json::Value>)>,
+    request_hash: &str,
+) -> Result<Option<T>, StorageError> {
     match record {
         Some((stored_hash, Json(response))) if stored_hash == request_hash => {
             Ok(Some(serde_json::from_value(response)?))
         }
         Some(_) => Err(StorageError::IdempotencyKeyReused),
         None => Ok(None),
+    }
+}
+
+impl Store {
+    /// Returns the stored response of a command that already ran under this key,
+    /// without running anything.
+    ///
+    /// For callers that must do work outside the transaction before a command
+    /// and should skip it on a repeat. The command still replays authoritatively
+    /// inside [`run_command`](Self::run_command); this lookup only saves the work.
+    /// Expired records are ignored and a key used with other input is rejected.
+    pub(crate) async fn stored_response<T: DeserializeOwned>(
+        &self,
+        scope: &str,
+        idempotency_key: &str,
+        request_hash: &str,
+    ) -> Result<Option<T>, StorageError> {
+        let record = sqlx::query_as::<_, (String, Json<serde_json::Value>)>(
+            "SELECT request_hash, response_body FROM idempotency_keys
+             WHERE scope = $1 AND key = $2 AND expires_at > now()",
+        )
+        .bind(scope)
+        .bind(idempotency_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        replay_from_record(record, request_hash)
     }
 }
 

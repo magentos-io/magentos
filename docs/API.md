@@ -38,6 +38,8 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
+| `POST` | `/v1/tasks/{task_id}/changes` | Publish the result of a leased task as a change, after the Git host confirms it |
+| `GET` | `/v1/changes/{change_id}` | Read a proposed change |
 | `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, task, or group |
 | `GET` | `/v1/tree/{resource}/{id}` | Return the typed ownership-context tree |
 
@@ -218,11 +220,11 @@ read through any connection, like every other endpoint.
 
 ## Idempotent mutations
 
-Every project, repository, and task mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, and `/v1/tasks/{task_id}/claim`, `/renew`, and `/release`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
+Every project, repository, task, and change mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, `/v1/tasks/{task_id}/claim`, `/renew`, `/release`, and `/changes`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
 
 Organization, user, and connection creation do not take an idempotency key yet (see the [connection roadmap](CONNECTIONS.md)).
 
-- Keys are scoped per operation (`projects.create`, `repositories.create`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`), so the same key may be used for a project and a task without conflict.
+- Keys are scoped per operation (`projects.create`, `repositories.create`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`), so the same key may be used for a project and a task without conflict.
 - Repeating the same operation, input, and key returns the original response and creates nothing new.
 - Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Concurrent requests with the same key are serialized; the later request receives the first request's result.
@@ -322,6 +324,82 @@ Each mutation emits an audit event: `magentos.task.created.v1`,
 `magentos.task.claimed.v1`, `magentos.task.lease_renewed.v1`, and
 `magentos.task.released.v1`.
 
+## Proposing a change
+
+An agent that holds a task's lease publishes its result by pushing a branch and
+proposing it. A change is the immutable pair of the task's `base_sha` and the
+`result_sha` the branch points at. Only its `status` moves after it is
+proposed.
+
+```bash
+magentos changes propose --task-id "$task_id" --agent-id "$agent_id" \
+  --lease-epoch 1 --result-sha "$result_sha" --branch magentos/task-1
+magentos changes get --change-id "$change_id"
+```
+
+```json
+{
+  "agent_id": "00000000-0000-4000-8000-000000000001",
+  "lease_epoch": 1,
+  "result_sha": "b2c1...",
+  "branch": "magentos/task-1"
+}
+```
+
+`result_sha` is a full SHA-1 or SHA-256 object ID, stored in lower case.
+`branch` is a short branch name without `refs/heads/`. It may not start with
+`-` or `refs/`, and it follows the core rules of `git check-ref-format` (no
+spaces, `..`, `@{`, `//`, trailing `.` or `/`, or `.lock` suffix). A malformed
+value returns `400 VALIDATION_FAILED`.
+
+The agent's word is not evidence, so Magentos checks the branch itself, with the
+credential of the repository's connection, before it records anything. The
+response is `201` with the change:
+
+```json
+{
+  "id": "...", "task_id": "...", "proposed_by": "...", "lease_epoch": 1,
+  "base_sha": "a1...", "result_sha": "b2...", "branch": "magentos/task-1",
+  "status": "proposed", "version": 1, "created_at": "..."
+}
+```
+
+What happens, in order:
+
+1. **A repeat is replayed.** A request that already succeeded under the same
+   key returns its stored change without asking the Git host, even if the
+   branch moved since. The same key with other input returns
+   `409 IDEMPOTENCY_KEY_REUSED`.
+2. **The lease is checked first.** A caller that does not hold the lease at the
+   epoch it presents, or whose lease expired, or whose task cannot take a
+   change, is refused with `409` (`STALE_LEASE` for a superseded epoch,
+   `CONFLICT` otherwise) before any call to the Git host. This keeps the
+   connection's credential from being used to read branches for anyone else.
+3. **The Git host is asked** whether the branch points at `result_sha` and
+   builds on the task's `base_sha`. Otherwise the call fails with
+   `409 CONFLICT` and says where the branch points, or that it has no commits
+   beyond the base or does not descend from it. A branch the host does not
+   know returns `404 NOT_FOUND`.
+4. **The change is recorded** in one transaction that repeats the lease and
+   state checks under lock, copies `base_sha` from the task, and moves the task
+   to `change_proposed`.
+
+A task has at most one open change, and a result commit can be proposed only
+once per task. A second proposal for a task that already has one, even with a new
+key, returns `409 CONFLICT`. The result must differ from the task's `base_sha`.
+
+A change can be proposed only for a repository whose connection has a Git host
+adapter; today that is `github`. A repository without a connection, or with a
+connection of another provider, returns `422 UNSUPPORTED_OPERATION`: a result
+that cannot be checked is not accepted. The connection's token needs read
+access to the repository's contents. The branch is verified at the moment of
+the proposal only.
+
+Each proposal emits `magentos.change.proposed.v1` on the change and
+`magentos.task.change_proposed.v1` on the task. `DELETE` of a task, repository,
+project, organization, or user that has changes requires `force`, which removes
+them.
+
 ## Error envelope
 
 All current API failures return JSON in this shape:
@@ -338,7 +416,7 @@ All current API failures return JSON in this shape:
 |---|---|---|
 | `VALIDATION_FAILED` | 400 | Invalid input, or a missing or oversized idempotency key |
 | `NOT_FOUND` | 404 | The task, repository, project, user, or organization does not exist |
-| `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, or an already-linked ticket |
+| `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, an already-linked ticket, a task that cannot take a change or already has one, a result already proposed, or a branch that does not hold the proposed result |
 | `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The key was used with different input |
 | `UNSUPPORTED_OPERATION` | 422 | The connection's provider has no adapter for the operation, or the provider cannot express the request (for example `in_progress` on GitHub) |

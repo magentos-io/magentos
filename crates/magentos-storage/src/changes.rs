@@ -1,0 +1,294 @@
+//! Changes that agents propose for the tasks they lease.
+
+use chrono::{DateTime, Utc};
+use magentos_contracts::{
+    AgentId, ChangeId, ChangeResponse, ConnectionId, ProposeChangeRequest, TaskId,
+    normalize_result_sha, validate_change_advances_base, validate_propose_change,
+};
+use magentos_domain::{ChangeStatus, TaskStatus};
+use sqlx::FromRow;
+use url::Url;
+use uuid::Uuid;
+
+use crate::{
+    LeaseRow, StorageError, Store,
+    command::{Executed, NewEvent, request_hash},
+    current_lease, database_now, lock_task, verify_lease_holder,
+};
+
+const CHANGE_PROPOSE_SCOPE: &str = "changes.propose";
+/// Names of the constraints a proposal can violate, from migration `0013`.
+const RESULT_UNIQUE_CONSTRAINT: &str = "changes_task_id_result_sha_key";
+const ONE_OPEN_CONSTRAINT: &str = "changes_one_open_per_task_idx";
+const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, base_sha, result_sha, \
+                              branch, status, version, created_at";
+
+/// What a caller needs to check a proposed change against its Git host.
+#[derive(Debug)]
+pub struct ChangeProposalTarget {
+    /// The task's immutable baseline.
+    pub base_sha: String,
+    /// Remote of the task's repository.
+    pub git_remote_url: Url,
+    /// Ref the repository integrates into, such as `refs/heads/main`.
+    pub default_ref: String,
+    /// Connection that reaches the repository, if it has one.
+    pub connection_id: Option<ConnectionId>,
+}
+
+impl Store {
+    /// Checks, without locking or writing anything, that `request` could
+    /// currently be proposed, and returns what is needed to verify it with Git.
+    ///
+    /// This lets a caller refuse an agent that does not hold a valid lease
+    /// before spending a call to the Git host on it, and keeps the host from
+    /// being used to read branches on behalf of anyone else. The answer is a
+    /// snapshot: [`propose_change`](Self::propose_change) repeats every check
+    /// inside its transaction and remains the authority.
+    pub async fn prepare_change_proposal(
+        &self,
+        task_id: TaskId,
+        request: &ProposeChangeRequest,
+    ) -> Result<ChangeProposalTarget, StorageError> {
+        validate_propose_change(request).map_err(StorageError::InvalidChange)?;
+
+        let row = sqlx::query_as::<_, ProposalRow>(
+            "SELECT task.status, task.base_sha,
+                    repository.git_remote_url, repository.default_ref, repository.connection_id,
+                    lease.holder_id AS lease_holder_id,
+                    lease.epoch AS lease_epoch,
+                    lease.expires_at AS lease_expires_at,
+                    now() AS now
+             FROM tasks task
+             JOIN repositories repository ON repository.id = task.repository_id
+             LEFT JOIN leases lease
+                    ON lease.resource_type = 'task' AND lease.resource_id = task.id
+             WHERE task.id = $1",
+        )
+        .bind(task_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::TaskNotFound)?;
+
+        let status = TaskStatus::parse(&row.status)
+            .map_err(|error| StorageError::InvalidTaskState(error.to_string()))?;
+        let lease = match (row.lease_holder_id, row.lease_epoch, row.lease_expires_at) {
+            (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseRow {
+                holder_id,
+                epoch,
+                expires_at,
+            }),
+            _ => None,
+        };
+        ensure_can_propose(status, lease, row.now, request)?;
+        validate_change_advances_base(&row.base_sha, &request.result_sha)
+            .map_err(StorageError::InvalidChange)?;
+
+        Ok(ChangeProposalTarget {
+            base_sha: row.base_sha,
+            git_remote_url: row.git_remote_url.parse()?,
+            default_ref: row.default_ref,
+            connection_id: row.connection_id.map(ConnectionId),
+        })
+    }
+
+    /// Returns the change an earlier call proposed under this key, if any.
+    ///
+    /// For a caller that verifies the branch before proposing: a repeat of a
+    /// request that already succeeded must return its original outcome, not
+    /// re-verify a branch that may have moved since. A key reused with another
+    /// request is rejected.
+    pub async fn replay_proposed_change(
+        &self,
+        task_id: TaskId,
+        request: &ProposeChangeRequest,
+        idempotency_key: &str,
+    ) -> Result<Option<ChangeResponse>, StorageError> {
+        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, request))?;
+        self.stored_response(CHANGE_PROPOSE_SCOPE, idempotency_key, &hash)
+            .await
+    }
+
+    /// Publishes the result of a leased task as a change and moves the task to
+    /// `change_proposed`.
+    ///
+    /// The caller must hold the task's lease at the epoch it presents, and the
+    /// lease must still be valid in PostgreSQL time. The change copies the
+    /// task's `base_sha`, so a result can never be recorded against another
+    /// baseline. A task has at most one open change, and a result commit can be
+    /// proposed only once per task. Repeating the same task, request, and
+    /// idempotency key returns the original change.
+    ///
+    /// Storage does not check the commit against Git: callers verify that the
+    /// branch carries the result before proposing, outside any transaction.
+    pub async fn propose_change(
+        &self,
+        task_id: TaskId,
+        request: ProposeChangeRequest,
+        idempotency_key: &str,
+    ) -> Result<ChangeResponse, StorageError> {
+        validate_propose_change(&request).map_err(StorageError::InvalidChange)?;
+        let result_sha =
+            normalize_result_sha(&request.result_sha).map_err(StorageError::InvalidChange)?;
+
+        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, &request))?;
+        self.run_command(
+            CHANGE_PROPOSE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let task = lock_task(transaction, task_id).await?;
+                let now = database_now(transaction).await?;
+                let lease = current_lease(transaction, task_id).await?;
+                let lease = ensure_can_propose(task.status, lease, now, &request)?;
+                validate_change_advances_base(&task.base_sha, &result_sha)
+                    .map_err(StorageError::InvalidChange)?;
+
+                let row = sqlx::query_as::<_, ChangeRow>(&format!(
+                    "INSERT INTO changes
+                        (id, task_id, proposed_by, lease_epoch, base_sha, result_sha, branch, status)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     RETURNING {CHANGE_COLUMNS}"
+                ))
+                .bind(Uuid::new_v4())
+                .bind(task_id.0)
+                .bind(request.agent_id.0)
+                .bind(lease.epoch)
+                .bind(&task.base_sha)
+                .bind(&result_sha)
+                .bind(&request.branch)
+                .bind(ChangeStatus::Proposed.as_str())
+                .fetch_one(&mut **transaction)
+                .await
+                .map_err(|error| match error {
+                    sqlx::Error::Database(database)
+                        if database.constraint() == Some(RESULT_UNIQUE_CONSTRAINT) =>
+                    {
+                        StorageError::ChangeAlreadyProposed
+                    }
+                    sqlx::Error::Database(database)
+                        if database.constraint() == Some(ONE_OPEN_CONSTRAINT) =>
+                    {
+                        StorageError::TaskHasOpenChange
+                    }
+                    other => StorageError::Database(other),
+                })?;
+
+                sqlx::query("UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2")
+                    .bind(TaskStatus::ChangeProposed.as_str())
+                    .bind(task_id.0)
+                    .execute(&mut **transaction)
+                    .await?;
+
+                let response = ChangeResponse::from(row);
+                let change_event = NewEvent::new(
+                    "change",
+                    response.id.0,
+                    "magentos.change.proposed.v1",
+                    &response,
+                )?;
+                // The task's own history records its state transitions too.
+                let task_event = NewEvent::new(
+                    "task",
+                    task_id.0,
+                    "magentos.task.change_proposed.v1",
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "change_id": response.id,
+                        "agent_id": request.agent_id,
+                        "lease_epoch": lease.epoch,
+                        "result_sha": response.result_sha,
+                    }),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![change_event, task_event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// Returns one proposed change.
+    ///
+    /// Not `get_change`: that name reads one change log entry.
+    pub async fn get_proposed_change(
+        &self,
+        change_id: ChangeId,
+    ) -> Result<ChangeResponse, StorageError> {
+        sqlx::query_as::<_, ChangeRow>(&format!(
+            "SELECT {CHANGE_COLUMNS} FROM changes WHERE id = $1"
+        ))
+        .bind(change_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(ChangeResponse::from)
+        .ok_or(StorageError::ChangeNotFound)
+    }
+}
+
+/// The rules that decide whether `request` may be proposed for a task right now.
+///
+/// Shared by the read-only preparation and the authoritative transaction so the
+/// two cannot drift. The epoch is compared first, so a superseded holder is told
+/// its epoch is stale rather than that it never held a lease.
+fn ensure_can_propose(
+    status: TaskStatus,
+    lease: Option<LeaseRow>,
+    now: DateTime<Utc>,
+    request: &ProposeChangeRequest,
+) -> Result<LeaseRow, StorageError> {
+    let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+    if !status.can_propose() {
+        return Err(StorageError::TaskNotProposable);
+    }
+    if lease.expires_at <= now {
+        return Err(StorageError::LeaseExpired);
+    }
+    Ok(lease)
+}
+
+#[derive(FromRow)]
+struct ProposalRow {
+    status: String,
+    base_sha: String,
+    git_remote_url: String,
+    default_ref: String,
+    connection_id: Option<Uuid>,
+    lease_holder_id: Option<Uuid>,
+    lease_epoch: Option<i64>,
+    lease_expires_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct ChangeRow {
+    id: Uuid,
+    task_id: Uuid,
+    proposed_by: Uuid,
+    lease_epoch: i64,
+    base_sha: String,
+    result_sha: String,
+    branch: String,
+    status: String,
+    version: i64,
+    created_at: DateTime<Utc>,
+}
+
+impl From<ChangeRow> for ChangeResponse {
+    fn from(row: ChangeRow) -> Self {
+        Self {
+            id: ChangeId(row.id),
+            task_id: TaskId(row.task_id),
+            proposed_by: AgentId(row.proposed_by),
+            lease_epoch: row.lease_epoch,
+            base_sha: row.base_sha,
+            result_sha: row.result_sha,
+            branch: row.branch,
+            status: row.status,
+            version: row.version,
+            created_at: row.created_at,
+        }
+    }
+}

@@ -238,6 +238,26 @@ cat ~/.ssh/magentos_deploy_key | magentos connections create \
 Avoid passing tokens or private keys in command arguments, configuration files,
 logs, CI output, or repository remote URLs.
 
+A token is a single word. The CLI strips the whitespace around a token read with
+`--credential-stdin`, including the line break that PowerShell appends to every
+piped string (a private key is left exactly as read). The API rejects a token
+credential that contains spaces, line breaks, or control characters with
+`400 VALIDATION_FAILED`, because such a token cannot be sent in an HTTP header.
+A connection stored before this check with a line break in its token fails every
+provider call with a message asking you to reconnect it; delete it and create it
+again.
+
+On Windows, read the token without echoing it and pipe it in:
+
+```powershell
+$secure = Read-Host "Token" -AsSecureString
+$token  = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+$token | magentos connections create --name github --owner-type organization `
+  --owner-id $ORGANIZATION_ID --provider github `
+  --auth-method personal-access-token --credential-stdin
+```
+
 Register a repository with an authorized connection:
 
 ```bash
@@ -437,6 +457,15 @@ token encrypted. The token is never printed by the CLI.
 
 Use a fine-grained personal access token with the narrowest repository
 permissions required by the future operation when OAuth cannot be used.
+
+To [propose changes](API.md#proposing-a-change), a repository's connection needs
+`Contents: Read-only` on that repository (GitHub adds `Metadata: Read-only` on
+its own), and nothing else. Select only the repositories the connection serves.
+When the repository belongs to an organization, set the token's resource owner to
+that organization; an organization that requires approval of fine-grained tokens
+keeps the token unusable until an owner approves it. Listing what a token can
+reach with `magentos connections discover` shows whether it is broader than
+intended: a token limited to one repository lists only that repository.
 
 ### GitLab
 

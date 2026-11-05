@@ -1,5 +1,6 @@
 //! CLI command registration.
 
+pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod delete;
 pub(crate) mod get;
@@ -60,6 +61,9 @@ pub(crate) enum Command {
     /// Manage tasks.
     #[command(subcommand)]
     Tasks(tasks::Command),
+    /// Propose and read the changes agents publish for their tasks.
+    #[command(subcommand)]
+    Changes(changes::Command),
     /// Manage tags on projects, repositories, and tasks.
     #[command(subcommand)]
     Tags(tags::Command),
@@ -83,6 +87,7 @@ impl Command {
             Self::Projects(command) => command.run(client).await,
             Self::Repositories(command) => command.run(client).await,
             Self::Tasks(command) => command.run(client).await,
+            Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
         }
     }

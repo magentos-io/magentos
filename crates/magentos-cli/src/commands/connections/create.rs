@@ -65,10 +65,17 @@ enum AuthMethod {
 
 /// Calls the selected API version's connection creation endpoint.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
+    let auth_method = match args.auth_method {
+        AuthMethod::OAuth => ConnectionAuthMethod::OAuth,
+        AuthMethod::PersonalAccessToken => ConnectionAuthMethod::PersonalAccessToken,
+        AuthMethod::Public => ConnectionAuthMethod::Public,
+        AuthMethod::HttpsToken => ConnectionAuthMethod::HttpsToken,
+        AuthMethod::SshKey => ConnectionAuthMethod::SshKey,
+    };
     let credential = if args.credential_stdin {
         let mut credential = String::new();
         std::io::stdin().read_to_string(&mut credential)?;
-        Some(credential)
+        Some(clean_credential(auth_method, credential))
     } else {
         None
     };
@@ -79,13 +86,6 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     };
     let provider = ConnectionProvider::new(args.provider)?;
     let provider_config = serde_json::from_str(&args.provider_config)?;
-    let auth_method = match args.auth_method {
-        AuthMethod::OAuth => ConnectionAuthMethod::OAuth,
-        AuthMethod::PersonalAccessToken => ConnectionAuthMethod::PersonalAccessToken,
-        AuthMethod::Public => ConnectionAuthMethod::Public,
-        AuthMethod::HttpsToken => ConnectionAuthMethod::HttpsToken,
-        AuthMethod::SshKey => ConnectionAuthMethod::SshKey,
-    };
     let response = client
         .http()
         .post(client.versioned_endpoint("connections")?)
@@ -100,4 +100,44 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         .send()
         .await?;
     client.print_response(response).await
+}
+
+/// Removes the whitespace a shell adds around a secret piped to standard input.
+///
+/// PowerShell, for one, ends every piped string with a line break, and a token
+/// carrying one cannot be sent in an HTTP header. A private key is multi-line
+/// text and is left exactly as read.
+fn clean_credential(auth_method: ConnectionAuthMethod, raw: String) -> String {
+    match auth_method {
+        ConnectionAuthMethod::SshKey => raw,
+        _ => raw.trim().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use magentos_contracts::ConnectionAuthMethod;
+
+    use super::clean_credential;
+
+    #[test]
+    fn a_piped_token_loses_the_line_break_a_shell_adds() {
+        for raw in ["ghp_abc\n", "ghp_abc\r\n", "  ghp_abc \r\n", "ghp_abc"] {
+            assert_eq!(
+                clean_credential(ConnectionAuthMethod::PersonalAccessToken, raw.to_owned()),
+                "ghp_abc",
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_key_is_left_exactly_as_read() {
+        let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n";
+
+        assert_eq!(
+            clean_credential(ConnectionAuthMethod::SshKey, key.to_owned()),
+            key
+        );
+    }
 }

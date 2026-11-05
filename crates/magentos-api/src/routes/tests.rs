@@ -128,6 +128,38 @@ async fn blank_project_names_are_rejected() {
 }
 
 #[tokio::test]
+async fn a_token_with_a_line_break_is_refused_when_the_connection_is_created() {
+    let body = |credential: &str| {
+        json!({
+            "name": "gh",
+            "owner": {"owner_type": "organization", "owner_id": Uuid::nil()},
+            "provider": "github",
+            "auth_method": "personal_access_token",
+            "provider_config": {},
+            "credential": credential,
+        })
+    };
+
+    for credential in ["ghp_abc\r\n", "ghp_abc\n", " ghp_abc"] {
+        let (status, error) = post(&offline_app(), "/v1/connections", None, body(credential)).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{credential:?}");
+        assert_eq!(error["code"], "VALIDATION_FAILED");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("trailing newline"),
+            "the answer says what to fix: {error}"
+        );
+        assert!(
+            !error.to_string().contains("ghp_abc"),
+            "the secret is not echoed"
+        );
+    }
+}
+
+#[tokio::test]
 async fn tasks_require_a_full_git_object_id() {
     let (status, error) = post(
         &offline_app(),

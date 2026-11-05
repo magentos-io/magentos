@@ -9,6 +9,8 @@ The initial foundation provides:
 - nested groups of users inside organizations, and key/value tags on projects, repositories, and tasks;
 - tasks that resolve to their repository's owner and Git connection, with optional tracker links;
 - lease claim, renew, and release fenced by monotonic epochs for stale-worker rejection;
+- proposed changes: an agent that holds a lease publishes a branch, and Magentos checks with the Git host that the branch carries the proposed commit and builds on the task's base before it records the change;
+- a GitHub adapter that can also open pull requests, read check runs, and merge only a pinned commit (not exposed through the API yet);
 - an Axum API and a Rust CLI;
 - Docker Compose services for PostgreSQL, NATS JetStream, MinIO, and the API.
 

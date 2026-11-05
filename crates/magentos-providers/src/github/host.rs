@@ -1,0 +1,1064 @@
+//! GitHub's branch, pull request, and check operations.
+//!
+//! A branch is addressed by its short name, split into path segments so a name
+//! such as `magentos/task-1` reaches `git/ref/heads/magentos/task-1`. Every
+//! branch name and commit is validated before a request is built.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use magentos_contracts::{ValidationError, validate_branch_name, validate_git_sha};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use url::Url;
+
+use super::{
+    DEFAULT_API_ROOT, GithubAdapter, array, endpoint, malformed, parse_repository, string_field,
+};
+use crate::{
+    BaseRelation, BranchInspection, CheckConclusion, CheckRun, CheckStatus, GitHostAdapter,
+    MergeMethod, MergeOutcome, NewPullRequest, ProviderError, PullRequest, PullRequestState,
+    TrackerContext,
+};
+
+const CHECK_RUNS_PER_PAGE: u32 = 100;
+/// Check runs beyond this many pages are refused rather than silently dropped,
+/// because a missing run could hide a failing check.
+const MAX_CHECK_RUN_PAGES: u32 = 5;
+const MAX_TITLE_CHARS: usize = 256;
+
+#[async_trait]
+impl GitHostAdapter for GithubAdapter {
+    fn kind(&self) -> &str {
+        "github"
+    }
+
+    fn repository_target(&self, remote: &Url) -> Result<String, ProviderError> {
+        let invalid = || {
+            ProviderError::InvalidRequest(
+                "the repository remote must end in owner/repository".into(),
+            )
+        };
+        let segments: Vec<&str> = remote
+            .path_segments()
+            .ok_or_else(invalid)?
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        let [.., owner, repository] = segments.as_slice() else {
+            return Err(invalid());
+        };
+        let repository = repository.strip_suffix(".git").unwrap_or(repository);
+        let target = format!("{owner}/{repository}");
+        // The same check that guards every request path.
+        parse_repository(&target).map_err(|_| invalid())?;
+        Ok(target)
+    }
+
+    async fn inspect_branch(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<BranchInspection, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_branch_name(branch).map_err(invalid)?;
+        validate_git_sha(base_sha).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+
+        let mut segments = vec!["repos", owner, repository, "git", "ref", "heads"];
+        segments.extend(branch.split('/'));
+        let reference = self
+            .http
+            .send(self.request(context, endpoint(&root, &segments)?)?)
+            .await?
+            .json()?;
+        let head_sha = reference
+            .get("object")
+            .and_then(|object| object.get("sha"))
+            .and_then(Value::as_str)
+            .filter(|sha| validate_git_sha(sha).is_ok())
+            .ok_or_else(|| malformed("object.sha"))?
+            .to_ascii_lowercase();
+
+        // Compare against the commit just read, not the branch name, so a push
+        // between the two calls cannot make the relation describe another commit.
+        let basehead = format!("{base_sha}...{head_sha}");
+        let mut url = endpoint(&root, &["repos", owner, repository, "compare", &basehead])?;
+        // Only the relation is needed. `per_page=1` trims the commit list, but
+        // GitHub still returns up to 300 changed files: about 1 MB measured over
+        // 525 commits of a large repository. That is inside the transport's
+        // 5 MiB cap, and a response beyond it fails loudly instead of being cut.
+        url.query_pairs_mut().append_pair("per_page", "1");
+        let comparison = self.http.send(self.request(context, url)?).await?.json()?;
+
+        let relation = match string_field(&comparison, "status")? {
+            "identical" => BaseRelation::Identical,
+            "ahead" => BaseRelation::HeadAhead,
+            "behind" => BaseRelation::HeadBehind,
+            "diverged" => BaseRelation::Diverged,
+            other => {
+                return Err(ProviderError::Upstream(format!(
+                    "unknown comparison status {other}"
+                )));
+            }
+        };
+        Ok(BranchInspection {
+            head_sha,
+            relation,
+            ahead_by: comparison
+                .get("ahead_by")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            behind_by: comparison
+                .get("behind_by")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        })
+    }
+
+    async fn create_pull_request(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        request: &NewPullRequest,
+    ) -> Result<PullRequest, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_branch_name(&request.branch).map_err(invalid)?;
+        validate_branch_name(&request.base_branch).map_err(invalid)?;
+        if request.title.trim().is_empty() || request.title.chars().count() > MAX_TITLE_CHARS {
+            return Err(ProviderError::InvalidRequest(format!(
+                "the pull request title must be 1 to {MAX_TITLE_CHARS} characters"
+            )));
+        }
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let url = endpoint(&root, &["repos", owner, repository, "pulls"])?;
+
+        let response = self
+            .http
+            .send(self.authorize(context, self.http.post(url))?.json(&json!({
+                "title": request.title,
+                "head": request.branch,
+                "base": request.base_branch,
+                "body": request.body,
+                "draft": false,
+            })))
+            .await?;
+        pull_request_from_json(&response.json()?)
+    }
+
+    async fn find_pull_request(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_branch_name(branch).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let mut url = endpoint(&root, &["repos", owner, repository, "pulls"])?;
+        url.query_pairs_mut()
+            .append_pair("head", &format!("{owner}:{branch}"))
+            .append_pair("state", "all")
+            .append_pair("sort", "created")
+            .append_pair("direction", "desc")
+            .append_pair("per_page", "1");
+
+        let response = self.http.send(self.request(context, url)?).await?;
+        array(&response.json()?)?
+            .first()
+            .map(pull_request_from_json)
+            .transpose()
+    }
+
+    async fn get_pull_request(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        number: u64,
+    ) -> Result<PullRequest, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        let number = pull_request_number(number)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let url = endpoint(&root, &["repos", owner, repository, "pulls", &number])?;
+
+        let response = self.http.send(self.request(context, url)?).await?;
+        pull_request_from_json(&response.json()?)
+    }
+
+    async fn list_check_runs(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+    ) -> Result<Vec<CheckRun>, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_git_sha(commit_sha).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+
+        let mut runs = Vec::new();
+        for page in 1..=MAX_CHECK_RUN_PAGES {
+            let mut url = endpoint(
+                &root,
+                &[
+                    "repos",
+                    owner,
+                    repository,
+                    "commits",
+                    commit_sha,
+                    "check-runs",
+                ],
+            )?;
+            url.query_pairs_mut()
+                .append_pair("per_page", &CHECK_RUNS_PER_PAGE.to_string())
+                .append_pair("page", &page.to_string());
+
+            let response = self.http.send(self.request(context, url)?).await?;
+            let body = response.json()?;
+            let listed = body
+                .get("check_runs")
+                .and_then(Value::as_array)
+                .ok_or_else(|| malformed("check_runs"))?;
+            for run in listed {
+                runs.push(check_run_from_json(run)?);
+            }
+            if !response.has_next_link() {
+                return Ok(runs);
+            }
+        }
+        Err(ProviderError::Upstream(format!(
+            "the commit has more than {} check runs",
+            CHECK_RUNS_PER_PAGE * MAX_CHECK_RUN_PAGES
+        )))
+    }
+
+    async fn merge_pull_request(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        number: u64,
+        expected_head_sha: &str,
+        method: MergeMethod,
+    ) -> Result<MergeOutcome, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        let number = pull_request_number(number)?;
+        validate_git_sha(expected_head_sha).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let url = endpoint(
+            &root,
+            &["repos", owner, repository, "pulls", &number, "merge"],
+        )?;
+
+        // 405 and 409 are the host declining, not the call failing.
+        let response = self
+            .http
+            .send_accepting(
+                self.authorize(context, self.http.put(url))?.json(&json!({
+                    "sha": expected_head_sha,
+                    "merge_method": method.as_str(),
+                })),
+                &[StatusCode::METHOD_NOT_ALLOWED, StatusCode::CONFLICT],
+            )
+            .await?;
+
+        match response.status() {
+            StatusCode::CONFLICT => Ok(MergeOutcome::HeadMoved),
+            StatusCode::METHOD_NOT_ALLOWED => Ok(MergeOutcome::NotMergeable {
+                reason: response
+                    .message()
+                    .unwrap_or_else(|| "the pull request cannot be merged".to_owned()),
+            }),
+            _ => {
+                let body = response.json()?;
+                if body.get("merged").and_then(Value::as_bool) != Some(true) {
+                    return Err(ProviderError::Upstream(
+                        "the host did not confirm the merge".into(),
+                    ));
+                }
+                Ok(MergeOutcome::Merged {
+                    merge_sha: string_field(&body, "sha")?.to_owned(),
+                })
+            }
+        }
+    }
+}
+
+fn invalid(error: ValidationError) -> ProviderError {
+    ProviderError::InvalidRequest(error.to_string())
+}
+
+/// Renders a pull request number as a path segment, rejecting zero.
+fn pull_request_number(number: u64) -> Result<String, ProviderError> {
+    if number == 0 {
+        return Err(ProviderError::InvalidRequest(
+            "the pull request number must be positive".into(),
+        ));
+    }
+    Ok(number.to_string())
+}
+
+fn pull_request_from_json(value: &Value) -> Result<PullRequest, ProviderError> {
+    let number = value
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| malformed("number"))?;
+    let merged = value.get("merged").and_then(Value::as_bool) == Some(true)
+        || value.get("merged_at").is_some_and(|at| !at.is_null());
+    let state = match (string_field(value, "state")?, merged) {
+        (_, true) => PullRequestState::Merged,
+        ("open", false) => PullRequestState::Open,
+        ("closed", false) => PullRequestState::Closed,
+        (other, false) => {
+            return Err(ProviderError::Upstream(format!(
+                "unknown pull request state {other}"
+            )));
+        }
+    };
+    let head = value.get("head").ok_or_else(|| malformed("head"))?;
+    let base = value.get("base").ok_or_else(|| malformed("base"))?;
+    Ok(PullRequest {
+        number,
+        url: string_field(value, "html_url")?.to_owned(),
+        state,
+        head_sha: string_field(head, "sha")?.to_ascii_lowercase(),
+        head_branch: string_field(head, "ref")?.to_owned(),
+        base_branch: string_field(base, "ref")?.to_owned(),
+        mergeable: value.get("mergeable").and_then(Value::as_bool),
+    })
+}
+
+fn check_run_from_json(value: &Value) -> Result<CheckRun, ProviderError> {
+    let status = match string_field(value, "status")? {
+        "completed" => CheckStatus::Completed,
+        "in_progress" => CheckStatus::InProgress,
+        // `queued`, `waiting`, `requested`, and `pending` all mean "not started".
+        _ => CheckStatus::Queued,
+    };
+    let conclusion = value
+        .get("conclusion")
+        .and_then(Value::as_str)
+        .map(|conclusion| match conclusion {
+            "success" => CheckConclusion::Success,
+            "failure" => CheckConclusion::Failure,
+            "neutral" => CheckConclusion::Neutral,
+            "cancelled" => CheckConclusion::Cancelled,
+            "skipped" => CheckConclusion::Skipped,
+            "timed_out" => CheckConclusion::TimedOut,
+            "action_required" => CheckConclusion::ActionRequired,
+            "stale" => CheckConclusion::Stale,
+            _ => CheckConclusion::Unknown,
+        });
+    Ok(CheckRun {
+        name: string_field(value, "name")?.to_owned(),
+        head_sha: string_field(value, "head_sha")?.to_ascii_lowercase(),
+        app_slug: value
+            .get("app")
+            .and_then(|app| app.get("slug"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        status,
+        conclusion,
+        completed_at: value
+            .get("completed_at")
+            .and_then(Value::as_str)
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map(|time| time.with_timezone(&Utc)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use magentos_contracts::ConnectionAuthMethod;
+    use magentos_domain::BaseUrlPolicy;
+    use serde_json::{Value, json};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_json, header, method, path, query_param},
+    };
+
+    use super::GithubAdapter;
+    use crate::{
+        BaseRelation, CheckConclusion, CheckStatus, GitHostAdapter, MergeMethod, MergeOutcome,
+        NewPullRequest, ProviderError, PullRequestState, TrackerContext, TrackerHttp,
+    };
+
+    const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn adapter() -> GithubAdapter {
+        GithubAdapter::new(TrackerHttp::new(BaseUrlPolicy {
+            allow_private_hosts: true,
+        }))
+    }
+
+    fn context(server: &MockServer) -> TrackerContext {
+        TrackerContext::new(
+            ConnectionAuthMethod::PersonalAccessToken,
+            json!({"base_url": server.uri()}),
+            Some("tok".to_owned()),
+        )
+    }
+
+    fn pull_json(number: u64, state: &str) -> Value {
+        json!({
+            "number": number,
+            "state": state,
+            "html_url": format!("https://github.com/acme/app/pull/{number}"),
+            "head": {"sha": HEAD, "ref": "magentos/task-1"},
+            "base": {"ref": "main"},
+        })
+    }
+
+    async fn mount_branch(server: &MockServer, branch_path: &str, comparison: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/git/ref/heads/{branch_path}")))
+            .and(header("authorization", "Bearer tok"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "ref": format!("refs/heads/{branch_path}"),
+                "object": {"sha": HEAD.to_ascii_uppercase(), "type": "commit"},
+            })))
+            .expect(1)
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/compare/{BASE}...{HEAD}")))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(comparison))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[test]
+    fn the_repository_target_comes_from_the_end_of_the_remote() {
+        for (remote, expected) in [
+            ("https://github.com/acme/app.git", "acme/app"),
+            ("https://github.com/acme/app", "acme/app"),
+            ("https://github.com/acme/app/", "acme/app"),
+            ("ssh://git@github.com/acme/app.git", "acme/app"),
+            ("https://ghe.example.com/git/acme/app.git", "acme/app"),
+            ("https://github.com/acme/my.repo.git", "acme/my.repo"),
+        ] {
+            let target = adapter().repository_target(&remote.parse().unwrap());
+
+            assert_eq!(target.as_deref().ok(), Some(expected), "{remote}");
+        }
+    }
+
+    #[test]
+    fn a_remote_without_an_owner_and_repository_is_refused() {
+        for remote in [
+            "https://github.com",
+            "https://github.com/acme",
+            "https://github.com/acme/%2e%2e",
+            "https://github.com/acme/..",
+            "https://github.com/acme/a%20b.git",
+            "mailto:someone@example.com",
+        ] {
+            let result = adapter().repository_target(&remote.parse().unwrap());
+
+            assert!(
+                matches!(result, Err(ProviderError::InvalidRequest(_))),
+                "{remote}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn inspecting_a_branch_compares_the_commit_it_just_read() {
+        let server = MockServer::start().await;
+        mount_branch(
+            &server,
+            "magentos/task-1",
+            json!({"status": "ahead", "ahead_by": 3, "behind_by": 0}),
+        )
+        .await;
+
+        let inspection = adapter()
+            .inspect_branch(&context(&server), "acme/app", "magentos/task-1", BASE)
+            .await
+            .unwrap();
+
+        assert_eq!(inspection.head_sha, HEAD, "the head is lower-cased");
+        assert_eq!(inspection.relation, BaseRelation::HeadAhead);
+        assert_eq!(inspection.ahead_by, 3);
+        assert_eq!(inspection.behind_by, 0);
+        assert_eq!(inspection.verify_result(HEAD), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn every_comparison_status_maps_to_a_relation() {
+        for (status, relation) in [
+            ("identical", BaseRelation::Identical),
+            ("ahead", BaseRelation::HeadAhead),
+            ("behind", BaseRelation::HeadBehind),
+            ("diverged", BaseRelation::Diverged),
+        ] {
+            let server = MockServer::start().await;
+            mount_branch(&server, "main", json!({"status": status})).await;
+
+            let inspection = adapter()
+                .inspect_branch(&context(&server), "acme/app", "main", BASE)
+                .await
+                .unwrap();
+
+            assert_eq!(inspection.relation, relation, "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_comparison_status_is_an_upstream_error() {
+        let server = MockServer::start().await;
+        mount_branch(&server, "main", json!({"status": "sideways"})).await;
+
+        let error = adapter()
+            .inspect_branch(&context(&server), "acme/app", "main", BASE)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::Upstream(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_branch_is_not_found_and_is_never_compared() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/git/ref/heads/gone"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let error = adapter()
+            .inspect_branch(&context(&server), "acme/app", "gone", BASE)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::NotFound), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn unsafe_inputs_are_refused_without_a_request() {
+        let server = MockServer::start().await;
+        let adapter = adapter();
+        let context = context(&server);
+
+        for (target, branch, sha) in [
+            ("acme/app", "--upload-pack=x", BASE),
+            ("acme/app", "refs/heads/main", BASE),
+            ("acme/app", "a..b", BASE),
+            ("acme/app", "main", "not-a-sha"),
+            ("acme", "main", BASE),
+            ("acme/../app", "main", BASE),
+        ] {
+            let error = adapter
+                .inspect_branch(&context, target, branch, sha)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ProviderError::InvalidRequest(_)),
+                "{target} {branch} {sha}: {error:?}"
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_stored_token_that_cannot_be_a_header_says_to_reconnect_and_sends_nothing() {
+        let server = MockServer::start().await;
+        // What a piped PowerShell secret looked like when it was stored.
+        let tainted = TrackerContext::new(
+            ConnectionAuthMethod::PersonalAccessToken,
+            json!({"base_url": server.uri()}),
+            Some("ghp_realtoken\r\n".to_owned()),
+        );
+
+        let error = adapter()
+            .get_pull_request(&tainted, "acme/app", 1)
+            .await
+            .unwrap_err();
+
+        let ProviderError::InvalidRequest(message) = error else {
+            panic!("expected a clear refusal, not a network error: {error:?}");
+        };
+        assert!(message.contains("reconnect"), "{message}");
+        assert!(
+            !message.contains("ghp_realtoken"),
+            "the secret must not leak"
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_connection_without_a_credential_makes_no_request() {
+        let server = MockServer::start().await;
+        let anonymous = TrackerContext::new(
+            ConnectionAuthMethod::Public,
+            json!({"base_url": server.uri()}),
+            None,
+        );
+
+        let error = adapter()
+            .inspect_branch(&anonymous, "acme/app", "main", BASE)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::InvalidRequest(_)));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn creating_a_pull_request_sends_the_branch_pair_and_parses_the_result() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/app/pulls"))
+            .and(header("authorization", "Bearer tok"))
+            .and(body_json(json!({
+                "title": "Fix login",
+                "head": "magentos/task-1",
+                "base": "main",
+                "body": "Proposed by magentos",
+                "draft": false,
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(pull_json(7, "open")))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let pull = adapter()
+            .create_pull_request(
+                &context(&server),
+                "acme/app",
+                &NewPullRequest {
+                    branch: "magentos/task-1".to_owned(),
+                    base_branch: "main".to_owned(),
+                    title: "Fix login".to_owned(),
+                    body: "Proposed by magentos".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(pull.number, 7);
+        assert_eq!(pull.state, PullRequestState::Open);
+        assert_eq!(pull.head_sha, HEAD);
+        assert_eq!(pull.head_branch, "magentos/task-1");
+        assert_eq!(pull.base_branch, "main");
+        assert_eq!(pull.url, "https://github.com/acme/app/pull/7");
+        assert_eq!(pull.mergeable, None);
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_the_host_refuses_carries_its_reason() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/app/pulls"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(
+                json!({"message": "A pull request already exists for acme:magentos/task-1."}),
+            ))
+            .mount(&server)
+            .await;
+
+        let error = adapter()
+            .create_pull_request(
+                &context(&server),
+                "acme/app",
+                &NewPullRequest {
+                    branch: "magentos/task-1".to_owned(),
+                    base_branch: "main".to_owned(),
+                    title: "t".to_owned(),
+                    body: String::new(),
+                },
+            )
+            .await
+            .unwrap_err();
+
+        let ProviderError::InvalidRequest(message) = error else {
+            panic!("expected a rejection, got {error:?}");
+        };
+        assert!(message.contains("already exists"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn pull_requests_with_bad_titles_or_branches_are_refused_without_a_request() {
+        let server = MockServer::start().await;
+        let request = |branch: &str, base: &str, title: &str| NewPullRequest {
+            branch: branch.to_owned(),
+            base_branch: base.to_owned(),
+            title: title.to_owned(),
+            body: String::new(),
+        };
+
+        for bad in [
+            request("magentos/task-1", "main", "  "),
+            request("magentos/task-1", "main", &"t".repeat(257)),
+            request("-bad", "main", "title"),
+            request("magentos/task-1", "refs/heads/main", "title"),
+        ] {
+            let error = adapter()
+                .create_pull_request(&context(&server), "acme/app", &bad)
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ProviderError::InvalidRequest(_)), "{bad:?}");
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn finding_a_pull_request_asks_for_the_newest_one_in_any_state() {
+        let server = MockServer::start().await;
+        let mut merged = pull_json(4, "closed");
+        merged["merged_at"] = json!("2026-11-02T10:00:00Z");
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/pulls"))
+            .and(query_param("head", "acme:magentos/task-1"))
+            .and(query_param("state", "all"))
+            .and(query_param("sort", "created"))
+            .and(query_param("direction", "desc"))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([merged])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let pull = adapter()
+            .find_pull_request(&context(&server), "acme/app", "magentos/task-1")
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(pull.number, 4);
+        assert_eq!(
+            pull.state,
+            PullRequestState::Merged,
+            "a closed pull request with merged_at is merged"
+        );
+    }
+
+    #[tokio::test]
+    async fn finding_a_pull_request_returns_none_when_there_is_none() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/pulls"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+
+        let pull = adapter()
+            .find_pull_request(&context(&server), "acme/app", "magentos/task-1")
+            .await
+            .unwrap();
+
+        assert_eq!(pull, None);
+    }
+
+    #[tokio::test]
+    async fn reading_a_pull_request_reports_state_and_mergeability() {
+        let server = MockServer::start().await;
+        let mut ready = pull_json(9, "open");
+        ready["mergeable"] = json!(true);
+        let mut closed = pull_json(10, "closed");
+        closed["mergeable"] = Value::Null;
+        for (number, body) in [(9, ready), (10, closed)] {
+            Mock::given(method("GET"))
+                .and(path(format!("/repos/acme/app/pulls/{number}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+
+        let open = adapter()
+            .get_pull_request(&context(&server), "acme/app", 9)
+            .await
+            .unwrap();
+        let closed = adapter()
+            .get_pull_request(&context(&server), "acme/app", 10)
+            .await
+            .unwrap();
+
+        assert_eq!(open.state, PullRequestState::Open);
+        assert_eq!(open.mergeable, Some(true));
+        assert_eq!(closed.state, PullRequestState::Closed);
+        assert_eq!(closed.mergeable, None, "null means still being computed");
+    }
+
+    #[tokio::test]
+    async fn pull_request_number_zero_is_refused_without_a_request() {
+        let server = MockServer::start().await;
+
+        let read = adapter()
+            .get_pull_request(&context(&server), "acme/app", 0)
+            .await;
+        let merge = adapter()
+            .merge_pull_request(&context(&server), "acme/app", 0, HEAD, MergeMethod::Merge)
+            .await;
+
+        assert!(matches!(read, Err(ProviderError::InvalidRequest(_))));
+        assert!(matches!(merge, Err(ProviderError::InvalidRequest(_))));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    fn check_run(name: &str, status: &str, conclusion: Value) -> Value {
+        json!({
+            "name": name,
+            "head_sha": HEAD.to_ascii_uppercase(),
+            "status": status,
+            "conclusion": conclusion,
+            "completed_at": "2026-11-03T09:30:00Z",
+            "app": {"slug": "github-actions"},
+        })
+    }
+
+    #[tokio::test]
+    async fn check_runs_are_normalized() {
+        let server = MockServer::start().await;
+        let mut queued = check_run("lint", "queued", Value::Null);
+        queued["completed_at"] = Value::Null;
+        queued["app"] = Value::Null;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/commits/{HEAD}/check-runs")))
+            .and(query_param("per_page", "100"))
+            .and(query_param("page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "total_count": 4,
+                "check_runs": [
+                    check_run("build", "completed", json!("success")),
+                    check_run("test", "completed", json!("failure")),
+                    check_run("odd", "completed", json!("something_new")),
+                    queued,
+                ],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let runs = adapter()
+            .list_check_runs(&context(&server), "acme/app", HEAD)
+            .await
+            .unwrap();
+
+        assert_eq!(runs.len(), 4);
+        assert_eq!(runs[0].name, "build");
+        assert_eq!(runs[0].head_sha, HEAD, "the commit is lower-cased");
+        assert_eq!(runs[0].app_slug.as_deref(), Some("github-actions"));
+        assert_eq!(runs[0].status, CheckStatus::Completed);
+        assert_eq!(runs[0].conclusion, Some(CheckConclusion::Success));
+        assert!(runs[0].completed_at.is_some());
+        assert_eq!(runs[1].conclusion, Some(CheckConclusion::Failure));
+        assert_eq!(runs[2].conclusion, Some(CheckConclusion::Unknown));
+        assert!(!runs[2].conclusion.unwrap().is_passing());
+        assert_eq!(runs[3].status, CheckStatus::Queued);
+        assert_eq!(runs[3].conclusion, None);
+        assert_eq!(runs[3].app_slug, None);
+        assert_eq!(runs[3].completed_at, None);
+    }
+
+    #[tokio::test]
+    async fn check_runs_follow_pagination_until_the_last_page() {
+        let server = MockServer::start().await;
+        for (page, link) in [(1, true), (2, false)] {
+            let mut response = ResponseTemplate::new(200).set_body_json(json!({
+                "check_runs": [check_run(&format!("check-{page}"), "completed", json!("success"))],
+            }));
+            if link {
+                response = response
+                    .insert_header("link", "<https://api.github.com/x?page=2>; rel=\"next\"");
+            }
+            Mock::given(method("GET"))
+                .and(path(format!("/repos/acme/app/commits/{HEAD}/check-runs")))
+                .and(query_param("page", page.to_string()))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let runs = adapter()
+            .list_check_runs(&context(&server), "acme/app", HEAD)
+            .await
+            .unwrap();
+
+        let names: Vec<_> = runs.iter().map(|run| run.name.as_str()).collect();
+        assert_eq!(names, ["check-1", "check-2"]);
+    }
+
+    #[tokio::test]
+    async fn too_many_check_runs_are_refused_rather_than_truncated() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/commits/{HEAD}/check-runs")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", "<https://api.github.com/x?page=2>; rel=\"next\"")
+                    .set_body_json(json!({"check_runs": []})),
+            )
+            .mount(&server)
+            .await;
+
+        let error = adapter()
+            .list_check_runs(&context(&server), "acme/app", HEAD)
+            .await
+            .unwrap_err();
+
+        let ProviderError::Upstream(message) = error else {
+            panic!("expected an upstream error, got {error:?}");
+        };
+        assert!(message.contains("500"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_response_without_check_runs_is_malformed() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/commits/{HEAD}/check-runs")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+
+        let error = adapter()
+            .list_check_runs(&context(&server), "acme/app", HEAD)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::Upstream(_)));
+    }
+
+    async fn merge(server: &MockServer, response: ResponseTemplate) -> MergeOutcome {
+        Mock::given(method("PUT"))
+            .and(path("/repos/acme/app/pulls/7/merge"))
+            .and(header("authorization", "Bearer tok"))
+            .and(body_json(json!({"sha": HEAD, "merge_method": "squash"})))
+            .respond_with(response)
+            .expect(1)
+            .mount(server)
+            .await;
+        adapter()
+            .merge_pull_request(&context(server), "acme/app", 7, HEAD, MergeMethod::Squash)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn merging_pins_the_expected_head_and_reports_the_merge_commit() {
+        let server = MockServer::start().await;
+
+        let outcome = merge(
+            &server,
+            ResponseTemplate::new(200).set_body_json(
+                json!({"sha": "cccccccccccccccccccccccccccccccccccccccc", "merged": true}),
+            ),
+        )
+        .await;
+
+        assert_eq!(
+            outcome,
+            MergeOutcome::Merged {
+                merge_sha: "c".repeat(40)
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_moved_head_is_an_outcome_not_an_error() {
+        let server = MockServer::start().await;
+
+        let outcome = merge(
+            &server,
+            ResponseTemplate::new(409).set_body_json(
+                json!({"message": "Head branch was modified. Review and try the merge again."}),
+            ),
+        )
+        .await;
+
+        assert_eq!(outcome, MergeOutcome::HeadMoved);
+    }
+
+    #[tokio::test]
+    async fn a_declined_merge_carries_the_hosts_reason() {
+        let server = MockServer::start().await;
+
+        let outcome = merge(
+            &server,
+            ResponseTemplate::new(405)
+                .set_body_json(json!({"message": "Pull Request is not mergeable"})),
+        )
+        .await;
+
+        assert_eq!(
+            outcome,
+            MergeOutcome::NotMergeable {
+                reason: "Pull Request is not mergeable".to_owned()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_declined_merge_without_a_message_still_has_a_reason() {
+        let server = MockServer::start().await;
+
+        let outcome = merge(&server, ResponseTemplate::new(405)).await;
+
+        assert!(matches!(outcome, MergeOutcome::NotMergeable { reason } if !reason.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn merge_failures_other_than_a_refusal_are_errors() {
+        for (status, check) in [
+            (403, "forbidden"),
+            (404, "not found"),
+            (401, "unauthorized"),
+            (500, "upstream"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("PUT"))
+                .and(path("/repos/acme/app/pulls/7/merge"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+
+            let error = adapter()
+                .merge_pull_request(&context(&server), "acme/app", 7, HEAD, MergeMethod::Merge)
+                .await
+                .unwrap_err();
+
+            let matches = match status {
+                403 => matches!(error, ProviderError::Forbidden),
+                404 => matches!(error, ProviderError::NotFound),
+                401 => matches!(error, ProviderError::Unauthorized),
+                _ => matches!(error, ProviderError::Upstream(_)),
+            };
+            assert!(matches, "{check}: {error:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_success_that_does_not_confirm_the_merge_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/repos/acme/app/pulls/7/merge"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"sha": HEAD, "merged": false})),
+            )
+            .mount(&server)
+            .await;
+
+        let error = adapter()
+            .merge_pull_request(&context(&server), "acme/app", 7, HEAD, MergeMethod::Merge)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::Upstream(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn merging_without_a_valid_expected_head_is_refused_without_a_request() {
+        let server = MockServer::start().await;
+
+        let error = adapter()
+            .merge_pull_request(&context(&server), "acme/app", 7, "HEAD", MergeMethod::Merge)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::InvalidRequest(_)));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+}

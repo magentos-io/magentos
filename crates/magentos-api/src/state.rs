@@ -4,7 +4,9 @@ use std::env;
 
 use magentos_contracts::{ConnectionId, ConnectionProvider};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
-use magentos_providers::{TrackerAdapter, TrackerContext, TrackerRegistry};
+use magentos_providers::{
+    GitHostAdapter, GitHostRegistry, TrackerAdapter, TrackerContext, TrackerRegistry,
+};
 use magentos_storage::{OAuthProviderConfiguration, SecretCipher, Store};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -18,12 +20,19 @@ pub(crate) struct AppState {
     pub(crate) store: Store,
     pub(crate) connection_providers: ConnectionProviderRegistry,
     pub(crate) trackers: TrackerRegistry,
+    pub(crate) git_hosts: GitHostRegistry,
     pub(crate) http: reqwest::Client,
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
 pub(crate) struct TrackerConnection {
     pub(crate) adapter: Arc<dyn TrackerAdapter>,
+    pub(crate) context: TrackerContext,
+}
+
+/// A connection resolved for a Git host call: its adapter and decrypted credentials.
+pub(crate) struct GitHostConnection {
+    pub(crate) adapter: Arc<dyn GitHostAdapter>,
     pub(crate) context: TrackerContext,
 }
 
@@ -47,6 +56,7 @@ impl AppState {
             store: Store::with_secret_cipher(pool, secret_cipher),
             connection_providers: ConnectionProviderRegistry::with_builtin_policy(tracker_policy),
             trackers: TrackerRegistry::with_builtin(tracker_policy),
+            git_hosts: GitHostRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
         }
     }
@@ -67,6 +77,24 @@ impl AppState {
             credential.secret().map(str::to_owned),
         );
         Ok(TrackerConnection { adapter, context })
+    }
+
+    /// Loads a connection's credentials and the Git host adapter for its provider.
+    ///
+    /// Same rules as [`tracker_connection`](Self::tracker_connection): the
+    /// credential must not outlive the request and no transaction may be open.
+    pub(crate) async fn git_host_connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<GitHostConnection, ApiError> {
+        let credential = self.store.connection_credential(connection_id).await?;
+        let adapter = self.git_hosts.get(credential.provider.as_str())?;
+        let context = TrackerContext::new(
+            credential.auth_method,
+            credential.provider_config.clone(),
+            credential.secret().map(str::to_owned),
+        );
+        Ok(GitHostConnection { adapter, context })
     }
 
     /// Resolves database-managed OAuth configuration before environment fallback.

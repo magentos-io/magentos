@@ -78,6 +78,63 @@ mod tests {
     }
 
     #[test]
+    fn parses_change_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+        let sha = "b".repeat(40);
+
+        for args in [
+            vec![
+                "changes",
+                "propose",
+                "--task-id",
+                id,
+                "--agent-id",
+                id,
+                "--lease-epoch",
+                "1",
+                "--result-sha",
+                &sha,
+                "--branch",
+                "magentos/task-1",
+            ],
+            vec![
+                "changes",
+                "propose",
+                "--task-id",
+                id,
+                "--agent-id",
+                id,
+                "--lease-epoch",
+                "2",
+                "--result-sha",
+                &sha,
+                "--branch",
+                "magentos/task-1",
+                "--idempotency-key",
+                "retry-1",
+            ],
+            vec!["changes", "get", "--change-id", id],
+        ] {
+            let command = std::iter::once("magentos").chain(args.iter().copied());
+            assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
+        // Every field that identifies the proposal is required, and ids are UUIDs.
+        assert!(
+            Cli::try_parse_from([
+                "magentos",
+                "changes",
+                "propose",
+                "--task-id",
+                id,
+                "--agent-id",
+                id,
+            ])
+            .is_err()
+        );
+        assert!(Cli::try_parse_from(["magentos", "changes", "get", "--change-id", "x"]).is_err());
+    }
+
+    #[test]
     fn parses_log_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
 

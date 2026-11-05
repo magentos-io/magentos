@@ -8,11 +8,13 @@ use url::Url;
 use uuid::Uuid;
 
 mod change_log;
+mod changes;
 mod groups;
 mod tags;
 mod tracker;
 
 pub use change_log::*;
+pub use changes::*;
 pub use groups::*;
 pub use tags::*;
 pub use tracker::{
@@ -40,6 +42,7 @@ id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
 id_type!(GroupId);
+id_type!(ChangeId);
 
 /// Header carrying the caller-selected user. It is an unverified claim until
 /// authentication exists, so it may label audit records but never grant access.
@@ -717,6 +720,18 @@ pub enum ValidationError {
     /// A public connection cannot include secret material.
     #[error("public connections cannot include credential material")]
     UnexpectedCredential,
+    /// A change result was not a supported Git object ID.
+    #[error("result_sha must be a 40- or 64-character hexadecimal Git object ID")]
+    InvalidResultSha,
+    /// A change result used a different hash algorithm than its base.
+    #[error("result_sha must use the same hash algorithm as the task's base_sha")]
+    MismatchedGitObjectFormat,
+    /// A change result was the task's own baseline.
+    #[error("result_sha must differ from the task's base_sha")]
+    ChangeDoesNotAdvanceBase,
+    /// A branch name was empty, too long, or not a safe short Git branch name.
+    #[error("branch must be a short Git branch name without spaces or special characters")]
+    InvalidBranchName,
     /// A fencing epoch was not a positive number.
     #[error("lease_epoch must be a positive integer")]
     InvalidLeaseEpoch,

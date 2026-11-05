@@ -1,5 +1,6 @@
 //! Version 1 of the public HTTP API.
 
+mod changes;
 mod connections;
 mod delete;
 mod groups;
@@ -112,6 +113,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
+        .route("/tasks/{task_id}/changes", post(changes::propose::handler))
+        .route("/changes/{change_id}", get(changes::get::handler))
         .route("/logs", get(logs::list))
         .route("/logs/{entry_id}", get(logs::get))
         .route("/logs/{resource}/{id}", get(logs::resource))

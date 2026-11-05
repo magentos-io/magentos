@@ -23,6 +23,8 @@ use wiremock::{
 use super::router;
 use crate::state::AppState;
 
+mod changes;
+
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
@@ -102,6 +104,15 @@ async fn every_mutation_requires_an_idempotency_key() {
         (
             format!("/v1/tasks/{id}/release"),
             json!({"agent_id": id, "lease_epoch": 1}),
+        ),
+        (
+            format!("/v1/tasks/{id}/changes"),
+            json!({
+                "agent_id": id,
+                "lease_epoch": 1,
+                "result_sha": "b".repeat(40),
+                "branch": "magentos/task-1",
+            }),
         ),
     ];
 

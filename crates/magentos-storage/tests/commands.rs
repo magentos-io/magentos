@@ -453,6 +453,28 @@ async fn expire_lease(pool: &PgPool, task_id: TaskId) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn forcing_the_delete_of_a_leased_task_removes_it_and_its_lease(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    ensure_project_owner(&pool).await;
+    let task_id = seed_task(&store).await;
+    store
+        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .await
+        .unwrap();
+
+    let refused = store
+        .delete_task(task_id, false, "delete-1")
+        .await
+        .unwrap_err();
+    let deleted = store.delete_task(task_id, true, "delete-2").await.unwrap();
+
+    assert!(matches!(refused, StorageError::ResourceHasDependents));
+    assert!(deleted.forced);
+    assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM leases").await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_task_needs_an_existing_repository(pool: PgPool) {
     let store = Store::new(pool.clone());
 

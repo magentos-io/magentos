@@ -3,6 +3,11 @@
 //! Issues are addressed as `owner/repo#number`; the `target` of issue listing
 //! is `owner/repo`. For GitHub Enterprise Server, set the connection's
 //! `base_url` to the REST API root, for example `https://ghe.example.com/api/v3`.
+//!
+//! The same adapter also serves [`GitHostAdapter`](crate::GitHostAdapter): its
+//! branch, pull request, and check operations live in the `host` submodule.
+
+mod host;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -34,11 +39,31 @@ impl GithubAdapter {
         context: &TrackerContext,
         url: Url,
     ) -> Result<reqwest::RequestBuilder, ProviderError> {
+        self.authorize(context, self.http.get(url))
+    }
+
+    /// Adds the connection's credential and the GitHub API headers to a request.
+    fn authorize(
+        &self,
+        context: &TrackerContext,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, ProviderError> {
         let secret = context.require_secret()?;
-        Ok(self
-            .http
-            .get(url)
-            .bearer_auth(secret)
+        // Built here, not by `bearer_auth`, because a header it rejects surfaces
+        // as a failed send, which reads as "provider unreachable". A credential
+        // stored with a line break in it is the usual cause, and the fix is to
+        // reconnect, not to retry.
+        let mut authorization = reqwest::header::HeaderValue::from_str(&format!("Bearer {secret}"))
+            .map_err(|_| {
+                ProviderError::InvalidRequest(
+                    "the connection's stored credential is not a usable token; \
+                     reconnect it with a valid one"
+                        .into(),
+                )
+            })?;
+        authorization.set_sensitive(true);
+        Ok(request
+            .header(reqwest::header::AUTHORIZATION, authorization)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION))
     }

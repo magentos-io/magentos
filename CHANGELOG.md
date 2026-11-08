@@ -1,3 +1,17 @@
+# [1.6.0](https://github.com/magentos-io/magentos/compare/v1.5.0...v1.6.0) (2026-11-08)
+
+
+### Bug Fixes
+
+* **contracts:** reject token credentials that carry line breaks ([b24ed41](https://github.com/magentos-io/magentos/commit/b24ed4180947511e206a05740710958849ac8dbc))
+
+
+### Features
+
+* **api:** authenticate agents with project-scoped tokens ([1d47f58](https://github.com/magentos-io/magentos/commit/1d47f58109d8f5e21878c8cec917f6087057df99))
+* **api:** change the connection a repository uses ([72e7986](https://github.com/magentos-io/magentos/commit/72e7986f48a8b6c3fca88df5960a5fe2584deb39))
+* **api:** propose changes verified against the git host ([c1bea0d](https://github.com/magentos-io/magentos/commit/c1bea0d52a0226560426ead7177f2868d9dc5a84))
+
 # [1.5.0](https://github.com/magentos-io/magentos/compare/v1.4.0...v1.5.0) (2026-11-03)
 
 

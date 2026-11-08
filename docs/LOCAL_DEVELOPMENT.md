@@ -123,9 +123,10 @@ Without `DATABASE_URL`, `cargo test --workspace` fails in `magentos-storage`.
 
 ## End-to-end run
 
-`scripts/e2e.sh` drives the real `magentos-api` and `magentos-cli` binaries
-through organizations, connections, leases, change proposals, and a repository
-connection switch. It runs against a throwaway database and a fake GitHub, so
+`scripts/e2e.sh` drives the real `magentos-api`, `magentos-cli`, and
+`magentos-mcp` binaries through organizations, connections, leases, change
+proposals, MCP tool calls (with the same error codes as the CLI), and a
+repository connection switch. It runs against a throwaway database and a fake GitHub, so
 it never touches real GitHub or your development data:
 
 ```bash
@@ -162,6 +163,14 @@ A GitHub connection reaches it with `--provider-config '{"base_url": "http://127
 which the API accepts only when started with
 `MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS=1`. The module docstring lists the control
 routes.
+
+`scripts/mcp_call.py` is the script's MCP client: it starts `magentos-mcp`,
+calls one tool over stdio, and fails if standard output carries anything but
+JSON-RPC.
+
+The `magentos-mcp` integration tests (`crates/magentos-mcp/tests/stdio.rs`) run
+the API in-process and drive two server processes over stdio; like the other
+database tests, they need `DATABASE_URL`.
 
 ## Stop local services
 

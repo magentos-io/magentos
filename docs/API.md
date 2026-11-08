@@ -165,7 +165,8 @@ There are two kinds of token:
   tasks: `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim, renew, release,
   propose a change, `GET /v1/changes?task_id=`, and
   `GET /v1/changes/{change_id}`. A task or change of another project is
-  reported as `404 NOT_FOUND`, as if it did not exist.
+  reported as `404 NOT_FOUND`, as if it did not exist. Agents usually reach
+  these routes through the [MCP server](MCP.md).
 
 The agent is the token: claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an

@@ -78,6 +78,30 @@ mod tests {
     }
 
     #[test]
+    fn parses_repository_connection_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    "magentos",
+                    "repositories",
+                    "set-connection",
+                    "--repository-id",
+                    id,
+                ]
+                .into_iter()
+                .chain(args.iter().copied()),
+            )
+        };
+
+        assert!(parse(&["--connection-id", id]).is_ok());
+        assert!(parse(&["--detach", "--idempotency-key", "retry-1"]).is_ok());
+        // Exactly one of a connection or `--detach`.
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--connection-id", id, "--detach"]).is_err());
+    }
+
+    #[test]
     fn parses_change_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
         let sha = "b".repeat(40);

@@ -9,7 +9,8 @@ The CLI keeps API versions out of its command syntax. Use `--api-version v1`
 (or `MAGENTOS_API_VERSION=v1`) to choose an endpoint version:
 
 ```bash
-magentos --api-version v1 projects create --name example \n  --owner-type organization --owner-id "$organization_id"
+magentos --api-version v1 projects create --name example \
+  --owner-type organization --owner-id "$organization_id"
 ```
 
 ## Health
@@ -29,6 +30,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/users` | Create a user principal |
 | `POST` | `/v1/projects` | Create a project |
 | `POST` | `/v1/repositories` | Register a Git repository |
+| `PUT` | `/v1/repositories/{repository_id}/connection` | Point a repository at another connection, or detach it |
 | `POST` | `/v1/connections` | Register a provider or generic Git connection |
 | `POST` | `/v1/connections/oauth/authorize` | Begin a PKCE OAuth authorization |
 | `POST` | `/v1/connections/oauth/complete` | Exchange a localhost-captured OAuth code |
@@ -68,6 +70,36 @@ printf '%s' "$GITHUB_TOKEN" | magentos connections create \
   --provider github \
   --auth-method personal-access-token \
   --credential-stdin
+```
+
+### Changing a repository's connection
+
+`PUT /v1/repositories/{repository_id}/connection` replaces the connection a
+repository uses for Git access, for example to swap an over-broad token for a
+narrower one without recreating the repository and losing its tasks and
+changes. It requires an `Idempotency-Key`.
+
+```json
+{ "connection_id": "..." }
+```
+
+`connection_id` is required; `null` detaches the repository from any
+connection. The rule that applies at creation applies here too: the connection
+must be owned by the repository's project or by that project's direct owner,
+or the request fails with `409 CONFLICT`. An unknown repository or connection
+is `404 NOT_FOUND`, and a missing or unknown field is `400 VALIDATION_FAILED`.
+The response is the updated repository.
+
+The change log records the old and the new connection, and the event
+`magentos.repository.connection_changed.v1` carries `previous_connection_id`.
+Changes already proposed keep the verification they had; the next call to the
+Git host uses the new connection. This is an operator action: once
+authentication exists, agent tokens cannot call it.
+
+```bash
+magentos repositories set-connection --repository-id "$REPOSITORY_ID" \
+  --connection-id "$CONNECTION_ID"
+magentos repositories set-connection --repository-id "$REPOSITORY_ID" --detach
 ```
 
 ## Groups
@@ -220,11 +252,11 @@ read through any connection, like every other endpoint.
 
 ## Idempotent mutations
 
-Every project, repository, task, and change mutation (`POST /v1/projects`, `/v1/repositories`, `/v1/tasks`, `/v1/tasks/{task_id}/claim`, `/renew`, `/release`, and `/changes`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
+Every project, repository, task, and change mutation (`POST /v1/projects`, `/v1/repositories`, `PUT /v1/repositories/{repository_id}/connection`, `POST /v1/tasks`, `/v1/tasks/{task_id}/claim`, `/renew`, `/release`, and `/changes`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
 
 Organization, user, and connection creation do not take an idempotency key yet (see the [connection roadmap](CONNECTIONS.md)).
 
-- Keys are scoped per operation (`projects.create`, `repositories.create`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`), so the same key may be used for a project and a task without conflict.
+- Keys are scoped per operation (`projects.create`, `repositories.create`, `repositories.set_connection`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`), so the same key may be used for a project and a task without conflict.
 - Repeating the same operation, input, and key returns the original response and creates nothing new.
 - Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Concurrent requests with the same key are serialized; the later request receives the first request's result.

@@ -271,6 +271,19 @@ magentos repositories create \
 The server rejects a `connection_id` that is not owned by the project or by its
 direct owner.
 
+To replace a repository's connection later, for example when rotating to a
+token with narrower permissions, re-point the repository, then delete the old
+connection:
+
+```bash
+magentos repositories set-connection \
+  --repository-id "$REPOSITORY_ID" \
+  --connection-id "$NEW_CONNECTION_ID"
+```
+
+The same ownership rule applies (see
+[API conventions](API.md#changing-a-repositorys-connection)).
+
 ## HTTP API
 
 All endpoints are under `/v1` and use JSON.
@@ -282,6 +295,7 @@ All endpoints are under `/v1` and use JSON.
 | `POST` | `/projects` | Create a user- or organization-owned project |
 | `POST` | `/connections` | Create a connection and optionally encrypt a credential |
 | `POST` | `/repositories` | Create a repository, optionally linked to a connection |
+| `PUT` | `/repositories/{repository_id}/connection` | Change or detach the repository's connection |
 
 Create an organization:
 

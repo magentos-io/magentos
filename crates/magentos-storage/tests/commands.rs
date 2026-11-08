@@ -6,7 +6,7 @@
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, ConnectionId, CreateProjectRequest, CreateRepositoryRequest,
     CreateTaskRequest, OrganizationId, ProjectOwner, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, ResourceKind, TaskExternalLinkRequest, TaskId,
+    RepositoryId, ResourceKind, SetRepositoryConnectionRequest, TaskExternalLinkRequest, TaskId,
 };
 use magentos_domain::TaskStatus;
 use magentos_storage::{StorageError, Store};
@@ -902,4 +902,50 @@ async fn a_task_reports_its_lease_and_repository_connection(pool: PgPool) {
     assert_eq!(lease.epoch, 1);
     assert_eq!(detail.task.status, "claimed");
     assert!(detail.repository.connection_id.is_none());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn concurrent_connection_switches_serialize_on_the_repository(pool: PgPool) {
+    ensure_project_owner(&pool).await;
+    let store = Store::new(pool.clone());
+    let (project_id, repository_id) = seed_repository(&store, "switch").await;
+    let first = seed_connection(&pool, project_id, "first").await;
+    let second = seed_connection(&pool, project_id, "second").await;
+    let switch = |connection_id, key: &'static str| {
+        let store = store.clone();
+        async move {
+            store
+                .set_repository_connection(
+                    repository_id,
+                    SetRepositoryConnectionRequest {
+                        connection_id: Some(connection_id),
+                    },
+                    None,
+                    key,
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    let (a, b) = tokio::join!(switch(first, "to-first"), switch(second, "to-second"));
+
+    // Each switch saw the state the other left behind, so the events chain.
+    let previous: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT payload->>'previous_connection_id' FROM events
+         WHERE event_type = 'magentos.repository.connection_changed.v1'
+         ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(previous.len(), 2);
+    assert!(previous[0].is_none());
+    let winner = store.get_repository(repository_id).await.unwrap();
+    let last = if winner.connection_id == a.connection_id {
+        b
+    } else {
+        a
+    };
+    assert_eq!(previous[1], last.connection_id.map(|id| id.0.to_string()));
 }

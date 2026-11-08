@@ -1086,3 +1086,144 @@ async fn a_malformed_actor_is_rejected_on_every_v1_route() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+async fn put(app: &Router, path: &str, key: Option<&str>, body: Value) -> (StatusCode, Value) {
+    let mut request = Request::put(path).header(header::CONTENT_TYPE, "application/json");
+    if let Some(key) = key {
+        request = request.header("Idempotency-Key", key);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// Registers a public Git connection owned by `project_id` and returns its id.
+async fn seed_project_connection(app: &Router, project_id: &Value, name: &str) -> String {
+    let (status, connection) = post(
+        app,
+        "/v1/connections",
+        None,
+        json!({
+            "name": name,
+            "owner": {"owner_type": "project", "owner_id": project_id},
+            "provider": "generic_git",
+            "auth_method": "public",
+            "provider_config": {},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{connection}");
+    connection["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_repository_can_be_pointed_at_another_connection(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (project_id, old_connection, repository_id) = seed_repository(&app).await;
+    let new_connection = seed_project_connection(&app, &json!(project_id), "replacement").await;
+    let path = format!("/v1/repositories/{repository_id}/connection");
+    let body = json!({"connection_id": new_connection});
+
+    let (status, repository) = put(&app, &path, Some("switch"), body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{repository}");
+    assert_eq!(repository["connection_id"], new_connection);
+    let (_, shown) = get(&app, &format!("/v1/repositories/{repository_id}")).await;
+    assert_eq!(shown["connection_id"], new_connection);
+
+    // The change log keeps both connections, and the old one's history shows the switch.
+    let (_, log) = get(
+        &app,
+        &format!("/v1/logs/connection/{old_connection}?operation=repositories.set_connection"),
+    )
+    .await;
+    let entry = &log["entries"][0];
+    assert_eq!(entry["table"], "repositories");
+    assert_eq!(entry["record_key"], repository_id);
+    assert_eq!(entry["delta"]["connection_id"]["before"], old_connection);
+    assert_eq!(entry["delta"]["connection_id"]["after"], new_connection);
+
+    // A retry with the same key replays the result without a second change.
+    let (status, replayed) = put(&app, &path, Some("switch"), body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed, repository);
+    let (_, log) = get(
+        &app,
+        &format!("/v1/logs/repository/{repository_id}?operation=repositories.set_connection"),
+    )
+    .await;
+    assert_eq!(log["entries"].as_array().unwrap().len(), 1);
+
+    // `null` detaches the repository.
+    let (status, detached) = put(&app, &path, Some("detach"), json!({"connection_id": null})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(detached["connection_id"].is_null());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_repository_refuses_a_connection_its_project_cannot_use(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (_, connection_id, repository_id) = seed_repository(&app).await;
+    let (_, other_project) = post(&app, "/v1/projects", Some("other"), project_body("beta")).await;
+    let foreign = seed_project_connection(&app, &other_project["id"], "foreign").await;
+    let path = format!("/v1/repositories/{repository_id}/connection");
+
+    let (status, error) = put(
+        &app,
+        &path,
+        Some("foreign"),
+        json!({"connection_id": foreign}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "CONFLICT");
+
+    let (status, error) = put(
+        &app,
+        &path,
+        Some("unknown"),
+        json!({"connection_id": Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["code"], "NOT_FOUND");
+
+    let (status, error) = put(
+        &app,
+        &format!("/v1/repositories/{}/connection", Uuid::new_v4()),
+        Some("missing"),
+        json!({"connection_id": connection_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["code"], "NOT_FOUND");
+
+    let (_, shown) = get(&app, &format!("/v1/repositories/{repository_id}")).await;
+    assert_eq!(shown["connection_id"], connection_id, "nothing changed");
+}
+
+#[tokio::test]
+async fn repository_connection_requests_are_validated_before_storage() {
+    let app = offline_app();
+    let path = format!("/v1/repositories/{}/connection", Uuid::new_v4());
+
+    for (key, body) in [
+        (None, json!({"connection_id": null})),
+        (Some("key"), json!({})),
+        (Some("key"), json!({"connection_id": "not-a-uuid"})),
+        (
+            Some("key"),
+            json!({"connection_id": null, "project_id": Uuid::new_v4()}),
+        ),
+    ] {
+        let (status, error) = put(&app, &path, key, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{body}");
+    }
+}

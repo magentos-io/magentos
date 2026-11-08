@@ -1,7 +1,7 @@
 //! `magentos tasks release` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{AgentId, ReleaseTaskRequest};
+use magentos_contracts::ReleaseTaskRequest;
 use uuid::Uuid;
 
 use crate::{
@@ -15,9 +15,6 @@ pub(crate) struct Args {
     /// Task to give back.
     #[arg(long)]
     task_id: Uuid,
-    /// Agent that holds the lease.
-    #[arg(long)]
-    agent_id: Uuid,
     /// Fencing epoch returned by the claim.
     #[arg(long)]
     lease_epoch: i64,
@@ -36,7 +33,6 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             idempotency_key(args.idempotency_key, "release"),
         )
         .json(&ReleaseTaskRequest {
-            agent_id: AgentId(args.agent_id),
             lease_epoch: args.lease_epoch,
         })
         .send()

@@ -17,6 +17,12 @@ pub(crate) enum ApiError {
     /// Request input failed shared contract validation.
     #[error("{0}")]
     Validation(String),
+    /// The request carries no valid bearer token.
+    #[error("{0}")]
+    Unauthenticated(String),
+    /// The caller is authenticated but may not make this request.
+    #[error("{0}")]
+    Forbidden(String),
     /// A durable coordination operation failed.
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -73,13 +79,16 @@ impl IntoResponse for ApiError {
             },
             // The request is well formed; the repository is not in the state it claims.
             Self::Branch(_) => (StatusCode::CONFLICT, "CONFLICT"),
+            Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
+            Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::Validation(_)
             | Self::ConnectionProvider(_)
             | Self::OAuthConfiguration(_)
             | Self::Storage(
                 StorageError::InvalidLeaseDuration
                 | StorageError::OAuthAuthorizationInvalid
-                | StorageError::InvalidChange(_),
+                | StorageError::InvalidChange(_)
+                | StorageError::InvalidRequest(_),
             ) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
             Self::Storage(
                 StorageError::TaskNotFound
@@ -92,7 +101,9 @@ impl IntoResponse for ApiError {
                 | StorageError::GroupMemberNotFound
                 | StorageError::TagNotFound
                 | StorageError::ChangeLogEntryNotFound
-                | StorageError::ChangeNotFound,
+                | StorageError::ChangeNotFound
+                | StorageError::AgentNotFound
+                | StorageError::AgentTokenNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -108,7 +119,9 @@ impl IntoResponse for ApiError {
                 | StorageError::ResourceHasDependents
                 | StorageError::TaskNotProposable
                 | StorageError::ChangeAlreadyProposed
-                | StorageError::TaskHasOpenChange,
+                | StorageError::TaskHasOpenChange
+                | StorageError::AgentNameTaken
+                | StorageError::AgentDisabled,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
@@ -165,6 +178,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn authentication_failures_are_distinct_from_permission_failures() {
+        let (status, body) = render(ApiError::Unauthenticated("no token".into())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "UNAUTHENTICATED");
+        assert_eq!(body["retryable"], false);
+
+        let (status, body) = render(ApiError::Forbidden("operator only".into())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "FORBIDDEN");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[tokio::test]
     async fn invalid_lease_duration_is_a_validation_failure() {
         let (status, body) = render(StorageError::InvalidLeaseDuration.into()).await;
 
@@ -192,6 +218,8 @@ mod tests {
             StorageError::TagNotFound,
             StorageError::ChangeLogEntryNotFound,
             StorageError::ChangeNotFound,
+            StorageError::AgentNotFound,
+            StorageError::AgentTokenNotFound,
         ] {
             let (status, body) = render(error.into()).await;
 

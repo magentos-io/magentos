@@ -8,11 +8,13 @@ use axum::{
 use magentos_contracts::{ListTasksQuery, ListTasksResponse, validate_list_limit};
 use magentos_domain::TaskStatus;
 
-use crate::{error::ApiError, routes::v1::tags::selector, state::AppState};
+use crate::{auth::Caller, error::ApiError, routes::v1::tags::selector, state::AppState};
 
 /// Lists tasks, oldest first, filtered by repository, lifecycle state, and tag.
+/// An agent sees only its own project's tasks.
 pub(crate) async fn handler(
     State(state): State<AppState>,
+    caller: Caller,
     query: Result<Query<ListTasksQuery>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Query(query) = query.map_err(ApiError::validation)?;
@@ -26,7 +28,13 @@ pub(crate) async fn handler(
     let tag = selector(query.tag.as_deref())?;
     let tasks = state
         .store
-        .list_tasks(query.repository_id, status, tag.as_ref(), query.limit)
+        .list_tasks(
+            caller.project_scope(),
+            query.repository_id,
+            status,
+            tag.as_ref(),
+            query.limit,
+        )
         .await?;
     Ok(Json(ListTasksResponse { tasks }))
 }

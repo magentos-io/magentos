@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::UserId;
+use crate::ActorKind;
 
 /// Position of an entry in the change log. Later changes have larger IDs.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -66,8 +66,12 @@ pub struct ChangeLogEntry {
     pub change: ChangeKind,
     /// Resources this change is filed under: the row and those it references.
     pub resources: Vec<Uuid>,
-    /// Caller-selected user. An unverified claim until authentication exists.
-    pub actor: Option<UserId>,
+    /// Kind of caller that made the change; absent for manual SQL and for
+    /// changes recorded before authentication existed.
+    pub actor_kind: Option<ActorKind>,
+    /// The agent that made the change, or the user an operator said they act
+    /// as. Absent for the worker and for manual SQL.
+    pub actor: Option<Uuid>,
     /// Request that caused the change, absent outside the API.
     pub request_id: Option<String>,
     /// Command that caused the change, absent for manual SQL.
@@ -89,8 +93,10 @@ pub struct ChangeLogQuery {
     pub change: Option<ChangeKind>,
     /// Restrict to changes caused by one command, such as `tasks.claim`.
     pub operation: Option<String>,
-    /// Restrict to changes by one caller-selected user.
-    pub actor: Option<UserId>,
+    /// Restrict to changes by one actor: an agent or an operator's user label.
+    pub actor: Option<Uuid>,
+    /// Restrict to changes by one kind of caller.
+    pub actor_kind: Option<ActorKind>,
     /// Restrict to changes caused by one request.
     pub request_id: Option<String>,
     /// Restrict to changes at or after this time.

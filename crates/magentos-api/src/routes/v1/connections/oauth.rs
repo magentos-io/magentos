@@ -64,7 +64,7 @@ pub(crate) async fn complete(
         .map_err(ApiError::OAuthExchange)?;
     let mut connection = pending.connection;
     connection.credential = Some(token.access_token);
-    let connection = state.store.create_connection(connection).await?;
+    let connection = state.store.create_oauth_connection(connection).await?;
     Ok((StatusCode::CREATED, Json(connection)))
 }
 

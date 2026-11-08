@@ -23,9 +23,12 @@ fn store(pool: PgPool) -> Store {
 
 async fn organization(store: &Store, name: &str) -> OrganizationId {
     store
-        .create_organization(CreateOrganizationRequest {
-            name: name.to_owned(),
-        })
+        .create_organization(
+            CreateOrganizationRequest {
+                name: name.to_owned(),
+            },
+            &Uuid::new_v4().to_string(),
+        )
         .await
         .unwrap()
         .id
@@ -47,14 +50,17 @@ async fn project(store: &Store, owner: OrganizationId, key: &str) -> ProjectId {
 
 async fn github_connection(store: &Store, owner: ConnectionOwner) -> ConnectionId {
     store
-        .create_connection(CreateConnectionRequest {
-            owner,
-            provider: ConnectionProvider::new("github").unwrap(),
-            auth_method: ConnectionAuthMethod::PersonalAccessToken,
-            name: "github".to_owned(),
-            provider_config: serde_json::json!({"base_url": "https://github.example.com"}),
-            credential: Some(TOKEN.to_owned()),
-        })
+        .create_connection(
+            CreateConnectionRequest {
+                owner,
+                provider: ConnectionProvider::new("github").unwrap(),
+                auth_method: ConnectionAuthMethod::PersonalAccessToken,
+                name: "github".to_owned(),
+                provider_config: serde_json::json!({"base_url": "https://github.example.com"}),
+                credential: Some(TOKEN.to_owned()),
+            },
+            &Uuid::new_v4().to_string(),
+        )
         .await
         .unwrap()
         .id
@@ -203,17 +209,20 @@ async fn jira_and_other_registered_providers_can_be_stored(pool: PgPool) {
     let organization = organization(&store, "platform").await;
 
     let connection = store
-        .create_connection(CreateConnectionRequest {
-            owner: ConnectionOwner::Organization(organization),
-            provider: ConnectionProvider::new("jira").unwrap(),
-            auth_method: ConnectionAuthMethod::PersonalAccessToken,
-            name: "jira".to_owned(),
-            provider_config: serde_json::json!({
-                "base_url": "https://acme.atlassian.net",
-                "email": "dev@acme.test",
-            }),
-            credential: Some("jira-api-token".to_owned()),
-        })
+        .create_connection(
+            CreateConnectionRequest {
+                owner: ConnectionOwner::Organization(organization),
+                provider: ConnectionProvider::new("jira").unwrap(),
+                auth_method: ConnectionAuthMethod::PersonalAccessToken,
+                name: "jira".to_owned(),
+                provider_config: serde_json::json!({
+                    "base_url": "https://acme.atlassian.net",
+                    "email": "dev@acme.test",
+                }),
+                credential: Some("jira-api-token".to_owned()),
+            },
+            &Uuid::new_v4().to_string(),
+        )
         .await
         .expect("the database must accept the jira provider");
 

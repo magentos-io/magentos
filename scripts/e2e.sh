@@ -47,7 +47,11 @@ if [[ -n ${E2E_PSQL:-} ]]; then
 elif command -v psql >/dev/null 2>&1; then
   PSQL=(psql "$ADMIN_URL")
 else
-  PSQL=(docker compose exec -T postgres psql -U magentos -d magentos)
+  # Compose interpolates the whole file even for `exec`; the API's settings
+  # play no part here, so placeholders satisfy it.
+  PSQL=(env MAGENTOS_SECRET_KEY="${MAGENTOS_SECRET_KEY:-unused}"
+    MAGENTOS_OPERATOR_TOKEN="${MAGENTOS_OPERATOR_TOKEN:-unused}"
+    docker compose exec -T postgres psql -U magentos -d magentos)
 fi
 sql() { "${PSQL[@]}" -v ON_ERROR_STOP=1 -qtAc "$1"; }
 
@@ -114,9 +118,12 @@ free_port() {
 }
 
 # api METHOD PATH [BODY] [IDEMPOTENCY_KEY]: sets STATUS; the body lands in $WORK/body.
+# Sends the operator token, or the token in AS (AS=- sends none).
 api() {
   local args=(-sS -o "$WORK/body" -w '%{http_code}' -X "$1" "$API$2"
     -H 'content-type: application/json' -H "x-request-id: ${REQUEST_ID:-$RUN}")
+  local token=${AS:-$OPERATOR_TOKEN}
+  [[ $token != - ]] && args+=(-H "Authorization: Bearer $token")
   [[ -n ${3:-} ]] && args+=(--data "$3")
   [[ -n ${4:-} ]] && args+=(-H "Idempotency-Key: $4")
   STATUS=$(curl "${args[@]}")
@@ -132,10 +139,11 @@ fake() {
 }
 github_requests() { fake GET /requests; "$PYTHON" -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["requests"]))' "$WORK/body"; }
 
-# cli ARGS...: the real CLI, isolated from the developer's selected user.
+# cli ARGS...: the real CLI as the operator (or as AS), isolated from the
+# developer's selected user and token.
 cli() {
-  MAGENTOS_API_URL="$API" MAGENTOS_USER_ID="" XDG_CONFIG_HOME="$WORK/config" \
-    "$CLI" "$@" >"$WORK/body"
+  MAGENTOS_API_URL="$API" MAGENTOS_TOKEN="${AS:-$OPERATOR_TOKEN}" MAGENTOS_USER_ID="" \
+    XDG_CONFIG_HOME="$WORK/config" "$CLI" "$@" >"$WORK/body"
 }
 
 wait_for() { # wait_for DESCRIPTION COMMAND...
@@ -168,7 +176,9 @@ FAKE="http://127.0.0.1:$(cat "$WORK/fake.port")"
 
 API_PORT=$(free_port)
 API="http://127.0.0.1:${API_PORT}"
+OPERATOR_TOKEN="operator_$(uuid | tr -d '-')"
 DATABASE_URL="$DATABASE_URL" \
+  MAGENTOS_OPERATOR_TOKEN="$OPERATOR_TOKEN" \
   MAGENTOS_BIND_ADDRESS="127.0.0.1:${API_PORT}" \
   MAGENTOS_SECRET_KEY="$("$PYTHON" -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')" \
   MAGENTOS_SECRET_KEY_VERSION=e2e \
@@ -214,52 +224,81 @@ cli tasks create --repository-id "$REPOSITORY" --title "first task" --base-sha "
 TASK=$(field id)
 check "a task starts ready" "$(field status)" ready
 
-AGENT_A=$(uuid)
-AGENT_B=$(uuid)
+# --- agents and tokens ---------------------------------------------------------
+
+echo "authentication"
+AS=- api GET /v1/tasks
+check "a request without a token is refused" "$STATUS $(field code)" "401 UNAUTHENTICATED"
+
+cli agents create --project-id "$PROJECT" --name agent-a
+AGENT_A=$(field id)
+cli agents tokens issue --agent-id "$AGENT_A"
+TOKEN_A=$(field token)
+cli agents create --project-id "$PROJECT" --name agent-b
+AGENT_B=$(field id)
+cli agents tokens issue --agent-id "$AGENT_B" --idempotency-key issue-b
+TOKEN_B=$(field token)
+check "an issued token is shown with its agent" "${TOKEN_B:0:4} $(field agent_id)" "mag_ $AGENT_B"
+
+cli agents tokens issue --agent-id "$AGENT_B" --idempotency-key issue-b
+check "a replayed issue never shows the token again" "$(field token)" null
+
+AS=$TOKEN_A api POST /v1/tasks "{\"repository_id\": \"$REPOSITORY\", \"title\": \"x\", \"base_sha\": \"$BASE_SHA\"}" agent-task
+check "an agent token cannot use operator routes" "$STATUS $(field code)" "403 FORBIDDEN"
 
 # --- leases ------------------------------------------------------------------
 
 echo "leases"
-api POST "/v1/tasks/$TASK/claim" "{\"agent_id\": \"$AGENT_A\", \"requested_lease_seconds\": 120}" claim-a
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/claim" '{"requested_lease_seconds": 120}' claim-a
 check "agent A claims the task at epoch 1" "$STATUS $(field lease_epoch)" "200 1"
 FIRST_EXPIRY=$(field expires_at)
 
-api POST "/v1/tasks/$TASK/claim" "{\"agent_id\": \"$AGENT_A\", \"requested_lease_seconds\": 120}" claim-a
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/claim" '{"requested_lease_seconds": 120}' claim-a
 check "a repeated claim replays the same lease" "$STATUS $(field lease_epoch) $(field expires_at)" "200 1 $FIRST_EXPIRY"
 
-api POST "/v1/tasks/$TASK/claim" "{\"agent_id\": \"$AGENT_B\", \"requested_lease_seconds\": 120}" claim-b
-check "agent B cannot claim a leased task" "$STATUS $(field code)" "409 CONFLICT"
+AS=$TOKEN_B api POST "/v1/tasks/$TASK/claim" '{"requested_lease_seconds": 120}' claim-a
+check "agent B reusing A's key runs its own claim and is refused" "$STATUS $(field code)" "409 CONFLICT"
 
-api POST "/v1/tasks/$TASK/renew" "{\"agent_id\": \"$AGENT_B\", \"lease_epoch\": 1, \"requested_lease_seconds\": 120}" renew-b
-check "agent B cannot renew agent A's lease" "$STATUS $(field code)" "409 CONFLICT"
+AS=$TOKEN_B cli tasks get --task-id "$TASK"
+EPOCH=$(field lease.epoch)
+check "the lease holder comes from the token" "$(field lease.holder_id)" "$AGENT_A"
+AS=$TOKEN_B api POST "/v1/tasks/$TASK/renew" "{\"lease_epoch\": $EPOCH, \"requested_lease_seconds\": 120}" renew-b
+check "agent B cannot renew with A's epoch" "$STATUS $(field code)" "409 CONFLICT"
 
-api POST "/v1/tasks/$TASK/renew" "{\"agent_id\": \"$AGENT_A\", \"lease_epoch\": 2, \"requested_lease_seconds\": 120}" renew-stale
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/renew" '{"agent_id": "'"$AGENT_B"'", "lease_epoch": 1, "requested_lease_seconds": 120}' renew-named
+check "a body that still names an agent is refused" "$STATUS $(field code)" "400 VALIDATION_FAILED"
+
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/renew" '{"lease_epoch": 2, "requested_lease_seconds": 120}' renew-stale
 check "a wrong epoch is refused as stale" "$STATUS $(field code)" "409 STALE_LEASE"
 
-api POST "/v1/tasks/$TASK/renew" "{\"agent_id\": \"$AGENT_A\", \"lease_epoch\": 1, \"requested_lease_seconds\": 120}" renew-a
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/renew" '{"lease_epoch": 1, "requested_lease_seconds": 120}' renew-a
 check "the holder renews at its epoch" "$STATUS $(field lease_epoch)" "200 1"
+
+api GET "/v1/logs?operation=tasks.claim&table=leases"
+check "the change log attributes the claim to the agent" \
+  "$(field entries.0.actor_kind) $(field entries.0.actor)" "agent $AGENT_A"
 
 # --- proposing a change ------------------------------------------------------
 
 echo "changes"
-propose_body() { # AGENT EPOCH SHA BRANCH
-  printf '{"agent_id": "%s", "lease_epoch": %s, "result_sha": "%s", "branch": "%s"}' "$1" "$2" "$3" "$4"
+propose_body() { # EPOCH SHA BRANCH
+  printf '{"lease_epoch": %s, "result_sha": "%s", "branch": "%s"}' "$1" "$2" "$3"
 }
 BRANCH=magentos/task-1
 
 fake POST /repos/acme/app/commits "{\"parents\": [\"$BASE_SHA\"]}"
 DANGLING=$(field sha)
 BEFORE=$(github_requests)
-api POST "/v1/tasks/$TASK/changes" "$(propose_body "$AGENT_B" 1 "$DANGLING" "$BRANCH")" propose-b
+AS=$TOKEN_B api POST "/v1/tasks/$TASK/changes" "$(propose_body 1 "$DANGLING" "$BRANCH")" propose-b
 check "a caller without the lease is refused" "$STATUS $(field code)" "409 CONFLICT"
 check "... before Magentos calls the Git host" "$(github_requests)" "$BEFORE"
 
-api POST "/v1/tasks/$TASK/changes" "$(propose_body "$AGENT_A" 1 "$DANGLING" "$BRANCH")" propose-missing
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/changes" "$(propose_body 1 "$DANGLING" "$BRANCH")" propose-missing
 check "a branch the host does not know is not found" "$STATUS $(field code)" "404 NOT_FOUND"
 
 fake POST /repos/acme/app/commits "{\"parents\": [\"$BASE_SHA\"], \"branch\": \"$BRANCH\"}"
 RESULT_SHA=$(field sha)
-api POST "/v1/tasks/$TASK/changes" "$(propose_body "$AGENT_A" 1 "$DANGLING" "$BRANCH")" propose-wrong
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/changes" "$(propose_body 1 "$DANGLING" "$BRANCH")" propose-wrong
 check "a result the branch does not point at is a conflict" "$STATUS $(field code)" "409 CONFLICT"
 if field message | grep -q "$RESULT_SHA"; then
   pass "... that names where the branch points"
@@ -267,25 +306,26 @@ else
   fail "... that names where the branch points" "$(field message)"
 fi
 
-REQUEST_ID="${RUN}-propose" api POST "/v1/tasks/$TASK/changes" \
-  "$(propose_body "$AGENT_A" 1 "$RESULT_SHA" "$BRANCH")" propose-a
+REQUEST_ID="${RUN}-propose" AS=$TOKEN_A api POST "/v1/tasks/$TASK/changes" \
+  "$(propose_body 1 "$RESULT_SHA" "$BRANCH")" propose-a
 CHANGE=$(field id)
 check "the holder proposes the branch's commit" "$STATUS $(field status)" "201 proposed"
 
 fake POST /repos/acme/app/commits "{\"parents\": [\"$RESULT_SHA\"], \"branch\": \"$BRANCH\"}"
 BEFORE=$(github_requests)
-api POST "/v1/tasks/$TASK/changes" "$(propose_body "$AGENT_A" 1 "$RESULT_SHA" "$BRANCH")" propose-a
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/changes" "$(propose_body 1 "$RESULT_SHA" "$BRANCH")" propose-a
 check "a retry after the branch moved replays the change" "$STATUS $(field id)" "201 $CHANGE"
 check "... without asking the Git host again" "$(github_requests)" "$BEFORE"
 
-api POST "/v1/tasks/$TASK/changes" "$(propose_body "$AGENT_A" 1 "$RESULT_SHA" "$BRANCH")" propose-again
+AS=$TOKEN_A api POST "/v1/tasks/$TASK/changes" "$(propose_body 1 "$RESULT_SHA" "$BRANCH")" propose-again
 check "a second proposal with a new key is a conflict" "$STATUS $(field code)" "409 CONFLICT"
 
 cli tasks get --task-id "$TASK"
 check "the task moved to change_proposed" "$(field status)" change_proposed
 
-cli changes get --change-id "$CHANGE"
+AS=$TOKEN_A cli changes get --change-id "$CHANGE"
 check "the change pins the task's base and the result" "$(field base_sha) $(field result_sha)" "$BASE_SHA $RESULT_SHA"
+check "... and names its proposer from the token" "$(field proposed_by)" "$AGENT_A"
 
 api GET "/v1/logs?request_id=${RUN}-propose&operation=changes.propose&table=changes"
 check "the change log attributes the proposal to its request" "$(field entries.0.record_key)" "$CHANGE"
@@ -308,14 +348,14 @@ check "the change log keeps the old and the new connection" \
 
 cli tasks create --repository-id "$REPOSITORY" --title "second task" --base-sha "$BASE_SHA"
 SECOND=$(field id)
-api POST "/v1/tasks/$SECOND/claim" "{\"agent_id\": \"$AGENT_B\", \"requested_lease_seconds\": 120}" claim-second
+AS=$TOKEN_B cli tasks claim --task-id "$SECOND"
 fake POST /repos/acme/app/commits "{\"parents\": [\"$BASE_SHA\"], \"branch\": \"magentos/task-2\"}"
 SECOND_SHA=$(field sha)
-api POST "/v1/tasks/$SECOND/changes" "$(propose_body "$AGENT_B" 1 "$SECOND_SHA" magentos/task-2)" propose-second-1
+AS=$TOKEN_B api POST "/v1/tasks/$SECOND/changes" "$(propose_body 1 "$SECOND_SHA" magentos/task-2)" propose-second-1
 check "the next Git host call uses the new connection's credential" "$STATUS $(field code)" "502 PROVIDER_ERROR"
 
 cli repositories set-connection --repository-id "$REPOSITORY" --connection-id "$CONNECTION"
-api POST "/v1/tasks/$SECOND/changes" "$(propose_body "$AGENT_B" 1 "$SECOND_SHA" magentos/task-2)" propose-second-2
+AS=$TOKEN_B api POST "/v1/tasks/$SECOND/changes" "$(propose_body 1 "$SECOND_SHA" magentos/task-2)" propose-second-2
 check "switching back restores verification" "$STATUS $(field status)" "201 proposed"
 
 api POST /v1/projects '{"name": "other", "owner": {"owner_type": "organization", "owner_id": "'"$ORGANIZATION"'"}}' other-project
@@ -333,6 +373,14 @@ if grep -q "$TOKEN" "$WORK/body"; then
 else
   pass "reading a connection never returns its credential"
 fi
+
+# --- revocation --------------------------------------------------------------
+
+echo "revocation"
+cli agents tokens list --agent-id "$AGENT_B"
+cli agents tokens revoke --token-id "$(field tokens.0.id)"
+AS=$TOKEN_B api GET /v1/tasks
+check "a revoked token is refused on the next request" "$STATUS $(field code)" "401 UNAUTHENTICATED"
 
 # --- summary -----------------------------------------------------------------
 

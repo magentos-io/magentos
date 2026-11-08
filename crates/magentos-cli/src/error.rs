@@ -27,6 +27,9 @@ pub enum CliError {
     /// The selected-user context could not be resolved.
     #[error("{0}")]
     Context(String),
+    /// The configured bearer token cannot be sent in an HTTP header.
+    #[error("the token contains characters that cannot be sent; check MAGENTOS_TOKEN or --token")]
+    InvalidToken,
     /// A command needs a user and none was given or selected.
     #[error("no user selected; run `magentos users use <id>` or set MAGENTOS_USER_ID")]
     NoUserSelected,

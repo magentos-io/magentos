@@ -1,0 +1,528 @@
+//! HTTP-level tests for authentication, the route policy, and agent tokens.
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::{
+    TEST_OPERATOR_TOKEN, agent_token, app, bare_app, get, get_as, offline_app, post, post_as,
+    project_body, seed_owner, seed_repository, send,
+};
+
+/// One route of every `/v1` resource family, with concrete identifiers.
+fn every_v1_route() -> Vec<(Method, String)> {
+    let id = Uuid::new_v4();
+    [
+        (Method::GET, "/v1/organizations".to_owned()),
+        (Method::POST, "/v1/organizations".to_owned()),
+        (Method::GET, format!("/v1/organizations/{id}")),
+        (Method::DELETE, format!("/v1/organizations/{id}")),
+        (Method::GET, "/v1/users".to_owned()),
+        (Method::POST, "/v1/users".to_owned()),
+        (Method::GET, format!("/v1/users/{id}")),
+        (Method::GET, "/v1/groups".to_owned()),
+        (Method::POST, "/v1/groups".to_owned()),
+        (Method::GET, format!("/v1/groups/{id}/members")),
+        (Method::PUT, format!("/v1/groups/{id}/members/{id}")),
+        (Method::GET, "/v1/projects".to_owned()),
+        (Method::POST, "/v1/projects".to_owned()),
+        (Method::GET, format!("/v1/projects/{id}")),
+        (Method::GET, format!("/v1/projects/{id}/agents")),
+        (Method::POST, format!("/v1/projects/{id}/agents")),
+        (Method::POST, format!("/v1/agents/{id}/disable")),
+        (Method::GET, format!("/v1/agents/{id}/tokens")),
+        (Method::POST, format!("/v1/agents/{id}/tokens")),
+        (Method::DELETE, format!("/v1/agent-tokens/{id}")),
+        (Method::GET, "/v1/repositories".to_owned()),
+        (Method::POST, "/v1/repositories".to_owned()),
+        (Method::GET, format!("/v1/repositories/{id}")),
+        (Method::PUT, format!("/v1/repositories/{id}/connection")),
+        (Method::GET, "/v1/connections".to_owned()),
+        (Method::POST, "/v1/connections".to_owned()),
+        (Method::GET, format!("/v1/connections/{id}")),
+        (Method::GET, format!("/v1/connections/{id}/discover")),
+        (Method::GET, format!("/v1/connections/{id}/issues")),
+        (Method::POST, "/v1/connections/oauth/authorize".to_owned()),
+        (Method::GET, "/v1/tasks".to_owned()),
+        (Method::POST, "/v1/tasks".to_owned()),
+        (Method::GET, format!("/v1/tasks/{id}")),
+        (Method::DELETE, format!("/v1/tasks/{id}")),
+        (Method::POST, format!("/v1/tasks/{id}/claim")),
+        (Method::POST, format!("/v1/tasks/{id}/renew")),
+        (Method::POST, format!("/v1/tasks/{id}/release")),
+        (Method::POST, format!("/v1/tasks/{id}/changes")),
+        (Method::GET, format!("/v1/changes/{id}")),
+        (Method::GET, format!("/v1/tree/project/{id}")),
+        (Method::GET, format!("/v1/tags/task/{id}")),
+        (Method::PUT, format!("/v1/tags/task/{id}/team")),
+        (Method::GET, "/v1/logs".to_owned()),
+        (Method::GET, format!("/v1/logs/task/{id}")),
+    ]
+    .into()
+}
+
+#[tokio::test]
+async fn every_v1_route_requires_a_bearer_token() {
+    let app = bare_app(PgPool::connect_lazy("postgres://offline.invalid/magentos").unwrap());
+
+    for (method, path) in every_v1_route() {
+        let (status, error) = send(
+            &app,
+            method.clone(),
+            &path,
+            None,
+            Some("key"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(error["code"], "UNAUTHENTICATED", "{method} {path}");
+
+        for malformed in [
+            "Basic b3BlcmF0b3I6c2VjcmV0",
+            "Bearer",
+            "Bearer ",
+            TEST_OPERATOR_TOKEN,
+        ] {
+            let response = tower::ServiceExt::oneshot(
+                app.clone(),
+                axum::http::Request::builder()
+                    .method(method.clone())
+                    .uri(&path)
+                    .header("authorization", malformed)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} with {malformed:?}"
+            );
+        }
+    }
+
+    // A token that is neither the operator's nor shaped like an agent's is
+    // refused without a database round trip.
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/v1/tasks",
+        Some("not-a-token"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&app, Method::GET, "/healthz", None, None, None).await;
+    assert!(status.is_success(), "health checks stay open: {status}");
+}
+
+/// A project with a repository and one ready task, plus an agent of it.
+struct World {
+    app: Router,
+    pool: PgPool,
+    project_id: String,
+    repository_id: String,
+    task_id: String,
+    token: String,
+}
+
+async fn world(pool: PgPool) -> World {
+    seed_owner(&pool).await;
+    let app = app(pool.clone());
+    let (project_id, _, repository_id) = seed_repository(&app).await;
+    let (status, task) = post(
+        &app,
+        "/v1/tasks",
+        Some("task"),
+        json!({"repository_id": repository_id, "title": "t", "base_sha": "a".repeat(40)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    let (_, token) = agent_token(&app, &project_id, "agent").await;
+    World {
+        app,
+        pool,
+        project_id,
+        repository_id,
+        task_id: task["id"].as_str().unwrap().to_owned(),
+        token,
+    }
+}
+
+impl World {
+    async fn claim_as(&self, token: &str, key: &str) -> (StatusCode, Value) {
+        post_as(
+            &self.app,
+            token,
+            &format!("/v1/tasks/{}/claim", self.task_id),
+            key,
+            json!({"requested_lease_seconds": 60}),
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_agent_sees_and_claims_only_its_own_projects_tasks(pool: PgPool) {
+    let world = world(pool).await;
+    let (_, other_project) = post(
+        &world.app,
+        "/v1/projects",
+        Some("other"),
+        project_body("beta"),
+    )
+    .await;
+    let (_, outsider) = agent_token(
+        &world.app,
+        other_project["id"].as_str().unwrap(),
+        "outsider",
+    )
+    .await;
+    let task = format!("/v1/tasks/{}", world.task_id);
+
+    let (status, error) = get_as(&world.app, &outsider, &task).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    let (status, _) = world.claim_as(&outsider, "claim").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, listed) = get_as(&world.app, &outsider, "/v1/tasks").await;
+    assert!(listed["tasks"].as_array().unwrap().is_empty());
+
+    let (status, own) = get_as(&world.app, &world.token, &task).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let (_, listed) = get_as(&world.app, &world.token, "/v1/tasks").await;
+    assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
+    let world = world(pool).await;
+    let (agent_id, _) = agent_token(&world.app, &world.project_id, "second").await;
+
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/v1/tasks".to_owned(),
+            json!({"repository_id": world.repository_id, "title": "t", "base_sha": "a".repeat(40)}),
+        ),
+        (
+            Method::POST,
+            format!("/v1/agents/{agent_id}/tokens"),
+            json!({}),
+        ),
+        (
+            Method::PUT,
+            format!("/v1/repositories/{}/connection", world.repository_id),
+            json!({"connection_id": null}),
+        ),
+        (
+            Method::DELETE,
+            format!("/v1/tasks/{}", world.task_id),
+            json!({}),
+        ),
+        (Method::GET, "/v1/logs".to_owned(), json!({})),
+        (
+            Method::GET,
+            format!("/v1/connections/{}", Uuid::new_v4()),
+            json!({}),
+        ),
+    ] {
+        let (status, error) = send(
+            &world.app,
+            method.clone(),
+            &path,
+            Some(&world.token),
+            Some("key"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {error}");
+        assert_eq!(error["code"], "FORBIDDEN");
+    }
+
+    // An agent is its own actor and cannot borrow a user label.
+    let response = tower::ServiceExt::oneshot(
+        world.app.clone(),
+        axum::http::Request::get("/v1/tasks")
+            .header("authorization", format!("Bearer {}", world.token))
+            .header(magentos_contracts::ACTOR_HEADER, Uuid::new_v4().to_string())
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    // The operator holds no lease: claiming needs an agent token.
+    let (status, error) = post(
+        &world.app,
+        &format!("/v1/tasks/{}/claim", world.task_id),
+        Some("operator-claim"),
+        json!({"requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_revoked_or_disabled_token_stops_on_the_next_request(pool: PgPool) {
+    let world = world(pool).await;
+    let (agent_id, token) = agent_token(&world.app, &world.project_id, "revoked").await;
+    assert_eq!(
+        get_as(&world.app, &token, "/v1/tasks").await.0,
+        StatusCode::OK
+    );
+
+    let (_, tokens) = get(&world.app, &format!("/v1/agents/{agent_id}/tokens")).await;
+    let token_id = tokens["tokens"][0]["id"].as_str().unwrap();
+    let (status, revoked) = send(
+        &world.app,
+        Method::DELETE,
+        &format!("/v1/agent-tokens/{token_id}"),
+        None,
+        Some("revoke"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    assert!(revoked["revoked_at"].is_string());
+    let (status, error) = get_as(&world.app, &token, "/v1/tasks").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error["code"], "UNAUTHENTICATED");
+
+    let (agent_id, token) = agent_token(&world.app, &world.project_id, "disabled").await;
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/agents/{agent_id}/disable"),
+        None,
+        Some("disable"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        get_as(&world.app, &token, "/v1/tasks").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    sqlx::query("UPDATE agent_tokens SET expires_at = now() - interval '1 second'")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get_as(&world.app, &world.token, "/v1/tasks").await.0,
+        StatusCode::UNAUTHORIZED,
+        "an expired token is refused"
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_token_is_shown_once_and_never_stored(pool: PgPool) {
+    let world = world(pool).await;
+    let (status, agent) = post(
+        &world.app,
+        &format!("/v1/projects/{}/agents", world.project_id),
+        Some("agent-once"),
+        json!({"name": "once"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let path = format!("/v1/agents/{}/tokens", agent["id"].as_str().unwrap());
+
+    let (status, issued) = post(
+        &world.app,
+        &path,
+        Some("issue"),
+        json!({"expires_in_seconds": 600}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let (status, replayed) = post(
+        &world.app,
+        &path,
+        Some("issue"),
+        json!({"expires_in_seconds": 600}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(replayed["id"], issued["id"]);
+    assert!(replayed.get("token").is_none(), "{replayed}");
+    let (_, listed) = get(&world.app, &path).await;
+    assert!(!listed.to_string().contains(&token));
+
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM idempotency_keys row WHERE row::text LIKE '%' || $1 || '%')
+              + (SELECT count(*) FROM change_log row WHERE row::text LIKE '%' || $1 || '%')
+              + (SELECT count(*) FROM events row WHERE row::text LIKE '%' || $1 || '%')",
+    )
+    .bind(&token)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn one_agent_never_replays_another_agents_key(pool: PgPool) {
+    let world = world(pool).await;
+    let (_, other) = agent_token(&world.app, &world.project_id, "other").await;
+
+    let (status, lease) = world.claim_as(&world.token, "shared-key").await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let (status, error) = world.claim_as(&other, "shared-key").await;
+
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a new command, not the first agent's lease"
+    );
+    assert_eq!(error["code"], "CONFLICT");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn lease_and_proposal_requests_are_validated(pool: PgPool) {
+    let world = world(pool).await;
+    let task = format!("/v1/tasks/{}", world.task_id);
+    let proposal = |field: &str, value: Value| {
+        let mut body = json!({
+            "lease_epoch": 1,
+            "result_sha": "b".repeat(40),
+            "branch": "magentos/task-1",
+        });
+        body[field] = value;
+        body
+    };
+
+    for (label, path, body) in [
+        ("zero lease", "claim", json!({"requested_lease_seconds": 0})),
+        (
+            "claim naming an agent",
+            "claim",
+            json!({"agent_id": Uuid::new_v4(), "requested_lease_seconds": 60}),
+        ),
+        (
+            "renew epoch",
+            "renew",
+            json!({"lease_epoch": 0, "requested_lease_seconds": 60}),
+        ),
+        ("release epoch", "release", json!({"lease_epoch": -1})),
+        (
+            "propose epoch",
+            "changes",
+            proposal("lease_epoch", json!(0)),
+        ),
+        (
+            "propose sha",
+            "changes",
+            proposal("result_sha", json!("not-a-sha")),
+        ),
+        (
+            "branch option",
+            "changes",
+            proposal("branch", json!("--upload-pack=x")),
+        ),
+        (
+            "full ref",
+            "changes",
+            proposal("branch", json!("refs/heads/main")),
+        ),
+        (
+            "propose naming an agent",
+            "changes",
+            proposal("agent_id", json!(Uuid::new_v4())),
+        ),
+    ] {
+        let (status, error) = post_as(
+            &world.app,
+            &world.token,
+            &format!("{task}/{path}"),
+            "key",
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{label}");
+    }
+
+    for path in ["claim", "renew", "release", "changes"] {
+        let (status, error) = send(
+            &world.app,
+            Method::POST,
+            &format!("{task}/{path}"),
+            Some(&world.token),
+            None,
+            Some(proposal("lease_epoch", json!(1))),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{path} without a key: {error}"
+        );
+    }
+
+    let missing = Uuid::new_v4();
+    let (status, _) = post_as(
+        &world.app,
+        &world.token,
+        &format!("/v1/tasks/{missing}/claim"),
+        "missing",
+        json!({"requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post_as(
+        &world.app,
+        &world.token,
+        &format!("/v1/tasks/{missing}/changes"),
+        "missing",
+        proposal("lease_epoch", json!(1)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, error) = get_as(&world.app, &world.token, &format!("/v1/changes/{missing}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn agent_requests_are_validated_before_storage() {
+    let app = offline_app();
+
+    let (status, error) = post(
+        &app,
+        &format!("/v1/projects/{}/agents", Uuid::new_v4()),
+        Some("key"),
+        json!({"name": "  "}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let (status, _) = post(
+        &app,
+        &format!("/v1/projects/{}/agents", Uuid::new_v4()),
+        Some("key"),
+        json!({"name": "a", "role": "admin"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "unknown fields are refused"
+    );
+    let (status, _) = post(
+        &app,
+        &format!("/v1/agents/{}/tokens", Uuid::new_v4()),
+        Some("key"),
+        json!({"expires_in_seconds": -1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

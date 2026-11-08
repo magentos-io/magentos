@@ -19,7 +19,7 @@ Everything runs in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) wit
 Rust is pinned to `1.94`, matching `rust-version` in `Cargo.toml` and the `Dockerfile`, so CI also verifies the minimum supported version.
 
 The Compose validation step supplies a newly generated, process-local
-`MAGENTOS_SECRET_KEY`. It validates interpolation without committing or
+`MAGENTOS_SECRET_KEY` and `MAGENTOS_OPERATOR_TOKEN`. It validates interpolation without committing or
 requiring a deployment credential; no container is started with that key.
 
 ## Coverage

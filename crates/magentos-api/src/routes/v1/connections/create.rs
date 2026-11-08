@@ -5,11 +5,12 @@ use magentos_contracts::{
     CreateConnectionRequest, validate_connection_credential, validate_required,
 };
 
-use crate::{error::ApiError, state::AppState};
+use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Creates a connection while persisting credential material only as ciphertext.
 pub(crate) async fn handler(
     State(state): State<AppState>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
     Json(request): Json<CreateConnectionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_required("name", &request.name).map_err(ApiError::validation)?;
@@ -20,6 +21,9 @@ pub(crate) async fn handler(
         request.auth_method,
         &request.provider_config,
     )?;
-    let connection = state.store.create_connection(request).await?;
+    let connection = state
+        .store
+        .create_connection(request, &idempotency_key)
+        .await?;
     Ok((StatusCode::CREATED, Json(connection)))
 }

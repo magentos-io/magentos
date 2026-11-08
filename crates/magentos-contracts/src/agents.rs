@@ -1,0 +1,263 @@
+//! Agents, their API tokens, and the principals that act through the API.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{AgentId, AgentTokenId, ProjectId, UserId, ValidationError};
+
+/// Every agent token starts with this marker.
+pub const AGENT_TOKEN_MARKER: &str = "mag_";
+/// Length of the public lookup prefix inside an agent token.
+pub const AGENT_TOKEN_PREFIX_LENGTH: usize = 8;
+/// Length of the secret part of an agent token.
+pub const AGENT_TOKEN_SECRET_LENGTH: usize = 32;
+/// Longest accepted agent name.
+pub const MAX_AGENT_NAME_LENGTH: usize = 100;
+
+/// Kind of caller that caused a change, as recorded in the change log.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorKind {
+    /// A person holding the operator token.
+    Operator,
+    /// An agent authenticated by its own token.
+    Agent,
+    /// The background worker.
+    Worker,
+}
+
+impl ActorKind {
+    /// Returns the name stored in the change log.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Agent => "agent",
+            Self::Worker => "worker",
+        }
+    }
+
+    /// Parses a stored name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "operator" => Some(Self::Operator),
+            "agent" => Some(Self::Agent),
+            "worker" => Some(Self::Worker),
+            _ => None,
+        }
+    }
+}
+
+/// An authenticated agent and the one project its token is scoped to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AgentPrincipal {
+    /// The agent, which becomes the lease holder of what it claims.
+    pub agent_id: AgentId,
+    /// Project whose tasks the agent may read and work on.
+    pub project_id: ProjectId,
+}
+
+/// Who is calling, as established by authentication rather than by the request.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Principal {
+    /// A person holding the operator token. `label` is the user the operator
+    /// says they act as: an attribution label, never an access decision.
+    Operator {
+        /// Caller-selected user, from `X-Magentos-User`.
+        label: Option<UserId>,
+    },
+    /// An agent authenticated by its token.
+    Agent(AgentPrincipal),
+    /// The background worker.
+    Worker,
+}
+
+impl Principal {
+    /// Kind recorded in the change log.
+    pub fn actor_kind(&self) -> ActorKind {
+        match self {
+            Self::Operator { .. } => ActorKind::Operator,
+            Self::Agent(_) => ActorKind::Agent,
+            Self::Worker => ActorKind::Worker,
+        }
+    }
+
+    /// Identifier recorded as the change log's `actor`: the operator's label or
+    /// the agent. The worker has none.
+    pub fn actor_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::Operator { label } => label.map(|id| id.0),
+            Self::Agent(agent) => Some(agent.agent_id.0),
+            Self::Worker => None,
+        }
+    }
+
+    /// Namespace of this caller's idempotency keys.
+    ///
+    /// Two principals never share a namespace, so one cannot replay another's
+    /// stored response. The operator's label is not part of it: the label is
+    /// attribution, not identity.
+    pub fn idempotency_namespace(&self) -> String {
+        match self {
+            Self::Operator { .. } => "operator".to_owned(),
+            Self::Agent(agent) => format!("agent:{}", agent.agent_id.0),
+            Self::Worker => "worker".to_owned(),
+        }
+    }
+}
+
+/// Returns the lookup prefix of a well-formed agent token, or `None`.
+///
+/// A token is `mag_<8 base62 characters>_<32 base62 characters>`. Only the
+/// format is checked here; the server compares the secret by hash.
+pub fn agent_token_prefix(token: &str) -> Option<&str> {
+    let rest = token.strip_prefix(AGENT_TOKEN_MARKER)?;
+    let (prefix, secret) = rest.split_once('_')?;
+    let base62 = |part: &str, length: usize| {
+        part.len() == length && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    (base62(prefix, AGENT_TOKEN_PREFIX_LENGTH) && base62(secret, AGENT_TOKEN_SECRET_LENGTH))
+        .then_some(prefix)
+}
+
+/// Request for registering an agent in a project.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAgentRequest {
+    /// Display name, unique within the project, such as `claude-code-1`.
+    pub name: String,
+}
+
+/// Validates an agent name: 1 to 100 characters, not blank, no control characters.
+pub fn validate_agent_name(name: &str) -> Result<(), ValidationError> {
+    if name.trim().is_empty()
+        || name.chars().count() > MAX_AGENT_NAME_LENGTH
+        || name.chars().any(char::is_control)
+    {
+        return Err(ValidationError::InvalidAgentName);
+    }
+    Ok(())
+}
+
+/// A registered agent.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AgentResponse {
+    /// Stable agent identifier, recorded as the holder of its leases.
+    pub id: AgentId,
+    /// Project the agent works in.
+    pub project_id: ProjectId,
+    /// Display name.
+    pub name: String,
+    /// Server-assigned creation timestamp.
+    pub created_at: DateTime<Utc>,
+    /// When the agent was disabled; its tokens stop working from then on.
+    pub disabled_at: Option<DateTime<Utc>>,
+}
+
+/// Agents of one project, oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListAgentsResponse {
+    /// Matching agents.
+    pub agents: Vec<AgentResponse>,
+}
+
+/// Request for issuing a token to an agent.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueAgentTokenRequest {
+    /// Lifetime in seconds, counted in database time; omit for a token that
+    /// lasts until it is revoked.
+    #[serde(default)]
+    pub expires_in_seconds: Option<u32>,
+}
+
+/// An agent token's metadata, and the token itself exactly once.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AgentTokenResponse {
+    /// Stable token identifier, used to revoke it.
+    pub id: AgentTokenId,
+    /// Agent the token authenticates.
+    pub agent_id: AgentId,
+    /// Public part of the token, for recognizing it in lists.
+    pub prefix: String,
+    /// Server-assigned creation timestamp.
+    pub created_at: DateTime<Utc>,
+    /// When the token stops working, if it expires.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// When the token was revoked.
+    pub revoked_at: Option<DateTime<Utc>>,
+    /// The bearer token. Present only in the response that issued it: Magentos
+    /// keeps a hash, and a replay of the issuing request omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+/// Tokens of one agent, oldest first, without their secrets.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListAgentTokensResponse {
+    /// The agent's tokens.
+    pub tokens: Vec<AgentTokenResponse>,
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::{AgentPrincipal, Principal, agent_token_prefix, validate_agent_name};
+    use crate::{AgentId, ProjectId, UserId};
+
+    #[test]
+    fn agent_tokens_have_a_fixed_shape() {
+        let secret = "a".repeat(32);
+        assert_eq!(
+            agent_token_prefix(&format!("mag_Ab3dE5g7_{secret}")),
+            Some("Ab3dE5g7")
+        );
+
+        for token in [
+            format!("mag_Ab3dE5g_{secret}"),
+            format!("mag_Ab3dE5g7_{}", "a".repeat(31)),
+            format!("mag_Ab3dE5g7_{secret}x"),
+            format!("mag_Ab3d-5g7_{secret}"),
+            format!("gho_Ab3dE5g7_{secret}"),
+            format!("mag_Ab3dE5g7{secret}"),
+            String::new(),
+        ] {
+            assert_eq!(agent_token_prefix(&token), None, "{token}");
+        }
+    }
+
+    #[test]
+    fn principals_never_share_an_idempotency_namespace() {
+        let agent = |id: Uuid| {
+            Principal::Agent(AgentPrincipal {
+                agent_id: AgentId(id),
+                project_id: ProjectId(Uuid::nil()),
+            })
+        };
+        let first = agent(Uuid::new_v4()).idempotency_namespace();
+        let second = agent(Uuid::new_v4()).idempotency_namespace();
+        let operator = Principal::Operator { label: None }.idempotency_namespace();
+
+        assert_ne!(first, second);
+        assert_ne!(first, operator);
+        assert_ne!(operator, Principal::Worker.idempotency_namespace());
+        assert_eq!(
+            operator,
+            Principal::Operator {
+                label: Some(UserId(Uuid::new_v4()))
+            }
+            .idempotency_namespace(),
+            "the label is attribution, not identity"
+        );
+    }
+
+    #[test]
+    fn agent_names_are_bounded_and_printable() {
+        assert!(validate_agent_name("claude-code-1").is_ok());
+        assert!(validate_agent_name(&"a".repeat(100)).is_ok());
+        for name in ["", "   ", "a\nb", &"a".repeat(101)] {
+            assert!(validate_agent_name(name).is_err(), "{name:?}");
+        }
+    }
+}

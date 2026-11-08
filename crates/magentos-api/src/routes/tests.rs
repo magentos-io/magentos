@@ -7,7 +7,8 @@
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode, header},
+    http::{HeaderValue, Method, Request, StatusCode, header},
+    middleware::map_request,
 };
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
@@ -20,17 +21,110 @@ use wiremock::{
     matchers::{header, method, path, query_param},
 };
 
-use super::router;
-use crate::state::AppState;
+use super::{TEST_OPERATOR_TOKEN, router};
+use crate::{auth::OperatorToken, state::AppState};
 
+mod agents;
 mod changes;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
+/// The app as the operator: requests without an Authorization header get the
+/// operator token. Pass a token explicitly to act as an agent.
 fn app(pool: PgPool) -> Router {
+    bare_app(pool).layer(map_request(operator_by_default))
+}
+
+/// The app without a default token, for authentication tests.
+fn bare_app(pool: PgPool) -> Router {
     let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
-    router().with_state(AppState::new(pool, cipher))
+    router(AppState::new(pool, cipher))
+}
+
+async fn operator_by_default(mut request: Request<Body>) -> Request<Body> {
+    request
+        .headers_mut()
+        .entry(header::AUTHORIZATION)
+        .or_insert_with(|| {
+            HeaderValue::from_str(&format!("Bearer {TEST_OPERATOR_TOKEN}")).unwrap()
+        });
+    request
+}
+
+/// Sends a request with an explicit bearer token, or none, and decodes the
+/// JSON answer (`null` when the body is not JSON).
+async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(key) = key {
+        request = request.header("Idempotency-Key", key);
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// Posts as the agent holding `token`.
+async fn post_as(
+    app: &Router,
+    token: &str,
+    path: &str,
+    key: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    send(app, Method::POST, path, Some(token), Some(key), Some(body)).await
+}
+
+/// Reads as the agent holding `token`.
+async fn get_as(app: &Router, token: &str, path: &str) -> (StatusCode, Value) {
+    send(app, Method::GET, path, Some(token), None, None).await
+}
+
+/// Registers an agent in `project_id` and returns `(agent_id, token)`.
+async fn agent_token(app: &Router, project_id: &str, name: &str) -> (String, String) {
+    let (status, agent) = post(
+        app,
+        &format!("/v1/projects/{project_id}/agents"),
+        Some(&format!("agent-{name}")),
+        json!({"name": name}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{agent}");
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    let (status, issued) = post(
+        app,
+        &format!("/v1/agents/{agent_id}/tokens"),
+        Some(&format!("token-{name}")),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    (agent_id, issued["token"].as_str().unwrap().to_owned())
 }
 
 /// Request body for a project owned by the test organization.
@@ -93,26 +187,21 @@ async fn every_mutation_requires_an_idempotency_key() {
             "/v1/tasks".to_owned(),
             json!({"repository_id": id, "title": "t", "base_sha": "a".repeat(40)}),
         ),
+        ("/v1/organizations".to_owned(), json!({"name": "org"})),
+        ("/v1/users".to_owned(), json!({"name": "user"})),
         (
-            format!("/v1/tasks/{id}/claim"),
-            json!({"agent_id": id, "requested_lease_seconds": 60}),
-        ),
-        (
-            format!("/v1/tasks/{id}/renew"),
-            json!({"agent_id": id, "lease_epoch": 1, "requested_lease_seconds": 60}),
-        ),
-        (
-            format!("/v1/tasks/{id}/release"),
-            json!({"agent_id": id, "lease_epoch": 1}),
-        ),
-        (
-            format!("/v1/tasks/{id}/changes"),
+            "/v1/connections".to_owned(),
             json!({
-                "agent_id": id,
-                "lease_epoch": 1,
-                "result_sha": "b".repeat(40),
-                "branch": "magentos/task-1",
+                "name": "git",
+                "owner": {"owner_type": "organization", "owner_id": id},
+                "provider": "generic_git",
+                "auth_method": "public",
+                "provider_config": {},
             }),
+        ),
+        (
+            format!("/v1/projects/{id}/agents"),
+            json!({"name": "agent"}),
         ),
     ];
 
@@ -152,7 +241,13 @@ async fn a_token_with_a_line_break_is_refused_when_the_connection_is_created() {
     };
 
     for credential in ["ghp_abc\r\n", "ghp_abc\n", " ghp_abc"] {
-        let (status, error) = post(&offline_app(), "/v1/connections", None, body(credential)).await;
+        let (status, error) = post(
+            &offline_app(),
+            "/v1/connections",
+            Some("key"),
+            body(credential),
+        )
+        .await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST, "{credential:?}");
         assert_eq!(error["code"], "VALIDATION_FAILED");
@@ -177,20 +272,6 @@ async fn tasks_require_a_full_git_object_id() {
         "/v1/tasks",
         Some("key-1"),
         json!({"repository_id": Uuid::new_v4(), "title": "t", "base_sha": "not-a-sha"}),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error["code"], "VALIDATION_FAILED");
-}
-
-#[tokio::test]
-async fn zero_second_leases_are_rejected() {
-    let (status, error) = post(
-        &offline_app(),
-        &format!("/v1/tasks/{}/claim", Uuid::new_v4()),
-        Some("key-1"),
-        json!({"agent_id": Uuid::new_v4(), "requested_lease_seconds": 0}),
     )
     .await;
 
@@ -225,20 +306,6 @@ async fn reusing_a_key_for_different_input_conflicts(pool: PgPool) {
     assert_eq!(error["code"], "IDEMPOTENCY_KEY_REUSED");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
-async fn claiming_a_missing_task_is_not_found(pool: PgPool) {
-    let (status, error) = post(
-        &app(pool),
-        &format!("/v1/tasks/{}/claim", Uuid::new_v4()),
-        Some("key-1"),
-        json!({"agent_id": Uuid::new_v4(), "requested_lease_seconds": 60}),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(error["code"], "NOT_FOUND");
-}
-
 async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
     let response = app
         .clone()
@@ -256,14 +323,20 @@ async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
     let (status, organization) = post(
         &app,
         "/v1/organizations",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({"name": "read-organization"}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let organization_id = organization["id"].as_str().unwrap();
 
-    let (status, user) = post(&app, "/v1/users", None, json!({"name": "read-user"})).await;
+    let (status, user) = post(
+        &app,
+        "/v1/users",
+        Some(&Uuid::new_v4().to_string()),
+        json!({"name": "read-user"}),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     let user_id = user["id"].as_str().unwrap();
 
@@ -298,7 +371,7 @@ async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
     let (status, connection) = post(
         &app,
         "/v1/connections",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({
             "name": "read-connection",
             "owner": {"owner_type": "user", "owner_id": user_id},
@@ -350,7 +423,7 @@ async fn seed_repository(app: &Router) -> (String, String, String) {
     let (status, connection) = post(
         app,
         "/v1/connections",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({
             "name": "public-git",
             "owner": {"owner_type": "project", "owner_id": project_id},
@@ -378,34 +451,6 @@ async fn seed_repository(app: &Router) -> (String, String, String) {
     assert_eq!(status, StatusCode::CREATED);
     let repository_id = repository["id"].as_str().unwrap().to_owned();
     (project_id, connection_id, repository_id)
-}
-
-#[tokio::test]
-async fn renewing_requires_a_positive_epoch() {
-    let (status, error) = post(
-        &offline_app(),
-        &format!("/v1/tasks/{}/renew", Uuid::new_v4()),
-        Some("key-1"),
-        json!({"agent_id": Uuid::new_v4(), "lease_epoch": 0, "requested_lease_seconds": 60}),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error["code"], "VALIDATION_FAILED");
-}
-
-#[tokio::test]
-async fn releasing_requires_a_positive_epoch() {
-    let (status, error) = post(
-        &offline_app(),
-        &format!("/v1/tasks/{}/release", Uuid::new_v4()),
-        Some("key-1"),
-        json!({"agent_id": Uuid::new_v4(), "lease_epoch": -1}),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error["code"], "VALIDATION_FAILED");
 }
 
 #[tokio::test]
@@ -499,7 +544,7 @@ async fn tracker_links_reject_connections_the_project_cannot_use(pool: PgPool) {
     let (_, foreign) = post(
         &app,
         "/v1/connections",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({
             "name": "foreign",
             "owner": {"owner_type": "project", "owner_id": other_project["id"]},
@@ -531,7 +576,7 @@ async fn tracker_links_reject_connections_the_project_cannot_use(pool: PgPool) {
 async fn the_lease_lifecycle_is_fenced_by_epoch(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
-    let (_, _, repository_id) = seed_repository(&app).await;
+    let (project_id, _, repository_id) = seed_repository(&app).await;
     let (_, task) = post(
         &app,
         "/v1/tasks",
@@ -540,57 +585,78 @@ async fn the_lease_lifecycle_is_fenced_by_epoch(pool: PgPool) {
     )
     .await;
     let path = format!("/v1/tasks/{}", task["id"].as_str().unwrap());
-    let agent = Uuid::new_v4();
+    let (agent, token) = agent_token(&app, &project_id, "first").await;
+    let (_, other) = agent_token(&app, &project_id, "second").await;
 
-    let (status, lease) = post(
+    let (status, lease) = post_as(
         &app,
+        &token,
         &format!("{path}/claim"),
-        Some("claim-1"),
-        json!({"agent_id": agent, "requested_lease_seconds": 60}),
+        "claim-1",
+        json!({"requested_lease_seconds": 60}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lease["lease_epoch"], 1);
+    let (_, detail) = get(&app, &path).await;
+    assert_eq!(
+        detail["lease"]["holder_id"],
+        agent.as_str(),
+        "the token names the holder"
+    );
 
-    let (status, error) = post(
+    let (status, error) = post_as(
         &app,
+        &token,
         &format!("{path}/renew"),
-        Some("renew-stale"),
-        json!({"agent_id": agent, "lease_epoch": 7, "requested_lease_seconds": 60}),
+        "renew-stale",
+        json!({"lease_epoch": 7, "requested_lease_seconds": 60}),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(error["code"], "STALE_LEASE");
 
-    let (status, renewed) = post(
+    let (status, renewed) = post_as(
         &app,
+        &token,
         &format!("{path}/renew"),
-        Some("renew-1"),
-        json!({"agent_id": agent, "lease_epoch": 1, "requested_lease_seconds": 120}),
+        "renew-1",
+        json!({"lease_epoch": 1, "requested_lease_seconds": 120}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(renewed["lease_epoch"], 1);
 
-    let (status, released) = post(
+    let (status, released) = post_as(
         &app,
+        &token,
         &format!("{path}/release"),
-        Some("release-1"),
-        json!({"agent_id": agent, "lease_epoch": 1}),
+        "release-1",
+        json!({"lease_epoch": 1}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(released["status"], "ready");
 
-    let (status, lease) = post(
+    let (status, lease) = post_as(
         &app,
+        &other,
         &format!("{path}/claim"),
-        Some("claim-2"),
-        json!({"agent_id": Uuid::new_v4(), "requested_lease_seconds": 60}),
+        "claim-2",
+        json!({"requested_lease_seconds": 60}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lease["lease_epoch"], 2);
+
+    let (_, log) = get(&app, "/v1/logs?operation=tasks.claim&table=leases").await;
+    let entry = &log["entries"][0];
+    assert_eq!(entry["actor_kind"], "agent");
+    assert_ne!(
+        entry["actor"],
+        agent.as_str(),
+        "the latest claim is the second agent's"
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -735,7 +801,13 @@ fn tracker_app(pool: PgPool) -> Router {
     let policy = BaseUrlPolicy {
         allow_private_hosts: true,
     };
-    router().with_state(AppState::with_policy(pool, cipher, policy))
+    router(AppState::with_policy(
+        pool,
+        cipher,
+        policy,
+        OperatorToken::new(TEST_OPERATOR_TOKEN),
+    ))
+    .layer(map_request(operator_by_default))
 }
 
 async fn get_response(app: &Router, path: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
@@ -755,7 +827,7 @@ async fn seed_tracker_connection(app: &Router, provider: &str, provider_config: 
     let (status, connection) = post(
         app,
         "/v1/connections",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({
             "name": format!("{provider}-connection"),
             "owner": {"owner_type": "organization", "owner_id": Uuid::nil()},
@@ -979,7 +1051,7 @@ async fn the_default_policy_rejects_connections_that_target_private_hosts() {
         let (status, error) = post(
             &app,
             "/v1/connections",
-            None,
+            Some(&Uuid::new_v4().to_string()),
             json!({
                 "name": "bad",
                 "owner": {"owner_type": "organization", "owner_id": Uuid::nil()},
@@ -1005,6 +1077,7 @@ async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
         .oneshot(
             Request::post("/v1/organizations")
                 .header(header::CONTENT_TYPE, "application/json")
+                .header("Idempotency-Key", "create-organization")
                 .header(magentos_contracts::ACTOR_HEADER, actor.to_string())
                 .header("x-request-id", "request-1")
                 .body(Body::from(json!({"name": "org"}).to_string()))
@@ -1107,7 +1180,7 @@ async fn seed_project_connection(app: &Router, project_id: &Value, name: &str) -
     let (status, connection) = post(
         app,
         "/v1/connections",
-        None,
+        Some(&Uuid::new_v4().to_string()),
         json!({
             "name": name,
             "owner": {"owner_type": "project", "owner_id": project_id},

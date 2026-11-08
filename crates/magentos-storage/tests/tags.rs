@@ -222,7 +222,7 @@ async fn lists_filter_by_key_or_exact_value(pool: PgPool) {
     let by_value = TagSelector::parse("team=payments").unwrap();
     let absent = TagSelector::parse("team=nobody").unwrap();
 
-    let tasks = |selector| store.list_tasks(None, None, selector, None);
+    let tasks = |selector| store.list_tasks(None, None, None, selector, None);
     assert_eq!(tasks(Some(&by_key)).await.unwrap().len(), 2);
     let exact = tasks(Some(&by_value)).await.unwrap();
     assert_eq!(exact.len(), 1);

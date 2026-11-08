@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use url::Url;
 
-use crate::error::ApiError;
+use crate::{auth::OperatorToken, error::ApiError};
 
 /// Dependencies required by API handlers.
 #[derive(Clone)]
@@ -22,6 +22,7 @@ pub(crate) struct AppState {
     pub(crate) trackers: TrackerRegistry,
     pub(crate) git_hosts: GitHostRegistry,
     pub(crate) http: reqwest::Client,
+    pub(crate) operator_token: OperatorToken,
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -37,10 +38,16 @@ pub(crate) struct GitHostConnection {
 }
 
 impl AppState {
-    /// Builds application state with the strict tracker host policy.
+    /// Builds application state with the strict tracker host policy and the
+    /// test operator token.
     #[cfg(test)]
     pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
-        Self::with_policy(pool, secret_cipher, BaseUrlPolicy::default())
+        Self::with_policy(
+            pool,
+            secret_cipher,
+            BaseUrlPolicy::default(),
+            OperatorToken::new(crate::routes::TEST_OPERATOR_TOKEN),
+        )
     }
 
     /// Builds application state from the authoritative PostgreSQL pool.
@@ -51,6 +58,7 @@ impl AppState {
         pool: PgPool,
         secret_cipher: SecretCipher,
         tracker_policy: BaseUrlPolicy,
+        operator_token: OperatorToken,
     ) -> Self {
         Self {
             store: Store::with_secret_cipher(pool, secret_cipher),
@@ -58,6 +66,7 @@ impl AppState {
             trackers: TrackerRegistry::with_builtin(tracker_policy),
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
+            operator_token,
         }
     }
 

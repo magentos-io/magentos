@@ -4,9 +4,10 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    AgentId, ClaimTaskRequest, ConnectionId, CreateProjectRequest, CreateRepositoryRequest,
-    CreateTaskRequest, OrganizationId, ProjectOwner, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, ResourceKind, SetRepositoryConnectionRequest, TaskExternalLinkRequest, TaskId,
+    AgentId, AgentPrincipal, ClaimTaskRequest, ConnectionId, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, OrganizationId, ProjectOwner, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, ResourceKind, SetRepositoryConnectionRequest,
+    TaskExternalLinkRequest, TaskId,
 };
 use magentos_domain::TaskStatus;
 use magentos_storage::{StorageError, Store};
@@ -32,10 +33,17 @@ async fn ensure_project_owner(pool: &PgPool) {
     .unwrap();
 }
 
-fn claim(agent_id: Uuid) -> ClaimTaskRequest {
+fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        agent_id: AgentId(agent_id),
         requested_lease_seconds: 60,
+    }
+}
+
+/// The agent `agent_id`, authenticated for the project of `task_id`.
+async fn principal(store: &Store, task_id: TaskId, agent_id: Uuid) -> AgentPrincipal {
+    AgentPrincipal {
+        agent_id: AgentId(agent_id),
+        project_id: store.get_task(task_id, None).await.unwrap().project_id,
     }
 }
 
@@ -290,11 +298,21 @@ async fn repeated_claim_replays_the_same_lease(pool: PgPool) {
     let agent = Uuid::new_v4();
 
     let first = store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     let second = store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
@@ -309,13 +327,23 @@ async fn a_rejected_claim_leaves_no_idempotency_record(pool: PgPool) {
     ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     let keys_before = count(&pool, "SELECT count(*) FROM idempotency_keys").await;
 
     let error = store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap_err();
 
@@ -332,7 +360,12 @@ async fn commands_append_ordered_events_and_outbox_rows(pool: PgPool) {
     ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
@@ -427,19 +460,15 @@ fn link(connection_id: ConnectionId, external_id: &str) -> TaskExternalLinkReque
     }
 }
 
-fn renew(agent_id: Uuid, lease_epoch: i64) -> RenewTaskRequest {
+fn renew(lease_epoch: i64) -> RenewTaskRequest {
     RenewTaskRequest {
-        agent_id: AgentId(agent_id),
         lease_epoch,
         requested_lease_seconds: 60,
     }
 }
 
-fn release(agent_id: Uuid, lease_epoch: i64) -> ReleaseTaskRequest {
-    ReleaseTaskRequest {
-        agent_id: AgentId(agent_id),
-        lease_epoch,
-    }
+fn release(lease_epoch: i64) -> ReleaseTaskRequest {
+    ReleaseTaskRequest { lease_epoch }
 }
 
 async fn expire_lease(pool: &PgPool, task_id: TaskId) {
@@ -458,7 +487,12 @@ async fn forcing_the_delete_of_a_leased_task_removes_it_and_its_lease(pool: PgPo
     ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
@@ -502,7 +536,7 @@ async fn a_tracker_link_records_the_connection_provider(pool: PgPool) {
         .await
         .unwrap();
 
-    let detail = store.get_task(task.id).await.unwrap();
+    let detail = store.get_task(task.id, None).await.unwrap();
     let external = detail.external_link.unwrap();
     assert_eq!(external.provider, "generic_git");
     assert_eq!(external.connection_id, connection_id);
@@ -563,12 +597,22 @@ async fn an_unexpired_lease_blocks_its_own_holder(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let error = store
-        .claim_task(task_id, claim(agent), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap_err();
 
@@ -586,7 +630,12 @@ async fn competing_claims_have_exactly_one_winner(pool: PgPool) {
             let store = store.clone();
             tokio::spawn(async move {
                 store
-                    .claim_task(task_id, claim(Uuid::new_v4()), &format!("claim-{index}"))
+                    .claim_task(
+                        task_id,
+                        principal(&store, task_id, Uuid::new_v4()).await,
+                        claim(),
+                        &format!("claim-{index}"),
+                    )
                     .await
             })
         })
@@ -610,12 +659,22 @@ async fn renewing_extends_the_lease_and_keeps_the_epoch(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     let claimed = store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let renewed = store
-        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap();
 
@@ -631,16 +690,31 @@ async fn repeated_renew_replays_the_same_result(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let first = store
-        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap();
     let second = store
-        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap();
 
@@ -660,22 +734,42 @@ async fn a_superseded_epoch_cannot_renew_or_release(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let first_agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(first_agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, first_agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     expire_lease(&pool, task_id).await;
     let second = store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap();
     assert_eq!(second.lease_epoch, 2);
 
     let renewed = store
-        .renew_task(task_id, renew(first_agent, 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, first_agent).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap_err();
     let released = store
-        .release_task(task_id, release(first_agent, 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, first_agent).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap_err();
 
@@ -690,13 +784,23 @@ async fn an_expired_lease_cannot_be_renewed(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     expire_lease(&pool, task_id).await;
 
     let error = store
-        .renew_task(task_id, renew(agent, 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap_err();
 
@@ -709,16 +813,31 @@ async fn only_the_holder_can_renew_or_release(pool: PgPool) {
     ensure_project_owner(&pool).await;
     let task_id = seed_task(&store).await;
     store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let renewed = store
-        .renew_task(task_id, renew(Uuid::new_v4(), 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap_err();
     let released = store
-        .release_task(task_id, release(Uuid::new_v4(), 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap_err();
 
@@ -733,11 +852,21 @@ async fn an_unclaimed_task_has_no_lease_to_renew_or_release(pool: PgPool) {
     let task_id = seed_task(&store).await;
 
     let renewed = store
-        .renew_task(task_id, renew(Uuid::new_v4(), 1), "renew-1")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            renew(1),
+            "renew-1",
+        )
         .await
         .unwrap_err();
     let released = store
-        .release_task(task_id, release(Uuid::new_v4(), 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap_err();
 
@@ -752,23 +881,43 @@ async fn releasing_keeps_the_epoch_so_the_next_claim_continues_it(pool: PgPool) 
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let released = store
-        .release_task(task_id, release(agent, 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap();
     let reclaimed = store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap();
 
     assert_eq!(released.status, TaskStatus::Ready.as_str());
     assert_eq!(reclaimed.lease_epoch, 2);
     let renewed = store
-        .renew_task(task_id, renew(agent, 1), "renew-late")
+        .renew_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            renew(1),
+            "renew-late",
+        )
         .await
         .unwrap_err();
     assert!(matches!(renewed, StorageError::StaleLeaseEpoch));
@@ -781,20 +930,40 @@ async fn repeated_release_replays_the_first_outcome(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     let first = store
-        .release_task(task_id, release(agent, 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap();
     store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap();
 
     let second = store
-        .release_task(task_id, release(agent, 1), "release-1")
+        .release_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            release(1),
+            "release-1",
+        )
         .await
         .unwrap();
 
@@ -815,13 +984,19 @@ async fn the_retry_budget_limits_how_often_a_task_is_claimed(pool: PgPool) {
     for attempt in 1..=2 {
         let agent = Uuid::new_v4();
         let lease = store
-            .claim_task(task_id, claim(agent), &format!("claim-{attempt}"))
+            .claim_task(
+                task_id,
+                principal(&store, task_id, agent).await,
+                claim(),
+                &format!("claim-{attempt}"),
+            )
             .await
             .unwrap();
         store
             .release_task(
                 task_id,
-                release(agent, lease.lease_epoch),
+                principal(&store, task_id, agent).await,
+                release(lease.lease_epoch),
                 &format!("release-{attempt}"),
             )
             .await
@@ -829,7 +1004,12 @@ async fn the_retry_budget_limits_how_often_a_task_is_claimed(pool: PgPool) {
     }
 
     let error = store
-        .claim_task(task_id, claim(Uuid::new_v4()), "claim-3")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            claim(),
+            "claim-3",
+        )
         .await
         .unwrap_err();
 
@@ -855,19 +1035,33 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
         .await
         .unwrap();
     store
-        .claim_task(claimed.id, claim(Uuid::new_v4()), "claim-1")
+        .claim_task(
+            claimed.id,
+            principal(&store, claimed.id, Uuid::new_v4()).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
     let in_repository = store
-        .list_tasks(Some(first_repository), None, None, None)
+        .list_tasks(None, Some(first_repository), None, None, None)
         .await
         .unwrap();
     let only_ready = store
-        .list_tasks(Some(first_repository), Some(TaskStatus::Ready), None, None)
+        .list_tasks(
+            None,
+            Some(first_repository),
+            Some(TaskStatus::Ready),
+            None,
+            None,
+        )
         .await
         .unwrap();
-    let everything = store.list_tasks(None, None, None, Some(2)).await.unwrap();
+    let everything = store
+        .list_tasks(None, None, None, None, Some(2))
+        .await
+        .unwrap();
 
     assert_eq!(in_repository.len(), 2);
     assert_eq!(only_ready.len(), 1);
@@ -879,7 +1073,10 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
 async fn a_missing_task_cannot_be_read(pool: PgPool) {
     let store = Store::new(pool);
 
-    let error = store.get_task(TaskId(Uuid::new_v4())).await.unwrap_err();
+    let error = store
+        .get_task(TaskId(Uuid::new_v4()), None)
+        .await
+        .unwrap_err();
 
     assert!(matches!(error, StorageError::TaskNotFound));
 }
@@ -891,11 +1088,16 @@ async fn a_task_reports_its_lease_and_repository_connection(pool: PgPool) {
     let task_id = seed_task(&store).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
 
-    let detail = store.get_task(task_id).await.unwrap();
+    let detail = store.get_task(task_id, None).await.unwrap();
 
     let lease = detail.lease.unwrap();
     assert_eq!(lease.holder_id.0, agent);

@@ -8,7 +8,8 @@ use std::future::Future;
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogPage, ChangeLogQuery, UserId,
+    ActorKind, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogPage, ChangeLogQuery,
+    Principal,
 };
 use magentos_domain::field_delta;
 use serde_json::Value;
@@ -18,13 +19,14 @@ use uuid::Uuid;
 use crate::{StorageError, Store, list_limit};
 
 const ENTRY_COLUMNS: &str = "id, occurred_at, transaction_id, table_name, record_key, change_kind,
-    resources, actor, request_id, operation, before_state, after_state";
+    resources, actor_kind, actor, request_id, operation, before_state, after_state";
 
 /// Who caused the mutations of the current request.
 #[derive(Clone, Debug, Default)]
 pub struct ChangeContext {
-    /// Caller-selected user. An unverified claim until authentication exists.
-    pub actor: Option<UserId>,
+    /// The authenticated caller. `None` outside the API, for example in tests
+    /// and maintenance code, whose changes are recorded without an actor.
+    pub principal: Option<Principal>,
     /// Request identifier shared with the transport's logs.
     pub request_id: Option<String>,
 }
@@ -41,6 +43,14 @@ pub async fn with_change_context<F: Future>(context: ChangeContext, future: F) -
     CHANGE_CONTEXT.scope(context, future).await
 }
 
+/// Returns the principal of the current change context, if any.
+pub(crate) fn current_principal() -> Option<Principal> {
+    CHANGE_CONTEXT
+        .try_with(|context| context.principal)
+        .ok()
+        .flatten()
+}
+
 impl Store {
     /// Opens a transaction whose changes are attributed to `operation` and the
     /// current [`ChangeContext`].
@@ -55,15 +65,22 @@ impl Store {
         sqlx::query(
             "SELECT set_config('magentos.actor', $1, TRUE),
                     set_config('magentos.request_id', $2, TRUE),
-                    set_config('magentos.operation', $3, TRUE)",
+                    set_config('magentos.operation', $3, TRUE),
+                    set_config('magentos.actor_kind', $4, TRUE)",
         )
         .bind(
             context
-                .actor
-                .map_or_else(String::new, |id| id.0.to_string()),
+                .principal
+                .and_then(|principal| principal.actor_id())
+                .map_or_else(String::new, |id| id.to_string()),
         )
         .bind(context.request_id.unwrap_or_default())
         .bind(operation)
+        .bind(
+            context
+                .principal
+                .map_or("", |principal| principal.actor_kind().as_str()),
+        )
         .execute(&mut *transaction)
         .await?;
         Ok(transaction)
@@ -122,6 +139,7 @@ impl Store {
                AND ($7::timestamptz IS NULL OR occurred_at >= $7)
                AND ($8::timestamptz IS NULL OR occurred_at < $8)
                AND ($9::bigint IS NULL OR id < $9)
+               AND ($11::text IS NULL OR actor_kind = $11)
              ORDER BY id DESC
              LIMIT $10"
         ))
@@ -129,12 +147,13 @@ impl Store {
         .bind(query.table.as_deref())
         .bind(query.change.map(ChangeKind::as_str))
         .bind(query.operation.as_deref())
-        .bind(query.actor.map(|id| id.0))
+        .bind(query.actor)
         .bind(query.request_id.as_deref())
         .bind(query.since)
         .bind(query.until)
         .bind(query.before.map(|id| id.0))
         .bind(limit as i64 + 1)
+        .bind(query.actor_kind.map(ActorKind::as_str))
         .fetch_all(&self.pool)
         .await?;
 
@@ -163,6 +182,7 @@ struct ChangeRow {
     record_key: String,
     change_kind: String,
     resources: Vec<Uuid>,
+    actor_kind: Option<String>,
     actor: Option<Uuid>,
     request_id: Option<String>,
     operation: Option<String>,
@@ -180,6 +200,10 @@ impl TryFrom<ChangeRow> for ChangeLogEntry {
             "delete" => ChangeKind::Delete,
             _ => return Err(StorageError::InvalidChangeKind(row.change_kind)),
         };
+        let actor_kind = row
+            .actor_kind
+            .map(|kind| ActorKind::parse(&kind).ok_or(StorageError::InvalidActorKind(kind)))
+            .transpose()?;
         let before = row.before_state.map(|state| state.0);
         let after = row.after_state.map(|state| state.0);
         Ok(Self {
@@ -190,7 +214,8 @@ impl TryFrom<ChangeRow> for ChangeLogEntry {
             record_key: row.record_key,
             change,
             resources: row.resources,
-            actor: row.actor.map(UserId),
+            actor_kind,
+            actor: row.actor,
             request_id: row.request_id,
             operation: row.operation,
             delta: field_delta(before.as_ref(), after.as_ref()),

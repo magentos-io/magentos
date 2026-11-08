@@ -1,5 +1,6 @@
 //! Version 1 of the public HTTP API.
 
+mod agents;
 mod changes;
 mod connections;
 mod delete;
@@ -14,14 +15,15 @@ mod users;
 
 use axum::{
     Router,
-    middleware::from_fn,
-    routing::{get, post, put},
+    middleware::from_fn_with_state,
+    routing::{delete, get, post, put},
 };
 
-use crate::{change_context::attribute_changes, state::AppState};
+use crate::{auth::authenticate, state::AppState};
 
-/// Registers version 1 resources under the `/v1` path prefix.
-pub(crate) fn router() -> Router<AppState> {
+/// Registers version 1 resources under the `/v1` path prefix, each behind
+/// authentication and the route policy.
+pub(crate) fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route(
             "/connections",
@@ -122,5 +124,15 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/logs", get(logs::list))
         .route("/logs/{entry_id}", get(logs::get))
         .route("/logs/{resource}/{id}", get(logs::resource))
-        .route_layer(from_fn(attribute_changes))
+        .route(
+            "/projects/{project_id}/agents",
+            post(agents::create).get(agents::list),
+        )
+        .route("/agents/{agent_id}/disable", post(agents::disable))
+        .route(
+            "/agents/{agent_id}/tokens",
+            post(agents::issue_token).get(agents::list_tokens),
+        )
+        .route("/agent-tokens/{token_id}", delete(agents::revoke_token))
+        .route_layer(from_fn_with_state(state, authenticate))
 }

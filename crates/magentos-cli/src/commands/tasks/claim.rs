@@ -1,7 +1,7 @@
 //! `magentos tasks claim` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{AgentId, ClaimTaskRequest};
+use magentos_contracts::ClaimTaskRequest;
 use uuid::Uuid;
 
 use crate::{
@@ -15,9 +15,6 @@ pub(crate) struct Args {
     /// Task to claim.
     #[arg(long)]
     task_id: Uuid,
-    /// Agent requesting exclusive work authority.
-    #[arg(long)]
-    agent_id: Uuid,
     /// Requested lease duration, subject to server policy.
     #[arg(long, default_value_t = 120)]
     lease_seconds: u32,
@@ -34,7 +31,6 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         .post(client.versioned_endpoint(&format!("tasks/{}/claim", args.task_id))?)
         .header("Idempotency-Key", idempotency_key)
         .json(&ClaimTaskRequest {
-            agent_id: AgentId(args.agent_id),
             requested_lease_seconds: args.lease_seconds,
         })
         .send()

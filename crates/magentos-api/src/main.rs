@@ -38,7 +38,23 @@ async fn main() {
         );
     }
 
-    serve(&database_url, bind_address, secret_cipher, tracker_policy)
-        .await
-        .expect("Magentos API must run");
+    let operator_token = env::var("MAGENTOS_OPERATOR_TOKEN").expect(
+        "MAGENTOS_OPERATOR_TOKEN must be set: the bearer token that authorizes operator requests",
+    );
+    let operator_token = operator_token.trim();
+    assert!(
+        operator_token.len() >= magentos_api::MIN_OPERATOR_TOKEN_LENGTH,
+        "MAGENTOS_OPERATOR_TOKEN must be at least {} characters; generate one with: openssl rand -base64 32",
+        magentos_api::MIN_OPERATOR_TOKEN_LENGTH
+    );
+
+    serve(
+        &database_url,
+        bind_address,
+        secret_cipher,
+        tracker_policy,
+        operator_token,
+    )
+    .await
+    .expect("Magentos API must run");
 }

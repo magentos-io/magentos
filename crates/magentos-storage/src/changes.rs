@@ -2,8 +2,9 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    AgentId, ChangeId, ChangeResponse, ConnectionId, ProposeChangeRequest, TaskId,
-    normalize_result_sha, validate_change_advances_base, validate_propose_change,
+    AgentId, AgentPrincipal, ChangeId, ChangeResponse, ConnectionId, ProjectId,
+    ProposeChangeRequest, TaskId, normalize_result_sha, validate_change_advances_base,
+    validate_propose_change,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use sqlx::FromRow;
@@ -13,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     LeaseRow, StorageError, Store,
     command::{Executed, NewEvent, request_hash},
-    current_lease, database_now, lock_task, verify_lease_holder,
+    current_lease, database_now, ensure_task_in_project, lock_task, verify_lease_holder,
 };
 
 const CHANGE_PROPOSE_SCOPE: &str = "changes.propose";
@@ -48,6 +49,7 @@ impl Store {
     pub async fn prepare_change_proposal(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: &ProposeChangeRequest,
     ) -> Result<ChangeProposalTarget, StorageError> {
         validate_propose_change(request).map_err(StorageError::InvalidChange)?;
@@ -63,9 +65,10 @@ impl Store {
              JOIN repositories repository ON repository.id = task.repository_id
              LEFT JOIN leases lease
                     ON lease.resource_type = 'task' AND lease.resource_id = task.id
-             WHERE task.id = $1",
+             WHERE task.id = $1 AND repository.project_id = $2",
         )
         .bind(task_id.0)
+        .bind(agent.project_id.0)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(StorageError::TaskNotFound)?;
@@ -80,7 +83,7 @@ impl Store {
             }),
             _ => None,
         };
-        ensure_can_propose(status, lease, row.now, request)?;
+        ensure_can_propose(status, lease, row.now, agent.agent_id, request)?;
         validate_change_advances_base(&row.base_sha, &request.result_sha)
             .map_err(StorageError::InvalidChange)?;
 
@@ -101,10 +104,11 @@ impl Store {
     pub async fn replay_proposed_change(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: &ProposeChangeRequest,
         idempotency_key: &str,
     ) -> Result<Option<ChangeResponse>, StorageError> {
-        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, request))?;
+        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, agent.agent_id, request))?;
         self.stored_response(CHANGE_PROPOSE_SCOPE, idempotency_key, &hash)
             .await
     }
@@ -124,6 +128,7 @@ impl Store {
     pub async fn propose_change(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: ProposeChangeRequest,
         idempotency_key: &str,
     ) -> Result<ChangeResponse, StorageError> {
@@ -131,17 +136,18 @@ impl Store {
         let result_sha =
             normalize_result_sha(&request.result_sha).map_err(StorageError::InvalidChange)?;
 
-        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, &request))?;
+        let hash = request_hash(CHANGE_PROPOSE_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             CHANGE_PROPOSE_SCOPE,
             idempotency_key,
             &hash,
             201,
             async |transaction| {
+                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
                 let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let lease = current_lease(transaction, task_id).await?;
-                let lease = ensure_can_propose(task.status, lease, now, &request)?;
+                let lease = ensure_can_propose(task.status, lease, now, agent.agent_id, &request)?;
                 validate_change_advances_base(&task.base_sha, &result_sha)
                     .map_err(StorageError::InvalidChange)?;
 
@@ -153,7 +159,7 @@ impl Store {
                 ))
                 .bind(Uuid::new_v4())
                 .bind(task_id.0)
-                .bind(request.agent_id.0)
+                .bind(agent.agent_id.0)
                 .bind(lease.epoch)
                 .bind(&task.base_sha)
                 .bind(&result_sha)
@@ -196,7 +202,7 @@ impl Store {
                     &serde_json::json!({
                         "task_id": task_id,
                         "change_id": response.id,
-                        "agent_id": request.agent_id,
+                        "agent_id": agent.agent_id,
                         "lease_epoch": lease.epoch,
                         "result_sha": response.result_sha,
                     }),
@@ -212,15 +218,23 @@ impl Store {
 
     /// Returns one proposed change.
     ///
-    /// Not `get_change`: that name reads one change log entry.
+    /// Not `get_change`: that name reads one change log entry. With a
+    /// `project` scope, a change of another project is reported as not found.
     pub async fn get_proposed_change(
         &self,
         change_id: ChangeId,
+        project: Option<ProjectId>,
     ) -> Result<ChangeResponse, StorageError> {
         sqlx::query_as::<_, ChangeRow>(&format!(
-            "SELECT {CHANGE_COLUMNS} FROM changes WHERE id = $1"
+            "SELECT {CHANGE_COLUMNS} FROM changes
+             WHERE id = $1 AND ($2::uuid IS NULL OR task_id IN (
+                 SELECT task.id FROM tasks task
+                 JOIN repositories repository ON repository.id = task.repository_id
+                 WHERE repository.project_id = $2
+             ))"
         ))
         .bind(change_id.0)
+        .bind(project.map(|id| id.0))
         .fetch_optional(&self.pool)
         .await?
         .map(ChangeResponse::from)
@@ -237,9 +251,10 @@ fn ensure_can_propose(
     status: TaskStatus,
     lease: Option<LeaseRow>,
     now: DateTime<Utc>,
+    agent_id: AgentId,
     request: &ProposeChangeRequest,
 ) -> Result<LeaseRow, StorageError> {
-    let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+    let lease = verify_lease_holder(lease, agent_id.0, request.lease_epoch)?;
     if !status.can_propose() {
         return Err(StorageError::TaskNotProposable);
     }

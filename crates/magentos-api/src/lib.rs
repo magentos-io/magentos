@@ -1,13 +1,17 @@
 //! HTTP server and route composition for the Magentos control plane.
 
 mod actor;
-mod change_context;
+mod auth;
 mod error;
 mod idempotency;
+mod json;
 mod routes;
 mod state;
 
 use std::net::SocketAddr;
+
+pub use auth::MIN_OPERATOR_TOKEN_LENGTH;
+use auth::OperatorToken;
 
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
@@ -26,12 +30,14 @@ use tower_http::{
 /// pre-deployment Job before starting horizontally scaled API replicas.
 ///
 /// `tracker_policy` decides which hosts tracker connections may target; use the
-/// strict default except for local development.
+/// strict default except for local development. `operator_token` is the bearer
+/// token that authorizes operator requests; only its hash is kept.
 pub async fn serve(
     database_url: &str,
     bind_address: SocketAddr,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
+    operator_token: &str,
 ) -> Result<(), sqlx::Error> {
     let pool = PgPoolOptions::new()
         .max_connections(10)
@@ -39,8 +45,13 @@ pub async fn serve(
         .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
-    let app = router()
-        .with_state(AppState::with_policy(pool, secret_cipher, tracker_policy))
+    let state = AppState::with_policy(
+        pool,
+        secret_cipher,
+        tracker_policy,
+        OperatorToken::new(operator_token),
+    );
+    let app = router(state)
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http());

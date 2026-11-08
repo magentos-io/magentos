@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
-use crate::{StorageError, Store};
+use crate::{StorageError, Store, change_log::current_principal};
 
 const IDEMPOTENCY_TTL_HOURS: i32 = 24;
 const EVENT_BUS_DESTINATION: &str = "event_bus";
@@ -61,6 +61,19 @@ pub(crate) struct Executed<T> {
     pub(crate) events: Vec<NewEvent>,
 }
 
+/// Places a caller's key in the namespace of the current principal.
+///
+/// Without it, an agent replaying another agent's key would receive that
+/// agent's stored response, lease epoch included. Calls without a principal,
+/// such as tests and maintenance code, share one namespace.
+fn namespaced_key(idempotency_key: &str) -> String {
+    let namespace = current_principal().map_or_else(
+        || "unattributed".to_owned(),
+        |principal| principal.idempotency_namespace(),
+    );
+    format!("{namespace}:{idempotency_key}")
+}
+
 /// Hashes the logical input of a command so key reuse can be detected.
 pub(crate) fn request_hash(scope: &str, input: &impl Serialize) -> Result<String, StorageError> {
     let mut digest = Sha256::new();
@@ -89,6 +102,7 @@ impl Store {
         T: Serialize + DeserializeOwned,
         F: AsyncFnOnce(&mut Transaction<'_, Postgres>) -> Result<Executed<T>, StorageError>,
     {
+        let idempotency_key = &namespaced_key(idempotency_key);
         let mut transaction = self.begin_change(scope).await?;
 
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -187,7 +201,7 @@ impl Store {
              WHERE scope = $1 AND key = $2 AND expires_at > now()",
         )
         .bind(scope)
-        .bind(idempotency_key)
+        .bind(namespaced_key(idempotency_key))
         .fetch_optional(&self.pool)
         .await?;
         replay_from_record(record, request_hash)

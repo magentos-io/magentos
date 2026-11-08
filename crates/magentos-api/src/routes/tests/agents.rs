@@ -55,6 +55,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, format!("/v1/tasks/{id}/renew")),
         (Method::POST, format!("/v1/tasks/{id}/release")),
         (Method::POST, format!("/v1/tasks/{id}/changes")),
+        (Method::GET, format!("/v1/changes?task_id={id}")),
         (Method::GET, format!("/v1/changes/{id}")),
         (Method::GET, format!("/v1/tree/project/{id}")),
         (Method::GET, format!("/v1/tags/task/{id}")),

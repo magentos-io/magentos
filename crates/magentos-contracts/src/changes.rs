@@ -53,6 +53,21 @@ pub struct ChangeResponse {
     pub created_at: DateTime<Utc>,
 }
 
+/// Filter for listing changes: the task whose changes to return.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListChangesQuery {
+    /// Task whose changes to list.
+    pub task_id: TaskId,
+}
+
+/// Every change proposed for one task, oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListChangesResponse {
+    /// The task's changes, including stale and rejected ones.
+    pub changes: Vec<ChangeResponse>,
+}
+
 /// Validates the parts of a proposal that do not need the task.
 pub fn validate_propose_change(request: &ProposeChangeRequest) -> Result<(), ValidationError> {
     validate_lease_epoch(request.lease_epoch)?;

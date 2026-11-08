@@ -43,6 +43,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
 | `POST` | `/v1/tasks/{task_id}/changes` | Publish the result of a leased task as a change, after the Git host confirms it |
+| `GET` | `/v1/changes?task_id=` | List every change proposed for a task, oldest first |
 | `GET` | `/v1/changes/{change_id}` | Read a proposed change |
 | `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, task, or group |
 | `GET` | `/v1/tree/{resource}/{id}` | Return the typed ownership-context tree |
@@ -162,8 +163,9 @@ There are two kinds of token:
 - **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
   agent belongs to one project and may only read and work on that project's
   tasks: `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim, renew, release,
-  propose a change, and `GET /v1/changes/{change_id}`. A task or change of
-  another project is reported as `404 NOT_FOUND`, as if it did not exist.
+  propose a change, `GET /v1/changes?task_id=`, and
+  `GET /v1/changes/{change_id}`. A task or change of another project is
+  reported as `404 NOT_FOUND`, as if it did not exist.
 
 The agent is the token: claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
@@ -451,6 +453,7 @@ proposed.
 MAGENTOS_TOKEN="$agent_token" magentos changes propose --task-id "$task_id" \
   --lease-epoch 1 --result-sha "$result_sha" --branch magentos/task-1
 magentos changes get --change-id "$change_id"
+magentos changes list --task-id "$task_id"
 ```
 
 ```json
@@ -502,6 +505,13 @@ What happens, in order:
 A task has at most one open change, and a result commit can be proposed only
 once per task. A second proposal for a task that already has one, even with a new
 key, returns `409 CONFLICT`. The result must differ from the task's `base_sha`.
+
+`GET /v1/changes?task_id=` lists every change of a task, oldest first, including
+stale and rejected ones, as `{"changes": [...]}`. It is how an agent recovers
+from a lost answer: a retry under the same key replays the change, but a retry
+under a new key gets `409 CONFLICT` because the task already moved on, and the
+listing shows the change the first attempt created. `task_id` is required; a
+task of another project returns `404 NOT_FOUND`.
 
 A change can be proposed only for a repository whose connection has a Git host
 adapter; today that is `github`. A repository without a connection, or with a

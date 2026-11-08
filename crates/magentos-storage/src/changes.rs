@@ -240,6 +240,43 @@ impl Store {
         .map(ChangeResponse::from)
         .ok_or(StorageError::ChangeNotFound)
     }
+
+    /// Returns every change proposed for a task, oldest first.
+    ///
+    /// After a lost propose response, a retry with a new key is refused because
+    /// the task already moved on; listing is how the agent finds the change it
+    /// created. With a `project` scope, a task of another project is reported
+    /// as not found rather than as having no changes.
+    pub async fn list_proposed_changes(
+        &self,
+        task_id: TaskId,
+        project: Option<ProjectId>,
+    ) -> Result<Vec<ChangeResponse>, StorageError> {
+        let task_visible: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM tasks task
+                 JOIN repositories repository ON repository.id = task.repository_id
+                 WHERE task.id = $1 AND ($2::uuid IS NULL OR repository.project_id = $2)
+             )",
+        )
+        .bind(task_id.0)
+        .bind(project.map(|id| id.0))
+        .fetch_one(&self.pool)
+        .await?;
+        if !task_visible {
+            return Err(StorageError::TaskNotFound);
+        }
+
+        let rows = sqlx::query_as::<_, ChangeRow>(&format!(
+            "SELECT {CHANGE_COLUMNS} FROM changes
+             WHERE task_id = $1
+             ORDER BY created_at, id"
+        ))
+        .bind(task_id.0)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(ChangeResponse::from).collect())
+    }
 }
 
 /// The rules that decide whether `request` may be proposed for a task right now.

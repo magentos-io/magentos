@@ -193,6 +193,50 @@ async fn a_proposal_is_verified_with_the_host_then_recorded(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_lost_proposal_is_found_by_listing_the_tasks_changes(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    fixture.host_reports(RESULT_SHA, "ahead").await;
+    let (_, change) = fixture.propose("propose-1", fixture.body(1)).await;
+
+    // The agent never saw that answer and retries under a new key.
+    let (status, error) = fixture.propose("propose-2", fixture.body(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+
+    let list = format!("/v1/changes?task_id={}", fixture.task_id);
+    let (status, listed) = get_as(&fixture.app, &fixture.token, &list).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["changes"], json!([change]));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listing_changes_needs_a_task_of_the_callers_project(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let (_, other) = post(
+        &fixture.app,
+        "/v1/projects",
+        Some("other-project"),
+        project_body("beta"),
+    )
+    .await;
+    let (_, outsider) = agent_token(&fixture.app, other["id"].as_str().unwrap(), "outsider").await;
+
+    let list = format!("/v1/changes?task_id={}", fixture.task_id);
+    let (status, error) = get_as(&fixture.app, &outsider, &list).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    assert_eq!(error["code"], "NOT_FOUND");
+
+    let (status, listed) = get(&fixture.app, &list).await;
+    assert_eq!(status, StatusCode::OK, "the operator sees every project");
+    assert_eq!(listed["changes"], json!([]));
+
+    for query in ["", "?task_id=not-a-uuid", "?task_id=&status=proposed"] {
+        let (status, error) = get(&fixture.app, &format!("/v1/changes{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {error}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{query}");
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_repeated_key_returns_the_stored_change_without_asking_the_host(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;

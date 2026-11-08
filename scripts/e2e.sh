@@ -330,6 +330,9 @@ check "... and names its proposer from the token" "$(field proposed_by)" "$AGENT
 api GET "/v1/logs?request_id=${RUN}-propose&operation=changes.propose&table=changes"
 check "the change log attributes the proposal to its request" "$(field entries.0.record_key)" "$CHANGE"
 
+AS=$TOKEN_A cli changes list --task-id "$TASK"
+check "listing the task's changes finds the proposal" "$(field changes.0.id) $(field changes.1.id)" "$CHANGE null"
+
 # --- changing a repository's connection ----------------------------------------
 
 echo "repository connection"

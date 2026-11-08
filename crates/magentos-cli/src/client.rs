@@ -1,9 +1,9 @@
 //! Shared HTTP client utilities for command handlers.
 
-use magentos_contracts::ACTOR_HEADER;
+use magentos_contracts::{ACTOR_HEADER, AGENT_TOKEN_MARKER};
 use reqwest::{
     Response,
-    header::{HeaderMap, HeaderValue},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use url::Url;
 use uuid::Uuid;
@@ -19,15 +19,32 @@ pub(crate) struct ApiClient {
 }
 
 impl ApiClient {
-    /// Creates a client for one Magentos API base URL that identifies every
-    /// request with the selected user, when there is one.
+    /// Creates a client for one Magentos API base URL that sends `token` as a
+    /// bearer token and, for the operator, labels every request with the
+    /// selected user.
+    ///
+    /// The token is trimmed, because shells add line breaks to piped and
+    /// pasted values. An agent token never carries the user label: the API
+    /// refuses it from agents, which act as themselves.
     pub(crate) fn new(
         base_url: Url,
         api_version: ApiVersion,
         selected_user: Option<Uuid>,
+        token: Option<String>,
     ) -> Result<Self, CliError> {
         let mut headers = HeaderMap::new();
-        if let Some(user_id) = selected_user {
+        let token = token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty());
+        let is_agent = token.is_some_and(|token| token.starts_with(AGENT_TOKEN_MARKER));
+        if let Some(token) = token {
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| CliError::InvalidToken)?;
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+        if let Some(user_id) = selected_user.filter(|_| !is_agent) {
             let value = HeaderValue::from_str(&user_id.to_string())
                 .expect("a UUID is a valid header value");
             headers.insert(ACTOR_HEADER, value);
@@ -100,7 +117,7 @@ mod tests {
 
     fn client(selected_user: Option<Uuid>) -> ApiClient {
         let url = Url::parse("http://localhost:8080").unwrap();
-        ApiClient::new(url, ApiVersion::V1, selected_user).unwrap()
+        ApiClient::new(url, ApiVersion::V1, selected_user, None).unwrap()
     }
 
     #[test]
@@ -120,6 +137,17 @@ mod tests {
         assert!(matches!(
             client(None).require_user(None),
             Err(CliError::NoUserSelected)
+        ));
+    }
+
+    #[test]
+    fn a_token_with_a_line_break_is_trimmed_and_a_control_character_refused() {
+        let url = Url::parse("http://localhost:8080").unwrap();
+
+        assert!(ApiClient::new(url.clone(), ApiVersion::V1, None, Some("tok\r\n".into())).is_ok());
+        assert!(matches!(
+            ApiClient::new(url, ApiVersion::V1, None, Some("to\u{7}k".into())),
+            Err(CliError::InvalidToken)
         ));
     }
 

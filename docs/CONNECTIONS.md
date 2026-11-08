@@ -286,7 +286,8 @@ The same ownership rule applies (see
 
 ## HTTP API
 
-All endpoints are under `/v1` and use JSON.
+All endpoints are under `/v1` and use JSON. They need the operator token and
+an `Idempotency-Key` (see [Authentication](API.md#authentication)).
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -301,6 +302,8 @@ Create an organization:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8080/v1/organizations \
+  -H "Authorization: Bearer $MAGENTOS_OPERATOR_TOKEN" \
+  -H 'Idempotency-Key: create-platform' \
   -H 'content-type: application/json' \
   --data '{"name":"platform"}'
 ```
@@ -309,6 +312,8 @@ Create an organization-owned project:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8080/v1/projects \
+  -H "Authorization: Bearer $MAGENTOS_OPERATOR_TOKEN" \
+  -H 'Idempotency-Key: create-agent-control-plane' \
   -H 'content-type: application/json' \
   --data '{
     "name": "agent-control-plane",
@@ -323,6 +328,8 @@ Create a generic HTTPS-token connection:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8080/v1/connections \
+  -H "Authorization: Bearer $MAGENTOS_OPERATOR_TOKEN" \
+  -H 'Idempotency-Key: create-internal-git' \
   -H 'content-type: application/json' \
   --data '{
     "name": "internal-git",
@@ -392,19 +399,24 @@ credentials.
 ### Startup
 
 The API exits on startup if `MAGENTOS_SECRET_KEY` is absent, invalid base64, or
-does not decode to exactly 32 bytes. Docker Compose receives the key from the
-host environment:
+does not decode to exactly 32 bytes, or if `MAGENTOS_OPERATOR_TOKEN` is absent or
+shorter than 32 characters. Docker Compose receives both from the host
+environment or `.env`:
 
 ```bash
 export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)"
+export MAGENTOS_OPERATOR_TOKEN="$(openssl rand -base64 32)"
 docker compose up --build
 ```
 
-Validate the rendered Compose configuration with the variable set:
+Validate the rendered Compose configuration with the variables set:
 
 ```bash
-MAGENTOS_SECRET_KEY="$MAGENTOS_SECRET_KEY" docker compose config --quiet
+docker compose config --quiet
 ```
+
+Unlike the secret key, the operator token can be rotated at any time: restart
+the API with a new value and give it to the operators.
 
 ### Backup and recovery
 
@@ -508,6 +520,8 @@ The next connection-manager milestones are:
    operations. GitHub reads are done; GitLab and Jira reads, importing an issue
    as a task, and asynchronous issue writes through a worker are next.
 4. Connection list/get/revoke APIs and corresponding CLI commands.
-5. Authentication middleware and caller-to-owner authorization before provider
-   operations are exposed outside trusted control-plane callers.
-6. Durable idempotency records for every connection mutation.
+5. Caller-to-owner authorization for operators. Request authentication exists
+   (operator and project-scoped agent tokens), but every operator may still use
+   every connection; OIDC and per-user permissions are deferred.
+6. Durable idempotency records for OAuth completion, which today relies on its
+   one-time authorization instead.

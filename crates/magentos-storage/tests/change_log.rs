@@ -4,9 +4,9 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogQuery, ConnectionAuthMethod,
+    ActorKind, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogQuery, ConnectionAuthMethod,
     ConnectionOwner, ConnectionProvider, CreateConnectionRequest, CreateOrganizationRequest,
-    CreateUserRequest, OrganizationId, ProjectId, TagKey, TagTarget, TaskId, UserId,
+    CreateUserRequest, OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId, UserId,
 };
 use magentos_storage::{ChangeContext, SecretCipher, StorageError, Store, with_change_context};
 use serde_json::json;
@@ -321,21 +321,27 @@ async fn the_log_cannot_be_rewritten(pool: PgPool) {
 async fn secret_material_never_reaches_the_log(pool: PgPool) {
     let store = store(&pool);
     let owner = store
-        .create_user(CreateUserRequest {
-            name: "owner".to_owned(),
-        })
+        .create_user(
+            CreateUserRequest {
+                name: "owner".to_owned(),
+            },
+            &Uuid::new_v4().to_string(),
+        )
         .await
         .unwrap();
     let credential = "super-secret-token";
     store
-        .create_connection(CreateConnectionRequest {
-            owner: ConnectionOwner::User(owner.id),
-            provider: ConnectionProvider::new("github".to_owned()).unwrap(),
-            auth_method: ConnectionAuthMethod::PersonalAccessToken,
-            name: "github".to_owned(),
-            provider_config: json!({}),
-            credential: Some(credential.to_owned()),
-        })
+        .create_connection(
+            CreateConnectionRequest {
+                owner: ConnectionOwner::User(owner.id),
+                provider: ConnectionProvider::new("github".to_owned()).unwrap(),
+                auth_method: ConnectionAuthMethod::PersonalAccessToken,
+                name: "github".to_owned(),
+                provider_config: json!({}),
+                credential: Some(credential.to_owned()),
+            },
+            &Uuid::new_v4().to_string(),
+        )
         .await
         .unwrap();
 
@@ -379,7 +385,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     let store = store(&pool);
     let actor = UserId(Uuid::new_v4());
     let context = ChangeContext {
-        actor: Some(actor),
+        principal: Some(Principal::Operator { label: Some(actor) }),
         request_id: Some("request-1".to_owned()),
     };
 
@@ -389,21 +395,30 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
             .await
             .unwrap();
         store
-            .create_organization(CreateOrganizationRequest {
-                name: "other".to_owned(),
-            })
+            .create_organization(
+                CreateOrganizationRequest {
+                    name: "other".to_owned(),
+                },
+                &Uuid::new_v4().to_string(),
+            )
             .await
             .unwrap()
     })
     .await;
 
     let query = ChangeLogQuery {
-        actor: Some(actor),
+        actor: Some(actor.0),
+        actor_kind: Some(ActorKind::Operator),
         request_id: Some("request-1".to_owned()),
         ..ChangeLogQuery::default()
     };
     let entries = store.list_changes(&query).await.unwrap().entries;
     assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.actor_kind == Some(ActorKind::Operator))
+    );
     assert_eq!(
         entries[0].operation.as_deref(),
         Some("organizations.create")
@@ -421,6 +436,7 @@ async fn manual_sql_is_recorded_without_attribution(pool: PgPool) {
     let insert = entries.last().unwrap();
     assert_eq!(insert.table, "organizations");
     assert!(insert.actor.is_none());
+    assert!(insert.actor_kind.is_none());
     assert!(insert.request_id.is_none());
     assert!(insert.operation.is_none());
 }
@@ -434,14 +450,19 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
         .unwrap();
     let store = store(&pool_of_one);
     let context = ChangeContext {
-        actor: Some(UserId(Uuid::new_v4())),
+        principal: Some(Principal::Operator {
+            label: Some(UserId(Uuid::new_v4())),
+        }),
         request_id: Some("request-1".to_owned()),
     };
     with_change_context(
         context,
-        store.create_organization(CreateOrganizationRequest {
-            name: "first".to_owned(),
-        }),
+        store.create_organization(
+            CreateOrganizationRequest {
+                name: "first".to_owned(),
+            },
+            &Uuid::new_v4().to_string(),
+        ),
     )
     .await
     .unwrap();
@@ -459,6 +480,7 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
         .entries;
     assert_eq!(entries[0].after.as_ref().unwrap()["name"], "second");
     assert!(entries[0].actor.is_none());
+    assert!(entries[0].actor_kind.is_none());
     assert!(entries[0].request_id.is_none());
     assert!(entries[0].operation.is_none());
 }
@@ -468,9 +490,12 @@ async fn pages_walk_the_log_newest_first_without_gaps(pool: PgPool) {
     let store = store(&pool);
     for index in 0..5 {
         store
-            .create_user(CreateUserRequest {
-                name: format!("user-{index}"),
-            })
+            .create_user(
+                CreateUserRequest {
+                    name: format!("user-{index}"),
+                },
+                &Uuid::new_v4().to_string(),
+            )
             .await
             .unwrap();
     }

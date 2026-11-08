@@ -1,7 +1,7 @@
 //! `magentos changes propose` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{AgentId, ProposeChangeRequest};
+use magentos_contracts::ProposeChangeRequest;
 use uuid::Uuid;
 
 use crate::{
@@ -15,9 +15,6 @@ pub(crate) struct Args {
     /// Task the result belongs to.
     #[arg(long)]
     task_id: Uuid,
-    /// Agent that holds the lease.
-    #[arg(long)]
-    agent_id: Uuid,
     /// Fencing epoch returned by the claim.
     #[arg(long)]
     lease_epoch: i64,
@@ -42,7 +39,6 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             idempotency_key(args.idempotency_key, "change-propose"),
         )
         .json(&ProposeChangeRequest {
-            agent_id: AgentId(args.agent_id),
             lease_epoch: args.lease_epoch,
             result_sha: args.result_sha,
             branch: args.branch,

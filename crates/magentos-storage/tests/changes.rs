@@ -4,8 +4,9 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    AgentId, ChangeId, ClaimTaskRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateTaskRequest, OrganizationId, ProjectOwner, ProposeChangeRequest, TaskId, ValidationError,
+    AgentId, AgentPrincipal, ChangeId, ClaimTaskRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, OrganizationId, ProjectId, ProjectOwner,
+    ProposeChangeRequest, TaskId, ValidationError,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use magentos_storage::{StorageError, Store};
@@ -18,16 +19,30 @@ fn sha(index: u32) -> String {
     format!("{index:040x}")
 }
 
-fn claim(agent_id: Uuid) -> ClaimTaskRequest {
+fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        agent_id: AgentId(agent_id),
         requested_lease_seconds: 60,
     }
 }
 
-fn proposal(agent_id: Uuid, lease_epoch: i64, result_sha: &str) -> ProposeChangeRequest {
-    ProposeChangeRequest {
+/// The agent `agent_id`, authenticated for the project of `task_id`.
+async fn principal(store: &Store, task_id: TaskId, agent_id: Uuid) -> AgentPrincipal {
+    AgentPrincipal {
         agent_id: AgentId(agent_id),
+        project_id: store.get_task(task_id, None).await.unwrap().project_id,
+    }
+}
+
+/// The agent `agent_id`, authenticated for a project that holds no task here.
+fn elsewhere(agent_id: Uuid) -> AgentPrincipal {
+    AgentPrincipal {
+        agent_id: AgentId(agent_id),
+        project_id: ProjectId(Uuid::new_v4()),
+    }
+}
+
+fn proposal(lease_epoch: i64, result_sha: &str) -> ProposeChangeRequest {
+    ProposeChangeRequest {
         lease_epoch,
         result_sha: result_sha.to_owned(),
         branch: "magentos/task".to_owned(),
@@ -86,7 +101,12 @@ async fn claimed(pool: &PgPool) -> (Store, TaskId, Uuid) {
     let (store, task_id) = setup(pool).await;
     let agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(agent), "claim-1")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, agent).await,
+            claim(),
+            "claim-1",
+        )
         .await
         .unwrap();
     (store, task_id, agent)
@@ -142,7 +162,12 @@ async fn proposing_records_the_change_and_moves_the_task(pool: PgPool) {
         .unwrap();
 
     let change = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
@@ -165,7 +190,7 @@ async fn proposing_records_the_change_and_moves_the_task(pool: PgPool) {
         .unwrap();
     assert_eq!(version_after, version_before + 1);
 
-    let stored = store.get_proposed_change(change.id).await.unwrap();
+    let stored = store.get_proposed_change(change.id, None).await.unwrap();
     assert_eq!(stored.id, change.id);
     assert_eq!(stored.result_sha, change.result_sha);
 }
@@ -177,7 +202,8 @@ async fn the_result_is_stored_in_lower_case(pool: PgPool) {
     let change = store
         .propose_change(
             task_id,
-            proposal(agent, 1, &"ABCDEF0123".repeat(4)),
+            principal(&store, task_id, agent).await,
+            proposal(1, &"ABCDEF0123".repeat(4)),
             "propose-1",
         )
         .await
@@ -191,7 +217,12 @@ async fn a_proposal_appends_change_and_task_events_to_the_outbox(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
     let change = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
@@ -226,7 +257,12 @@ async fn a_proposal_appends_change_and_task_events_to_the_outbox(pool: PgPool) {
 async fn the_change_log_attributes_the_change_to_the_operation(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
@@ -243,14 +279,24 @@ async fn the_change_log_attributes_the_change_to_the_operation(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn repeating_a_key_replays_the_first_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
-    let request = || proposal(agent, 1, &sha(1));
+    let request = || proposal(1, &sha(1));
 
     let first = store
-        .propose_change(task_id, request(), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            request(),
+            "propose-1",
+        )
         .await
         .unwrap();
     let second = store
-        .propose_change(task_id, request(), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            request(),
+            "propose-1",
+        )
         .await
         .unwrap();
 
@@ -271,12 +317,22 @@ async fn repeating_a_key_replays_the_first_change(pool: PgPool) {
 async fn reusing_a_key_with_another_result_is_rejected(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &sha(2)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(2)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -293,7 +349,12 @@ async fn concurrent_calls_with_one_key_create_one_change(pool: PgPool) {
             let store = store.clone();
             tokio::spawn(async move {
                 store
-                    .propose_change(task_id, proposal(agent, 1, &sha(1)), "race")
+                    .propose_change(
+                        task_id,
+                        principal(&store, task_id, agent).await,
+                        proposal(1, &sha(1)),
+                        "race",
+                    )
                     .await
             })
         })
@@ -320,7 +381,8 @@ async fn competing_proposals_have_exactly_one_winner(pool: PgPool) {
                 store
                     .propose_change(
                         task_id,
-                        proposal(agent, 1, &sha(index)),
+                        principal(&store, task_id, agent).await,
+                        proposal(1, &sha(index)),
                         &format!("propose-{index}"),
                     )
                     .await
@@ -347,12 +409,22 @@ async fn competing_proposals_have_exactly_one_winner(pool: PgPool) {
 async fn a_second_proposal_with_a_new_key_is_refused(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-2")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-2",
+        )
         .await
         .unwrap_err();
 
@@ -366,12 +438,22 @@ async fn a_superseded_epoch_cannot_propose(pool: PgPool) {
     expire_lease(&pool, task_id).await;
     let second_agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(second_agent), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, second_agent).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap();
 
     let error = store
-        .propose_change(task_id, proposal(first_agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, first_agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -384,7 +466,12 @@ async fn a_superseded_epoch_cannot_propose(pool: PgPool) {
 
     // The new holder, at the new epoch, is not affected by the stale attempt.
     store
-        .propose_change(task_id, proposal(second_agent, 2, &sha(1)), "propose-2")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, second_agent).await,
+            proposal(2, &sha(1)),
+            "propose-2",
+        )
         .await
         .unwrap();
 }
@@ -394,7 +481,12 @@ async fn only_the_holder_can_propose(pool: PgPool) {
     let (store, task_id, _holder) = claimed(&pool).await;
 
     let error = store
-        .propose_change(task_id, proposal(Uuid::new_v4(), 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -407,7 +499,12 @@ async fn a_task_that_was_never_claimed_cannot_receive_a_change(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
 
     let error = store
-        .propose_change(task_id, proposal(Uuid::new_v4(), 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -420,7 +517,12 @@ async fn an_expired_lease_cannot_propose(pool: PgPool) {
     expire_lease(&pool, task_id).await;
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -434,17 +536,20 @@ async fn a_released_task_cannot_receive_a_change(pool: PgPool) {
     store
         .release_task(
             task_id,
-            magentos_contracts::ReleaseTaskRequest {
-                agent_id: AgentId(agent),
-                lease_epoch: 1,
-            },
+            principal(&store, task_id, agent).await,
+            magentos_contracts::ReleaseTaskRequest { lease_epoch: 1 },
             "release-1",
         )
         .await
         .unwrap();
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -458,7 +563,8 @@ async fn an_unknown_task_is_not_found(pool: PgPool) {
     let error = store
         .propose_change(
             TaskId(Uuid::new_v4()),
-            proposal(Uuid::new_v4(), 1, &sha(1)),
+            elsewhere(Uuid::new_v4()),
+            proposal(1, &sha(1)),
             "propose-1",
         )
         .await
@@ -473,7 +579,12 @@ async fn a_result_equal_to_the_base_is_refused(pool: PgPool) {
 
     for result in [BASE_SHA.to_owned(), BASE_SHA.to_ascii_uppercase()] {
         let error = store
-            .propose_change(task_id, proposal(agent, 1, &result), "propose-1")
+            .propose_change(
+                task_id,
+                principal(&store, task_id, agent).await,
+                proposal(1, &result),
+                "propose-1",
+            )
             .await
             .unwrap_err();
 
@@ -497,7 +608,12 @@ async fn a_result_must_use_the_hash_algorithm_of_the_base(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &"b".repeat(64)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &"b".repeat(64)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -511,18 +627,12 @@ async fn a_result_must_use_the_hash_algorithm_of_the_base(pool: PgPool) {
 async fn malformed_proposals_are_refused_before_touching_the_task(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let cases = [
-        (
-            proposal(agent, 0, &sha(1)),
-            ValidationError::InvalidLeaseEpoch,
-        ),
-        (
-            proposal(agent, 1, "not-a-sha"),
-            ValidationError::InvalidResultSha,
-        ),
+        (proposal(0, &sha(1)), ValidationError::InvalidLeaseEpoch),
+        (proposal(1, "not-a-sha"), ValidationError::InvalidResultSha),
         (
             ProposeChangeRequest {
                 branch: "--upload-pack=evil".to_owned(),
-                ..proposal(agent, 1, &sha(1))
+                ..proposal(1, &sha(1))
             },
             ValidationError::InvalidBranchName,
         ),
@@ -530,7 +640,12 @@ async fn malformed_proposals_are_refused_before_touching_the_task(pool: PgPool) 
 
     for (request, expected) in cases {
         let error = store
-            .propose_change(task_id, request, "propose-1")
+            .propose_change(
+                task_id,
+                principal(&store, task_id, agent).await,
+                request,
+                "propose-1",
+            )
             .await
             .unwrap_err();
 
@@ -546,7 +661,12 @@ async fn malformed_proposals_are_refused_before_touching_the_task(pool: PgPool) 
 async fn a_result_can_be_proposed_only_once_per_task(pool: PgPool) {
     let (store, task_id, first_agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(first_agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, first_agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
     // The change went stale and the task was handed back for another attempt.
@@ -562,16 +682,31 @@ async fn a_result_can_be_proposed_only_once_per_task(pool: PgPool) {
     expire_lease(&pool, task_id).await;
     let second_agent = Uuid::new_v4();
     store
-        .claim_task(task_id, claim(second_agent), "claim-2")
+        .claim_task(
+            task_id,
+            principal(&store, task_id, second_agent).await,
+            claim(),
+            "claim-2",
+        )
         .await
         .unwrap();
 
     let repeated = store
-        .propose_change(task_id, proposal(second_agent, 2, &sha(1)), "propose-2")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, second_agent).await,
+            proposal(2, &sha(1)),
+            "propose-2",
+        )
         .await
         .unwrap_err();
     let fresh = store
-        .propose_change(task_id, proposal(second_agent, 2, &sha(2)), "propose-3")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, second_agent).await,
+            proposal(2, &sha(2)),
+            "propose-3",
+        )
         .await
         .unwrap();
 
@@ -584,7 +719,12 @@ async fn a_result_can_be_proposed_only_once_per_task(pool: PgPool) {
 async fn the_database_refuses_a_second_open_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
     // Simulate drift: the task claims to accept a change while one is open.
@@ -595,7 +735,12 @@ async fn the_database_refuses_a_second_open_change(pool: PgPool) {
         .unwrap();
 
     let error = store
-        .propose_change(task_id, proposal(agent, 1, &sha(2)), "propose-2")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(2)),
+            "propose-2",
+        )
         .await
         .unwrap_err();
 
@@ -611,7 +756,7 @@ async fn an_unknown_change_is_not_found(pool: PgPool) {
     let store = Store::new(pool);
 
     let error = store
-        .get_proposed_change(ChangeId(Uuid::new_v4()))
+        .get_proposed_change(ChangeId(Uuid::new_v4()), None)
         .await
         .unwrap_err();
 
@@ -622,7 +767,12 @@ async fn an_unknown_change_is_not_found(pool: PgPool) {
 async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let change = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
@@ -648,7 +798,7 @@ async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let stored = store.get_proposed_change(change.id).await.unwrap();
+    let stored = store.get_proposed_change(change.id, None).await.unwrap();
     assert_eq!(stored.status, "validating");
     assert_eq!(stored.version, 2);
     assert_eq!(stored.result_sha, sha(1));
@@ -658,7 +808,12 @@ async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
 async fn a_task_with_changes_needs_force_to_be_deleted(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
     // With the lease gone, only the change can be what blocks the delete.
@@ -684,10 +839,15 @@ async fn a_task_with_changes_needs_force_to_be_deleted(pool: PgPool) {
 async fn deleting_a_repository_by_force_removes_its_tasks_changes(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
-    let repository = store.get_task(task_id).await.unwrap().repository.id;
+    let repository = store.get_task(task_id, None).await.unwrap().repository.id;
 
     store
         .delete_repository(repository, true, "delete-1")
@@ -758,7 +918,11 @@ async fn preparing_a_proposal_returns_the_target_and_writes_nothing(pool: PgPool
     let log_before = count(&pool, "SELECT count(*) FROM change_log").await;
 
     let target = store
-        .prepare_change_proposal(task_id, &proposal(agent, 1, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &proposal(1, &sha(1)),
+        )
         .await
         .unwrap();
 
@@ -790,20 +954,36 @@ async fn preparing_refuses_a_caller_who_could_not_propose(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
 
     let stranger = store
-        .prepare_change_proposal(task_id, &proposal(Uuid::new_v4(), 1, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            &proposal(1, &sha(1)),
+        )
         .await
         .unwrap_err();
     let wrong_epoch = store
-        .prepare_change_proposal(task_id, &proposal(holder, 9, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, holder).await,
+            &proposal(9, &sha(1)),
+        )
         .await
         .unwrap_err();
     let unknown = store
-        .prepare_change_proposal(TaskId(Uuid::new_v4()), &proposal(holder, 1, &sha(1)))
+        .prepare_change_proposal(
+            TaskId(Uuid::new_v4()),
+            elsewhere(holder),
+            &proposal(1, &sha(1)),
+        )
         .await
         .unwrap_err();
     expire_lease(&pool, task_id).await;
     let expired = store
-        .prepare_change_proposal(task_id, &proposal(holder, 1, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, holder).await,
+            &proposal(1, &sha(1)),
+        )
         .await
         .unwrap_err();
 
@@ -818,7 +998,11 @@ async fn preparing_refuses_a_task_that_never_had_a_lease(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
 
     let error = store
-        .prepare_change_proposal(task_id, &proposal(Uuid::new_v4(), 1, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, Uuid::new_v4()).await,
+            &proposal(1, &sha(1)),
+        )
         .await
         .unwrap_err();
 
@@ -829,12 +1013,21 @@ async fn preparing_refuses_a_task_that_never_had_a_lease(pool: PgPool) {
 async fn preparing_refuses_a_task_that_already_has_a_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
     let error = store
-        .prepare_change_proposal(task_id, &proposal(agent, 1, &sha(2)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &proposal(1, &sha(2)),
+        )
         .await
         .unwrap_err();
 
@@ -846,11 +1039,19 @@ async fn preparing_refuses_malformed_input_and_a_result_equal_to_the_base(pool: 
     let (store, task_id, agent) = claimed(&pool).await;
 
     let malformed = store
-        .prepare_change_proposal(task_id, &proposal(agent, 0, &sha(1)))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &proposal(0, &sha(1)),
+        )
         .await
         .unwrap_err();
     let unchanged = store
-        .prepare_change_proposal(task_id, &proposal(agent, 1, BASE_SHA))
+        .prepare_change_proposal(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &proposal(1, BASE_SHA),
+        )
         .await
         .unwrap_err();
 
@@ -867,31 +1068,56 @@ async fn preparing_refuses_malformed_input_and_a_result_equal_to_the_base(pool: 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_stored_proposal_is_replayed_without_proposing(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
-    let request = proposal(agent, 1, &sha(1));
+    let request = proposal(1, &sha(1));
     assert!(
         store
-            .replay_proposed_change(task_id, &request, "propose-1")
+            .replay_proposed_change(
+                task_id,
+                principal(&store, task_id, agent).await,
+                &request,
+                "propose-1"
+            )
             .await
             .unwrap()
             .is_none(),
         "nothing is stored before the first call"
     );
     let first = store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
 
     let replayed = store
-        .replay_proposed_change(task_id, &request, "propose-1")
+        .replay_proposed_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &request,
+            "propose-1",
+        )
         .await
         .unwrap()
         .expect("the stored outcome is found");
     let other_key = store
-        .replay_proposed_change(task_id, &request, "propose-2")
+        .replay_proposed_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &request,
+            "propose-2",
+        )
         .await
         .unwrap();
     let other_request = store
-        .replay_proposed_change(task_id, &proposal(agent, 1, &sha(2)), "propose-1")
+        .replay_proposed_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &proposal(1, &sha(2)),
+            "propose-1",
+        )
         .await
         .unwrap_err();
 
@@ -905,9 +1131,14 @@ async fn a_stored_proposal_is_replayed_without_proposing(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn an_expired_record_is_not_replayed(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
-    let request = proposal(agent, 1, &sha(1));
+    let request = proposal(1, &sha(1));
     store
-        .propose_change(task_id, proposal(agent, 1, &sha(1)), "propose-1")
+        .propose_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            proposal(1, &sha(1)),
+            "propose-1",
+        )
         .await
         .unwrap();
     sqlx::query(
@@ -919,7 +1150,12 @@ async fn an_expired_record_is_not_replayed(pool: PgPool) {
     .unwrap();
 
     let replayed = store
-        .replay_proposed_change(task_id, &request, "propose-1")
+        .replay_proposed_change(
+            task_id,
+            principal(&store, task_id, agent).await,
+            &request,
+            "propose-1",
+        )
         .await
         .unwrap();
 

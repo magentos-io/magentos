@@ -8,19 +8,22 @@ use axum::{
 };
 use magentos_contracts::{RenewTaskRequest, TaskId, validate_lease_epoch};
 
-use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{
+    auth::AgentCaller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+};
 
 /// Extends a lease the caller holds, or replays the prior result for the key.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Path(task_id): Path<TaskId>,
+    AgentCaller(agent): AgentCaller,
     IdempotencyKey(idempotency_key): IdempotencyKey,
-    Json(request): Json<RenewTaskRequest>,
+    ApiJson(request): ApiJson<RenewTaskRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_lease_epoch(request.lease_epoch).map_err(ApiError::validation)?;
     let lease = state
         .store
-        .renew_task(task_id, request, &idempotency_key)
+        .renew_task(task_id, agent, request, &idempotency_key)
         .await?;
     Ok((StatusCode::OK, Json(lease)))
 }

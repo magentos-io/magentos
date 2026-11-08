@@ -5,6 +5,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, OsRng, rand_core::RngCore},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod agents;
 mod change_log;
 mod changes;
 mod command;
@@ -15,8 +16,8 @@ pub use changes::ChangeProposalTarget;
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, request_hash};
 use magentos_contracts::{
-    AgentId, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod, ConnectionId,
-    ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
+    AgentId, AgentPrincipal, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod,
+    ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
     CreateUserRequest, DeleteResourceResponse, LeaseResponse, OrganizationId, OrganizationResponse,
     ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
@@ -407,22 +408,35 @@ impl Store {
     }
 
     /// Persists an organization that can own projects and connections.
+    ///
+    /// Repeating the same key and input returns the original organization.
     pub async fn create_organization(
         &self,
         request: CreateOrganizationRequest,
+        idempotency_key: &str,
     ) -> Result<OrganizationResponse, StorageError> {
-        let mut transaction = self.begin_change(ORGANIZATION_CREATE_SCOPE).await?;
-        let row = sqlx::query_as::<_, OrganizationRow>(
-            "INSERT INTO organizations (id, name) VALUES ($1, $2)
-             RETURNING id, name, created_at",
+        let hash = request_hash(ORGANIZATION_CREATE_SCOPE, &request)?;
+        self.run_command(
+            ORGANIZATION_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, OrganizationRow>(
+                    "INSERT INTO organizations (id, name) VALUES ($1, $2)
+                     RETURNING id, name, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request.name)
+                .fetch_one(&mut **transaction)
+                .await?;
+                Ok(Executed {
+                    response: row.into(),
+                    events: Vec::new(),
+                })
+            },
         )
-        .bind(Uuid::new_v4())
-        .bind(request.name)
-        .fetch_one(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-
-        Ok(row.into())
+        .await
     }
 
     /// Returns an organization by its stable identifier.
@@ -455,22 +469,35 @@ impl Store {
     }
 
     /// Persists a user that can own projects and connections.
+    ///
+    /// Repeating the same key and input returns the original user.
     pub async fn create_user(
         &self,
         request: CreateUserRequest,
+        idempotency_key: &str,
     ) -> Result<UserResponse, StorageError> {
-        let mut transaction = self.begin_change(USER_CREATE_SCOPE).await?;
-        let row = sqlx::query_as::<_, UserRow>(
-            "INSERT INTO users (id, name) VALUES ($1, $2)
-             RETURNING id, name, created_at",
+        let hash = request_hash(USER_CREATE_SCOPE, &request)?;
+        self.run_command(
+            USER_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, UserRow>(
+                    "INSERT INTO users (id, name) VALUES ($1, $2)
+                     RETURNING id, name, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request.name)
+                .fetch_one(&mut **transaction)
+                .await?;
+                Ok(Executed {
+                    response: row.into(),
+                    events: Vec::new(),
+                })
+            },
         )
-        .bind(Uuid::new_v4())
-        .bind(request.name)
-        .fetch_one(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-
-        Ok(row.into())
+        .await
     }
 
     /// Returns a user by its stable identifier.
@@ -496,14 +523,54 @@ impl Store {
     }
 
     /// Persists a provider or generic Git connection and encrypts any supplied credential.
+    ///
+    /// Repeating the same key and input returns the original connection. The
+    /// credential is not part of that comparison, so that no digest of it is
+    /// stored: a retry must reuse a key only for the same connection.
     pub async fn create_connection(
         &self,
         request: CreateConnectionRequest,
+        idempotency_key: &str,
     ) -> Result<ConnectionResponse, StorageError> {
-        let secret_cipher = self
-            .secret_cipher
-            .as_ref()
-            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        self.ensure_connection_owner(&request).await?;
+        let mut fingerprint = serde_json::to_value(&request)?;
+        if let Some(fields) = fingerprint.as_object_mut() {
+            fields.remove("credential");
+        }
+        let hash = request_hash(CONNECTION_CREATE_SCOPE, &fingerprint)?;
+        self.run_command(
+            CONNECTION_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                Ok(Executed {
+                    response: self.insert_connection(transaction, request).await?,
+                    events: Vec::new(),
+                })
+            },
+        )
+        .await
+    }
+
+    /// Persists the connection an OAuth authorization produced.
+    ///
+    /// No idempotency key: the authorization it completes can be consumed once.
+    pub async fn create_oauth_connection(
+        &self,
+        request: CreateConnectionRequest,
+    ) -> Result<ConnectionResponse, StorageError> {
+        self.ensure_connection_owner(&request).await?;
+        let mut transaction = self.begin_change(CONNECTION_CREATE_SCOPE).await?;
+        let response = self.insert_connection(&mut transaction, request).await?;
+        transaction.commit().await?;
+        Ok(response)
+    }
+
+    async fn ensure_connection_owner(
+        &self,
+        request: &CreateConnectionRequest,
+    ) -> Result<(), StorageError> {
         match &request.owner {
             ConnectionOwner::User(id) => {
                 if !user_exists(&self.pool, id.0).await? {
@@ -521,12 +588,23 @@ impl Store {
                 }
             }
         }
+        Ok(())
+    }
+
+    async fn insert_connection(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        request: CreateConnectionRequest,
+    ) -> Result<ConnectionResponse, StorageError> {
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
         let (user_id, organization_id, project_id) = match request.owner {
             ConnectionOwner::User(id) => (Some(id.0), None, None),
             ConnectionOwner::Organization(id) => (None, Some(id.0), None),
             ConnectionOwner::Project(id) => (None, None, Some(id.0)),
         };
-        let mut transaction = self.begin_change(CONNECTION_CREATE_SCOPE).await?;
         let secret_id = match request.credential {
             Some(credential) => {
                 let encrypted = secret_cipher.encrypt(credential.as_bytes())?;
@@ -543,7 +621,7 @@ impl Store {
                 .bind(encrypted.wrapping_nonce.to_vec())
                 .bind("aes-256-gcm")
                 .bind(secret_cipher.key_version())
-                .execute(&mut *transaction)
+                .execute(&mut **transaction)
                 .await?;
                 Some(secret_id)
             }
@@ -564,10 +642,8 @@ impl Store {
         .bind(request.name)
         .bind(Json(request.provider_config))
         .bind(secret_id)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await?;
-        transaction.commit().await?;
-
         row.try_into()
     }
 
@@ -1219,6 +1295,7 @@ impl Store {
     pub async fn claim_task(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: ClaimTaskRequest,
         idempotency_key: &str,
     ) -> Result<ClaimTaskResponse, StorageError> {
@@ -1229,13 +1306,14 @@ impl Store {
         let lease_seconds = request
             .requested_lease_seconds
             .min(MAX_LEASE_DURATION_SECONDS);
-        let hash = request_hash(TASK_CLAIM_SCOPE, &(task_id, &request))?;
+        let hash = request_hash(TASK_CLAIM_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             TASK_CLAIM_SCOPE,
             idempotency_key,
             &hash,
             200,
             async |transaction| {
+                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
                 let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let current_lease = current_lease(transaction, task_id).await?;
@@ -1269,7 +1347,7 @@ impl Store {
                 )
                 .bind(TASK_LEASE_RESOURCE_TYPE)
                 .bind(task_id.0)
-                .bind(request.agent_id.0)
+                .bind(agent.agent_id.0)
                 .bind(epoch)
                 .bind(expires_at)
                 .execute(&mut **transaction)
@@ -1297,7 +1375,7 @@ impl Store {
                     "magentos.task.claimed.v1",
                     &serde_json::json!({
                         "task_id": task_id,
-                        "agent_id": request.agent_id,
+                        "agent_id": agent.agent_id,
                         "lease_epoch": epoch,
                         "expires_at": expires_at,
                     }),
@@ -1320,6 +1398,7 @@ impl Store {
     pub async fn renew_task(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: RenewTaskRequest,
         idempotency_key: &str,
     ) -> Result<ClaimTaskResponse, StorageError> {
@@ -1330,17 +1409,18 @@ impl Store {
         let lease_seconds = request
             .requested_lease_seconds
             .min(MAX_LEASE_DURATION_SECONDS);
-        let hash = request_hash(TASK_RENEW_SCOPE, &(task_id, &request))?;
+        let hash = request_hash(TASK_RENEW_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             TASK_RENEW_SCOPE,
             idempotency_key,
             &hash,
             200,
             async |transaction| {
+                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
                 let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let lease = current_lease(transaction, task_id).await?;
-                let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+                let lease = verify_lease_holder(lease, agent.agent_id.0, request.lease_epoch)?;
 
                 if !task.status.can_renew() {
                     return Err(StorageError::LeaseNotHeld);
@@ -1372,7 +1452,7 @@ impl Store {
                     "magentos.task.lease_renewed.v1",
                     &serde_json::json!({
                         "task_id": task_id,
-                        "agent_id": request.agent_id,
+                        "agent_id": agent.agent_id,
                         "lease_epoch": lease.epoch,
                         "expires_at": expires_at,
                     }),
@@ -1395,20 +1475,22 @@ impl Store {
     pub async fn release_task(
         &self,
         task_id: TaskId,
+        agent: AgentPrincipal,
         request: ReleaseTaskRequest,
         idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
-        let hash = request_hash(TASK_RELEASE_SCOPE, &(task_id, &request))?;
+        let hash = request_hash(TASK_RELEASE_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             TASK_RELEASE_SCOPE,
             idempotency_key,
             &hash,
             200,
             async |transaction| {
+                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
                 let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let lease = current_lease(transaction, task_id).await?;
-                let lease = verify_lease_holder(lease, request.agent_id.0, request.lease_epoch)?;
+                let lease = verify_lease_holder(lease, agent.agent_id.0, request.lease_epoch)?;
 
                 if !task.status.can_release() {
                     return Err(StorageError::LeaseNotHeld);
@@ -1440,7 +1522,7 @@ impl Store {
                     "magentos.task.released.v1",
                     &serde_json::json!({
                         "task_id": task_id,
-                        "agent_id": request.agent_id,
+                        "agent_id": agent.agent_id,
                         "lease_epoch": lease.epoch,
                     }),
                 )?;
@@ -1456,8 +1538,14 @@ impl Store {
     /// Returns a task with the authority chain that governs it.
     ///
     /// The chain is task, repository, project, direct owner, and the
-    /// repository's Git connection. Credential material is never read.
-    pub async fn get_task(&self, task_id: TaskId) -> Result<TaskDetailResponse, StorageError> {
+    /// repository's Git connection. Credential material is never read. With a
+    /// `project` scope, a task of another project is reported as not found, so
+    /// an agent cannot learn that it exists.
+    pub async fn get_task(
+        &self,
+        task_id: TaskId,
+        project: Option<ProjectId>,
+    ) -> Result<TaskDetailResponse, StorageError> {
         sqlx::query_as::<_, TaskDetailRow>(
             "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
                     task.version, task.created_at,
@@ -1478,21 +1566,24 @@ impl Store {
              LEFT JOIN leases lease
                     ON lease.resource_type = $2 AND lease.resource_id = task.id
              LEFT JOIN task_external_links link ON link.task_id = task.id
-             WHERE task.id = $1",
+             WHERE task.id = $1 AND ($3::uuid IS NULL OR project.id = $3)",
         )
         .bind(task_id.0)
         .bind(TASK_LEASE_RESOURCE_TYPE)
+        .bind(project.map(|id| id.0))
         .fetch_optional(&self.pool)
         .await?
         .ok_or(StorageError::TaskNotFound)?
         .try_into()
     }
 
-    /// Lists tasks oldest first, optionally filtered by repository, state, and tag.
+    /// Lists tasks oldest first, optionally filtered by project, repository,
+    /// state, and tag.
     ///
     /// The limit defaults to 50 and is capped at 200.
     pub async fn list_tasks(
         &self,
+        project: Option<ProjectId>,
         repository_id: Option<RepositoryId>,
         status: Option<TaskStatus>,
         tag: Option<&TagSelector>,
@@ -1511,6 +1602,9 @@ impl Store {
                    WHERE tag.task_id = tasks.id AND tag.key = $3
                      AND ($4::text IS NULL OR tag.value = $4)
                ))
+               AND ($6::uuid IS NULL OR repository_id IN (
+                   SELECT id FROM repositories WHERE project_id = $6
+               ))
              ORDER BY created_at, id
              LIMIT $5",
         )
@@ -1519,6 +1613,7 @@ impl Store {
         .bind(tag.map(|tag| tag.key.as_str()))
         .bind(tag.and_then(|tag| tag.value.as_deref()))
         .bind(i64::from(limit))
+        .bind(project.map(|id| id.0))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(TaskResponse::from).collect())
@@ -1869,7 +1964,7 @@ async fn has_dependents(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
         }
         ResourceKind::Project => {
-            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
         }
         ResourceKind::Repository => "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1)",
         ResourceKind::Connection => {
@@ -1969,6 +2064,19 @@ async fn remove_dependents(
             .bind(id)
             .execute(&mut **transaction)
             .await?;
+            let agent_ids = format!(
+                "SELECT id FROM agents WHERE project_id IN (SELECT id FROM projects WHERE {project_filter})"
+            );
+            sqlx::query(&format!(
+                "DELETE FROM agent_tokens WHERE agent_id IN ({agent_ids})"
+            ))
+            .bind(id)
+            .execute(&mut **transaction)
+            .await?;
+            sqlx::query(&format!("DELETE FROM agents WHERE id IN ({agent_ids})"))
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?;
             if resource == ResourceKind::Organization {
                 sqlx::query("DELETE FROM groups WHERE organization_id=$1")
                     .bind(id)
@@ -2038,6 +2146,34 @@ struct LockedTask {
     base_sha: String,
     attempts: i32,
     max_attempts: i32,
+}
+
+/// Refuses a task outside `project_id` as if it did not exist, so an agent
+/// cannot act on, or learn about, another project's tasks.
+///
+/// A repository never changes project, so checking before the task lock is
+/// as good as checking under it.
+async fn ensure_task_in_project(
+    transaction: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    project_id: ProjectId,
+) -> Result<(), StorageError> {
+    let in_project: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM tasks task
+             JOIN repositories repository ON repository.id = task.repository_id
+             WHERE task.id = $1 AND repository.project_id = $2
+         )",
+    )
+    .bind(task_id.0)
+    .bind(project_id.0)
+    .fetch_one(&mut **transaction)
+    .await?;
+    if in_project {
+        Ok(())
+    } else {
+        Err(StorageError::TaskNotFound)
+    }
 }
 
 async fn lock_task(
@@ -2164,6 +2300,24 @@ pub enum StorageError {
     /// A persisted change log entry has an unknown kind.
     #[error("invalid change kind: {0}")]
     InvalidChangeKind(String),
+    /// A persisted change log entry names an unknown kind of caller.
+    #[error("invalid actor kind: {0}")]
+    InvalidActorKind(String),
+    /// Request input failed contract validation.
+    #[error("{0}")]
+    InvalidRequest(magentos_contracts::ValidationError),
+    /// The agent does not exist.
+    #[error("agent does not exist")]
+    AgentNotFound,
+    /// The agent token does not exist.
+    #[error("agent token does not exist")]
+    AgentTokenNotFound,
+    /// Another agent of the project already uses this name.
+    #[error("an agent of this project already uses this name")]
+    AgentNameTaken,
+    /// The agent is disabled and cannot receive tokens.
+    #[error("agent is disabled")]
+    AgentDisabled,
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,

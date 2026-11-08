@@ -7,12 +7,14 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod agents;
 mod change_log;
 mod changes;
 mod groups;
 mod tags;
 mod tracker;
 
+pub use agents::*;
 pub use change_log::*;
 pub use changes::*;
 pub use groups::*;
@@ -38,6 +40,7 @@ id_type!(ProjectId);
 id_type!(RepositoryId);
 id_type!(TaskId);
 id_type!(AgentId);
+id_type!(AgentTokenId);
 id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
@@ -577,10 +580,12 @@ pub struct TaskResponse {
 }
 
 /// Request for acquiring a time-limited task lease.
+///
+/// The claimant is the authenticated agent, never a field of the request:
+/// unknown fields such as a leftover `agent_id` are refused.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClaimTaskRequest {
-    /// Agent requesting exclusive work authority.
-    pub agent_id: AgentId,
     /// Requested lease duration, capped by server policy.
     pub requested_lease_seconds: u32,
 }
@@ -668,9 +673,8 @@ pub struct ListTasksResponse {
 
 /// Request for extending a lease the caller still holds.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenewTaskRequest {
-    /// Agent that holds the lease.
-    pub agent_id: AgentId,
     /// Fencing epoch returned by the claim; stale epochs are rejected.
     pub lease_epoch: i64,
     /// Requested lease duration from now, capped by server policy.
@@ -679,9 +683,8 @@ pub struct RenewTaskRequest {
 
 /// Request for giving a claimed task back so another agent can claim it.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReleaseTaskRequest {
-    /// Agent that holds the lease.
-    pub agent_id: AgentId,
     /// Fencing epoch returned by the claim; stale epochs are rejected.
     pub lease_epoch: i64,
 }
@@ -728,6 +731,9 @@ pub enum ValidationError {
     /// A required field was empty or only whitespace.
     #[error("{0} is required")]
     Required(&'static str),
+    /// An agent name was blank, too long, or held control characters.
+    #[error("an agent name must be 1 to 100 printable characters")]
+    InvalidAgentName,
     /// A source baseline was not a supported Git object ID.
     #[error("base_sha must be a 40- or 64-character hexadecimal Git object ID")]
     InvalidGitSha,

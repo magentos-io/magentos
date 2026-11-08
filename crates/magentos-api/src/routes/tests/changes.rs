@@ -7,14 +7,14 @@ use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, method, path},
 };
 
 use super::{
-    app, get, offline_app, post, project_body, seed_owner, seed_tracker_connection, tracker_app,
+    agent_token, get, get_as, post, post_as, project_body, seed_owner, seed_tracker_connection,
+    tracker_app,
 };
 
 const BASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -27,7 +27,8 @@ struct Proposal {
     app: Router,
     server: MockServer,
     task_id: String,
-    agent: Uuid,
+    project_id: String,
+    token: String,
 }
 
 impl Proposal {
@@ -65,12 +66,14 @@ impl Proposal {
         )
         .await;
         let task_id = task["id"].as_str().unwrap().to_owned();
-        let agent = Uuid::new_v4();
-        let (status, lease) = post(
+        let project_id = project["id"].as_str().unwrap().to_owned();
+        let (_, token) = agent_token(&app, &project_id, "holder").await;
+        let (status, lease) = post_as(
             &app,
+            &token,
             &format!("/v1/tasks/{task_id}/claim"),
-            Some("claim"),
-            json!({"agent_id": agent, "requested_lease_seconds": 60}),
+            "claim",
+            json!({"requested_lease_seconds": 60}),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{lease}");
@@ -79,7 +82,8 @@ impl Proposal {
             app,
             server,
             task_id,
-            agent,
+            project_id,
+            token,
         }
     }
 
@@ -110,7 +114,6 @@ impl Proposal {
 
     fn body(&self, epoch: i64) -> Value {
         json!({
-            "agent_id": self.agent,
             "lease_epoch": epoch,
             "result_sha": RESULT_SHA,
             "branch": BRANCH,
@@ -118,10 +121,15 @@ impl Proposal {
     }
 
     async fn propose(&self, key: &str, body: Value) -> (StatusCode, Value) {
-        post(
+        self.propose_as(&self.token, key, body).await
+    }
+
+    async fn propose_as(&self, token: &str, key: &str, body: Value) -> (StatusCode, Value) {
+        post_as(
             &self.app,
+            token,
             &format!("/v1/tasks/{}/changes", self.task_id),
-            Some(key),
+            key,
             body,
         )
         .await
@@ -156,6 +164,8 @@ async fn a_proposal_is_verified_with_the_host_then_recorded(pool: PgPool) {
 
     assert_eq!(status, StatusCode::CREATED, "{change}");
     assert_eq!(change["task_id"], fixture.task_id.as_str());
+    let (_, task) = get(&fixture.app, &format!("/v1/tasks/{}", fixture.task_id)).await;
+    assert_eq!(change["proposed_by"], task["lease"]["holder_id"]);
     assert_eq!(change["base_sha"], BASE_SHA);
     assert_eq!(change["result_sha"], RESULT_SHA);
     assert_eq!(change["branch"], BRANCH);
@@ -167,6 +177,18 @@ async fn a_proposal_is_verified_with_the_host_then_recorded(pool: PgPool) {
     let change_id = change["id"].as_str().unwrap();
     let (status, read) = get(&fixture.app, &format!("/v1/changes/{change_id}")).await;
     assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read, change);
+    let (status, read) = get_as(
+        &fixture.app,
+        &fixture.token,
+        &format!("/v1/changes/{change_id}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the agent reads its own project's change"
+    );
     assert_eq!(read, change);
 }
 
@@ -198,7 +220,6 @@ async fn a_key_reused_for_another_request_conflicts(pool: PgPool) {
     fixture.host_reports(RESULT_SHA, "ahead").await;
     fixture.propose("propose-1", fixture.body(1)).await;
     let other = json!({
-        "agent_id": fixture.agent,
         "lease_epoch": 1,
         "result_sha": "c".repeat(40),
         "branch": BRANCH,
@@ -272,13 +293,11 @@ async fn a_caller_without_a_valid_lease_cannot_make_the_host_answer(pool: PgPool
     fixture.host_reports(RESULT_SHA, "ahead").await;
 
     let (stale_status, stale) = fixture.propose("stale", fixture.body(7)).await;
-    let stranger = json!({
-        "agent_id": Uuid::new_v4(),
-        "lease_epoch": 1,
-        "result_sha": RESULT_SHA,
-        "branch": BRANCH,
-    });
-    let (stranger_status, other) = fixture.propose("stranger", stranger).await;
+    // Another agent of the project, with the holder's epoch.
+    let (_, stranger) = agent_token(&fixture.app, &fixture.project_id, "stranger").await;
+    let (stranger_status, other) = fixture
+        .propose_as(&stranger, "stranger", fixture.body(1))
+        .await;
 
     assert_eq!(stale_status, StatusCode::CONFLICT);
     assert_eq!(stale["code"], "STALE_LEASE");
@@ -342,53 +361,61 @@ async fn a_provider_without_git_host_support_cannot_have_its_branch_verified(poo
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn proposing_for_a_missing_task_or_reading_a_missing_change_is_not_found(pool: PgPool) {
-    let app = app(pool);
-    let body = json!({
-        "agent_id": Uuid::new_v4(),
-        "lease_epoch": 1,
-        "result_sha": RESULT_SHA,
-        "branch": BRANCH,
-    });
-
-    let (status, error) = post(
-        &app,
-        &format!("/v1/tasks/{}/changes", Uuid::new_v4()),
-        Some("propose-1"),
-        body,
+async fn another_agent_with_the_holders_epoch_cannot_act_or_reach_the_host(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    // Any call to the host fails the test when the server is dropped.
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&fixture.server)
+        .await;
+    // Agent B reads the holder's epoch, which the task exposes, and tries it.
+    let (_, intruder) = agent_token(&fixture.app, &fixture.project_id, "intruder").await;
+    let (_, task) = get_as(
+        &fixture.app,
+        &intruder,
+        &format!("/v1/tasks/{}", fixture.task_id),
     )
     .await;
-    let (read_status, read_error) = get(&app, &format!("/v1/changes/{}", Uuid::new_v4())).await;
+    let epoch = task["lease"]["epoch"].as_i64().unwrap();
+    let path = |action: &str| format!("/v1/tasks/{}/{action}", fixture.task_id);
 
-    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
-    assert_eq!(read_status, StatusCode::NOT_FOUND, "{read_error}");
-    assert_eq!(read_error["code"], "NOT_FOUND");
-}
+    let (renew, renew_error) = post_as(
+        &fixture.app,
+        &intruder,
+        &path("renew"),
+        "renew",
+        json!({"lease_epoch": epoch, "requested_lease_seconds": 60}),
+    )
+    .await;
+    let (release, release_error) = post_as(
+        &fixture.app,
+        &intruder,
+        &path("release"),
+        "release",
+        json!({"lease_epoch": epoch}),
+    )
+    .await;
+    let (propose, propose_error) = fixture
+        .propose_as(&intruder, "propose", fixture.body(epoch))
+        .await;
 
-#[tokio::test]
-async fn change_proposals_are_validated_before_storage() {
-    let app = offline_app();
-    let path = format!("/v1/tasks/{}/changes", Uuid::new_v4());
-    let with = |field: &str, value: Value| {
-        let mut body = json!({
-            "agent_id": Uuid::new_v4(),
-            "lease_epoch": 1,
-            "result_sha": RESULT_SHA,
-            "branch": BRANCH,
-        });
-        body[field] = value;
-        body
-    };
-
-    for (label, body) in [
-        ("epoch", with("lease_epoch", json!(0))),
-        ("sha", with("result_sha", json!("not-a-sha"))),
-        ("branch option", with("branch", json!("--upload-pack=x"))),
-        ("full ref", with("branch", json!("refs/heads/main"))),
+    for (status, error) in [
+        (renew, renew_error),
+        (release, release_error),
+        (propose, propose_error),
     ] {
-        let (status, error) = post(&app, &path, Some("propose-1"), body).await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
-        assert_eq!(error["code"], "VALIDATION_FAILED", "{label}");
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        assert!(
+            ["CONFLICT", "STALE_LEASE"].contains(&error["code"].as_str().unwrap()),
+            "{error}"
+        );
     }
+    assert_eq!(fixture.host_calls().await, 0);
+    assert_eq!(fixture.change_count().await, 0);
+    assert_eq!(
+        fixture.task_status().await,
+        "claimed",
+        "the holder keeps the task"
+    );
 }

@@ -14,10 +14,12 @@ pub const MAX_BRANCH_LENGTH: usize = 255;
 /// Request for publishing the result of a leased task as a change.
 ///
 /// The base commit is not part of the request: it is the task's `base_sha`.
+///
+/// The proposer is the authenticated agent; unknown fields such as a leftover
+/// `agent_id` are refused.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProposeChangeRequest {
-    /// Agent that holds the lease.
-    pub agent_id: AgentId,
     /// Fencing epoch returned by the claim; stale epochs are rejected.
     pub lease_epoch: i64,
     /// Commit the agent produced, as a SHA-1 or SHA-256 Git object ID.
@@ -117,17 +119,14 @@ pub fn validate_branch_name(value: &str) -> Result<(), ValidationError> {
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-
     use super::{
         MAX_BRANCH_LENGTH, ProposeChangeRequest, normalize_result_sha, validate_branch_name,
         validate_change_advances_base, validate_propose_change,
     };
-    use crate::{AgentId, ValidationError};
+    use crate::ValidationError;
 
     fn request() -> ProposeChangeRequest {
         ProposeChangeRequest {
-            agent_id: AgentId(Uuid::nil()),
             lease_epoch: 1,
             result_sha: "b".repeat(40),
             branch: "magentos/task-1".to_owned(),
@@ -289,6 +288,16 @@ mod tests {
         assert_eq!(encoded["lease_epoch"], 1);
         assert_eq!(encoded["branch"], "magentos/task-1");
         assert_eq!(encoded["result_sha"], "b".repeat(40));
-        assert!(encoded["agent_id"].is_string());
+        assert!(encoded.get("agent_id").is_none());
+    }
+
+    #[test]
+    fn a_proposal_naming_its_agent_is_refused() {
+        // The proposer is the authenticated agent; an outdated client that still
+        // sends one must fail loudly instead of acting as someone else.
+        let mut body = serde_json::to_value(request()).unwrap();
+        body["agent_id"] = serde_json::json!("00000000-0000-0000-0000-000000000000");
+
+        assert!(serde_json::from_value::<ProposeChangeRequest>(body).is_err());
     }
 }

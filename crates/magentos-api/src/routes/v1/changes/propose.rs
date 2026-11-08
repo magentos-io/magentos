@@ -9,7 +9,9 @@ use axum::{
 use magentos_contracts::{ProposeChangeRequest, TaskId, validate_propose_change};
 use magentos_providers::ProviderError;
 
-use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{
+    auth::AgentCaller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+};
 
 /// Publishes the result of a leased task as a change, after checking with the
 /// Git host that the branch really carries it.
@@ -31,14 +33,15 @@ use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Path(task_id): Path<TaskId>,
+    AgentCaller(agent): AgentCaller,
     IdempotencyKey(idempotency_key): IdempotencyKey,
-    Json(request): Json<ProposeChangeRequest>,
+    ApiJson(request): ApiJson<ProposeChangeRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_propose_change(&request).map_err(ApiError::validation)?;
 
     if let Some(change) = state
         .store
-        .replay_proposed_change(task_id, &request, &idempotency_key)
+        .replay_proposed_change(task_id, agent, &request, &idempotency_key)
         .await?
     {
         return Ok((StatusCode::CREATED, Json(change)));
@@ -46,7 +49,7 @@ pub(crate) async fn handler(
 
     let target = state
         .store
-        .prepare_change_proposal(task_id, &request)
+        .prepare_change_proposal(task_id, agent, &request)
         .await?;
 
     // A result nobody can check is not accepted: the agent's word is not evidence.
@@ -69,7 +72,7 @@ pub(crate) async fn handler(
 
     let change = state
         .store
-        .propose_change(task_id, request, &idempotency_key)
+        .propose_change(task_id, agent, request, &idempotency_key)
         .await?;
     Ok((StatusCode::CREATED, Json(change)))
 }

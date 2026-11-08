@@ -13,9 +13,21 @@ dependencies and API:
 
 ```bash
 cp .env.example .env
-# Replace MAGENTOS_SECRET_KEY in .env with: openssl rand -base64 32
+# Replace MAGENTOS_SECRET_KEY and MAGENTOS_OPERATOR_TOKEN in .env,
+# each with the output of: openssl rand -base64 32
 docker compose up --build
 ```
+
+Every `/v1` request needs a bearer token. Point the CLI at the operator token
+from `.env` (in PowerShell, `$env:MAGENTOS_TOKEN = "..."`):
+
+```bash
+export MAGENTOS_TOKEN="<MAGENTOS_OPERATOR_TOKEN from .env>"
+magentos get projects
+```
+
+Agents get their own project-scoped tokens; see
+[Authentication](API.md#authentication).
 
 The local services are available on:
 
@@ -61,6 +73,10 @@ the API, for example with `openssl rand -base64 32`. It wraps per-credential
 encryption keys and must be retained for as long as existing connection
 credentials need to be read. `MAGENTOS_SECRET_KEY_VERSION` defaults to `v1`
 and identifies the root key used for newly stored credentials.
+
+Set `MAGENTOS_OPERATOR_TOKEN` too: the API refuses to start without an operator
+token of at least 32 characters. Unlike the secret key it may be changed at any
+restart.
 
 Starting the API with a different key still works, but every credential stored
 under the previous key then fails with `500 INTERNAL_ERROR` and the message
@@ -120,7 +136,8 @@ scripts/e2e.sh
 It needs bash (Git Bash on Windows), curl, and Python 3.9 or later; it builds
 the binaries first. The script creates a database named `magentos_e2e_*` on the
 server in `E2E_ADMIN_DATABASE_URL` (by default the Compose PostgreSQL), starts
-the API on a free port with a random `MAGENTOS_SECRET_KEY`, prints one line per
+the API on a free port with a random `MAGENTOS_SECRET_KEY` and operator token,
+registers two agents with their own tokens, prints one line per
 check, and exits non-zero if any fails. It drops the database and its work
 directory under `target/e2e/` afterwards. Useful variables:
 

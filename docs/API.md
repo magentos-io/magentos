@@ -9,6 +9,7 @@ The CLI keeps API versions out of its command syntax. Use `--api-version v1`
 (or `MAGENTOS_API_VERSION=v1`) to choose an endpoint version:
 
 ```bash
+export MAGENTOS_TOKEN="$operator_token"
 magentos --api-version v1 projects create --name example \
   --owner-type organization --owner-id "$organization_id"
 ```
@@ -37,6 +38,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
 | `GET` | `/v1/tasks` | List tasks, optionally filtered by repository and state |
 | `GET` | `/v1/tasks/{task_id}` | Read a task with its owner, repository, Git connection, and lease |
+| `POST` | `/v1/projects/{project_id}/agents` | Register an agent (see [Authentication](#authentication)) |
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
@@ -93,8 +95,8 @@ The response is the updated repository.
 The change log records the old and the new connection, and the event
 `magentos.repository.connection_changed.v1` carries `previous_connection_id`.
 Changes already proposed keep the verification they had; the next call to the
-Git host uses the new connection. This is an operator action: once
-authentication exists, agent tokens cannot call it.
+Git host uses the new connection. This is an operator action: agent tokens
+get `403 FORBIDDEN`.
 
 ```bash
 magentos repositories set-connection --repository-id "$REPOSITORY_ID" \
@@ -143,11 +145,93 @@ magentos tags remove task <task-id> team
 magentos get tasks --tag team=payments
 ```
 
-## Selected user
+## Authentication
 
-The API has no authentication. A client may name the user it acts as in the `X-Magentos-User` header, which must be a UUID. The value is **an unverified claim**: the API records it as `actor` on every [change log](#change-log) entry and on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. A malformed value is rejected with `400` on every `/v1` route, reads included.
+Every `/v1` request carries a bearer token; `/healthz` and `/readyz` stay open.
 
-The CLI sends the header on every request. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
+```text
+Authorization: Bearer <token>
+```
+
+There are two kinds of token:
+
+- **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the API starts. It
+  may call every route. The API keeps only its SHA-256 and compares it in
+  constant time. It must be at least 32 characters; generate one with
+  `openssl rand -base64 32`.
+- **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
+  agent belongs to one project and may only read and work on that project's
+  tasks: `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim, renew, release,
+  propose a change, and `GET /v1/changes/{change_id}`. A task or change of
+  another project is reported as `404 NOT_FOUND`, as if it did not exist.
+
+The agent is the token: claim, renew, release, and propose take no `agent_id`,
+and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
+outdated client fails instead of acting as someone else. The agent becomes the
+lease holder and the change's `proposed_by`. These four routes need an agent
+token; the operator, who holds no lease, gets `403 FORBIDDEN`.
+
+| Failure | Answer |
+|---|---|
+| No `Authorization` header, a header that is not `Bearer <token>`, or an unknown, revoked, or expired token, or a token of a disabled agent | `401 UNAUTHENTICATED` |
+| An agent token on any other route, or an agent token with `X-Magentos-User` | `403 FORBIDDEN` |
+
+Tokens are checked against PostgreSQL on every request, with no cache, so a
+revoked token or a disabled agent is refused from the next request on. Expiry
+uses database time.
+
+### Agents and tokens
+
+These routes need the operator token.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project |
+| `GET /v1/projects/{project_id}/agents` | List a project's agents |
+| `POST /v1/agents/{agent_id}/disable` | Disable an agent; all of its tokens stop working |
+| `POST /v1/agents/{agent_id}/tokens` | Issue a token: `{}` or `{"expires_in_seconds": 86400}` |
+| `GET /v1/agents/{agent_id}/tokens` | List an agent's tokens, without secrets |
+| `DELETE /v1/agent-tokens/{token_id}` | Revoke a token |
+
+All mutations take an `Idempotency-Key`. The response that issues a token is
+the only place the token ever appears:
+
+```json
+{
+  "id": "6a0e...",
+  "agent_id": "2f4b...",
+  "prefix": "Ab3dE5g7",
+  "created_at": "2026-11-08T10:00:00Z",
+  "expires_at": null,
+  "revoked_at": null,
+  "token": "mag_Ab3dE5g7_..."
+}
+```
+
+Magentos stores the prefix and a SHA-256 of the token. The change log strips
+the hash, and the stored outcome of the issuing request has no `token`: a retry
+with the same key returns the same metadata without it. A lost token cannot be
+recovered; revoke it and issue another. Revoking or disabling twice keeps the
+first time.
+
+```bash
+export MAGENTOS_TOKEN="$OPERATOR_TOKEN"
+magentos agents create --project-id "$project_id" --name claude-code-1
+magentos agents tokens issue --agent-id "$agent_id"     # prints the token once
+magentos agents tokens list --agent-id "$agent_id"
+magentos agents tokens revoke --token-id "$token_id"
+magentos agents disable --agent-id "$agent_id"
+MAGENTOS_TOKEN="$agent_token" magentos tasks claim --task-id "$task_id"
+```
+
+The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
+break a shell may add, and sends `X-Magentos-User` only with the operator token.
+
+### User label
+
+An operator may name the user they act as in the `X-Magentos-User` header, which must be a UUID. The value is **an attribution label**, not an identity: the API records it as `actor` on the operator's [change log](#change-log) entries and on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. A malformed value is rejected with `400`. An agent token with the header is refused with `403`: an agent is its own actor.
+
+The CLI sends the header with the operator token. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
 
 ```bash
 magentos users use <user-id>     # checks the user exists, stores it in the config directory
@@ -170,7 +254,7 @@ The change log is the book of every modification. PostgreSQL row triggers write 
 
 `{resource}` is any public resource kind. A resource's history stays readable after it is deleted, so an unknown ID returns an empty page rather than `404`. It contains the row's own changes and those of rows that directly reference it, such as a task's tags and leases or a project's repositories. Tasks therefore appear under their repository but not under its project. A change stays filed under a parent it was detached from.
 
-Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operation` (such as `tasks.claim`), `actor`, `request_id`, `since`, `until` (RFC 3339, `since` inclusive, `until` exclusive), `before`, and `limit` (default 50, maximum 200). Pass a page's `next_before` as `before` to read the next page. A page does not include transactions still in flight, whose entries may later appear behind your cursor.
+Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operation` (such as `tasks.claim`), `actor`, `actor_kind` (`operator`, `agent`, or `worker`), `request_id`, `since`, `until` (RFC 3339, `since` inclusive, `until` exclusive), `before`, and `limit` (default 50, maximum 200). Pass a page's `next_before` as `before` to read the next page. A page does not include transactions still in flight, whose entries may later appear behind your cursor.
 
 ```json
 {
@@ -181,6 +265,7 @@ Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operatio
   "record_key": "0f3c...",
   "change": "update",
   "resources": ["0f3c...", "a71e..."],
+  "actor_kind": "agent",
   "actor": "5d2b...",
   "request_id": "6c1f...",
   "operation": "tasks.claim",
@@ -193,7 +278,7 @@ Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operatio
 }
 ```
 
-`before` and `after` hold the full row (shortened above), and `delta` lists the fields that differ. `request_id` matches the `X-Request-Id` response header. `operation` and `request_id` are empty for manual SQL. Updates that change nothing are not recorded. Every lease renewal is an entry, so the log grows with agent heartbeats.
+`actor_kind` says who acted: an `operator`, whose `actor` is the user label they sent, if any; an `agent`, whose `actor` is the agent; or the `worker`. Both are empty for manual SQL and for entries written before migration `0014`. `before` and `after` hold the full row (shortened above), and `delta` lists the fields that differ. `request_id` matches the `X-Request-Id` response header. `operation` and `request_id` are empty for manual SQL. Updates that change nothing are not recorded. Every lease renewal is an entry, so the log grows with agent heartbeats.
 
 Credential material never enters the log: the triggers strip ciphertext, nonces, wrapped keys, and OAuth state hashes before writing. The log does keep ordinary fields such as user names after a resource is deleted. Triggers reject `UPDATE`, `DELETE`, and `TRUNCATE` on the table, which stops application mistakes but not a database administrator.
 
@@ -246,17 +331,15 @@ magentos issues get --connection-id "$connection_id" --external-id 'acme/app#42'
 ```
 
 Failures are reported with the codes in the [error envelope](#error-envelope).
-Until request authentication exists (see the
-[connection roadmap](CONNECTIONS.md#roadmap)), anyone who can reach the API can
-read through any connection, like every other endpoint.
+Reading through a connection needs the operator token; agent tokens cannot.
 
 ## Idempotent mutations
 
-Every project, repository, task, and change mutation (`POST /v1/projects`, `/v1/repositories`, `PUT /v1/repositories/{repository_id}/connection`, `POST /v1/tasks`, `/v1/tasks/{task_id}/claim`, `/renew`, `/release`, and `/changes`) requires an `Idempotency-Key` header of at most 255 characters. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours.
+Every mutation requires an `Idempotency-Key` header of at most 255 characters: creating organizations, users, connections, projects, repositories, tasks, and agents; changing a repository's connection; claim, renew, release, and propose; tags, group members, agents and tokens, and deletes. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours. Completing an OAuth authorization is the exception: the authorization it consumes can be used once.
 
-Organization, user, and connection creation do not take an idempotency key yet (see the [connection roadmap](CONNECTIONS.md)).
-
-- Keys are scoped per operation (`projects.create`, `repositories.create`, `repositories.set_connection`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`), so the same key may be used for a project and a task without conflict.
+- Keys are scoped per operation (`projects.create`, `repositories.create`, `repositories.set_connection`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`, `agents.tokens.issue`, and so on), so the same key may be used for a project and a task without conflict.
+- Keys are also scoped per caller: the operator, and each agent, has its own. An agent that reuses another agent's key runs a new command and never receives the other agent's stored response.
+- A connection's credential is not part of the comparison, so that no digest of it is stored: reuse a key only to retry the same connection.
 - Repeating the same operation, input, and key returns the original response and creates nothing new.
 - Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Concurrent requests with the same key are serialized; the later request receives the first request's result.
@@ -331,7 +414,7 @@ monotonic **fencing epoch**: `1` on the first claim, then one more for each
 later claim. Operations that act on a lease must present the epoch they were
 issued, and the server rejects any other epoch.
 
-- **Claim.** Repeating the same task, agent, lease duration, and key returns the original lease response. An unexpired lease blocks every claimant, its holder included; the holder extends it with renew. An expired lease can be claimed by anyone, and the epoch increases.
+- **Claim.** The claimant is the agent of the token. Repeating the same task, agent, lease duration, and key returns the original lease response. An unexpired lease blocks every claimant, its holder included; the holder extends it with renew. An expired lease can be claimed by anyone, and the epoch increases.
 - **Renew.** Extends the lease to now plus the requested duration. The epoch does not change. A stale epoch fails with `409 STALE_LEASE`; an expired lease fails with `409 CONFLICT` and cannot be revived. A caller that does not hold the lease also receives `409 CONFLICT`.
 - **Release.** Returns the task to `ready` and expires the lease immediately. The epoch is kept, so the next claim continues the sequence. A holder whose lease lapsed but was not taken over may still release.
 - **Duration.** Requested durations are capped at 300 seconds, and zero is rejected with `400 VALIDATION_FAILED`.
@@ -339,16 +422,17 @@ issued, and the server rejects any other epoch.
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim"   -H 'content-type: application/json'   -H 'Idempotency-Key: claim-login-001'   --data '{
-    "agent_id": "00000000-0000-4000-8000-000000000001",
-    "requested_lease_seconds": 120
-  }'
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/claim" \
+  -H "Authorization: Bearer $agent_token" \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: claim-login-001' \
+  --data '{"requested_lease_seconds": 120}'
 
-curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew"   -H 'content-type: application/json'   -H 'Idempotency-Key: renew-login-001'   --data '{
-    "agent_id": "00000000-0000-4000-8000-000000000001",
-    "lease_epoch": 1,
-    "requested_lease_seconds": 120
-  }'
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew" \
+  -H "Authorization: Bearer $agent_token" \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: renew-login-001' \
+  --data '{"lease_epoch": 1, "requested_lease_seconds": 120}'
 ```
 
 The equivalent CLI commands are `tasks create|get|list|claim|renew|release`.
@@ -364,14 +448,13 @@ proposing it. A change is the immutable pair of the task's `base_sha` and the
 proposed.
 
 ```bash
-magentos changes propose --task-id "$task_id" --agent-id "$agent_id" \
+MAGENTOS_TOKEN="$agent_token" magentos changes propose --task-id "$task_id" \
   --lease-epoch 1 --result-sha "$result_sha" --branch magentos/task-1
 magentos changes get --change-id "$change_id"
 ```
 
 ```json
 {
-  "agent_id": "00000000-0000-4000-8000-000000000001",
   "lease_epoch": 1,
   "result_sha": "b2c1...",
   "branch": "magentos/task-1"
@@ -446,8 +529,10 @@ All current API failures return JSON in this shape:
 
 | Code | Status | Meaning |
 |---|---|---|
-| `VALIDATION_FAILED` | 400 | Invalid input, or a missing or oversized idempotency key |
-| `NOT_FOUND` | 404 | The task, repository, project, user, or organization does not exist |
+| `VALIDATION_FAILED` | 400 | Invalid input, an unknown field such as a leftover `agent_id`, or a missing or oversized idempotency key |
+| `UNAUTHENTICATED` | 401 | No bearer token, a malformed `Authorization` header, or a token that is unknown, revoked, expired, or belongs to a disabled agent |
+| `FORBIDDEN` | 403 | An agent token on an operator route or with `X-Magentos-User`, or the operator on a route that needs an agent |
+| `NOT_FOUND` | 404 | The resource does not exist, or, for an agent token, belongs to another project |
 | `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, an already-linked ticket, a task that cannot take a change or already has one, a result already proposed, or a branch that does not hold the proposed result |
 | `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | The key was used with different input |

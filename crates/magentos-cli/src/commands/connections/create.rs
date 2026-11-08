@@ -9,7 +9,10 @@ use magentos_contracts::{
 };
 use uuid::Uuid;
 
-use crate::{client::ApiClient, error::CliError};
+use crate::{
+    client::{ApiClient, idempotency_key},
+    error::CliError,
+};
 
 /// Arguments for creating a connection.
 #[derive(ClapArgs)]
@@ -35,6 +38,9 @@ pub(crate) struct Args {
     /// Read credential material from standard input rather than command-line arguments.
     #[arg(long)]
     credential_stdin: bool,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
 }
 
 /// Supported connection owner kinds.
@@ -89,6 +95,10 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     let response = client
         .http()
         .post(client.versioned_endpoint("connections")?)
+        .header(
+            "Idempotency-Key",
+            idempotency_key(args.idempotency_key, "connection-create"),
+        )
         .json(&CreateConnectionRequest {
             owner,
             provider,

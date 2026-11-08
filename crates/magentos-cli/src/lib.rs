@@ -25,6 +25,10 @@ pub struct Cli {
     /// API version used to construct command endpoints.
     #[arg(long, env = "MAGENTOS_API_VERSION", default_value = "v1")]
     api_version: ApiVersion,
+    /// Bearer token: the operator token, or an agent token (`mag_...`).
+    /// Prefer the environment variable, which keeps it out of shell history.
+    #[arg(long, env = "MAGENTOS_TOKEN", hide_env_values = true)]
+    token: Option<String>,
     #[command(subcommand)]
     command: commands::Command,
 }
@@ -33,7 +37,8 @@ impl Cli {
     /// Dispatches a parsed CLI command through the versioned command hierarchy.
     pub async fn run(self) -> Result<(), CliError> {
         let selected_user = context::selected_user()?;
-        let client = client::ApiClient::new(self.api_url, self.api_version, selected_user)?;
+        let client =
+            client::ApiClient::new(self.api_url, self.api_version, selected_user, self.token)?;
         self.command.run(&client).await
     }
 }
@@ -112,8 +117,6 @@ mod tests {
                 "propose",
                 "--task-id",
                 id,
-                "--agent-id",
-                id,
                 "--lease-epoch",
                 "1",
                 "--result-sha",
@@ -125,8 +128,6 @@ mod tests {
                 "changes",
                 "propose",
                 "--task-id",
-                id,
-                "--agent-id",
                 id,
                 "--lease-epoch",
                 "2",
@@ -143,11 +144,13 @@ mod tests {
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
         }
         // Every field that identifies the proposal is required, and ids are UUIDs.
+        assert!(Cli::try_parse_from(["magentos", "changes", "propose", "--task-id", id,]).is_err());
+        assert!(Cli::try_parse_from(["magentos", "changes", "get", "--change-id", "x"]).is_err()); // The proposer comes from the token, so the flag no longer exists.
         assert!(
             Cli::try_parse_from([
                 "magentos",
-                "changes",
-                "propose",
+                "tasks",
+                "claim",
                 "--task-id",
                 id,
                 "--agent-id",
@@ -155,7 +158,39 @@ mod tests {
             ])
             .is_err()
         );
-        assert!(Cli::try_parse_from(["magentos", "changes", "get", "--change-id", "x"]).is_err());
+    }
+
+    #[test]
+    fn parses_agent_commands_and_the_global_token() {
+        let id = "00000000-0000-0000-0000-000000000000";
+
+        for args in [
+            vec![
+                "agents",
+                "create",
+                "--project-id",
+                id,
+                "--name",
+                "claude-code",
+            ],
+            vec!["agents", "list", "--project-id", id],
+            vec!["agents", "disable", "--agent-id", id],
+            vec![
+                "agents",
+                "tokens",
+                "issue",
+                "--agent-id",
+                id,
+                "--expires-in-seconds",
+                "3600",
+            ],
+            vec!["agents", "tokens", "list", "--agent-id", id],
+            vec!["agents", "tokens", "revoke", "--token-id", id],
+            vec!["--token", "mag_x", "tasks", "claim", "--task-id", id],
+        ] {
+            let command = std::iter::once("magentos").chain(args.iter().copied());
+            assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
     }
 
     #[test]

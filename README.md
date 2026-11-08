@@ -8,6 +8,7 @@ The initial foundation provides:
 - PostgreSQL-backed organizations, users, projects, repositories, Git connections, tasks, and task leases;
 - nested groups of users inside organizations, and key/value tags on projects, repositories, and tasks;
 - tasks that resolve to their repository's owner and Git connection, with optional tracker links;
+- bearer-token authentication: an operator token, and per-agent tokens scoped to one project, hashed at rest and revocable; the lease holder is the authenticated agent;
 - lease claim, renew, and release fenced by monotonic epochs for stale-worker rejection;
 - proposed changes: an agent that holds a lease publishes a branch, and Magentos checks with the Git host that the branch carries the proposed commit and builds on the task's base before it records the change;
 - a GitHub adapter that can also open pull requests, read check runs, and merge only a pinned commit (not exposed through the API yet);
@@ -25,6 +26,7 @@ docker compose up --build
 In a second terminal, create an organization, then a project it owns:
 
 ```bash
+export MAGENTOS_TOKEN="<MAGENTOS_OPERATOR_TOKEN from .env>"
 cargo run --package magentos-cli -- organizations create --name example
 cargo run --package magentos-cli -- projects create --name example \
   --owner-type organization --owner-id <organization-id>

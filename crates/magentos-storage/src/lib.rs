@@ -13,7 +13,7 @@ mod tags;
 pub use change_log::{ChangeContext, with_change_context};
 pub use changes::ChangeProposalTarget;
 use chrono::{DateTime, Duration, Utc};
-use command::{Executed, NewEvent, request_hash};
+use command::{Audited, Executed, NewEvent, request_hash};
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod, ConnectionId,
     ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
@@ -21,8 +21,9 @@ use magentos_contracts::{
     CreateUserRequest, DeleteResourceResponse, LeaseResponse, OrganizationId, OrganizationResponse,
     ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
     RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagSelector, TaskDetailResponse,
-    TaskExternalLinkResponse, TaskId, TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
+    SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagSelector, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskRepositoryResponse,
+    TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
 use sha2::{Digest, Sha256};
@@ -39,6 +40,7 @@ const OAUTH_START_SCOPE: &str = "connections.oauth.start";
 const OAUTH_CONSUME_SCOPE: &str = "connections.oauth.consume";
 const PROJECT_CREATE_SCOPE: &str = "projects.create";
 const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
+const REPOSITORY_SET_CONNECTION_SCOPE: &str = "repositories.set_connection";
 const TASK_CREATE_SCOPE: &str = "tasks.create";
 const TASK_CLAIM_SCOPE: &str = "tasks.claim";
 const TASK_RENEW_SCOPE: &str = "tasks.renew";
@@ -1024,6 +1026,88 @@ impl Store {
         .await?
         .ok_or(StorageError::RepositoryNotFound)?;
         row.try_into()
+    }
+
+    /// Points a repository at another connection, or detaches it from any.
+    ///
+    /// The connection must be one the repository's project may use, the rule
+    /// that governs repository creation. The change log keeps the previous
+    /// connection, and the emitted event names it too. Repeating the same key
+    /// and input returns the original result.
+    pub async fn set_repository_connection(
+        &self,
+        repository_id: RepositoryId,
+        request: SetRepositoryConnectionRequest,
+        actor: Option<UserId>,
+        idempotency_key: &str,
+    ) -> Result<RepositoryResponse, StorageError> {
+        let hash = request_hash(REPOSITORY_SET_CONNECTION_SCOPE, &(repository_id, &request))?;
+        self.run_command(
+            REPOSITORY_SET_CONNECTION_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let (project_id, previous_connection_id) =
+                    sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+                        "SELECT project_id, connection_id FROM repositories
+                         WHERE id = $1 FOR UPDATE",
+                    )
+                    .bind(repository_id.0)
+                    .fetch_optional(&mut **transaction)
+                    .await?
+                    .ok_or(StorageError::RepositoryNotFound)?;
+                if let Some(connection_id) = request.connection_id {
+                    // Checked under the repository lock so that the decision and
+                    // the write see the same project.
+                    let usable = sqlx::query_scalar::<_, bool>(
+                        "SELECT COALESCE(
+                             connection.project_id = project.id
+                             OR connection.user_id = project.user_id
+                             OR connection.organization_id = project.organization_id,
+                             FALSE)
+                         FROM connections connection
+                         JOIN projects project ON project.id = $2
+                         WHERE connection.id = $1",
+                    )
+                    .bind(connection_id.0)
+                    .bind(project_id)
+                    .fetch_optional(&mut **transaction)
+                    .await?
+                    .ok_or(StorageError::ConnectionNotFound)?;
+                    if !usable {
+                        return Err(StorageError::ConnectionNotUsable);
+                    }
+                }
+                let row = sqlx::query_as::<_, RepositoryRow>(
+                    "UPDATE repositories SET connection_id = $2 WHERE id = $1
+                     RETURNING id, project_id, name, git_remote_url, default_ref, connection_id, created_at",
+                )
+                .bind(repository_id.0)
+                .bind(request.connection_id.map(|id| id.0))
+                .fetch_one(&mut **transaction)
+                .await?;
+
+                let response = RepositoryResponse::try_from(row)?;
+                let event = NewEvent::new(
+                    "repository",
+                    response.id.0,
+                    "magentos.repository.connection_changed.v1",
+                    &Audited::new(
+                        actor,
+                        &RepositoryConnectionChanged {
+                            previous_connection_id: previous_connection_id.map(ConnectionId),
+                            repository: &response,
+                        },
+                    ),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Lists repositories oldest first, optionally filtered by project or tag.
@@ -2232,6 +2316,14 @@ impl From<UserRow> for UserResponse {
             created_at: row.created_at,
         }
     }
+}
+
+/// Payload of `magentos.repository.connection_changed.v1`.
+#[derive(serde::Serialize)]
+struct RepositoryConnectionChanged<'a> {
+    previous_connection_id: Option<ConnectionId>,
+    #[serde(flatten)]
+    repository: &'a RepositoryResponse,
 }
 
 #[derive(FromRow)]

@@ -26,7 +26,8 @@ In a second terminal, create an organization, then a project it owns:
 
 ```bash
 cargo run --package magentos-cli -- organizations create --name example
-cargo run --package magentos-cli -- projects create --name example \n  --owner-type organization --owner-id <organization-id>
+cargo run --package magentos-cli -- projects create --name example \
+  --owner-type organization --owner-id <organization-id>
 ```
 
 A task, its lease, and its Git connection are covered in [API conventions](docs/API.md#tasks-and-the-authority-chain).

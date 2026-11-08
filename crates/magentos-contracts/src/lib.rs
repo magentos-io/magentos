@@ -492,6 +492,29 @@ pub struct ListRepositoriesResponse {
     pub repositories: Vec<RepositoryResponse>,
 }
 
+/// Request for changing the connection a repository uses for Git access.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetRepositoryConnectionRequest {
+    /// Connection to use from now on, or `null` to detach the repository from
+    /// any connection. The field is required, so an empty body cannot detach
+    /// a repository by accident.
+    #[serde(deserialize_with = "required_nullable")]
+    pub connection_id: Option<ConnectionId>,
+}
+
+/// Deserializes a field that must be present but may be `null`.
+///
+/// Serde treats a missing `Option` field as `None` unless a custom
+/// deserializer is set, so this one exists to make the field mandatory.
+fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}
+
 /// Request for creating a task from a fixed Git object.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateTaskRequest {
@@ -762,9 +785,9 @@ pub enum ValidationError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, ValidationError,
-        validate_connection_credential, validate_git_sha, validate_lease_epoch,
-        validate_list_limit,
+        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest,
+        SetRepositoryConnectionRequest, ValidationError, validate_connection_credential,
+        validate_git_sha, validate_lease_epoch, validate_list_limit,
     };
 
     #[test]
@@ -885,5 +908,24 @@ mod tests {
         assert!(ConnectionProvider::new("github").is_ok());
         assert!(ConnectionProvider::new("self_hosted_git").is_ok());
         assert!(ConnectionProvider::new("GitHub").is_err());
+    }
+
+    #[test]
+    fn a_repository_connection_change_must_name_the_connection_or_null() {
+        let id = uuid::Uuid::new_v4();
+        let set: SetRepositoryConnectionRequest =
+            serde_json::from_value(serde_json::json!({ "connection_id": id })).unwrap();
+        assert_eq!(set.connection_id.map(|id| id.0), Some(id));
+
+        let detach: SetRepositoryConnectionRequest =
+            serde_json::from_value(serde_json::json!({ "connection_id": null })).unwrap();
+        assert!(detach.connection_id.is_none());
+
+        for body in [
+            serde_json::json!({}),
+            serde_json::json!({ "connection_id": null, "repository_id": id }),
+        ] {
+            assert!(serde_json::from_value::<SetRepositoryConnectionRequest>(body).is_err());
+        }
     }
 }

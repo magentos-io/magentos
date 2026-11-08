@@ -97,6 +97,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(repositories::get::handler).delete(delete::repository),
         )
         .route(
+            "/repositories/{repository_id}/connection",
+            put(repositories::connection::set),
+        )
+        .route(
             "/tasks",
             post(tasks::create::handler).get(tasks::list::handler),
         )

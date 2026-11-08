@@ -105,6 +105,47 @@ docker compose config --quiet
 
 Without `DATABASE_URL`, `cargo test --workspace` fails in `magentos-storage`.
 
+## End-to-end run
+
+`scripts/e2e.sh` drives the real `magentos-api` and `magentos-cli` binaries
+through organizations, connections, leases, change proposals, and a repository
+connection switch. It runs against a throwaway database and a fake GitHub, so
+it never touches real GitHub or your development data:
+
+```bash
+docker compose up -d postgres
+scripts/e2e.sh
+```
+
+It needs bash (Git Bash on Windows), curl, and Python 3.9 or later; it builds
+the binaries first. The script creates a database named `magentos_e2e_*` on the
+server in `E2E_ADMIN_DATABASE_URL` (by default the Compose PostgreSQL), starts
+the API on a free port with a random `MAGENTOS_SECRET_KEY`, prints one line per
+check, and exits non-zero if any fails. It drops the database and its work
+directory under `target/e2e/` afterwards. Useful variables:
+
+| Variable | Effect |
+|---|---|
+| `E2E_SKIP_BUILD=1` | Reuse the binaries already in `target/debug` |
+| `E2E_KEEP=1` | Keep the database and `target/e2e/<run>/` (API log, fake log) for inspection |
+| `E2E_ADMIN_DATABASE_URL` | Server on which to create the throwaway database |
+| `E2E_PSQL` | Command that runs `psql` on that server; default: a local `psql`, else the one in the Compose container |
+
+`scripts/fake_github.py` is the fake GitHub: an in-memory commit graph that
+serves refs, compare, pull requests, check runs, and SHA-pinned merges the way
+the GitHub adapter expects, with a control API under `/_fake` to push commits,
+move branches, add check runs, and read a log of the requests it received. It
+uses the Python standard library only and can run on its own:
+
+```bash
+python scripts/fake_github.py --port 9999 --token test-token
+```
+
+A GitHub connection reaches it with `--provider-config '{"base_url": "http://127.0.0.1:9999"}'`,
+which the API accepts only when started with
+`MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS=1`. The module docstring lists the control
+routes.
+
 ## Stop local services
 
 ```bash

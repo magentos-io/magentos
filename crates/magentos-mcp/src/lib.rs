@@ -1,0 +1,46 @@
+//! MCP adapter that lets coding agents drive Magentos over stdio.
+//!
+//! The server is a thin translation layer: every tool calls one agent route of
+//! the HTTP API with the agent's own token, and every rule stays in the API.
+//! Configuration comes only from the environment (see [`config`]). Standard
+//! output carries only MCP messages; logs go to standard error.
+
+pub mod client;
+pub mod config;
+pub mod tools;
+
+use rmcp::ServiceExt;
+use tracing_subscriber::EnvFilter;
+
+pub use client::{ApiClient, ToolError};
+pub use config::{Config, ConfigError};
+pub use tools::MagentosTools;
+
+/// Log filter used when `RUST_LOG` is unset.
+///
+/// `rmcp` logs whole requests and results at `debug`. That would copy task
+/// data into the client's logs, and a client that never reads standard error
+/// would block the server once the pipe fills, so it stays at `warn`.
+pub const DEFAULT_LOG_FILTER: &str = "info,rmcp=warn";
+
+/// Sends logs to standard error, which MCP clients keep apart from the protocol.
+pub fn init_logging() {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
+        )
+        .init();
+}
+
+/// Serves the tools over standard input and output until the client disconnects.
+pub async fn serve_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let api = ApiClient::new(&config)?;
+    tracing::info!(api = %config.api_url, "Magentos MCP server starting on stdio");
+    let running = MagentosTools::new(api)
+        .serve(rmcp::transport::stdio())
+        .await?;
+    running.waiting().await?;
+    Ok(())
+}

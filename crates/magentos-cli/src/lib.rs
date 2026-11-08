@@ -139,6 +139,7 @@ mod tests {
                 "retry-1",
             ],
             vec!["changes", "get", "--change-id", id],
+            vec!["changes", "list", "--task-id", id],
         ] {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");

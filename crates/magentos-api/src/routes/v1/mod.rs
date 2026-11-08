@@ -120,6 +120,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/changes", post(changes::propose::handler))
+        .route("/changes", get(changes::list::handler))
         .route("/changes/{change_id}", get(changes::get::handler))
         .route("/logs", get(logs::list))
         .route("/logs/{entry_id}", get(logs::get))

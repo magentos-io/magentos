@@ -30,6 +30,7 @@ pub struct ProposeChangeRequest {
 
 /// Persisted change returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ChangeResponse {
     /// Stable change identifier.
     pub id: ChangeId,
@@ -51,6 +52,22 @@ pub struct ChangeResponse {
     pub version: i64,
     /// When the change was proposed.
     pub created_at: DateTime<Utc>,
+}
+
+/// Filter for listing changes: the task whose changes to return.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListChangesQuery {
+    /// Task whose changes to list.
+    pub task_id: TaskId,
+}
+
+/// Every change proposed for one task, oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ListChangesResponse {
+    /// The task's changes, including stale and rejected ones.
+    pub changes: Vec<ChangeResponse>,
 }
 
 /// Validates the parts of a proposal that do not need the task.

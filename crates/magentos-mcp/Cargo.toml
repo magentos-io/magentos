@@ -1,0 +1,29 @@
+[package]
+name = "magentos-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+magentos-contracts = { path = "../magentos-contracts", features = ["schemars"] }
+reqwest.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+magentos-api = { path = "../magentos-api" }
+magentos-domain = { path = "../magentos-domain" }
+magentos-storage = { path = "../magentos-storage" }
+sqlx.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+wiremock.workspace = true

@@ -764,6 +764,73 @@ async fn an_unknown_change_is_not_found(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_tasks_changes_are_listed_oldest_first(pool: PgPool) {
+    let (store, task_id) = setup(&pool).await;
+    // A second task in the same repository, whose changes must not show up.
+    let repository_id = store
+        .get_task(task_id, None)
+        .await
+        .unwrap()
+        .task
+        .repository_id;
+    let other_task = store
+        .create_task(
+            CreateTaskRequest {
+                repository_id,
+                title: "other".to_owned(),
+                base_sha: BASE_SHA.to_owned(),
+                external_link: None,
+            },
+            "other-task",
+        )
+        .await
+        .unwrap()
+        .id;
+    insert_change(&pool, task_id, &sha(1), "stale").await;
+    insert_change(&pool, other_task, &sha(9), "proposed").await;
+    insert_change(&pool, task_id, &sha(2), "proposed").await;
+
+    let changes = store.list_proposed_changes(task_id, None).await.unwrap();
+
+    let listed: Vec<_> = changes
+        .iter()
+        .map(|change| (change.result_sha.as_str(), change.status.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [(sha(1).as_str(), "stale"), (sha(2).as_str(), "proposed")]
+    );
+    assert!(changes.iter().all(|change| change.task_id == task_id));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_without_changes_lists_none(pool: PgPool) {
+    let (store, task_id) = setup(&pool).await;
+    let project = store.get_task(task_id, None).await.unwrap().project_id;
+
+    let changes = store
+        .list_proposed_changes(task_id, Some(project))
+        .await
+        .unwrap();
+
+    assert!(changes.is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listing_another_projects_task_or_an_unknown_one_is_not_found(pool: PgPool) {
+    let (store, task_id) = setup(&pool).await;
+    insert_change(&pool, task_id, &sha(1), "proposed").await;
+
+    for (task, scope) in [
+        (task_id, Some(ProjectId(Uuid::new_v4()))),
+        (TaskId(Uuid::new_v4()), None),
+    ] {
+        let error = store.list_proposed_changes(task, scope).await.unwrap_err();
+        assert!(matches!(error, StorageError::TaskNotFound), "{error:?}");
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let change = store

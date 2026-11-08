@@ -13,10 +13,11 @@ use std::net::SocketAddr;
 pub use auth::MIN_OPERATOR_TOKEN_LENGTH;
 use auth::OperatorToken;
 
+use axum::Router;
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use routes::router;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
 use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
@@ -45,17 +46,7 @@ pub async fn serve(
         .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
-    let state = AppState::with_policy(
-        pool,
-        secret_cipher,
-        tracker_policy,
-        OperatorToken::new(operator_token),
-    );
-    let app = router(state)
-        .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(TraceLayer::new_for_http());
-
+    let app = app(pool, secret_cipher, tracker_policy, operator_token);
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!(%bind_address, "Magentos API listening");
     axum::serve(listener, app)
@@ -64,6 +55,28 @@ pub async fn serve(
         .expect("HTTP server must run until shutdown");
 
     Ok(())
+}
+
+/// Builds the complete HTTP application over an already migrated pool.
+///
+/// [`serve`] uses this; tests of other adapters, such as the MCP server, use it
+/// to run the real API in-process on a port of their choosing.
+pub fn app(
+    pool: PgPool,
+    secret_cipher: SecretCipher,
+    tracker_policy: BaseUrlPolicy,
+    operator_token: &str,
+) -> Router {
+    let state = AppState::with_policy(
+        pool,
+        secret_cipher,
+        tracker_policy,
+        OperatorToken::new(operator_token),
+    );
+    router(state)
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        .layer(TraceLayer::new_for_http())
 }
 
 async fn shutdown_signal() {

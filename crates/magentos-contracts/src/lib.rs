@@ -32,6 +32,7 @@ macro_rules! id_type {
         #[doc = concat!("Opaque identifier for a ", stringify!($name), " resource.")]
         #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
         #[serde(transparent)]
+        #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
         pub struct $name(pub Uuid);
     };
 }
@@ -218,6 +219,7 @@ pub struct ListUsersResponse {
 /// Exactly one principal that owns a project.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "owner_type", content = "owner_id", rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum ProjectOwner {
     /// An organization owns the project.
     Organization(OrganizationId),
@@ -549,6 +551,7 @@ pub struct TaskExternalLinkRequest {
 
 /// Persisted tracker link returned with a task.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskExternalLinkResponse {
     /// Provider kind of the connection that reaches the tracker.
     pub provider: String,
@@ -562,6 +565,7 @@ pub struct TaskExternalLinkResponse {
 
 /// Persisted task returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskResponse {
     /// Stable task identifier.
     pub id: TaskId,
@@ -592,6 +596,7 @@ pub struct ClaimTaskRequest {
 
 /// Lease result returned after a successful or idempotently replayed claim.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ClaimTaskResponse {
     /// Claimed task.
     pub task_id: TaskId,
@@ -608,6 +613,7 @@ pub struct ClaimTaskResponse {
 /// Credentials are never included; `connection_id` only identifies which
 /// permitted connection serves the repository.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskRepositoryResponse {
     /// Repository containing the task's baseline.
     pub id: RepositoryId,
@@ -621,6 +627,7 @@ pub struct TaskRepositoryResponse {
 
 /// Current lease on a task.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct LeaseResponse {
     /// Agent holding, or last holding, the lease.
     pub holder_id: AgentId,
@@ -635,6 +642,7 @@ pub struct LeaseResponse {
 /// The chain runs task, repository, project, direct owner, and the repository's
 /// Git connection.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskDetailResponse {
     /// The task itself.
     #[serde(flatten)]
@@ -666,6 +674,7 @@ pub struct ListTasksQuery {
 
 /// Tasks matching a [`ListTasksQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ListTasksResponse {
     /// Matching tasks.
     pub tasks: Vec<TaskResponse>,

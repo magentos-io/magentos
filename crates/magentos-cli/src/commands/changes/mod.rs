@@ -1,6 +1,7 @@
 //! Change commands.
 
 pub(crate) mod get;
+pub(crate) mod list;
 pub(crate) mod propose;
 
 use clap::Subcommand;
@@ -14,6 +15,8 @@ pub(crate) enum Command {
     Propose(propose::Args),
     /// Read a proposed change.
     Get(get::Args),
+    /// List every change proposed for a task, oldest first.
+    List(list::Args),
 }
 
 impl Command {
@@ -22,6 +25,7 @@ impl Command {
         match self {
             Self::Propose(args) => propose::run(client, args).await,
             Self::Get(args) => get::run(client, args).await,
+            Self::List(args) => list::run(client, args).await,
         }
     }
 }

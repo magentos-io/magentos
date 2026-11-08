@@ -146,6 +146,21 @@ cli() {
     XDG_CONFIG_HOME="$WORK/config" "$CLI" "$@" >"$WORK/body"
 }
 
+# cli_code ARGS...: runs a CLI command as AS that must fail, and prints the API
+# error code it reports (the first upper-case word of its error output).
+cli_code() {
+  MAGENTOS_API_URL="$API" MAGENTOS_TOKEN="${AS:-$OPERATOR_TOKEN}" MAGENTOS_USER_ID="" \
+    XDG_CONFIG_HOME="$WORK/config" "$CLI" "$@" >/dev/null 2>"$WORK/cli.err" || true
+  grep -oE '[A-Z][A-Z_]{3,}' "$WORK/cli.err" | head -n 1
+}
+
+# mcp TOOL ARGUMENTS_JSON: one tool call through the real MCP server as AS; the
+# outcome lands in $WORK/body as {"is_error": ..., "content": ...}.
+mcp() {
+  MAGENTOS_API_URL="$API" MAGENTOS_TOKEN="$AS" \
+    "$PYTHON" -I scripts/mcp_call.py "$MCP" "$1" "$2" "$WORK/body"
+}
+
 wait_for() { # wait_for DESCRIPTION COMMAND...
   local description=$1
   shift
@@ -160,11 +175,12 @@ wait_for() { # wait_for DESCRIPTION COMMAND...
 # --- start everything --------------------------------------------------------
 
 if [[ ${E2E_SKIP_BUILD:-} != 1 ]]; then
-  echo "e2e: building magentos-api and magentos-cli" >&2
-  cargo build --quiet -p magentos-api -p magentos-cli
+  echo "e2e: building magentos-api, magentos-cli, and magentos-mcp" >&2
+  cargo build --quiet -p magentos-api -p magentos-cli -p magentos-mcp
 fi
 CLI=target/debug/magentos-cli
 SERVER=target/debug/magentos-api
+MCP=target/debug/magentos-mcp
 
 sql "CREATE DATABASE ${DATABASE}" >/dev/null
 
@@ -329,6 +345,42 @@ check "... and names its proposer from the token" "$(field proposed_by)" "$AGENT
 
 api GET "/v1/logs?request_id=${RUN}-propose&operation=changes.propose&table=changes"
 check "the change log attributes the proposal to its request" "$(field entries.0.record_key)" "$CHANGE"
+
+AS=$TOKEN_A cli changes list --task-id "$TASK"
+check "listing the task's changes finds the proposal" "$(field changes.0.id) $(field changes.1.id)" "$CHANGE null"
+
+# --- MCP adapter -------------------------------------------------------------
+
+echo "mcp"
+AS=$TOKEN_A mcp change_list "{\"task_id\": \"$TASK\"}"
+check "the MCP server lists the change under the agent's token" \
+  "$(field is_error) $(field content.changes.0.id)" "false $CHANGE"
+
+cli tasks create --repository-id "$REPOSITORY" --title "mcp task" --base-sha "$BASE_SHA"
+MCP_TASK=$(field id)
+AS=$TOKEN_A mcp task_claim "{\"task_id\": \"$MCP_TASK\"}"
+check "an agent claims through MCP" "$(field is_error) $(field content.lease_epoch)" "false 1"
+
+AS=$TOKEN_A mcp task_renew "{\"task_id\": \"$MCP_TASK\", \"lease_epoch\": 2}"
+MCP_CODE=$(field content.code)
+CLI_CODE=$(AS=$TOKEN_A cli_code tasks renew --task-id "$MCP_TASK" --lease-epoch 2)
+check "MCP and the CLI report a stale epoch with the same code" "$MCP_CODE $CLI_CODE" "STALE_LEASE STALE_LEASE"
+
+AS=$TOKEN_B mcp task_release "{\"task_id\": \"$MCP_TASK\", \"lease_epoch\": 1}"
+MCP_CODE=$(field content.code)
+CLI_CODE=$(AS=$TOKEN_B cli_code tasks release --task-id "$MCP_TASK" --lease-epoch 1)
+check "... another agent's release with the same code" "$MCP_CODE $CLI_CODE" "CONFLICT CONFLICT"
+
+MISSING=$(uuid)
+AS=$TOKEN_A mcp task_get "{\"task_id\": \"$MISSING\"}"
+MCP_CODE=$(field content.code)
+CLI_CODE=$(AS=$TOKEN_A cli_code tasks get --task-id "$MISSING")
+check "... and an unknown task with the same code" "$MCP_CODE $CLI_CODE" "NOT_FOUND NOT_FOUND"
+
+AS=$TOKEN_A mcp task_release "{\"task_id\": \"$MCP_TASK\", \"lease_epoch\": 1, \"token\": \"$TOKEN_B\"}"
+check "an argument outside the tool's schema is refused" "$(field content.code)" VALIDATION_FAILED
+AS=$TOKEN_A mcp task_release "{\"task_id\": \"$MCP_TASK\", \"lease_epoch\": 1}"
+check "the holder releases through MCP" "$(field is_error) $(field content.status)" "false ready"
 
 # --- changing a repository's connection ----------------------------------------
 

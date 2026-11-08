@@ -194,7 +194,9 @@ impl MagentosTools {
         answer(self.api.list_tasks(&filter).await)
     }
 
-    /// Reads a task with its repository and current lease.
+    /// Reads a task with its repository and lease. After a release or expiry
+    /// the lease still shows the last holder with a past `expires_at`: the
+    /// task is free to claim when its `status` is `ready`.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<TaskGetArgs>()

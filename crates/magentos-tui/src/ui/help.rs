@@ -5,7 +5,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::{Line, Span},
-    widgets::{Block, Cell, Paragraph, Row, Table},
+    widgets::{Block, Cell, Paragraph, Row, Table, Wrap},
 };
 
 use magentos_ops::CATALOG;
@@ -58,11 +58,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         ));
     }
     frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .title(" Operations ")
-                .border_style(theme.dim),
-        ),
+        Paragraph::new(lines)
+            .block(
+                Block::bordered()
+                    .title(" Operations ")
+                    .border_style(theme.dim),
+            )
+            .wrap(Wrap { trim: true }),
         operations,
     );
 }

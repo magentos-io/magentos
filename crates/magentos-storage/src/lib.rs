@@ -24,7 +24,7 @@ use magentos_contracts::{
     ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
     RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
     SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagSelector, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
+    TagSelector, TaskCursor, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
     TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
@@ -1646,15 +1646,15 @@ impl Store {
     pub async fn list_tasks(
         &self,
         project: Option<ProjectId>,
-        repository_id: Option<RepositoryId>,
-        status: Option<TaskStatus>,
-        tag: Option<&TagSelector>,
-        limit: Option<u32>,
-    ) -> Result<Vec<TaskListItem>, StorageError> {
-        let limit = limit
+        filter: &TaskListFilter,
+    ) -> Result<TaskPage, StorageError> {
+        let limit = filter
+            .limit
             .unwrap_or(DEFAULT_TASK_LIST_LIMIT)
             .clamp(1, MAX_TASK_LIST_LIMIT);
-        let rows = sqlx::query_as::<_, TaskListRow>(
+        let tag = filter.tag.as_ref();
+        // One row more than the page tells whether another page follows.
+        let mut rows = sqlx::query_as::<_, TaskListRow>(
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
@@ -1674,19 +1674,33 @@ impl Store {
                AND ($6::uuid IS NULL OR repository_id IN (
                    SELECT id FROM repositories WHERE project_id = $6
                ))
+               AND ($8::uuid IS NULL OR repository_id IN (
+                   SELECT id FROM repositories WHERE project_id = $8
+               ))
+               AND ($9::timestamptz IS NULL OR (created_at, tasks.id) > ($9, $10::uuid))
              ORDER BY created_at, tasks.id
              LIMIT $5",
         )
-        .bind(repository_id.map(|id| id.0))
-        .bind(status.map(TaskStatus::as_str))
+        .bind(filter.repository_id.map(|id| id.0))
+        .bind(filter.status.map(TaskStatus::as_str))
         .bind(tag.map(|tag| tag.key.as_str()))
         .bind(tag.and_then(|tag| tag.value.as_deref()))
-        .bind(i64::from(limit))
+        .bind(i64::from(limit) + 1)
         .bind(project.map(|id| id.0))
         .bind(TASK_LEASE_RESOURCE_TYPE)
+        .bind(filter.project_id.map(|id| id.0))
+        .bind(filter.after.map(|cursor| cursor.created_at))
+        .bind(filter.after.map(|cursor| cursor.id.0))
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(TaskListItem::from).collect())
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        let tasks: Vec<TaskListItem> = rows.into_iter().map(TaskListItem::from).collect();
+        let next = more.then(|| tasks.last()).flatten().map(|item| TaskCursor {
+            created_at: item.task.created_at,
+            id: item.task.id,
+        });
+        Ok(TaskPage { tasks, next })
     }
 
     /// Deletes an organization and, when requested, its owned resource context.
@@ -2597,6 +2611,32 @@ struct TaskRow {
     status: String,
     version: i64,
     created_at: DateTime<Utc>,
+}
+
+/// Filters for [`Store::list_tasks`]; the caller's project scope is separate.
+#[derive(Debug, Default)]
+pub struct TaskListFilter {
+    /// Restrict to the repositories of one project.
+    pub project_id: Option<ProjectId>,
+    /// Restrict to one repository.
+    pub repository_id: Option<RepositoryId>,
+    /// Restrict to one lifecycle state.
+    pub status: Option<TaskStatus>,
+    /// Restrict to tasks carrying a tag.
+    pub tag: Option<TagSelector>,
+    /// Start after this place in the listing.
+    pub after: Option<TaskCursor>,
+    /// Maximum number of tasks; defaults to 50 and is capped at 200.
+    pub limit: Option<u32>,
+}
+
+/// One page of tasks, oldest first.
+#[derive(Debug)]
+pub struct TaskPage {
+    /// The page's tasks.
+    pub tasks: Vec<TaskListItem>,
+    /// Where the next page starts, if another follows.
+    pub next: Option<TaskCursor>,
 }
 
 #[derive(FromRow)]

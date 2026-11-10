@@ -557,10 +557,23 @@ direct user or organization owner; otherwise the request fails with
 one task only. Magentos stays authoritative for execution state; the link only
 identifies the ticket.
 
-`GET /v1/tasks` accepts `repository_id`, `status` (`ready`, `claimed`,
-`running`, `blocked`, `change_proposed`, `completed`, `failed`, `cancelled`),
-and `limit` (default 50, maximum 200, zero is rejected). Tasks are returned
-oldest first as `{"tasks": [...]}`. Each task carries its current `lease`
+`GET /v1/tasks` accepts `project_id`, `repository_id`, `status` (`ready`,
+`claimed`, `running`, `blocked`, `change_proposed`, `completed`, `failed`,
+`cancelled`), `tag`, and `limit` (default 50, maximum 200, zero is rejected).
+Tasks are returned oldest first as `{"tasks": [...]}`. When more tasks match,
+the response also carries `next_after`; pass it as `after` to read the next
+page. Treat it as opaque: it names a place in the listing, so it stays valid
+when tasks are created or deleted meanwhile, and a value the API did not send
+returns `400 VALIDATION_FAILED`.
+
+```bash
+curl -sS "http://127.0.0.1:8080/v1/tasks?project_id=$project_id&limit=200" \
+  -H "Authorization: Bearer $MAGENTOS_TOKEN"
+# {"tasks": [...], "next_after": "2026-11-10T14:00:00.123456Z_0d6d3ecf-..."}
+curl -sS "http://127.0.0.1:8080/v1/tasks?project_id=$project_id&limit=200&after=$next_after" \
+  -H "Authorization: Bearer $MAGENTOS_TOKEN"
+```
+ Each task carries its current `lease`
 (`holder_id`, `epoch`, `expires_at`, and so on), or `null` if it was never
 claimed. A lease stays after release with its `expires_at` in the past, so
 compare it with the task's `status` and the clock: a `claimed` or `running`
@@ -673,7 +686,7 @@ listing shows the change the first attempt created. A task of another project
 returns `404 NOT_FOUND`.
 
 Without `task_id`, the listing spans tasks: an agent sees its project's
-changes, the operator every change. It accepts `repository_id`, `status`
+changes, the operator every change. It accepts `project_id`, `repository_id`, `status`
 (`proposed`, `validating`, `validated`, `integrated`, `stale`, `rejected`), and
 `limit` (default 50, maximum 200, zero is rejected); one task's changes are all
 returned unless `limit` is given. `GET /v1/changes?status=proposed` is the

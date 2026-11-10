@@ -1,9 +1,7 @@
 //! What waits on the operator, worked out from the cached reads.
 
 use chrono::{DateTime, Duration, Utc};
-use magentos_contracts::{ChangeId, LeaseResponse, TaskId, TaskListItem};
-
-use super::store::Store;
+use magentos_contracts::{ChangeId, ChangeResponse, LeaseResponse, TaskId, TaskListItem};
 
 /// Task states in which a live lease is expected.
 const LEASED_STATES: [&str; 2] = ["claimed", "running"];
@@ -69,20 +67,25 @@ impl Kind {
 }
 
 /// Everything that waits on the operator at `now`, most urgent first, then
-/// oldest first.
-pub fn needs_you(store: &Store, now: DateTime<Utc>) -> Vec<Item> {
-    let mut items: Vec<Item> = store
-        .tasks()
+/// oldest first: among `tasks`, and the `open_changes`, whose task `title`
+/// names.
+pub fn needs_you(
+    tasks: &[TaskListItem],
+    open_changes: &[ChangeResponse],
+    title: impl Fn(TaskId) -> String,
+    now: DateTime<Utc>,
+) -> Vec<Item> {
+    let mut items: Vec<Item> = tasks
         .iter()
         .filter_map(|item| task_item(item, now))
         .collect();
-    items.extend(store.open_changes().iter().map(|change| Item {
+    items.extend(open_changes.iter().map(|change| Item {
         kind: Kind::OpenChange {
             change_id: change.id,
             status: change.status.clone(),
         },
         task_id: change.task_id,
-        title: title(store, change.task_id),
+        title: title(change.task_id),
         since: change.created_at,
     }));
     items.sort_by(|a, b| {
@@ -123,12 +126,6 @@ fn task_item(item: &TaskListItem, now: DateTime<Utc>) -> Option<Item> {
     })
 }
 
-fn title(store: &Store, task_id: TaskId) -> String {
-    store
-        .listed_task(task_id)
-        .map_or_else(|| short_id(task_id.0), |item| item.task.title.clone())
-}
-
 /// Whether `lease` still protects its holder at `now`, and for how long.
 pub fn lease_left(lease: &LeaseResponse, now: DateTime<Utc>) -> Option<Duration> {
     let left = lease.expires_at - now;
@@ -142,12 +139,8 @@ pub fn short_id(id: uuid::Uuid) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, needs_you};
-    use crate::core::{
-        fixtures::{change, now, task},
-        query::{Answer, Query},
-        store::Store,
-    };
+    use super::{Kind, needs_you, short_id};
+    use crate::core::fixtures::{change, now, task};
 
     #[test]
     fn stuck_leases_come_first_and_live_ones_are_not_listed() {
@@ -157,14 +150,15 @@ mod tests {
         let failed = task("failed", "failed", None);
         let ready = task("ready", "ready", Some(-600));
         let change = change(working.task.id, "proposed");
-        let mut store = Store::default();
-        store.seed(
-            Query::Tasks,
-            Answer::Tasks(vec![working, failed, stuck, ready]),
-        );
-        store.seed(Query::OpenChanges, Answer::OpenChanges(vec![change]));
+        let tasks = [working, failed, stuck, ready];
+        let title = |id| {
+            tasks
+                .iter()
+                .find(|item| item.task.id == id)
+                .map_or_else(|| short_id(id.0), |item| item.task.title.clone())
+        };
 
-        let items = needs_you(&store, now);
+        let items = needs_you(&tasks, &[change], title, now);
 
         let titles: Vec<&str> = items.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(titles, ["stuck", "failed", "working"]);

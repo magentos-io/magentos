@@ -21,7 +21,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: 
     match app.store.task(view.id) {
         Some(task) => details(frame, detail, app, task, theme),
         None => {
-            let text = match app.store.error(Query::Task(view.id)) {
+            let text = match app.store.error(&Query::Task(view.id)) {
                 Some(error) => Line::styled(error.to_string(), theme.danger),
                 None => Line::styled("loading…", theme.dim),
             };

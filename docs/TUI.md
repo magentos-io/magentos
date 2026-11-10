@@ -26,9 +26,10 @@ command. `NO_COLOR` turns colors off.
   `running` whose lease expired (stuck until claimed again or released),
   `failed` and `blocked` tasks, and changes still `proposed`, `validating`, or
   `validated`. *Tasks* lists every task with its state, holder, and lease
-  countdown; `/` filters it by title, state, or ID prefix. In a wide pane, a
-  *Model* column shows the harness and model each holder declared when it
-  claimed the task, once any holder declared one.
+  countdown, oldest first. In a wide pane, a *Model* column shows the harness
+  and model each holder declared when it claimed the task, once any holder
+  declared one. The list loads 200 tasks at a time: moving onto the last
+  loaded task loads the next 200, up to 2,000.
 - **Task** shows the task, its repository, base, lease, tracker link, and
   tags, then its changes and its change-log history (`tab` switches). History
   rows show short values as `status claimed→ready`. The lease line and each
@@ -46,6 +47,30 @@ task, and when the selected task leaves a list, its neighbour is selected.
 
 The header shows whether live updates are flowing (`● live`), how many items
 need you, how many operations are in flight, and the API URL.
+
+## Scope and filters
+
+The console shows every project until you narrow it from the command line
+(`:`):
+
+- `:project acme` shows one project, and `:repo web` one repository, by name
+  or ID prefix. The header names the scope.
+- `:repo` with no name widens back to the repository's project, and `:all` or
+  `:project` with no name shows everything again.
+
+The scope applies to every list: *Needs you*, *Tasks*, and the open changes.
+
+`/` filters the task list. A filter mixes words and two narrowing terms:
+
+```text
+status:failed tag:team=payments login
+```
+
+`status:` and `tag:` are sent to the API, so they narrow every page, not only
+the loaded ones. Words match the loaded tasks by title, state, or ID prefix.
+An unknown state or a malformed tag is refused and the filter stays as it was.
+*Needs you* ignores the filter: a stuck lease shows there whatever the list is
+narrowed to.
 
 ## Keys
 

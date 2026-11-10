@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use magentos_contracts::{
     AgentId, ChangeId, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeResponse, FieldChange,
-    LeaseResponse, RepositoryId, TaskId, TaskListItem, TaskResponse,
+    LeaseResponse, Mrn, ProjectId, ProjectResponse, RepositoryId, RepositoryResponse, TaskId,
+    TaskListItem, TaskResponse,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,6 +36,35 @@ pub fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListIt
             holder_harness: None,
             holder_model: None,
         }),
+    }
+}
+
+/// A project named `name`.
+pub fn project(name: &str) -> ProjectResponse {
+    let id = Uuid::new_v4();
+    ProjectResponse {
+        id: ProjectId(id),
+        mrn: Mrn::new("project", id),
+        name: name.to_owned(),
+        owner: None,
+        created_at: now(),
+    }
+}
+
+/// A repository named `name` in `project`.
+pub fn repository(project: ProjectId, name: &str) -> RepositoryResponse {
+    let id = Uuid::new_v4();
+    RepositoryResponse {
+        id: RepositoryId(id),
+        mrn: Mrn::new("repository", id),
+        project_id: project,
+        name: name.to_owned(),
+        git_remote_url: format!("https://github.com/acme/{name}.git")
+            .parse()
+            .unwrap(),
+        default_ref: "refs/heads/main".to_owned(),
+        connection_id: None,
+        created_at: now(),
     }
 }
 

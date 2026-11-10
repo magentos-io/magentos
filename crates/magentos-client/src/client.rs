@@ -5,10 +5,10 @@ use std::time::Duration;
 use magentos_contracts::{
     ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeId, ChangeLogPage,
     ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
-    DeleteResourceResponse, ListChangesQuery, ListChangesResponse, ListTagsResponse,
-    ListTasksResponse, MeResponse, ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse, TaskId,
-    TaskResponse, UpdateAgentRequest,
+    DeleteResourceResponse, ListChangesQuery, ListChangesResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, MeResponse, ProjectId,
+    ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, ResourceKind,
+    SetTagRequest, TagResponse, TaskDetailResponse, TaskId, TaskResponse, UpdateAgentRequest,
 };
 use reqwest::{
     RequestBuilder,
@@ -133,8 +133,11 @@ impl ClientBuilder {
 }
 
 /// Filters for [`ApiClient::list_tasks`], mirroring `GET /v1/tasks`.
-#[derive(Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct TaskFilter {
+    /// Restrict to the repositories of one project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
     /// Restrict to one repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<RepositoryId>,
@@ -144,6 +147,9 @@ pub struct TaskFilter {
     /// Restrict to tasks carrying a `key` or `key=value` tag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    /// Continue after the previous page: its `next_after`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
     /// Maximum number of tasks to return.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
@@ -327,6 +333,29 @@ impl ApiClient {
             .http
             .delete(self.route(&format!("tasks/{}", task_id.0)));
         self.keyed(request, key).await
+    }
+
+    /// `GET /v1/projects`: the first `limit` projects.
+    pub async fn list_projects(&self, limit: u32) -> Result<ListProjectsResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route("projects"))
+                .query(&[("limit", limit)]),
+        )
+        .await
+    }
+
+    /// `GET /v1/repositories`: the first `limit` repositories.
+    pub async fn list_repositories(
+        &self,
+        limit: u32,
+    ) -> Result<ListRepositoriesResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route("repositories"))
+                .query(&[("limit", limit)]),
+        )
+        .await
     }
 
     /// `GET /v1/tags/{resource}/{id}`: one resource's tags, ordered by key.

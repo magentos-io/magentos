@@ -36,6 +36,7 @@ pub fn affected(commit: &ChangeLogCommit) -> Vec<Query> {
                 Query::Task(task),
                 Query::Changes(task),
                 Query::History(task),
+                Query::Tags(task),
             ]);
         }
     }
@@ -98,6 +99,15 @@ mod tests {
             assert!(queries.contains(&query), "{query:?}");
         }
         assert!(!queries.contains(&Query::OpenChanges));
+    }
+
+    #[test]
+    fn a_tag_change_refreshes_its_tasks_tags() {
+        let task = Uuid::new_v4();
+
+        let queries = affected(&commit(&[("resource_tags", vec![task])]));
+
+        assert!(queries.contains(&Query::Tags(TaskId(task))));
     }
 
     #[test]

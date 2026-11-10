@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Utc};
 use magentos_client::ApiError;
 use magentos_contracts::{
-    ChangeId, ChangeLogCommit, ChangeLogEntryId, ResourceKind, TagKey, TagSelector, TaskId,
-    TaskListItem, capability,
+    ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeResponse, ResourceKind,
+    TagKey, TagSelector, TaskId, TaskListItem, capability,
 };
 use magentos_ops::{Danger, Operation};
 use serde_json::Value;
@@ -70,6 +70,8 @@ pub enum Effect {
     },
     /// Start following the change log, replacing any earlier stream.
     Follow,
+    /// Put text on the clipboard of the operator's terminal.
+    Copy(String),
 }
 
 /// Where the live updates stand.
@@ -86,6 +88,7 @@ pub enum StreamStatus {
 pub enum Screen {
     Home(Home),
     Task(TaskView),
+    Change(ChangeView),
     Help,
 }
 
@@ -127,6 +130,27 @@ impl TaskView {
             id,
             tab: Tab::default(),
             changes: Cursor::default(),
+            history: Cursor::default(),
+        }
+    }
+}
+
+/// One change of a task in detail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangeView {
+    pub id: ChangeId,
+    /// The task the change was proposed for.
+    pub task: TaskId,
+    /// Selection in the change's history.
+    pub history: Cursor<ChangeLogEntryId>,
+}
+
+impl ChangeView {
+    /// A change screen for change `id` of `task`.
+    pub fn new(id: ChangeId, task: TaskId) -> Self {
+        Self {
+            id,
+            task,
             history: Cursor::default(),
         }
     }
@@ -302,20 +326,42 @@ impl App {
                 }
             },
             Screen::Task(view) => Some(view.id),
-            Screen::Help => None,
+            Screen::Change(_) | Screen::Help => None,
         }
+    }
+
+    /// The change a change screen shows, from its task's changes.
+    pub fn change(&self, view: &ChangeView) -> Option<&ChangeResponse> {
+        self.store
+            .changes(view.task)
+            .iter()
+            .find(|change| change.id == view.id)
+    }
+
+    /// The entries of the task's history that touched one change, newest
+    /// first.
+    pub fn change_history(&self, view: &ChangeView) -> Vec<&ChangeLogEntry> {
+        change_history(&self.store, view)
     }
 
     /// The reads the screens on the stack depend on.
     pub fn wanted(&self) -> HashSet<Query> {
         let mut wanted: HashSet<Query> = [Query::Me, Query::Tasks, Query::OpenChanges].into();
         for screen in &self.screens {
-            if let Screen::Task(view) = screen {
-                wanted.extend([
+            match screen {
+                Screen::Task(view) => wanted.extend([
                     Query::Task(view.id),
                     Query::Changes(view.id),
                     Query::History(view.id),
-                ]);
+                    Query::Tags(view.id),
+                ]),
+                // A change is read from its task's changes and history.
+                Screen::Change(view) => wanted.extend([
+                    Query::Task(view.task),
+                    Query::Changes(view.task),
+                    Query::History(view.task),
+                ]),
+                Screen::Home(_) | Screen::Help => {}
             }
         }
         wanted
@@ -366,10 +412,17 @@ impl App {
                 _ => {}
             },
             Action::Open => {
-                if matches!(self.screen(), Screen::Home(_))
-                    && let Some(id) = self.selected_task()
-                {
-                    self.open(id);
+                if let Some(screen) = self.opened() {
+                    self.screens.push(screen);
+                }
+            }
+            Action::Copy | Action::CopyCommit => {
+                match self.copyable(action == Action::CopyCommit) {
+                    Some(text) => {
+                        self.say(&format!("copied {text}"), false);
+                        return vec![Effect::Copy(text)];
+                    }
+                    None => self.say("nothing to copy here", true),
                 }
             }
             Action::Refresh => self.store.invalidate_all(),
@@ -566,6 +619,48 @@ impl App {
         self.act(action)
     }
 
+    /// The screen `Open` leads to from the current one.
+    fn opened(&self) -> Option<Screen> {
+        match self.screen() {
+            Screen::Home(_) => self
+                .selected_task()
+                .map(|id| Screen::Task(TaskView::new(id))),
+            Screen::Task(view) if view.tab == Tab::Changes => {
+                let changes = self.store.changes(view.id);
+                let change =
+                    changes.get(view.changes.index(changes.iter().map(|change| change.id)))?;
+                Some(Screen::Change(ChangeView::new(change.id, view.id)))
+            }
+            Screen::Task(_) | Screen::Change(_) | Screen::Help => None,
+        }
+    }
+
+    /// What `Copy` (an ID) or `CopyCommit` (a commit) copies here: the
+    /// selected task's, or the change's on a change screen.
+    fn copyable(&self, commit: bool) -> Option<String> {
+        match self.screen() {
+            Screen::Home(_) | Screen::Task(_) => {
+                let id = self.selected_task()?;
+                if !commit {
+                    return Some(id.0.to_string());
+                }
+                self.store
+                    .task(id)
+                    .map(|detail| &detail.task)
+                    .or_else(|| self.store.listed_task(id).map(|item| &item.task))
+                    .map(|task| task.base_sha.clone())
+            }
+            Screen::Change(view) => {
+                if commit {
+                    self.change(view).map(|change| change.result_sha.clone())
+                } else {
+                    Some(view.id.0.to_string())
+                }
+            }
+            Screen::Help => None,
+        }
+    }
+
     fn ask_release(&mut self) {
         let Some(task_id) = self.selected_task() else {
             return;
@@ -639,9 +734,11 @@ impl App {
             Ok(_) => {
                 self.say(&format!("{}: done", operation.spec().title), false);
                 if let Operation::DeleteTask { task_id } = operation {
-                    self.screens.retain(
-                        |screen| !matches!(screen, Screen::Task(view) if view.id == task_id),
-                    );
+                    self.screens.retain(|screen| match screen {
+                        Screen::Task(view) => view.id != task_id,
+                        Screen::Change(view) => view.task != task_id,
+                        Screen::Home(_) | Screen::Help => true,
+                    });
                 }
             }
             Err(error) => {
@@ -662,6 +759,7 @@ impl App {
                 Query::Task(task),
                 Query::Changes(task),
                 Query::History(task),
+                Query::Tags(task),
             ]);
         }
         Vec::new()
@@ -708,6 +806,10 @@ impl App {
                 Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
                 Tab::History => view.history.move_by(delta, &history_keys(store, view.id)),
             },
+            Some(Screen::Change(view)) => {
+                let keys = change_history_keys(store, view);
+                view.history.move_by(delta, &keys);
+            }
             Some(Screen::Help) | None => {}
         }
     }
@@ -725,6 +827,10 @@ impl App {
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
                     view.history.settle(&history_keys(store, view.id));
+                }
+                Screen::Change(view) => {
+                    let keys = change_history_keys(store, view);
+                    view.history.settle(&keys);
                 }
                 Screen::Help => {}
             }
@@ -759,17 +865,32 @@ fn history_keys(store: &Store, task: TaskId) -> Vec<ChangeLogEntryId> {
     store.history(task).iter().map(|entry| entry.id).collect()
 }
 
+fn change_history<'a>(store: &'a Store, view: &ChangeView) -> Vec<&'a ChangeLogEntry> {
+    store
+        .history(view.task)
+        .iter()
+        .filter(|entry| entry.table == "changes" && entry.resources.contains(&view.id.0))
+        .collect()
+}
+
+fn change_history_keys(store: &Store, view: &ChangeView) -> Vec<ChangeLogEntryId> {
+    change_history(store, view)
+        .iter()
+        .map(|entry| entry.id)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
     use magentos_client::ApiError;
-    use magentos_contracts::{MeResponse, Principal, TaskListItem, capability};
+    use magentos_contracts::{ChangeKind, MeResponse, Principal, TaskListItem, capability};
     use magentos_ops::Operation;
 
     use super::{App, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent, StreamStatus};
     use crate::core::{
         action::Action,
-        attention::tests::task,
+        fixtures::{change, entry, task},
         query::{Answer, Query},
     };
 
@@ -999,6 +1120,106 @@ mod tests {
 
         assert_eq!(app.needs()[0].title, "stuck");
         assert_eq!(app.selected_task(), Some(failed_id));
+    }
+
+    fn copied(effects: &[Effect]) -> Option<&str> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Copy(text) => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_change_opens_from_its_task_with_only_its_own_history() {
+        let listed = task("login", "change_proposed", None);
+        let id = listed.task.id;
+        let mut app = app(&[], vec![listed]);
+        press(&mut app, &[Action::NextPane, Action::Open]);
+
+        let (stale, open) = (change(id, "stale"), change(id, "proposed"));
+        let (open_id, stale_id) = (open.id, stale.id);
+        let status =
+            |from: &str, to: &str| [("status", serde_json::json!(from), serde_json::json!(to))];
+        app.store
+            .seed(Query::Changes(id), Answer::Changes(vec![stale, open]));
+        app.store.seed(
+            Query::History(id),
+            Answer::History(vec![
+                entry(
+                    3,
+                    "changes",
+                    ChangeKind::Update,
+                    &[open_id.0, id.0],
+                    &status("proposed", "validating"),
+                ),
+                entry(
+                    2,
+                    "changes",
+                    ChangeKind::Update,
+                    &[stale_id.0, id.0],
+                    &status("proposed", "stale"),
+                ),
+                entry(1, "tasks", ChangeKind::Update, &[id.0], &[]),
+            ]),
+        );
+        press(&mut app, &[Action::Down, Action::Open]);
+
+        let Screen::Change(view) = app.screen().clone() else {
+            panic!("expected the change screen, got {:?}", app.screen());
+        };
+        assert_eq!((view.id, view.task), (open_id, id));
+        let history: Vec<i64> = app
+            .change_history(&view)
+            .iter()
+            .map(|entry| entry.id.0)
+            .collect();
+        assert_eq!(history, [3]);
+
+        assert_eq!(
+            copied(&press(&mut app, &[Action::Copy])),
+            Some(open_id.0.to_string().as_str())
+        );
+        assert_eq!(
+            copied(&press(&mut app, &[Action::CopyCommit])),
+            Some("b".repeat(40).as_str())
+        );
+    }
+
+    #[test]
+    fn y_copies_the_selected_task_and_shift_y_its_base_commit() {
+        let listed = task("login", "ready", None);
+        let id = listed.task.id;
+        let mut app = app(&[], vec![listed]);
+        press(&mut app, &[Action::NextPane]);
+
+        assert_eq!(
+            copied(&press(&mut app, &[Action::Copy])),
+            Some(id.0.to_string().as_str())
+        );
+        assert_eq!(
+            copied(&press(&mut app, &[Action::CopyCommit])),
+            Some("a".repeat(40).as_str())
+        );
+        assert!(app.toast.as_ref().unwrap().text.starts_with("copied "));
+    }
+
+    #[test]
+    fn deleting_a_task_closes_its_screens() {
+        let listed = task("doomed", "failed", None);
+        let id = listed.task.id;
+        let mut app = app(&[], vec![listed]);
+        app.screens.push(Screen::Task(super::TaskView::new(id)));
+        let doomed = change(id, "stale");
+        app.screens
+            .push(Screen::Change(super::ChangeView::new(doomed.id, id)));
+
+        app.update(Msg::Ran {
+            operation: Operation::DeleteTask { task_id: id },
+            key: "k".to_owned(),
+            result: Ok(serde_json::Value::Null),
+        });
+
+        assert!(matches!(app.screen(), Screen::Home(_)));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Drawing the core's state, and reading keys into its actions.
 
+mod change;
 mod chrome;
 pub mod format;
 mod help;
@@ -35,6 +36,7 @@ pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
     match app.screen() {
         Screen::Home(home) => home::render(frame, body, app, home, theme),
         Screen::Task(view) => task::render(frame, body, app, view, theme),
+        Screen::Change(view) => change::render(frame, body, app, view, theme),
         Screen::Help => help::render(frame, body, app, theme),
     }
     chrome::footer(frame, footer, app, theme);
@@ -46,14 +48,15 @@ pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use magentos_contracts::{MeResponse, Principal, capability};
+    use magentos_contracts::{ChangeKind, MeResponse, Principal, capability};
     use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
 
     use super::{Chrome, draw, theme::Theme};
     use crate::core::{
         action::Action,
-        app::{App, Msg},
-        attention::tests::task,
+        app::{App, ChangeView, Msg, Screen},
+        fixtures::{change, entry, task},
         query::{Answer, Query},
     };
 
@@ -124,6 +127,38 @@ mod tests {
             shown.contains("key tui-io.magentos.task.release-"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn a_change_shows_its_commits_and_how_its_state_moved() {
+        let mut app = app();
+        let id = app.store.tasks()[0].task.id;
+        let change = change(id, "validating");
+        app.screens
+            .push(Screen::Change(ChangeView::new(change.id, id)));
+        let moved = entry(
+            7,
+            "changes",
+            ChangeKind::Update,
+            &[change.id.0, id.0],
+            &[("status", json!("proposed"), json!("validating"))],
+        );
+        app.store
+            .seed(Query::Changes(id), Answer::Changes(vec![change]));
+        app.store
+            .seed(Query::History(id), Answer::History(vec![moved]));
+
+        let shown = screen(&app, 120, 30);
+
+        assert!(
+            shown.contains("validating  of Fix the flaky login test"),
+            "{shown}"
+        );
+        assert!(shown.contains("magentos/fix-login"), "{shown}");
+        assert!(shown.contains(&"b".repeat(40)), "{shown}");
+        assert!(shown.contains("History 1"), "{shown}");
+        assert!(shown.contains("status proposed→validating"), "{shown}");
+        assert!(shown.contains("copy the commit"), "{shown}");
     }
 
     #[test]

@@ -27,8 +27,12 @@ command. `NO_COLOR` turns colors off.
   `failed` and `blocked` tasks, and changes still `proposed`, `validating`, or
   `validated`. *Tasks* lists every task with its state, holder, and lease
   countdown; `/` filters it by title, state, or ID prefix.
-- **Task** shows the task, its repository, base, lease, and tracker link, then
-  its changes and its change-log history (`tab` switches).
+- **Task** shows the task, its repository, base, lease, tracker link, and
+  tags, then its changes and its change-log history (`tab` switches). History
+  rows show short values as `status claimed→ready`.
+- **Change** (`⏎` on a change) shows its branch, base and result commits, who
+  proposed it under which epoch, a compare link for GitHub repositories, and
+  the history of its own row.
 - **Help** (`?`) lists the keys and every operation, marking the ones the
   token may not call, with the server version.
 
@@ -45,8 +49,10 @@ need you, how many operations are in flight, and the API URL.
 |---|---|
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
-| `⏎` | Open the selected task |
+| `⏎` | Open the selected task, or on a task's changes, the selected change |
 | `esc`, `h` | Back |
+| `y` | Copy the selected task's ID, or the change's on a change screen |
+| `Y` | Copy the selected task's base commit, or the change's result commit |
 | `r` | Release the selected task's lease |
 | `d` | Delete the selected task |
 | `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
@@ -73,6 +79,12 @@ need you, how many operations are in flight, and the API URL.
 - **Only offered operations show.** The console reads the token's capabilities
   from `GET /v1/me` and refuses, without calling the API, an operation the
   token may not call.
+
+## Copying
+
+`y` and `Y` set the clipboard with the OSC 52 escape sequence, so they work
+over SSH and inside tmux (with `set -g set-clipboard on`). A terminal that does
+not support OSC 52 ignores it; the status line still shows what was copied.
 
 ## Live updates
 

@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use magentos_client::ApiError;
 use magentos_contracts::{
-    ChangeLogEntry, ChangeResponse, MeResponse, TaskDetailResponse, TaskId, TaskListItem,
+    ChangeLogEntry, ChangeResponse, MeResponse, TagResponse, TaskDetailResponse, TaskId,
+    TaskListItem,
 };
 
 use super::query::{Answer, Query};
@@ -187,6 +188,14 @@ impl Store {
     pub fn history(&self, id: TaskId) -> &[ChangeLogEntry] {
         match self.answer_of(Query::History(id)) {
             Some(Answer::History(entries)) => entries,
+            _ => &[],
+        }
+    }
+
+    /// One task's tags, by key.
+    pub fn tags(&self, id: TaskId) -> &[TagResponse] {
+        match self.answer_of(Query::Tags(id)) {
+            Some(Answer::Tags(tags)) => tags,
             _ => &[],
         }
     }

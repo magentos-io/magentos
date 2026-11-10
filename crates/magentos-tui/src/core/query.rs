@@ -2,8 +2,8 @@
 
 use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
-    ChangeLogEntry, ChangeResponse, ListChangesQuery, MeResponse, ResourceKind, TaskDetailResponse,
-    TaskId, TaskListItem,
+    ChangeLogEntry, ChangeResponse, ListChangesQuery, MeResponse, ResourceKind, TagResponse,
+    TaskDetailResponse, TaskId, TaskListItem,
 };
 
 /// Most tasks the console lists at once; the API caps a page at 200.
@@ -28,6 +28,8 @@ pub enum Query {
     Changes(TaskId),
     /// One task's recent history, newest first.
     History(TaskId),
+    /// One task's tags, by key.
+    Tags(TaskId),
 }
 
 /// What a [`Query`] returned.
@@ -39,13 +41,14 @@ pub enum Answer {
     Task(Box<TaskDetailResponse>),
     Changes(Vec<ChangeResponse>),
     History(Vec<ChangeLogEntry>),
+    Tags(Vec<TagResponse>),
 }
 
 impl Query {
     /// The task this query is about, if it is about one.
     pub fn task(self) -> Option<TaskId> {
         match self {
-            Self::Task(id) | Self::Changes(id) | Self::History(id) => Some(id),
+            Self::Task(id) | Self::Changes(id) | Self::History(id) | Self::Tags(id) => Some(id),
             Self::Me | Self::Tasks | Self::OpenChanges => None,
         }
     }
@@ -81,6 +84,7 @@ impl Query {
                     .await?
                     .entries,
             ),
+            Self::Tags(id) => Answer::Tags(api.list_tags(ResourceKind::Task, id.0).await?.tags),
         })
     }
 }

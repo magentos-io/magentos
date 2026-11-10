@@ -67,16 +67,23 @@ impl EventStream {
         }
     }
 
-    /// Returns the next event, skipping keep-alive comments, or `None` once
-    /// the server ends the stream.
+    /// Returns the next event, skipping keep-alive comments and frames that
+    /// carry only an ID, or `None` once the server ends the stream.
     async fn next(&mut self) -> Option<Event> {
+        loop {
+            let frame = self.next_frame().await?;
+            if let (Some(id), Some(event), Some(data)) = (frame.id, frame.event, frame.data) {
+                return Some(Event { id, event, data });
+            }
+        }
+    }
+
+    /// Returns the next frame, or `None` once the server ends the stream.
+    async fn next_frame(&mut self) -> Option<Frame> {
         loop {
             if let Some(end) = self.buffer.find("\n\n") {
                 let frame: String = self.buffer.drain(..end + 2).collect();
-                if let Some(event) = parse_event(&frame) {
-                    return Some(event);
-                }
-                continue;
+                return Some(parse_frame(&frame));
             }
             let chunk = tokio::time::timeout(EVENT_TIMEOUT, self.body.next())
                 .await
@@ -87,22 +94,27 @@ impl EventStream {
     }
 }
 
-/// Parses one frame; comments alone carry no event.
-fn parse_event(frame: &str) -> Option<Event> {
-    let (mut id, mut event, mut data) = (None, None, None);
+/// The fields of one frame; a keep-alive comment has none.
+#[derive(Debug, Default)]
+struct Frame {
+    id: Option<String>,
+    event: Option<String>,
+    data: Option<Value>,
+}
+
+fn parse_frame(frame: &str) -> Frame {
+    let mut parsed = Frame::default();
     for line in frame.lines() {
         match line.split_once(':') {
-            Some(("id", value)) => id = Some(value.trim_start().to_owned()),
-            Some(("event", value)) => event = Some(value.trim_start().to_owned()),
-            Some(("data", value)) => data = Some(serde_json::from_str(value.trim_start()).unwrap()),
+            Some(("id", value)) => parsed.id = Some(value.trim_start().to_owned()),
+            Some(("event", value)) => parsed.event = Some(value.trim_start().to_owned()),
+            Some(("data", value)) => {
+                parsed.data = Some(serde_json::from_str(value.trim_start()).unwrap());
+            }
             _ => {}
         }
     }
-    Some(Event {
-        id: id?,
-        event: event?,
-        data: data?,
-    })
+    parsed
 }
 
 async fn create_project(app: &Router, name: &str) -> String {
@@ -160,6 +172,24 @@ async fn a_stream_delivers_each_commit_made_after_it_opened(pool: PgPool) {
     assert_eq!(entry["operation"], "projects.create");
     assert_eq!(entry["actor_kind"], "operator");
     assert_eq!(entry["transaction_id"], event.data["transaction_id"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stream_opens_with_the_position_it_starts_after(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+
+    // The organization above is the only commit so far.
+    let mut stream = EventStream::open(&app, "/v1/logs/stream", None).await;
+    let opening = stream.next_frame().await.unwrap();
+    assert_eq!(opening.id.as_deref(), Some("1"), "{opening:?}");
+    assert!(
+        opening.event.is_none() && opening.data.is_none(),
+        "{opening:?}"
+    );
+
+    let mut resumed = EventStream::open(&app, "/v1/logs/stream?after=0", None).await;
+    assert_eq!(resumed.next_frame().await.unwrap().id.as_deref(), Some("0"));
 }
 
 #[sqlx::test(migrations = "../../migrations")]

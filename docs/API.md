@@ -329,7 +329,7 @@ data: {"position":1834,"transaction_id":9182,"committed_at":"2026-11-10T10:15:00
 | `?after=<position>` | The commit after `<position>`; `after=0` replays the whole log |
 | Neither | The next commit |
 
-`Last-Event-ID` takes precedence over `after`. Both must be non-negative integers, or the answer is `400 VALIDATION_FAILED`.
+`Last-Event-ID` takes precedence over `after`. Both must be non-negative integers, or the answer is `400 VALIDATION_FAILED`. The stream opens with a frame holding only `id:`, the position it starts after: clients record it as the last event ID without dispatching an event, so one that reconnects before any commit still misses nothing.
 
 `resource=<id>` keeps the entries filed under one resource, by the same rule as `GET /v1/logs/{resource}/{id}`, and `table=<name>` keeps one table's entries. A commit with no matching entry is not sent.
 
@@ -337,7 +337,12 @@ To show current state without missing a change, open the stream first, wait for 
 
 An idle stream sends a comment every 15 seconds so that proxies keep it open, and the response carries `X-Accel-Buffering: no` so that nginx passes events through at once.
 
+From a terminal, `magentos logs watch` prints each commit as one line of JSON until interrupted. It takes `--table`, `--resource`, and `--after` as above, plus `--limit` to stop after that many commits, which suits scripts that wait for a change. After a dropped connection it reconnects and resumes after the last event it received, backing off while the API is unreachable. It gives up at once if the first connection fails or the API refuses one, for example over an expired token.
+
 ```bash
+magentos logs watch --table tasks
+magentos logs watch --resource <task-id> --limit 1
+# Without the CLI:
 curl -N -H "Authorization: Bearer $MAGENTOS_TOKEN" \
   'http://127.0.0.1:8080/v1/logs/stream?table=tasks'
 ```
@@ -350,6 +355,8 @@ import { fetchEventSource } from "@microsoft/fetch-event-source";
 await fetchEventSource(`${apiUrl}/v1/logs/stream`, {
   headers: { Authorization: `Bearer ${token}` },
   onmessage(message) {
+    // The opening frame, which carries only the start position, has no event.
+    if (message.event !== "io.magentos.change_log.committed.v1") return;
     const commit = JSON.parse(message.data);
     // Update the views that show commit.entries.
   },

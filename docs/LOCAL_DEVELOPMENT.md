@@ -123,12 +123,12 @@ that is not an exact origin; see [Browser clients](API.md#browser-clients).
 To watch changes arrive live, follow the change log stream:
 
 ```bash
-curl -N -H "Authorization: Bearer $MAGENTOS_TOKEN" http://127.0.0.1:8080/v1/logs/stream
+magentos logs watch
 ```
 
-Each committed transaction prints as one `io.magentos.change_log.committed.v1`
-event. See [Streaming the change log](API.md#streaming-the-change-log) for
-resuming and filtering.
+Each committed transaction prints as one line of JSON. See
+[Streaming the change log](API.md#streaming-the-change-log) for resuming,
+filtering, and reading the stream with `curl`.
 
 ## Quality checks
 

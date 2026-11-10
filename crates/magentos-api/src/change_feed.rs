@@ -131,6 +131,15 @@ async fn relay(
     query: ChangeLogStreamQuery,
     sender: mpsc::Sender<Event>,
 ) {
+    // An event with only an ID dispatches nothing, but clients record it as
+    // the last event ID: one that reconnects before any commit resumes here.
+    if sender
+        .send(Event::default().id(after.to_string()))
+        .await
+        .is_err()
+    {
+        return;
+    }
     loop {
         // Seen before reading, so a commit announced during the read wakes
         // the wait below instead of being missed.

@@ -1275,6 +1275,7 @@ dependencies = [
  "magentos-domain",
  "magentos-providers",
  "magentos-storage",
+ "magentos-worker",
  "reqwest",
  "serde",
  "serde_json",
@@ -1333,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-mcp"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "axum",
  "magentos-api",
@@ -1390,6 +1391,23 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "magentos-worker"
+version = "1.6.0"
+dependencies = [
+ "async-trait",
+ "clap",
+ "magentos-contracts",
+ "magentos-domain",
+ "magentos-storage",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

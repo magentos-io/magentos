@@ -38,6 +38,8 @@ services:
     build:
       context: .
       target: api
+    labels:
+      io.magentos.component: api
     environment:
       DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos
       MAGENTOS_BIND_ADDRESS: 0.0.0.0:8080
@@ -50,6 +52,23 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+
+  # Drains the outbox. It reads the same database and root key as the API;
+  # MAGENTOS_WORKER_* variables tune it (see docs/LOCAL_DEVELOPMENT.md).
+  worker:
+    build:
+      context: .
+      target: worker
+    labels:
+      io.magentos.component: worker
+    environment:
+      DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos
+      MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY:?set MAGENTOS_SECRET_KEY to a base64-encoded 32-byte root key}
+      MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
+      RUST_LOG: magentos_worker=debug
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   minio-data:

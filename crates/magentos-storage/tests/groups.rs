@@ -204,7 +204,7 @@ async fn membership_changes_are_repeatable_and_checked(pool: PgPool) {
     assert_eq!(first.created_at, second.created_at);
 
     let added: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM events WHERE event_type='magentos.group.member_added.v1'",
+        "SELECT count(*) FROM events WHERE event_type='io.magentos.group.member_added.v1'",
     )
     .fetch_one(&pool)
     .await
@@ -368,7 +368,7 @@ async fn the_selected_user_is_recorded_on_audit_events(pool: PgPool) {
         .unwrap();
 
     let payload: serde_json::Value = sqlx::query_scalar(
-        "SELECT payload FROM events WHERE aggregate_id=$1 AND event_type='magentos.group.created.v1'",
+        "SELECT payload FROM events WHERE aggregate_id=$1 AND event_type='io.magentos.group.created.v1'",
     )
     .bind(created.id.0)
     .fetch_one(&pool)

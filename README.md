@@ -4,7 +4,7 @@ Magentos is a Rust-based control plane for coordinating AI coding agents working
 
 The initial foundation provides:
 
-- a Cargo workspace with contracts, domain, storage, API, CLI, and MCP crates;
+- a Cargo workspace with contracts, domain, storage, API, CLI, MCP, and worker crates;
 - PostgreSQL-backed organizations, users, projects, repositories, Git connections, tasks, and task leases;
 - nested groups of users inside organizations, and key/value tags on projects, repositories, and tasks;
 - tasks that resolve to their repository's owner and Git connection, with optional tracker links;
@@ -13,7 +13,9 @@ The initial foundation provides:
 - proposed changes: an agent that holds a lease publishes a branch, and Magentos checks with the Git host that the branch carries the proposed commit and builds on the task's base before it records the change;
 - a GitHub adapter that can also open pull requests, read check runs, and merge only a pinned commit (not exposed through the API yet);
 - an Axum API, a Rust CLI, and an MCP server over stdio through which Claude Code, Codex CLI, and Cursor agents claim tasks and propose changes with their own token ([MCP](docs/MCP.md));
-- Docker Compose services for PostgreSQL, NATS JetStream, MinIO, and the API.
+- a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
+- resource names (`mrn:io.magentos:<resource>:<uuid>`), event types, and queues all live in the `io.magentos` namespace;
+- Docker Compose services for PostgreSQL, NATS JetStream, MinIO, the API, and the worker.
 
 ## Local development
 

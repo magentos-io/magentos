@@ -55,7 +55,7 @@ curl -i http://127.0.0.1:8080/readyz
 Organizations and users are top-level principals. Every project has exactly one
 owner specified as an organization or user, and every repository belongs to one
 project. Responses include a canonical URI-style Magentos Resource Name (MRN),
-for example `mrn:magentos:organization:{uuid}`.
+for example `mrn:io.magentos:organization:{uuid}`.
 
 Connections are owned by a user, organization, or project. GitHub and GitLab
 accept OAuth or personal access token connections; generic Git accepts public,
@@ -94,7 +94,7 @@ is `404 NOT_FOUND`, and a missing or unknown field is `400 VALIDATION_FAILED`.
 The response is the updated repository.
 
 The change log records the old and the new connection, and the event
-`magentos.repository.connection_changed.v1` carries `previous_connection_id`.
+`io.magentos.repository.connection_changed.v1` carries `previous_connection_id`.
 Changes already proposed keep the verification they had; the next call to the
 Git host uses the new connection. This is an operator action: agent tokens
 get `403 FORBIDDEN`.
@@ -349,7 +349,15 @@ Every mutation requires an `Idempotency-Key` header of at most 255 characters: c
 - Failed requests are rolled back and leave no record, so they can be retried with the same key.
 - After 24 hours the key is discarded and the request runs again.
 
-Each successful mutation also appends an audit event (for example `magentos.task.claimed.v1`) and an outbox row in the same transaction.
+Each successful mutation also appends an audit event (for example `io.magentos.task.claimed.v1`) and its outbox rows in the same transaction.
+
+Every identifier lives in the `io.magentos` namespace. Event types are named
+`io.magentos.<aggregate>.<event>.v<n>`, outbox destinations
+`io.magentos.<consumer>`, and resource names `mrn:io.magentos:<resource>:<uuid>`.
+The database refuses event types and destinations outside the namespace.
+Every event is queued for `io.magentos.event_bus`, which nothing consumes yet.
+Events that the worker acts on are also queued for that worker's destination
+(see [Worker](LOCAL_DEVELOPMENT.md#worker)).
 
 ## Resource deletion and context trees
 
@@ -439,9 +447,9 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew" \
 ```
 
 The equivalent CLI commands are `tasks create|get|list|claim|renew|release`.
-Each mutation emits an audit event: `magentos.task.created.v1`,
-`magentos.task.claimed.v1`, `magentos.task.lease_renewed.v1`, and
-`magentos.task.released.v1`.
+Each mutation emits an audit event: `io.magentos.task.created.v1`,
+`io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
+`io.magentos.task.released.v1`.
 
 ## Proposing a change
 
@@ -521,8 +529,9 @@ that cannot be checked is not accepted. The connection's token needs read
 access to the repository's contents. The branch is verified at the moment of
 the proposal only.
 
-Each proposal emits `magentos.change.proposed.v1` on the change and
-`magentos.task.change_proposed.v1` on the task. `DELETE` of a task, repository,
+Each proposal emits `io.magentos.change.proposed.v1` on the change and
+`io.magentos.task.change_proposed.v1` on the task. The change event is also
+queued for `io.magentos.integration`, where the worker will integrate it. `DELETE` of a task, repository,
 project, organization, or user that has changes requires `force`, which removes
 them.
 

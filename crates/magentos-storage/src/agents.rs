@@ -70,7 +70,7 @@ impl Store {
                 let event = NewEvent::new(
                     "agent",
                     response.id.0,
-                    "magentos.agent.created.v1",
+                    "io.magentos.agent.created.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {
@@ -128,7 +128,7 @@ impl Store {
                 let event = NewEvent::new(
                     "agent",
                     response.id.0,
-                    "magentos.agent.disabled.v1",
+                    "io.magentos.agent.disabled.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {
@@ -195,7 +195,7 @@ impl Store {
                     let event = NewEvent::new(
                         "agent",
                         agent_id.0,
-                        "magentos.agent.token_issued.v1",
+                        "io.magentos.agent.token_issued.v1",
                         &Audited::new(actor, &response),
                     )?;
                     Ok(Executed {
@@ -260,7 +260,7 @@ impl Store {
                 let event = NewEvent::new(
                     "agent",
                     response.agent_id.0,
-                    "magentos.agent.token_revoked.v1",
+                    "io.magentos.agent.token_revoked.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {

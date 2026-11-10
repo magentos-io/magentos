@@ -381,8 +381,8 @@ async fn commands_append_ordered_events_and_outbox_rows(pool: PgPool) {
     assert_eq!(
         events,
         vec![
-            (1, "magentos.task.created.v1".to_owned()),
-            (2, "magentos.task.claimed.v1".to_owned()),
+            (1, "io.magentos.task.created.v1".to_owned()),
+            (2, "io.magentos.task.claimed.v1".to_owned()),
         ]
     );
     assert_eq!(
@@ -721,7 +721,7 @@ async fn repeated_renew_replays_the_same_result(pool: PgPool) {
     assert_eq!(first.expires_at, second.expires_at);
     let events = count(
         &pool,
-        "SELECT count(*) FROM events WHERE event_type = 'magentos.task.lease_renewed.v1'",
+        "SELECT count(*) FROM events WHERE event_type = 'io.magentos.task.lease_renewed.v1'",
     )
     .await;
     assert_eq!(events, 1);
@@ -1135,7 +1135,7 @@ async fn concurrent_connection_switches_serialize_on_the_repository(pool: PgPool
     // Each switch saw the state the other left behind, so the events chain.
     let previous: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT payload->>'previous_connection_id' FROM events
-         WHERE event_type = 'magentos.repository.connection_changed.v1'
+         WHERE event_type = 'io.magentos.repository.connection_changed.v1'
          ORDER BY id",
     )
     .fetch_all(&pool)

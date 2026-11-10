@@ -3,14 +3,16 @@ use std::{env, net::SocketAddr};
 use magentos_api::serve;
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
+use magentos_worker::WorkerSettings;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::registry()
         .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "magentos_api=debug,tower_http=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "magentos_api=debug,magentos_worker=info,tower_http=info".into()
+            }),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -48,12 +50,19 @@ async fn main() {
         magentos_api::MIN_OPERATOR_TOKEN_LENGTH
     );
 
+    // The outbox worker usually runs as its own `magentos-worker` process; this
+    // runs it inside the API instead, with the same MAGENTOS_WORKER_* settings.
+    let worker = env::var("MAGENTOS_EMBEDDED_WORKER")
+        .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+        .then(|| WorkerSettings::from_env().unwrap_or_else(|error| panic!("{error}")));
+
     serve(
         &database_url,
         bind_address,
         secret_cipher,
         tracker_policy,
         operator_token,
+        worker,
     )
     .await
     .expect("Magentos API must run");

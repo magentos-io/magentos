@@ -79,7 +79,7 @@ impl Store {
                 let event = NewEvent::new(
                     "group",
                     response.id.0,
-                    "magentos.group.created.v1",
+                    "io.magentos.group.created.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {
@@ -186,7 +186,7 @@ impl Store {
                 let event = NewEvent::new(
                     "group",
                     group_id.0,
-                    "magentos.group.member_added.v1",
+                    "io.magentos.group.member_added.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {
@@ -227,7 +227,7 @@ impl Store {
                 let event = NewEvent::new(
                     "group",
                     group_id.0,
-                    "magentos.group.member_removed.v1",
+                    "io.magentos.group.member_removed.v1",
                     &Audited::new(actor, &response),
                 )?;
                 Ok(Executed {

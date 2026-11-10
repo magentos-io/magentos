@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::{
     LeaseRow, StorageError, Store,
     command::{Executed, NewEvent, request_hash},
-    current_lease, database_now, ensure_task_in_project, lock_task, verify_lease_holder,
+    current_lease, database_now, ensure_task_in_project, lock_task,
+    outbox::OutboxDestination,
+    verify_lease_holder,
 };
 
 const CHANGE_PROPOSE_SCOPE: &str = "changes.propose";
@@ -188,17 +190,19 @@ impl Store {
                     .await?;
 
                 let response = ChangeResponse::from(row);
+                // The worker integrates the change from its own queue.
                 let change_event = NewEvent::new(
                     "change",
                     response.id.0,
-                    "magentos.change.proposed.v1",
+                    "io.magentos.change.proposed.v1",
                     &response,
-                )?;
+                )?
+                .also_to(OutboxDestination::Integration);
                 // The task's own history records its state transitions too.
                 let task_event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "magentos.task.change_proposed.v1",
+                    "io.magentos.task.change_proposed.v1",
                     &serde_json::json!({
                         "task_id": task_id,
                         "change_id": response.id,

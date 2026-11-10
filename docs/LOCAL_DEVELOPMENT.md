@@ -172,6 +172,71 @@ The `magentos-mcp` integration tests (`crates/magentos-mcp/tests/stdio.rs`) run
 the API in-process and drive two server processes over stdio; like the other
 database tests, they need `DATABASE_URL`.
 
+## Worker
+
+`magentos-worker` drains the PostgreSQL outbox: the work Magentos does after a
+request has committed, outside any transaction. It claims the rows queued for
+its destination, `io.magentos.integration`, runs the handler registered for
+each event type, and records the outcome. A failed attempt is retried with
+exponential backoff. A row whose attempts run out is dead-lettered and never
+claimed again.
+
+Delivery is at least once, so every handler is idempotent. Any number of
+workers may run at once, because claims skip each other's rows. A worker
+records an outcome only while its claim is live. If its visibility timeout
+lapses, another worker redelivers the row, and the first one can no longer
+settle it. The worker's writes appear in the change log with
+`actor_kind = 'worker'` and a request id of
+`mrn:io.magentos:delivery:<uuid>:<attempt>`.
+
+No handler is registered yet: pull-request integration will add the first one.
+Until then the worker claims nothing, and `io.magentos.integration` rows wait
+untouched.
+
+Run it with Docker Compose (the `worker` service), or on its own:
+
+```bash
+export DATABASE_URL='postgres://magentos:magentos@127.0.0.1:5432/magentos'
+export MAGENTOS_SECRET_KEY="<MAGENTOS_SECRET_KEY from .env>"
+cargo run --package magentos-worker            # poll until Ctrl+C or SIGTERM
+cargo run --package magentos-worker -- --once  # handle every due row once, then exit
+```
+
+The worker decrypts connection credentials, so it needs **the same**
+`MAGENTOS_SECRET_KEY` (and `MAGENTOS_SECRET_KEY_VERSION`) as the API. The rule
+that this key must never change applies to the worker too. Like the API, the
+worker applies the embedded development migrations on startup; concurrent runs
+are serialized.
+
+For a single-process setup, start the API with `MAGENTOS_EMBEDDED_WORKER=true`.
+The worker then runs inside the API process, on the API's database pool. Do not
+also run a separate worker unless you want two, which is safe but rarely
+useful. On shutdown, the API finishes its requests and the worker finishes its
+handlers in flight before the process exits.
+
+Both forms read these settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAGENTOS_WORKER_CONCURRENCY` | `4` | Rows claimed per batch, handled at once |
+| `MAGENTOS_WORKER_POLL_INTERVAL_SECONDS` | `1` | Pause after a claim that found nothing due |
+| `MAGENTOS_WORKER_VISIBILITY_TIMEOUT_SECONDS` | `60` | How long a claim lasts; a handler gets 90% of it |
+| `MAGENTOS_WORKER_MAX_ATTEMPTS` | `8` | Attempts before a row is dead-lettered |
+| `MAGENTOS_WORKER_RETRY_INITIAL_SECONDS` | `5` | Delay after the first failure; it doubles after each one |
+| `MAGENTOS_WORKER_RETRY_MAX_SECONDS` | `600` | Longest delay between two attempts |
+
+Inspect dead letters, and once the cause is fixed, send one back:
+
+```sql
+SELECT o.id, e.event_type, e.aggregate_id, o.attempts, o.last_error, o.dead_lettered_at
+FROM outbox o JOIN events e ON e.id = o.event_id
+WHERE o.dead_lettered_at IS NOT NULL;
+
+UPDATE outbox
+SET dead_lettered_at = NULL, attempts = 0, last_error = NULL, next_attempt_at = now()
+WHERE id = '<row id>';
+```
+
 ## Stop local services
 
 ```bash

@@ -131,7 +131,11 @@ pub struct ResourceTreeResponse {
     pub root: ResourceTreeNode,
 }
 
-/// Stable public Magentos resource name.
+/// Start of every Magentos resource name: the `mrn` scheme and the
+/// `io.magentos` namespace.
+pub const MRN_PREFIX: &str = "mrn:io.magentos:";
+
+/// Stable public Magentos resource name, `mrn:io.magentos:{resource}:{uuid}`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Mrn(String);
@@ -139,7 +143,7 @@ pub struct Mrn(String);
 impl Mrn {
     /// Builds the canonical MRN for a resource with a UUID identity.
     pub fn new(resource: &'static str, id: Uuid) -> Self {
-        Self(format!("mrn:magentos:{resource}:{id}"))
+        Self(format!("{MRN_PREFIX}{resource}:{id}"))
     }
 
     /// Returns the canonical string representation.
@@ -799,11 +803,23 @@ pub enum ValidationError {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::{
-        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest,
+        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, Mrn,
         SetRepositoryConnectionRequest, ValidationError, validate_connection_credential,
         validate_git_sha, validate_lease_epoch, validate_list_limit,
     };
+
+    #[test]
+    fn resource_names_use_the_io_magentos_namespace() {
+        let id = Uuid::parse_str("0d6d3ecf-1ac0-49db-a22d-504d03e1bc44").unwrap();
+
+        assert_eq!(
+            Mrn::new("organization", id).as_str(),
+            "mrn:io.magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44"
+        );
+    }
 
     #[test]
     fn lease_epochs_must_be_positive() {

@@ -325,7 +325,7 @@ async fn the_selected_user_is_recorded_on_tag_events(pool: PgPool) {
 
     let payload: serde_json::Value = sqlx::query_scalar(
         "SELECT payload FROM events
-         WHERE aggregate_type='task' AND aggregate_id=$1 AND event_type='magentos.tag.set.v1'",
+         WHERE aggregate_type='task' AND aggregate_id=$1 AND event_type='io.magentos.tag.set.v1'",
     )
     .bind(fixture.task.0)
     .fetch_one(&pool)

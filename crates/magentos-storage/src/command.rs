@@ -10,10 +10,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
-use crate::{StorageError, Store, change_log::current_principal};
+use crate::{StorageError, Store, change_log::current_principal, outbox::OutboxDestination};
 
 const IDEMPOTENCY_TTL_HOURS: i32 = 24;
-const EVENT_BUS_DESTINATION: &str = "event_bus";
 
 /// Audit event appended to an aggregate's history by a successful command.
 pub(crate) struct NewEvent {
@@ -21,10 +20,15 @@ pub(crate) struct NewEvent {
     aggregate_id: Uuid,
     event_type: &'static str,
     payload: serde_json::Value,
+    destinations: Vec<OutboxDestination>,
 }
 
 impl NewEvent {
-    /// Builds an event whose payload is the JSON form of `payload`.
+    /// Builds an event whose payload is the JSON form of `payload`, queued
+    /// for the event bus.
+    ///
+    /// `event_type` is `io.magentos.<aggregate>.<event>.v<n>`; the database
+    /// refuses any other namespace.
     pub(crate) fn new(
         aggregate_type: &'static str,
         aggregate_id: Uuid,
@@ -36,7 +40,16 @@ impl NewEvent {
             aggregate_id,
             event_type,
             payload: serde_json::to_value(payload)?,
+            destinations: vec![OutboxDestination::EventBus],
         })
+    }
+
+    /// Also queues the event for `destination`.
+    pub(crate) fn also_to(mut self, destination: OutboxDestination) -> Self {
+        if !self.destinations.contains(&destination) {
+            self.destinations.push(destination);
+        }
+        self
     }
 }
 
@@ -208,7 +221,8 @@ impl Store {
     }
 }
 
-/// Appends an event to its aggregate history and queues it in the outbox.
+/// Appends an event to its aggregate history and queues it in the outbox,
+/// once per destination.
 ///
 /// Callers hold a lock on the aggregate (or create it), so per-aggregate
 /// sequence numbers cannot race.
@@ -229,12 +243,14 @@ async fn append_event(
     .fetch_one(&mut **transaction)
     .await?;
 
-    sqlx::query("INSERT INTO outbox (id, event_id, destination) VALUES ($1, $2, $3)")
-        .bind(Uuid::new_v4())
-        .bind(event_id)
-        .bind(EVENT_BUS_DESTINATION)
-        .execute(&mut **transaction)
-        .await?;
+    for destination in &event.destinations {
+        sqlx::query("INSERT INTO outbox (id, event_id, destination) VALUES ($1, $2, $3)")
+            .bind(Uuid::new_v4())
+            .bind(event_id)
+            .bind(destination.as_str())
+            .execute(&mut **transaction)
+            .await?;
+    }
 
     Ok(())
 }

@@ -703,7 +703,7 @@ async fn groups_nest_and_report_conflicts_over_http(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         root["mrn"],
-        format!("mrn:magentos:group:{}", root["id"].as_str().unwrap())
+        format!("mrn:io.magentos:group:{}", root["id"].as_str().unwrap())
     );
 
     let (status, child) = post(

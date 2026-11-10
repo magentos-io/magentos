@@ -123,6 +123,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/changes", get(changes::list::handler))
         .route("/changes/{change_id}", get(changes::get::handler))
         .route("/logs", get(logs::list))
+        .route("/logs/stream", get(logs::stream))
         .route("/logs/{entry_id}", get(logs::get))
         .route("/logs/{resource}/{id}", get(logs::resource))
         .route(

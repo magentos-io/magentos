@@ -12,7 +12,7 @@ mod command;
 mod groups;
 mod outbox;
 mod tags;
-pub use change_log::{ChangeContext, with_change_context};
+pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::ChangeProposalTarget;
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, request_hash};
@@ -401,6 +401,11 @@ impl Store {
             pool,
             secret_cipher: Some(secret_cipher),
         }
+    }
+
+    /// Whether the store's pool was closed, after which every query fails.
+    pub fn is_closed(&self) -> bool {
+        self.pool.is_closed()
     }
 
     /// Performs a lightweight PostgreSQL query for readiness probes.

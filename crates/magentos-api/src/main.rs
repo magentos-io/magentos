@@ -1,6 +1,6 @@
 use std::{env, net::SocketAddr};
 
-use magentos_api::serve;
+use magentos_api::{parse_allowed_origins, serve};
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use magentos_worker::WorkerSettings;
@@ -56,6 +56,11 @@ async fn main() {
         .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
         .then(|| WorkerSettings::from_env().unwrap_or_else(|error| panic!("{error}")));
 
+    // Origins of browser clients, such as a web console, that may call the API.
+    let cors_origins =
+        parse_allowed_origins(&env::var("MAGENTOS_CORS_ALLOWED_ORIGINS").unwrap_or_default())
+            .unwrap_or_else(|error| panic!("MAGENTOS_CORS_ALLOWED_ORIGINS: {error}"));
+
     serve(
         &database_url,
         bind_address,
@@ -63,6 +68,7 @@ async fn main() {
         tracker_policy,
         operator_token,
         worker,
+        cors_origins,
     )
     .await
     .expect("Magentos API must run");

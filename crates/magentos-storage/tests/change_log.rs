@@ -4,9 +4,10 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    ActorKind, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogQuery, ConnectionAuthMethod,
-    ConnectionOwner, ConnectionProvider, CreateConnectionRequest, CreateOrganizationRequest,
-    CreateUserRequest, OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId, UserId,
+    ActorKind, ChangeKind, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeLogPosition,
+    ChangeLogQuery, ChangeLogStreamQuery, ConnectionAuthMethod, ConnectionOwner,
+    ConnectionProvider, CreateConnectionRequest, CreateOrganizationRequest, CreateUserRequest,
+    OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId, UserId,
 };
 use magentos_storage::{ChangeContext, SecretCipher, StorageError, Store, with_change_context};
 use serde_json::json;
@@ -17,9 +18,10 @@ use uuid::Uuid;
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 /// Tables that are bookkeeping rather than state, plus the log itself.
-const UNLOGGED_TABLES: [&str; 5] = [
+const UNLOGGED_TABLES: [&str; 6] = [
     "_sqlx_migrations",
     "change_log",
+    "change_log_commits",
     "events",
     "idempotency_keys",
     "outbox",
@@ -311,6 +313,9 @@ async fn the_log_cannot_be_rewritten(pool: PgPool) {
         "UPDATE change_log SET actor=NULL",
         "DELETE FROM change_log",
         "TRUNCATE change_log",
+        "UPDATE change_log_commits SET committed_at=now()",
+        "DELETE FROM change_log_commits",
+        "TRUNCATE change_log_commits",
     ] {
         let error = sqlx::query(statement).execute(&pool).await.unwrap_err();
         assert!(error.to_string().contains("append-only"), "{statement}");
@@ -548,5 +553,198 @@ async fn a_missing_entry_is_not_found(pool: PgPool) {
     assert!(matches!(
         store(&pool).get_change(ChangeLogEntryId(i64::MAX)).await,
         Err(StorageError::ChangeLogEntryNotFound)
+    ));
+}
+
+async fn insert_organization<'c>(executor: impl sqlx::PgExecutor<'c>, name: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(id)
+        .bind(name)
+        .execute(executor)
+        .await
+        .unwrap();
+    id
+}
+
+/// Every commit after `after`, read in batches as a stream reader would.
+async fn commits_after(
+    store: &Store,
+    mut after: ChangeLogPosition,
+    query: &ChangeLogStreamQuery,
+) -> Vec<ChangeLogCommit> {
+    let mut commits = Vec::new();
+    loop {
+        let batch = store.read_commits(after, query, 2).await.unwrap();
+        commits.extend(batch.commits);
+        match batch.scanned_to {
+            Some(position) => after = position,
+            None => return commits,
+        }
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn commits_stream_in_commit_order_not_insert_order(pool: PgPool) {
+    let store = store(&pool);
+    let start = store.change_log_head().await.unwrap();
+
+    let mut first = pool.begin().await.unwrap();
+    let early = insert_organization(&mut *first, "inserted-first").await;
+    let mut second = pool.begin().await.unwrap();
+    let late = insert_organization(&mut *second, "committed-first").await;
+    second.commit().await.unwrap();
+
+    let batch = store
+        .read_commits(start, &ChangeLogStreamQuery::default(), 100)
+        .await
+        .unwrap();
+    assert_eq!(batch.commits.len(), 1);
+    assert_eq!(batch.commits[0].entries[0].record_key, late.to_string());
+    let cursor = batch.scanned_to.unwrap();
+
+    first.commit().await.unwrap();
+
+    // A reader that already moved past the second commit still gets the first.
+    let batch = store
+        .read_commits(cursor, &ChangeLogStreamQuery::default(), 100)
+        .await
+        .unwrap();
+    assert_eq!(batch.commits.len(), 1);
+    let resumed = &batch.commits[0];
+    assert_eq!(resumed.entries[0].record_key, early.to_string());
+    assert!(resumed.position > cursor);
+    assert!(resumed.entries[0].id.0 < history(&store, late).await[0].id.0);
+    assert_eq!(store.change_log_head().await.unwrap(), resumed.position);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_transaction_is_one_commit_with_its_entries_in_order(pool: PgPool) {
+    let store = store(&pool);
+    let start = store.change_log_head().await.unwrap();
+
+    let mut transaction = pool.begin().await.unwrap();
+    for name in ["a", "b", "c"] {
+        insert_organization(&mut *transaction, name).await;
+    }
+    transaction.commit().await.unwrap();
+
+    let commits = commits_after(&store, start, &ChangeLogStreamQuery::default()).await;
+    assert_eq!(commits.len(), 1);
+    let commit = &commits[0];
+    assert_eq!(commit.entries.len(), 3);
+    assert!(
+        commit
+            .entries
+            .windows(2)
+            .all(|pair| pair[0].id.0 < pair[1].id.0)
+    );
+    assert!(
+        commit
+            .entries
+            .iter()
+            .all(|entry| entry.transaction_id == commit.transaction_id)
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_rolled_back_transaction_takes_no_position(pool: PgPool) {
+    let store = store(&pool);
+    let start = store.change_log_head().await.unwrap();
+
+    let mut transaction = pool.begin().await.unwrap();
+    insert_organization(&mut *transaction, "abandoned").await;
+    transaction.rollback().await.unwrap();
+
+    assert_eq!(store.change_log_head().await.unwrap(), start);
+    let batch = store
+        .read_commits(start, &ChangeLogStreamQuery::default(), 100)
+        .await
+        .unwrap();
+    assert!(batch.commits.is_empty());
+    assert_eq!(batch.scanned_to, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stream_filters_skip_commits_without_moving_the_cursor_back(pool: PgPool) {
+    let fixture = fixture(&pool).await;
+    let store = store(&pool);
+    let head = store.change_log_head().await.unwrap();
+
+    // The repository's insert and the task's (which references it).
+    let by_resource = ChangeLogStreamQuery {
+        resource: Some(fixture.repository),
+        ..ChangeLogStreamQuery::default()
+    };
+    let commits = commits_after(&store, ChangeLogPosition::START, &by_resource).await;
+    let tables: Vec<&str> = commits
+        .iter()
+        .flat_map(|commit| &commit.entries)
+        .map(|entry| entry.table.as_str())
+        .collect();
+    assert_eq!(tables, ["repositories", "tasks"]);
+
+    let by_table = ChangeLogStreamQuery {
+        table: Some("tasks".to_owned()),
+        ..ChangeLogStreamQuery::default()
+    };
+    let commits = commits_after(&store, ChangeLogPosition::START, &by_table).await;
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].entries[0].record_key, fixture.task.to_string());
+
+    // Nothing matches, yet the reader still learns how far it has read.
+    let nothing = ChangeLogStreamQuery {
+        table: Some("groups".to_owned()),
+        ..ChangeLogStreamQuery::default()
+    };
+    let batch = store
+        .read_commits(ChangeLogPosition::START, &nothing, 100)
+        .await
+        .unwrap();
+    assert!(batch.commits.is_empty());
+    assert_eq!(batch.scanned_to, Some(head));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listeners_hear_of_commits_once_they_are_visible(pool: PgPool) {
+    let store = store(&pool);
+    let mut listener = store.listen_for_commits().await.unwrap();
+
+    let mut pending = pool.begin().await.unwrap();
+    insert_organization(&mut *pending, "pending").await;
+    let committed = insert_organization(&pool, "committed").await;
+
+    // Only the committed transaction is announced, and it is readable.
+    let position = listener.next().await.unwrap().unwrap();
+    assert_eq!(store.change_log_head().await.unwrap(), position);
+    let batch = store
+        .read_commits(
+            ChangeLogPosition(position.0 - 1),
+            &ChangeLogStreamQuery::default(),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        batch.commits[0].entries[0].record_key,
+        committed.to_string()
+    );
+
+    pending.commit().await.unwrap();
+    let next = listener.next().await.unwrap().unwrap();
+    assert!(next > position);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_listener_stops_when_its_store_closes(pool: PgPool) {
+    let store = store(&pool);
+    let mut listener = store.listen_for_commits().await.unwrap();
+
+    pool.close().await;
+
+    assert!(store.is_closed());
+    assert!(matches!(
+        listener.next().await,
+        Err(StorageError::Database(sqlx::Error::PoolClosed))
     ));
 }

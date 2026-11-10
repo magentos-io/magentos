@@ -107,6 +107,29 @@ In a second window, point the CLI at it with
 The API executable is locked while it runs, so stop it with `Ctrl+C` before
 rebuilding.
 
+## Browser clients and live updates
+
+A web console served by a development server on another origin needs that
+origin allowed. Set it in `.env` for Docker Compose, or export it before
+`cargo run`:
+
+```bash
+MAGENTOS_CORS_ALLOWED_ORIGINS='http://localhost:5173'
+```
+
+Several origins are separated by commas. The API refuses to start on a value
+that is not an exact origin; see [Browser clients](API.md#browser-clients).
+
+To watch changes arrive live, follow the change log stream:
+
+```bash
+curl -N -H "Authorization: Bearer $MAGENTOS_TOKEN" http://127.0.0.1:8080/v1/logs/stream
+```
+
+Each committed transaction prints as one `io.magentos.change_log.committed.v1`
+event. See [Streaming the change log](API.md#streaming-the-change-log) for
+resuming and filtering.
+
 ## Quality checks
 
 The storage integration tests run against a real PostgreSQL. Point `DATABASE_URL` at a server whose role may create databases (the local PostgreSQL above qualifies); each test creates and migrates its own temporary database, so it never touches your development data.

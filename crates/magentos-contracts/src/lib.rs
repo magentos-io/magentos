@@ -780,6 +780,9 @@ pub enum ValidationError {
     /// A list limit of zero was requested.
     #[error("limit must be greater than zero")]
     InvalidListLimit,
+    /// A change log stream position was not a non-negative integer.
+    #[error("a change log position must be a non-negative integer")]
+    InvalidChangeLogPosition,
     /// The resource kind cannot carry tags.
     #[error("only projects, repositories, and tasks can carry tags")]
     ResourceNotTaggable,

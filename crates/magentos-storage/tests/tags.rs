@@ -6,7 +6,7 @@
 use magentos_contracts::{
     OrganizationId, ProjectId, RepositoryId, TagKey, TagSelector, TagTarget, TaskId, UserId,
 };
-use magentos_storage::{StorageError, Store};
+use magentos_storage::{StorageError, Store, TaskListFilter};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -222,12 +222,19 @@ async fn lists_filter_by_key_or_exact_value(pool: PgPool) {
     let by_value = TagSelector::parse("team=payments").unwrap();
     let absent = TagSelector::parse("team=nobody").unwrap();
 
-    let tasks = |selector| store.list_tasks(None, None, None, selector, None);
-    assert_eq!(tasks(Some(&by_key)).await.unwrap().len(), 2);
-    let exact = tasks(Some(&by_value)).await.unwrap();
+    let tasks = |selector: &TagSelector| {
+        let filter = TaskListFilter {
+            tag: Some(selector.clone()),
+            ..TaskListFilter::default()
+        };
+        let store = store.clone();
+        async move { store.list_tasks(None, &filter).await.unwrap().tasks }
+    };
+    assert_eq!(tasks(&by_key).await.len(), 2);
+    let exact = tasks(&by_value).await;
     assert_eq!(exact.len(), 1);
     assert_eq!(exact[0].task.id, fixture.task);
-    assert!(tasks(Some(&absent)).await.unwrap().is_empty());
+    assert!(tasks(&absent).await.is_empty());
 
     assert_eq!(
         store

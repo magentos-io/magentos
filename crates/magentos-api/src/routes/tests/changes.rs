@@ -485,6 +485,19 @@ async fn changes_are_listed_across_tasks_by_state_and_repository(pool: PgPool) {
     }
     let (_, listed) = get(&fixture.app, "/v1/changes?status=integrated").await;
     assert_eq!(listed["changes"], json!([]));
+    let project_id = task["project_id"].as_str().unwrap();
+    let (_, listed) = get(
+        &fixture.app,
+        &format!("/v1/changes?project_id={project_id}"),
+    )
+    .await;
+    assert_eq!(listed["changes"], json!([change]));
+    let (_, listed) = get(
+        &fixture.app,
+        &format!("/v1/changes?project_id={}", uuid::Uuid::new_v4()),
+    )
+    .await;
+    assert_eq!(listed["changes"], json!([]));
     let (_, listed) = get(
         &fixture.app,
         &format!("/v1/changes?repository_id={}", uuid::Uuid::new_v4()),

@@ -458,7 +458,7 @@ async fn seed_repository(app: &Router) -> (String, String, String) {
 async fn listing_rejects_unknown_statuses_and_zero_limits() {
     let app = offline_app();
 
-    for query in ["status=unknown", "limit=0", "limit=many"] {
+    for query in ["status=unknown", "limit=0", "limit=many", "after=page-2"] {
         let (status, error) = get(&app, &format!("/v1/tasks?{query}")).await;
 
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
@@ -686,6 +686,38 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
     assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(listed["tasks"][0]["title"], "a");
     assert!(claimed["tasks"].as_array().unwrap().is_empty());
+    assert!(claimed.get("next_after").is_none(), "{claimed}");
+
+    // The next page continues after the first.
+    let after = listed["next_after"].as_str().expect("a page follows");
+    let (status, next) = get(
+        &app,
+        &format!("/v1/tasks?repository_id={repository_id}&limit=1&after={after}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(next["tasks"][0]["title"], "b");
+    assert!(next.get("next_after").is_none(), "{next}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn listing_filters_by_project(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (project_id, _, repository_id) = seed_repository(&app).await;
+    post(
+        &app,
+        "/v1/tasks",
+        Some("a"),
+        json!({"repository_id": repository_id, "title": "a", "base_sha": "a".repeat(40)}),
+    )
+    .await;
+
+    let (_, mine) = get(&app, &format!("/v1/tasks?project_id={project_id}")).await;
+    let (_, other) = get(&app, &format!("/v1/tasks?project_id={}", Uuid::new_v4())).await;
+
+    assert_eq!(mine["tasks"].as_array().unwrap().len(), 1, "{mine}");
+    assert!(other["tasks"].as_array().unwrap().is_empty(), "{other}");
 }
 
 #[sqlx::test(migrations = "../../migrations")]

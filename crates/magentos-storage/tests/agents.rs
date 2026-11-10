@@ -8,7 +8,7 @@ use magentos_contracts::{
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, IssueAgentTokenRequest,
     OrganizationId, Principal, ProjectId, ProjectOwner, TaskId,
 };
-use magentos_storage::{ChangeContext, StorageError, Store, with_change_context};
+use magentos_storage::{ChangeContext, StorageError, Store, TaskListFilter, with_change_context};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -290,16 +290,18 @@ async fn an_agent_cannot_reach_another_projects_task(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotFound));
     assert!(
         store
-            .list_tasks(Some(second), None, None, None, None)
+            .list_tasks(Some(second), &TaskListFilter::default())
             .await
             .unwrap()
+            .tasks
             .is_empty()
     );
     assert_eq!(
         store
-            .list_tasks(Some(first), None, None, None, None)
+            .list_tasks(Some(first), &TaskListFilter::default())
             .await
             .unwrap()
+            .tasks
             .len(),
         1
     );

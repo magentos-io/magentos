@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AgentId, ChangeId, RepositoryId, TaskId, ValidationError, validate_git_sha,
+    AgentId, ChangeId, ProjectId, RepositoryId, TaskId, ValidationError, validate_git_sha,
     validate_lease_epoch,
 };
 
@@ -64,6 +64,9 @@ pub struct ListChangesQuery {
     /// Task whose changes to list; all of them unless `limit` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<TaskId>,
+    /// Restrict to the tasks of one project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
     /// Restrict to the tasks of one repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<RepositoryId>,

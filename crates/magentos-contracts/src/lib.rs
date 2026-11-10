@@ -1,7 +1,7 @@
 //! Versioned request, response, identifier, and validation contracts shared by
 //! Magentos transports and application services.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -668,12 +668,16 @@ pub struct TaskDetailResponse {
 /// Filters for listing tasks.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ListTasksQuery {
+    /// Restrict to the repositories of one project.
+    pub project_id: Option<ProjectId>,
     /// Restrict to one repository.
     pub repository_id: Option<RepositoryId>,
     /// Restrict to one lifecycle state.
     pub status: Option<String>,
     /// Restrict to tasks carrying a `key` or `key=value` tag.
     pub tag: Option<String>,
+    /// Continue after the previous page: its `next_after`.
+    pub after: Option<String>,
     /// Maximum number of tasks to return; the server applies a default and a cap.
     pub limit: Option<u32>,
 }
@@ -684,6 +688,42 @@ pub struct ListTasksQuery {
 pub struct ListTasksResponse {
     /// Matching tasks.
     pub tasks: Vec<TaskListItem>,
+    /// Where the next page starts, to pass as `after`; absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<String>,
+}
+
+/// A place in the task listing, which is ordered by creation time, then ID.
+///
+/// Clients pass it back as `after` without reading it. A cursor stays valid
+/// after its task is deleted, because it names a place, not a task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskCursor {
+    /// Creation time of the last task of the page.
+    pub created_at: DateTime<Utc>,
+    /// ID of the last task of the page.
+    pub id: TaskId,
+}
+
+impl TaskCursor {
+    /// The cursor as the API sends it.
+    pub fn encode(&self) -> String {
+        let time = self.created_at.to_rfc3339_opts(SecondsFormat::Micros, true);
+        format!("{time}_{}", self.id.0)
+    }
+
+    /// Reads a cursor the API sent.
+    pub fn parse(value: &str) -> Result<Self, ValidationError> {
+        let (time, id) = value
+            .split_once('_')
+            .ok_or(ValidationError::InvalidTaskCursor)?;
+        Ok(Self {
+            created_at: DateTime::parse_from_rfc3339(time)
+                .map_err(|_| ValidationError::InvalidTaskCursor)?
+                .with_timezone(&Utc),
+            id: TaskId(Uuid::parse_str(id).map_err(|_| ValidationError::InvalidTaskCursor)?),
+        })
+    }
 }
 
 /// A task in a listing, with its lease, so that a console showing many tasks
@@ -795,6 +835,9 @@ pub enum ValidationError {
     /// A list limit of zero was requested.
     #[error("limit must be greater than zero")]
     InvalidListLimit,
+    /// A task listing cursor was not one the API sent.
+    #[error("after must be the next_after of an earlier task listing")]
+    InvalidTaskCursor,
     /// A change log stream position was not a non-negative integer.
     #[error("a change log position must be a non-negative integer")]
     InvalidChangeLogPosition,
@@ -825,9 +868,34 @@ mod tests {
 
     use super::{
         ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, Mrn,
-        SetRepositoryConnectionRequest, ValidationError, validate_connection_credential,
-        validate_git_sha, validate_lease_epoch, validate_list_limit,
+        SetRepositoryConnectionRequest, TaskCursor, TaskId, ValidationError,
+        validate_connection_credential, validate_git_sha, validate_lease_epoch,
+        validate_list_limit,
     };
+
+    #[test]
+    fn a_task_cursor_reads_back_what_it_wrote_and_refuses_anything_else() {
+        let cursor = TaskCursor {
+            created_at: chrono::DateTime::parse_from_rfc3339("2026-11-10T14:00:00.123456Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            id: TaskId(Uuid::new_v4()),
+        };
+
+        assert_eq!(TaskCursor::parse(&cursor.encode()), Ok(cursor));
+        for invalid in [
+            "",
+            "nope",
+            "2026-11-10T14:00:00Z_x",
+            "x_00000000-0000-0000-0000-000000000000",
+        ] {
+            assert_eq!(
+                TaskCursor::parse(invalid),
+                Err(ValidationError::InvalidTaskCursor),
+                "{invalid}"
+            );
+        }
+    }
 
     #[test]
     fn resource_names_use_the_io_magentos_namespace() {

@@ -19,6 +19,20 @@ pub struct Item {
     pub since: DateTime<Utc>,
 }
 
+/// What tells one [`Item`] from another while the list changes: the task,
+/// and the change for a change waiting on review.
+pub type ItemKey = (TaskId, Option<ChangeId>);
+
+impl Item {
+    /// The item's identity, for keeping it selected.
+    pub fn key(&self) -> ItemKey {
+        match &self.kind {
+            Kind::OpenChange { change_id, .. } => (self.task_id, Some(*change_id)),
+            Kind::StuckLease { .. } | Kind::Failed | Kind::Blocked => (self.task_id, None),
+        }
+    }
+}
+
 /// Why an [`Item`] needs the operator, most urgent first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {

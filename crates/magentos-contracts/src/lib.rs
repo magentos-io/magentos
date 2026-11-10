@@ -570,7 +570,7 @@ pub struct TaskExternalLinkResponse {
 }
 
 /// Persisted task returned by the API.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskResponse {
     /// Stable task identifier.
@@ -632,7 +632,7 @@ pub struct TaskRepositoryResponse {
 }
 
 /// Current lease on a task.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct LeaseResponse {
     /// Agent holding, or last holding, the lease.
@@ -688,7 +688,7 @@ pub struct ListTasksResponse {
 
 /// A task in a listing, with its lease, so that a console showing many tasks
 /// needs no request per task.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct TaskListItem {
     /// The task itself.

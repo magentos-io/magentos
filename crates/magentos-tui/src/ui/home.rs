@@ -9,8 +9,8 @@ use ratatui::{
 
 use super::{format, theme::Theme};
 use crate::core::{
-    app::{App, Home, Pane, clamp},
-    attention::Kind,
+    app::{App, Home, Pane},
+    attention::{Item, Kind},
     query::Query,
 };
 
@@ -83,7 +83,8 @@ fn needs_you(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
     )
     .block(block)
     .row_highlight_style(if focused { theme.selected } else { theme.text });
-    let mut state = TableState::default().with_selected(Some(clamp(home.needs, items.len())));
+    let selected = home.needs.index(items.iter().map(Item::key));
+    let mut state = TableState::default().with_selected(Some(selected));
     frame.render_stateful_widget(table, area, &mut state);
 }
 
@@ -157,6 +158,7 @@ fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
         .header(header)
         .block(block)
         .row_highlight_style(if focused { theme.selected } else { theme.text });
-    let mut state = TableState::default().with_selected(Some(clamp(home.tasks, tasks.len())));
+    let selected = home.tasks.index(tasks.iter().map(|item| item.task.id));
+    let mut state = TableState::default().with_selected(Some(selected));
     frame.render_stateful_widget(table, area, &mut state);
 }

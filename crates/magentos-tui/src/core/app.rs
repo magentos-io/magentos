@@ -5,14 +5,16 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Utc};
 use magentos_client::ApiError;
 use magentos_contracts::{
-    ChangeLogCommit, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, capability,
+    ChangeId, ChangeLogCommit, ChangeLogEntryId, ResourceKind, TagKey, TagSelector, TaskId,
+    TaskListItem, capability,
 };
 use magentos_ops::{Danger, Operation};
 use serde_json::Value;
 
 use super::{
     action::{Action, Mode},
-    attention::{self, Item},
+    attention::{self, Item, ItemKey},
+    cursor::Cursor,
     query::{Answer, Query},
     store::{Fetch, Store},
     sync,
@@ -91,10 +93,10 @@ pub enum Screen {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Home {
     pub pane: Pane,
-    /// Selected row of the needs-you list.
-    pub needs: usize,
-    /// Selected row of the task list.
-    pub tasks: usize,
+    /// Selection in the needs-you list.
+    pub needs: Cursor<ItemKey>,
+    /// Selection in the task list.
+    pub tasks: Cursor<TaskId>,
     /// Text the task list is filtered by.
     pub filter: String,
 }
@@ -112,8 +114,22 @@ pub enum Pane {
 pub struct TaskView {
     pub id: TaskId,
     pub tab: Tab,
-    /// First row shown in the tab.
-    pub scroll: usize,
+    /// Selection in the changes tab.
+    pub changes: Cursor<ChangeId>,
+    /// Selection in the history tab.
+    pub history: Cursor<ChangeLogEntryId>,
+}
+
+impl TaskView {
+    /// A task screen on its first tab.
+    pub fn new(id: TaskId) -> Self {
+        Self {
+            id,
+            tab: Tab::default(),
+            changes: Cursor::default(),
+            history: Cursor::default(),
+        }
+    }
 }
 
 /// The lists of the task screen.
@@ -217,6 +233,7 @@ impl App {
                 Vec::new()
             }
         };
+        self.settle();
         effects.extend(self.refresh());
         effects
     }
@@ -274,13 +291,13 @@ impl App {
                 Pane::NeedsYou => {
                     let needs = self.needs();
                     needs
-                        .get(clamp(home.needs, needs.len()))
+                        .get(home.needs.index(needs.iter().map(Item::key)))
                         .map(|item| item.task_id)
                 }
                 Pane::Tasks => {
                     let tasks = self.visible_tasks();
                     tasks
-                        .get(clamp(home.tasks, tasks.len()))
+                        .get(home.tasks.index(tasks.iter().map(|item| item.task.id)))
                         .map(|item| item.task.id)
                 }
             },
@@ -345,7 +362,6 @@ impl App {
                         Tab::Changes => Tab::History,
                         Tab::History => Tab::Changes,
                     };
-                    view.scroll = 0;
                 }
                 _ => {}
             },
@@ -464,8 +480,8 @@ impl App {
         match purpose {
             Purpose::Filter => {
                 if let Some(Screen::Home(home)) = self.screens.first_mut() {
+                    // The selection stays on its task if the filter keeps it.
                     home.filter = text.to_owned();
-                    home.tasks = 0;
                     home.pane = Pane::Tasks;
                 }
             }
@@ -677,37 +693,53 @@ impl App {
     }
 
     fn open(&mut self, id: TaskId) {
-        self.screens.push(Screen::Task(TaskView {
-            id,
-            tab: Tab::default(),
-            scroll: 0,
-        }));
+        self.screens.push(Screen::Task(TaskView::new(id)));
     }
 
     fn move_by(&mut self, delta: isize) {
-        let length = match self.screen() {
-            Screen::Home(home) => match home.pane {
-                Pane::NeedsYou => self.needs().len(),
-                Pane::Tasks => self.visible_tasks().len(),
-            },
-            Screen::Task(view) => match view.tab {
-                Tab::Changes => self.store.changes(view.id).len(),
-                Tab::History => self.store.history(view.id).len(),
-            },
-            Screen::Help => 0,
-        };
-        let row = match self.screens.last_mut() {
+        let (needs, tasks) = self.home_keys();
+        let store = &self.store;
+        match self.screens.last_mut() {
             Some(Screen::Home(home)) => match home.pane {
-                Pane::NeedsYou => &mut home.needs,
-                Pane::Tasks => &mut home.tasks,
+                Pane::NeedsYou => home.needs.move_by(delta, &needs),
+                Pane::Tasks => home.tasks.move_by(delta, &tasks),
             },
-            Some(Screen::Task(view)) => &mut view.scroll,
-            _ => return,
-        };
-        let current = clamp(*row, length);
-        *row = current
-            .saturating_add_signed(delta)
-            .min(length.saturating_sub(1));
+            Some(Screen::Task(view)) => match view.tab {
+                Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
+                Tab::History => view.history.move_by(delta, &history_keys(store, view.id)),
+            },
+            Some(Screen::Help) | None => {}
+        }
+    }
+
+    /// Keeps every selection on its item after the lists changed.
+    fn settle(&mut self) {
+        let (needs, tasks) = self.home_keys();
+        let store = &self.store;
+        for screen in &mut self.screens {
+            match screen {
+                Screen::Home(home) => {
+                    home.needs.settle(&needs);
+                    home.tasks.settle(&tasks);
+                }
+                Screen::Task(view) => {
+                    view.changes.settle(&change_keys(store, view.id));
+                    view.history.settle(&history_keys(store, view.id));
+                }
+                Screen::Help => {}
+            }
+        }
+    }
+
+    /// The rows of the home lists, as shown.
+    fn home_keys(&self) -> (Vec<ItemKey>, Vec<TaskId>) {
+        let needs = self.needs().iter().map(Item::key).collect();
+        let tasks = self
+            .visible_tasks()
+            .iter()
+            .map(|item| item.task.id)
+            .collect();
+        (needs, tasks)
     }
 
     fn say(&mut self, text: &str, error: bool) {
@@ -719,9 +751,12 @@ impl App {
     }
 }
 
-/// `row`, kept inside a list of `length` rows.
-pub fn clamp(row: usize, length: usize) -> usize {
-    row.min(length.saturating_sub(1))
+fn change_keys(store: &Store, task: TaskId) -> Vec<ChangeId> {
+    store.changes(task).iter().map(|change| change.id).collect()
+}
+
+fn history_keys(store: &Store, task: TaskId) -> Vec<ChangeLogEntryId> {
+    store.history(task).iter().map(|entry| entry.id).collect()
 }
 
 #[cfg(test)]
@@ -867,14 +902,7 @@ mod tests {
 
         let effects = press(&mut app, &[Action::Open]);
 
-        assert_eq!(
-            app.screen(),
-            &Screen::Task(super::TaskView {
-                id,
-                tab: super::Tab::Changes,
-                scroll: 0
-            })
-        );
+        assert_eq!(app.screen(), &Screen::Task(super::TaskView::new(id)));
         let fetched: Vec<Query> = effects
             .iter()
             .filter_map(|effect| match effect {
@@ -928,6 +956,49 @@ mod tests {
         actions.push(Action::Submit);
         press(&mut app, &actions);
         assert!(app.toast.as_ref().unwrap().text.contains("unknown command"));
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_task_while_the_lists_reload() {
+        let [a, b, c] = ["a", "b", "c"].map(|title| task(title, "ready", None));
+        let ids = [a.task.id, b.task.id, c.task.id];
+        let mut app = app(&[], vec![a.clone(), b.clone(), c.clone()]);
+        press(&mut app, &[Action::NextPane, Action::Down]);
+        assert_eq!(app.selected_task(), Some(ids[1]));
+
+        // A task created meanwhile lands above the selection.
+        let new = task("new", "ready", None);
+        app.store.seed(
+            Query::Tasks,
+            Answer::Tasks(vec![new.clone(), a.clone(), b, c.clone()]),
+        );
+        app.update(Msg::Tick(app.now));
+        assert_eq!(app.selected_task(), Some(ids[1]), "still b");
+
+        // b is deleted: its neighbour takes the selection, not a task above.
+        app.store.seed(Query::Tasks, Answer::Tasks(vec![new, a, c]));
+        app.update(Msg::Tick(app.now));
+        assert_eq!(app.selected_task(), Some(ids[2]));
+    }
+
+    #[test]
+    fn a_needs_you_item_stays_selected_when_a_more_urgent_one_appears() {
+        let failed = task("failed", "failed", None);
+        let failed_id = failed.task.id;
+        let mut app = app(&[], vec![failed.clone()]);
+        // The first answer arrives as a message, like every later one.
+        app.update(Msg::Tick(app.now));
+        assert_eq!(app.selected_task(), Some(failed_id));
+
+        // A stuck lease ranks above a failure.
+        app.store.seed(
+            Query::Tasks,
+            Answer::Tasks(vec![failed, task("stuck", "claimed", Some(-5))]),
+        );
+        app.update(Msg::Tick(app.now));
+
+        assert_eq!(app.needs()[0].title, "stuck");
+        assert_eq!(app.selected_task(), Some(failed_id));
     }
 
     #[test]

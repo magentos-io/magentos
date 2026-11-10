@@ -26,11 +26,15 @@ command. `NO_COLOR` turns colors off.
   `running` whose lease expired (stuck until claimed again or released),
   `failed` and `blocked` tasks, and changes still `proposed`, `validating`, or
   `validated`. *Tasks* lists every task with its state, holder, and lease
-  countdown, oldest first. It loads 200 tasks at a time: moving onto the last
+  countdown, oldest first. In a wide pane, a *Model* column shows the harness
+  and model each holder declared when it claimed the task, once any holder
+  declared one. The list loads 200 tasks at a time: moving onto the last
   loaded task loads the next 200, up to 2,000.
 - **Task** shows the task, its repository, base, lease, tracker link, and
   tags, then its changes and its change-log history (`tab` switches). History
-  rows show short values as `status claimed→ready`.
+  rows show short values as `status claimed→ready`. The lease line and each
+  change show the harness and model the agent declared at the claim, not what
+  the agent runs on today (see [Agent profile](API.md#agent-profile)).
 - **Change** (`⏎` on a change) shows its branch, base and result commits, who
   proposed it under which epoch, a compare link for GitHub repositories, and
   the history of its own row.

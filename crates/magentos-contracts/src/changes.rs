@@ -43,6 +43,13 @@ pub struct ChangeResponse {
     pub proposed_by: AgentId,
     /// Fencing epoch the change was proposed under.
     pub lease_epoch: i64,
+    /// Harness the proposer declared when it claimed the task. Immutable, and
+    /// not rewritten when the agent's profile changes later.
+    #[serde(default)]
+    pub agent_harness: Option<String>,
+    /// Model the proposer declared when it claimed the task. Immutable.
+    #[serde(default)]
+    pub agent_model: Option<String>,
     /// Immutable baseline, copied from the task.
     pub base_sha: String,
     /// Immutable result commit, lower-case.

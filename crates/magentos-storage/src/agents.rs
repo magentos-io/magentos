@@ -8,7 +8,8 @@ use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AGENT_TOKEN_MARKER, AGENT_TOKEN_PREFIX_LENGTH, AGENT_TOKEN_SECRET_LENGTH, AgentId,
     AgentPrincipal, AgentResponse, AgentTokenId, AgentTokenResponse, CreateAgentRequest,
-    IssueAgentTokenRequest, ProjectId, UserId, agent_token_prefix, validate_agent_name,
+    IssueAgentTokenRequest, ProjectId, UpdateAgentRequest, UserId, agent_token_prefix,
+    validate_create_agent, validate_update_agent,
 };
 use rand::{Rng, distributions::Alphanumeric};
 use sqlx::FromRow;
@@ -22,11 +23,12 @@ use crate::{
 };
 
 const AGENT_CREATE_SCOPE: &str = "agents.create";
+const AGENT_UPDATE_SCOPE: &str = "agents.update";
 const AGENT_DISABLE_SCOPE: &str = "agents.disable";
 const AGENT_TOKEN_ISSUE_SCOPE: &str = "agents.tokens.issue";
 const AGENT_TOKEN_REVOKE_SCOPE: &str = "agents.tokens.revoke";
 const AGENT_NAME_CONSTRAINT: &str = "agents_project_id_name_key";
-const AGENT_COLUMNS: &str = "id, project_id, name, created_at, disabled_at";
+const AGENT_COLUMNS: &str = "id, project_id, name, harness, model, created_at, disabled_at";
 const TOKEN_COLUMNS: &str = "id, agent_id, prefix, created_at, expires_at, revoked_at";
 
 impl Store {
@@ -38,7 +40,7 @@ impl Store {
         actor: Option<UserId>,
         idempotency_key: &str,
     ) -> Result<AgentResponse, StorageError> {
-        validate_agent_name(&request.name).map_err(StorageError::InvalidRequest)?;
+        validate_create_agent(&request).map_err(StorageError::InvalidRequest)?;
         if !project_exists(&self.pool, project_id.0).await? {
             return Err(StorageError::ProjectNotFound);
         }
@@ -50,12 +52,15 @@ impl Store {
             201,
             async |transaction| {
                 let row = sqlx::query_as::<_, AgentRow>(&format!(
-                    "INSERT INTO agents (id, project_id, name) VALUES ($1, $2, $3)
+                    "INSERT INTO agents (id, project_id, name, harness, model)
+                     VALUES ($1, $2, $3, $4, $5)
                      RETURNING {AGENT_COLUMNS}"
                 ))
                 .bind(Uuid::new_v4())
                 .bind(project_id.0)
                 .bind(&request.name)
+                .bind(&request.harness)
+                .bind(&request.model)
                 .fetch_one(&mut **transaction)
                 .await
                 .map_err(|error| match error {
@@ -97,6 +102,57 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(AgentResponse::from).collect())
+    }
+
+    /// Changes an agent's declared harness and model.
+    ///
+    /// An absent field is left alone and `null` clears it. Leases and changes
+    /// keep the profile they snapshotted, so history is not rewritten.
+    pub async fn update_agent(
+        &self,
+        agent_id: AgentId,
+        request: UpdateAgentRequest,
+        actor: Option<UserId>,
+        idempotency_key: &str,
+    ) -> Result<AgentResponse, StorageError> {
+        validate_update_agent(&request).map_err(StorageError::InvalidRequest)?;
+        let hash = request_hash(AGENT_UPDATE_SCOPE, &(agent_id, &request))?;
+        self.run_command(
+            AGENT_UPDATE_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                // `$2` says whether to touch the column, so that an explicit
+                // `null` clears it and an absent field keeps it.
+                let row = sqlx::query_as::<_, AgentRow>(&format!(
+                    "UPDATE agents
+                     SET harness = CASE WHEN $2 THEN $3 ELSE harness END,
+                         model = CASE WHEN $4 THEN $5 ELSE model END
+                     WHERE id = $1 RETURNING {AGENT_COLUMNS}"
+                ))
+                .bind(agent_id.0)
+                .bind(request.harness.is_some())
+                .bind(request.harness.clone().flatten())
+                .bind(request.model.is_some())
+                .bind(request.model.clone().flatten())
+                .fetch_optional(&mut **transaction)
+                .await?
+                .ok_or(StorageError::AgentNotFound)?;
+                let response = AgentResponse::from(row);
+                let event = NewEvent::new(
+                    "agent",
+                    response.id.0,
+                    "io.magentos.agent.updated.v1",
+                    &Audited::new(actor, &response),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Disables an agent, which stops every one of its tokens from working.
@@ -321,6 +377,8 @@ struct AgentRow {
     id: Uuid,
     project_id: Uuid,
     name: String,
+    harness: Option<String>,
+    model: Option<String>,
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
 }
@@ -331,6 +389,8 @@ impl From<AgentRow> for AgentResponse {
             id: AgentId(row.id),
             project_id: ProjectId(row.project_id),
             name: row.name,
+            harness: row.harness,
+            model: row.model,
             created_at: row.created_at,
             disabled_at: row.disabled_at,
         }

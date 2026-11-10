@@ -1348,21 +1348,31 @@ impl Store {
                 let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
                 let expires_at = now + Duration::seconds(i64::from(lease_seconds));
 
-                sqlx::query(
-                    "INSERT INTO leases (resource_type, resource_id, holder_id, epoch, expires_at)
-                     VALUES ($1, $2, $3, $4, $5)
+                // The holder's profile is copied now: a later profile update
+                // must not rewrite who produced this lease's work.
+                let (holder_harness, holder_model) =
+                    sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                        "INSERT INTO leases
+                        (resource_type, resource_id, holder_id, epoch, expires_at,
+                         holder_harness, holder_model)
+                     VALUES ($1, $2, $3, $4, $5,
+                             (SELECT harness FROM agents WHERE id = $3),
+                             (SELECT model FROM agents WHERE id = $3))
                      ON CONFLICT (resource_type, resource_id) DO UPDATE
                      SET holder_id = EXCLUDED.holder_id,
                          epoch = EXCLUDED.epoch,
-                         expires_at = EXCLUDED.expires_at",
-                )
-                .bind(TASK_LEASE_RESOURCE_TYPE)
-                .bind(task_id.0)
-                .bind(agent.agent_id.0)
-                .bind(epoch)
-                .bind(expires_at)
-                .execute(&mut **transaction)
-                .await?;
+                         expires_at = EXCLUDED.expires_at,
+                         holder_harness = EXCLUDED.holder_harness,
+                         holder_model = EXCLUDED.holder_model
+                     RETURNING holder_harness, holder_model",
+                    )
+                    .bind(TASK_LEASE_RESOURCE_TYPE)
+                    .bind(task_id.0)
+                    .bind(agent.agent_id.0)
+                    .bind(epoch)
+                    .bind(expires_at)
+                    .fetch_one(&mut **transaction)
+                    .await?;
 
                 sqlx::query(
                     "UPDATE tasks
@@ -1387,6 +1397,8 @@ impl Store {
                     &serde_json::json!({
                         "task_id": task_id,
                         "agent_id": agent.agent_id,
+                        "harness": holder_harness,
+                        "model": holder_model,
                         "lease_epoch": epoch,
                         "expires_at": expires_at,
                     }),
@@ -1604,6 +1616,8 @@ impl Store {
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
+                    lease.holder_harness AS lease_holder_harness,
+                    lease.holder_model AS lease_holder_model,
                     link.provider AS link_provider,
                     link.connection_id AS link_connection_id,
                     link.external_id AS link_external_id,
@@ -1644,7 +1658,9 @@ impl Store {
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
-                    lease.expires_at AS lease_expires_at
+                    lease.expires_at AS lease_expires_at,
+                    lease.holder_harness AS lease_holder_harness,
+                    lease.holder_model AS lease_holder_model
              FROM tasks
              LEFT JOIN leases lease
                     ON lease.resource_type = $7 AND lease.resource_id = tasks.id
@@ -2296,7 +2312,7 @@ async fn current_lease(
     task_id: TaskId,
 ) -> Result<Option<LeaseRow>, StorageError> {
     Ok(sqlx::query_as::<_, LeaseRow>(
-        "SELECT holder_id, epoch, expires_at FROM leases
+        "SELECT holder_id, epoch, expires_at, holder_harness, holder_model FROM leases
          WHERE resource_type = $1 AND resource_id = $2 FOR UPDATE",
     )
     .bind(TASK_LEASE_RESOURCE_TYPE)
@@ -2630,13 +2646,21 @@ struct TaskListRow {
     lease_holder_id: Option<Uuid>,
     lease_epoch: Option<i64>,
     lease_expires_at: Option<DateTime<Utc>>,
+    lease_holder_harness: Option<String>,
+    lease_holder_model: Option<String>,
 }
 
 impl From<TaskListRow> for TaskListItem {
     fn from(row: TaskListRow) -> Self {
         Self {
             task: row.task.into(),
-            lease: lease_response(row.lease_holder_id, row.lease_epoch, row.lease_expires_at),
+            lease: lease_response(
+                row.lease_holder_id,
+                row.lease_epoch,
+                row.lease_expires_at,
+                row.lease_holder_harness,
+                row.lease_holder_model,
+            ),
         }
     }
 }
@@ -2646,12 +2670,16 @@ fn lease_response(
     holder_id: Option<Uuid>,
     epoch: Option<i64>,
     expires_at: Option<DateTime<Utc>>,
+    holder_harness: Option<String>,
+    holder_model: Option<String>,
 ) -> Option<LeaseResponse> {
     match (holder_id, epoch, expires_at) {
         (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseResponse {
             holder_id: AgentId(holder_id),
             epoch,
             expires_at,
+            holder_harness,
+            holder_model,
         }),
         _ => None,
     }
@@ -2689,6 +2717,8 @@ struct TaskDetailRow {
     lease_holder_id: Option<Uuid>,
     lease_epoch: Option<i64>,
     lease_expires_at: Option<DateTime<Utc>>,
+    lease_holder_harness: Option<String>,
+    lease_holder_model: Option<String>,
     link_provider: Option<String>,
     link_connection_id: Option<Uuid>,
     link_external_id: Option<String>,
@@ -2705,7 +2735,13 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             (None, None) => None,
             _ => return Err(StorageError::InvalidProjectOwner),
         };
-        let lease = lease_response(row.lease_holder_id, row.lease_epoch, row.lease_expires_at);
+        let lease = lease_response(
+            row.lease_holder_id,
+            row.lease_epoch,
+            row.lease_expires_at,
+            row.lease_holder_harness,
+            row.lease_holder_model,
+        );
         let external_link = match (
             row.link_provider,
             row.link_connection_id,
@@ -2750,6 +2786,8 @@ struct LeaseRow {
     holder_id: Uuid,
     epoch: i64,
     expires_at: DateTime<Utc>,
+    holder_harness: Option<String>,
+    holder_model: Option<String>,
 }
 #[derive(FromRow)]
 struct ConnectionRow {

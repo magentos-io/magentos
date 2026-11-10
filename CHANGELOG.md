@@ -1,3 +1,18 @@
+# [1.9.0](https://github.com/magentos-io/magentos/compare/v1.8.0...v1.9.0) (2026-11-10)
+
+
+### Bug Fixes
+
+* fixes help command ([a38a167](https://github.com/magentos-io/magentos/commit/a38a167a9b0206e1538487108f44555842c40d69))
+* **tui:** keep the selection on the same task across updates ([a859a44](https://github.com/magentos-io/magentos/commit/a859a44ecb610c9ffca2675e8d2bb0c56f992d87))
+
+
+### Features
+
+* **client:** extract shared api client crate ([d34c958](https://github.com/magentos-io/magentos/commit/d34c9589e5904870a7324b8aac077635c44c67a8))
+* **tui:** adds Client/TUI foundaton ([ce11d45](https://github.com/magentos-io/magentos/commit/ce11d45cf3046048adaf60c328d1626a7e909b3f))
+* **tui:** show task tags and change details, copy ids ([1ffbfc6](https://github.com/magentos-io/magentos/commit/1ffbfc60c406799e86224ddff10343bda02dee7b))
+
 # [1.8.0](https://github.com/magentos-io/magentos/compare/v1.7.0...v1.8.0) (2026-11-10)
 
 

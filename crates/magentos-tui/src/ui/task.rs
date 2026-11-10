@@ -40,10 +40,17 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
     let lease = match &detail.lease {
         Some(lease) => {
             let (text, live) = format::lease(app.now, lease.expires_at);
+            // What the holder declared at the claim, not what it runs on now.
+            let profile = format::profile(
+                lease.holder_harness.as_deref(),
+                lease.holder_model.as_deref(),
+            )
+            .map(|profile| format!(" ({profile})"))
+            .unwrap_or_default();
             Line::from(vec![
                 label("lease"),
                 Span::raw(format!(
-                    "{} · epoch {} · ",
+                    "{}{profile} · epoch {} · ",
                     format::short(&lease.holder_id.0.to_string()),
                     lease.epoch
                 )),
@@ -138,7 +145,15 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             )),
             Cell::from(change.branch.clone()),
             Cell::from(format::short(&change.result_sha).to_owned()),
-            Cell::from(format::short(&change.proposed_by.0.to_string()).to_owned()),
+            Cell::from(
+                match format::profile(
+                    change.agent_harness.as_deref(),
+                    change.agent_model.as_deref(),
+                ) {
+                    Some(profile) => profile,
+                    None => format::short(&change.proposed_by.0.to_string()).to_owned(),
+                },
+            ),
             Cell::from(Span::styled(format!("e{}", change.lease_epoch), theme.dim)),
             Cell::from(Span::styled(
                 format::ago(app.now, change.created_at),
@@ -153,7 +168,7 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             Constraint::Length(11),
             Constraint::Fill(1),
             Constraint::Length(8),
-            Constraint::Length(8),
+            Constraint::Length(24),
             Constraint::Length(4),
             Constraint::Length(14),
         ],

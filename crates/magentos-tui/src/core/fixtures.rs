@@ -33,6 +33,8 @@ pub fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListIt
             holder_id: AgentId(Uuid::new_v4()),
             epoch: 2,
             expires_at: now() + Duration::seconds(seconds),
+            holder_harness: None,
+            holder_model: None,
         }),
     }
 }
@@ -73,6 +75,8 @@ pub fn change(task: TaskId, status: &str) -> ChangeResponse {
         task_id: task,
         proposed_by: AgentId(Uuid::new_v4()),
         lease_epoch: 1,
+        agent_harness: None,
+        agent_model: None,
         base_sha: "a".repeat(40),
         result_sha: "b".repeat(40),
         branch: "magentos/fix-login".to_owned(),

@@ -6,6 +6,7 @@ mod connections;
 mod delete;
 mod groups;
 mod logs;
+mod me;
 mod organizations;
 mod projects;
 mod repositories;
@@ -110,6 +111,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/tasks/{task_id}",
             get(tasks::get::handler).delete(delete::task),
         )
+        .route("/me", get(me::handler))
         .route("/tree/{resource}/{id}", get(delete::tree))
         .route("/tags/{resource}/{id}", get(tags::list))
         .route(

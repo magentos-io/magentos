@@ -229,7 +229,10 @@ async fn listing_changes_needs_a_task_of_the_callers_project(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "the operator sees every project");
     assert_eq!(listed["changes"], json!([]));
 
-    for query in ["", "?task_id=not-a-uuid", "?task_id=&status=proposed"] {
+    // Without a task the listing spans every task; a malformed one is refused.
+    let (status, _) = get(&fixture.app, "/v1/changes").await;
+    assert_eq!(status, StatusCode::OK);
+    for query in ["?task_id=not-a-uuid", "?task_id=&status=proposed"] {
         let (status, error) = get(&fixture.app, &format!("/v1/changes{query}")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {error}");
         assert_eq!(error["code"], "VALIDATION_FAILED", "{query}");
@@ -462,4 +465,51 @@ async fn another_agent_with_the_holders_epoch_cannot_act_or_reach_the_host(pool:
         "claimed",
         "the holder keeps the task"
     );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn changes_are_listed_across_tasks_by_state_and_repository(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    fixture.host_reports(RESULT_SHA, "ahead").await;
+    let (_, change) = fixture.propose("propose-1", fixture.body(1)).await;
+    let (_, task) = get(&fixture.app, &format!("/v1/tasks/{}", fixture.task_id)).await;
+    let repository_id = task["repository_id"].as_str().unwrap();
+
+    for query in [
+        "status=proposed".to_owned(),
+        format!("repository_id={repository_id}&status=proposed&limit=5"),
+    ] {
+        let (status, listed) = get(&fixture.app, &format!("/v1/changes?{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {listed}");
+        assert_eq!(listed["changes"], json!([change]), "{query}");
+    }
+    let (_, listed) = get(&fixture.app, "/v1/changes?status=integrated").await;
+    assert_eq!(listed["changes"], json!([]));
+    let (_, listed) = get(
+        &fixture.app,
+        &format!("/v1/changes?repository_id={}", uuid::Uuid::new_v4()),
+    )
+    .await;
+    assert_eq!(listed["changes"], json!([]));
+
+    // An agent of another project sees none of them.
+    let (_, other) = post(
+        &fixture.app,
+        "/v1/projects",
+        Some("other-project"),
+        project_body("beta"),
+    )
+    .await;
+    let (_, outsider) = agent_token(&fixture.app, other["id"].as_str().unwrap(), "outsider").await;
+    let (status, listed) = get_as(&fixture.app, &outsider, "/v1/changes").await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["changes"], json!([]));
+    let (_, listed) = get_as(&fixture.app, &fixture.token, "/v1/changes").await;
+    assert_eq!(listed["changes"], json!([change]));
+
+    for query in ["status=bogus", "limit=0", "task=1"] {
+        let (status, error) = get(&fixture.app, &format!("/v1/changes?{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {error}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{query}");
+    }
 }

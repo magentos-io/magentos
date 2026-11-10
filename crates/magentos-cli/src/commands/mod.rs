@@ -16,6 +16,8 @@ pub(crate) mod repositories;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
+#[cfg(feature = "tui")]
+pub(crate) mod tui;
 pub(crate) mod users;
 
 use clap::Subcommand;
@@ -71,6 +73,9 @@ pub(crate) enum Command {
     /// Manage tags on projects, repositories, and tasks.
     #[command(subcommand)]
     Tags(tags::Command),
+    /// Open the operator console (operator token required).
+    #[cfg(feature = "tui")]
+    Tui,
 }
 
 impl Command {
@@ -94,6 +99,8 @@ impl Command {
             Self::Agents(command) => command.run(client).await,
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
+            #[cfg(feature = "tui")]
+            Self::Tui => tui::run(client).await,
         }
     }
 }

@@ -239,6 +239,12 @@ mod tests {
     }
 
     #[test]
+    fn the_console_exists_only_with_the_tui_feature() {
+        let parsed = Cli::try_parse_from(["magentos", "tui"]);
+        assert_eq!(parsed.is_ok(), cfg!(feature = "tui"));
+    }
+
+    #[test]
     fn parses_group_and_user_selection_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
 

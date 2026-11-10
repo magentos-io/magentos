@@ -1,0 +1,45 @@
+//! Who a token belongs to and what it may do, for clients that adapt to it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Principal;
+
+/// Operations a caller may be offered, named in the `io.magentos` namespace.
+///
+/// Clients show an operation only when `GET /v1/me` lists it, so a client
+/// newer than the API hides what the API does not offer yet.
+pub mod capability {
+    /// Read tasks and their leases.
+    pub const TASK_READ: &str = "io.magentos.task.read";
+    /// Create tasks.
+    pub const TASK_CREATE: &str = "io.magentos.task.create";
+    /// Delete tasks.
+    pub const TASK_DELETE: &str = "io.magentos.task.delete";
+    /// Claim and renew task leases.
+    pub const TASK_LEASE: &str = "io.magentos.task.lease";
+    /// Release a lease the caller holds.
+    pub const TASK_RELEASE_OWN: &str = "io.magentos.task.release_own";
+    /// Release any holder's lease.
+    pub const TASK_RELEASE_ANY: &str = "io.magentos.task.release_any";
+    /// Read proposed changes.
+    pub const CHANGE_READ: &str = "io.magentos.change.read";
+    /// Propose a change for a leased task.
+    pub const CHANGE_PROPOSE: &str = "io.magentos.change.propose";
+    /// Set and remove tags.
+    pub const TAG_WRITE: &str = "io.magentos.tag.write";
+    /// Register and disable agents, and issue and revoke their tokens.
+    pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
+    /// Read the change log and follow its stream.
+    pub const LOG_READ: &str = "io.magentos.log.read";
+}
+
+/// `GET /v1/me`: the caller as authentication established it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct MeResponse {
+    /// The operator, with the user it acts as, or the agent and its project.
+    pub principal: Principal,
+    /// Version of the API server, such as `1.7.0`.
+    pub server_version: String,
+    /// The operations this caller may run, from [`capability`].
+    pub capabilities: Vec<String>,
+}

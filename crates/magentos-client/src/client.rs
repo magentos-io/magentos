@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, ChangeId, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, ListChangesResponse, ListTasksResponse,
-    ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse,
+    ACTOR_HEADER, AGENT_TOKEN_MARKER, ChangeId, ChangeLogPage, ChangeLogStreamQuery,
+    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, DeleteResourceResponse, ListChangesQuery,
+    ListChangesResponse, ListTasksResponse, MeResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse,
     TaskId, TaskResponse,
 };
 use reqwest::{
@@ -21,6 +22,10 @@ use crate::{error::ApiError, stream::ChangeLogStream};
 
 /// Path prefix of the API version the typed calls speak.
 const API_VERSION: &str = "v1";
+/// Correlation label the API records with every change a request makes.
+const REQUEST_ID_HEADER: &str = "x-request-id";
+/// Longest request ID the API records; it ignores longer ones.
+const MAX_REQUEST_ID_LENGTH: usize = 128;
 
 /// Why a client cannot be built. Messages never include the token.
 #[derive(Debug, Error)]
@@ -185,6 +190,11 @@ impl ApiClient {
             .expect("relative API paths always join")
     }
 
+    /// `GET /v1/me`: who the token belongs to and what it may do.
+    pub async fn me(&self) -> Result<MeResponse, ApiError> {
+        self.send(self.http.get(self.route("me"))).await
+    }
+
     /// `GET /v1/tasks`.
     pub async fn list_tasks(&self, filter: &TaskFilter) -> Result<ListTasksResponse, ApiError> {
         self.send(self.http.get(self.route("tasks")).query(filter))
@@ -266,20 +276,106 @@ impl ApiClient {
         ChangeLogStream::new(self.clone(), self.route("logs/stream"), query)
     }
 
+    /// `GET /v1/changes`, filtered across tasks.
+    pub async fn find_changes(
+        &self,
+        query: &ListChangesQuery,
+    ) -> Result<ListChangesResponse, ApiError> {
+        self.send(self.http.get(self.route("changes")).query(query))
+            .await
+    }
+
+    /// `GET /v1/logs/{resource}/{id}`: one resource's history, newest first.
+    pub async fn resource_history(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        limit: u32,
+    ) -> Result<ChangeLogPage, ApiError> {
+        let kind = resource.aggregate_type();
+        self.send(
+            self.http
+                .get(self.route(&format!("logs/{kind}/{id}")))
+                .query(&[("limit", limit)]),
+        )
+        .await
+    }
+
+    /// `DELETE /v1/tasks/{task_id}`.
+    pub async fn delete_task(
+        &self,
+        task_id: TaskId,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, ApiError> {
+        let request = self
+            .http
+            .delete(self.route(&format!("tasks/{}", task_id.0)));
+        self.keyed(request, key).await
+    }
+
+    /// `PUT /v1/tags/{resource}/{id}/{tag}`; an empty `value` sets a bare tag.
+    pub async fn set_tag(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        tag: &str,
+        value: &str,
+        key: &str,
+    ) -> Result<TagResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.tag_route(resource, id, tag))
+            .json(&SetTagRequest {
+                value: value.to_owned(),
+            });
+        self.keyed(request, key).await
+    }
+
+    /// `DELETE /v1/tags/{resource}/{id}/{tag}`.
+    pub async fn remove_tag(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        tag: &str,
+        key: &str,
+    ) -> Result<TagResponse, ApiError> {
+        let request = self.http.delete(self.tag_route(resource, id, tag));
+        self.keyed(request, key).await
+    }
+
+    fn tag_route(&self, resource: ResourceKind, id: Uuid, tag: &str) -> Url {
+        let mut url = self.route(&format!("tags/{}/{id}", resource.aggregate_type()));
+        // The tag key is the caller's; a segment keeps a `/` in it from
+        // reaching another route.
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .push(tag);
+        url
+    }
+
     async fn mutate<B: Serialize, T: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
         key: &str,
     ) -> Result<T, ApiError> {
-        self.send(
-            self.http
-                .post(self.route(path))
-                .header("Idempotency-Key", key)
-                .json(body),
-        )
-        .await
-        .map_err(|mut error| {
+        self.keyed(self.http.post(self.route(path)).json(body), key)
+            .await
+    }
+
+    /// Sends a mutation under its idempotency key, which also labels it as the
+    /// request ID: the change log then files every row the intent wrote, and
+    /// its retries, under `?request_id=<key>`.
+    async fn keyed<T: DeserializeOwned>(
+        &self,
+        request: RequestBuilder,
+        key: &str,
+    ) -> Result<T, ApiError> {
+        let mut request = request.header("Idempotency-Key", key);
+        if key.len() <= MAX_REQUEST_ID_LENGTH {
+            request = request.header(REQUEST_ID_HEADER, key);
+        }
+        self.send(request).await.map_err(|mut error| {
             if error.code == crate::API_UNREACHABLE {
                 error.message.push_str("; the outcome is unknown");
             }

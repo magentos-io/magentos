@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AgentId, AgentPrincipal, ChangeId, ChangeResponse, ConnectionId, ProjectId,
-    ProposeChangeRequest, TaskId, normalize_result_sha, validate_change_advances_base,
-    validate_propose_change,
+    ProposeChangeRequest, RepositoryId, TaskId, normalize_result_sha,
+    validate_change_advances_base, validate_propose_change,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use sqlx::FromRow;
@@ -23,8 +23,23 @@ const CHANGE_PROPOSE_SCOPE: &str = "changes.propose";
 /// Names of the constraints a proposal can violate, from migration `0013`.
 const RESULT_UNIQUE_CONSTRAINT: &str = "changes_task_id_result_sha_key";
 const ONE_OPEN_CONSTRAINT: &str = "changes_one_open_per_task_idx";
+const DEFAULT_CHANGE_LIST_LIMIT: u32 = 50;
+const MAX_CHANGE_LIST_LIMIT: u32 = 200;
 const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, base_sha, result_sha, \
                               branch, status, version, created_at";
+
+/// Filters for [`Store::query_changes`].
+#[derive(Debug, Default)]
+pub struct ChangeFilter {
+    /// Restrict to one task.
+    pub task_id: Option<TaskId>,
+    /// Restrict to the tasks of one repository.
+    pub repository_id: Option<RepositoryId>,
+    /// Restrict to one lifecycle state.
+    pub status: Option<ChangeStatus>,
+    /// Maximum number of changes to return.
+    pub limit: Option<u32>,
+}
 
 /// What a caller needs to check a proposed change against its Git host.
 #[derive(Debug)]
@@ -256,6 +271,67 @@ impl Store {
         task_id: TaskId,
         project: Option<ProjectId>,
     ) -> Result<Vec<ChangeResponse>, StorageError> {
+        self.query_changes(
+            &ChangeFilter {
+                task_id: Some(task_id),
+                ..ChangeFilter::default()
+            },
+            project,
+        )
+        .await
+    }
+
+    /// Lists changes oldest first, filtered by task, repository, and state.
+    ///
+    /// Without a task the limit defaults to 50 and is capped at 200; for one
+    /// task every change is returned unless a limit is given. With a `project`
+    /// scope, a task of another project is reported as not found.
+    pub async fn query_changes(
+        &self,
+        filter: &ChangeFilter,
+        project: Option<ProjectId>,
+    ) -> Result<Vec<ChangeResponse>, StorageError> {
+        if let Some(task_id) = filter.task_id {
+            self.ensure_task_visible(task_id, project).await?;
+        }
+        let limit = match (filter.task_id, filter.limit) {
+            (Some(_), None) => i64::MAX,
+            (_, limit) => i64::from(
+                limit
+                    .unwrap_or(DEFAULT_CHANGE_LIST_LIMIT)
+                    .clamp(1, MAX_CHANGE_LIST_LIMIT),
+            ),
+        };
+        let rows = sqlx::query_as::<_, ChangeRow>(&format!(
+            "SELECT {CHANGE_COLUMNS} FROM changes
+             WHERE ($1::uuid IS NULL OR task_id = $1)
+               AND ($2::text IS NULL OR status = $2)
+               AND ($3::uuid IS NULL OR task_id IN (
+                   SELECT id FROM tasks WHERE repository_id = $3
+               ))
+               AND ($4::uuid IS NULL OR task_id IN (
+                   SELECT task.id FROM tasks task
+                   JOIN repositories repository ON repository.id = task.repository_id
+                   WHERE repository.project_id = $4
+               ))
+             ORDER BY created_at, id
+             LIMIT $5"
+        ))
+        .bind(filter.task_id.map(|id| id.0))
+        .bind(filter.status.map(ChangeStatus::as_str))
+        .bind(filter.repository_id.map(|id| id.0))
+        .bind(project.map(|id| id.0))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(ChangeResponse::from).collect())
+    }
+
+    async fn ensure_task_visible(
+        &self,
+        task_id: TaskId,
+        project: Option<ProjectId>,
+    ) -> Result<(), StorageError> {
         let task_visible: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM tasks task
@@ -270,16 +346,7 @@ impl Store {
         if !task_visible {
             return Err(StorageError::TaskNotFound);
         }
-
-        let rows = sqlx::query_as::<_, ChangeRow>(&format!(
-            "SELECT {CHANGE_COLUMNS} FROM changes
-             WHERE task_id = $1
-             ORDER BY created_at, id"
-        ))
-        .bind(task_id.0)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.into_iter().map(ChangeResponse::from).collect())
+        Ok(())
     }
 }
 

@@ -14,6 +14,8 @@ The initial architecture targets Docker/Kubernetes deployments with PostgreSQL a
 - `crates/magentos-api`: Axum REST API.
 - `crates/magentos-cli`: terminal client.
 - `crates/magentos-client`: Rust client for the REST API, shared by the CLI, the MCP adapter, and future consoles: connection settings, typed calls, the error envelope, idempotency keys, and the change log stream. Clients never touch the database.
+- `crates/magentos-ops`: catalog of user-facing operations (release, delete, tags): their capability, how dangerous they are, idempotency keys, and the typed call, shared by the CLI and the console.
+- `crates/magentos-tui`: operator console behind the CLI's `tui` feature: `core` (state and update, no I/O), `ui` (ratatui), `runtime` (terminal and effects).
 - `crates/magentos-worker`: outbox worker; runs handlers outside any transaction, as its own process or inside the API.
 - `migrations`: PostgreSQL schema migrations.
 - `docs`: local-development, API, and contributor documentation.
@@ -39,6 +41,7 @@ Run before committing:
 cargo fmt --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --package magentos-cli --features tui --all-targets -- -D warnings
 docker compose config --quiet
 ```
 

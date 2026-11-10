@@ -1,0 +1,93 @@
+# Operator console
+
+`magentos tui` is a terminal console for the person running Magentos: what
+needs them now, every task with its lease, and one task's changes and history,
+kept live from the change log.
+
+It is behind the `tui` cargo feature, so agent hosts and scripts build the CLI
+without a terminal UI. Released binaries include it.
+
+```bash
+export MAGENTOS_API_URL=http://localhost:8080
+export MAGENTOS_TOKEN="<MAGENTOS_OPERATOR_TOKEN from .env>"
+cargo run --package magentos-cli --features tui -- tui
+```
+
+The console needs the operator token. It checks it with `GET /v1/me` before it
+takes over the terminal, so a wrong URL or an agent token prints a plain error.
+`magentos users use <id>` labels its actions with a user, as for every other
+command. `NO_COLOR` turns colors off.
+
+## Screens
+
+- **Home** shows *Needs you* beside *Tasks*, or above it in a terminal narrower
+  than 120 columns. *Needs you* lists, most urgent first, tasks `claimed` or
+  `running` whose lease expired (stuck until claimed again or released),
+  `failed` and `blocked` tasks, and changes still `proposed`, `validating`, or
+  `validated`. *Tasks* lists every task with its state, holder, and lease
+  countdown; `/` filters it by title, state, or ID prefix.
+- **Task** shows the task, its repository, base, lease, and tracker link, then
+  its changes and its change-log history (`tab` switches).
+- **Help** (`?`) lists the keys and every operation, marking the ones the
+  token may not call, with the server version.
+
+The header shows whether live updates are flowing (`● live`), how many items
+need you, how many operations are in flight, and the API URL.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
+| `tab` | Next pane, or the other tab of a task |
+| `⏎` | Open the selected task |
+| `esc`, `h` | Back |
+| `r` | Release the selected task's lease |
+| `d` | Delete the selected task |
+| `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
+| `/` | Filter tasks |
+| `:` | Command: `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `release`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit` |
+| `R` | Retry the last failed operation |
+| `ctrl-l` | Read everything on screen again |
+| `ctrl-r` | Follow live updates again after they stopped |
+| `?` | Help |
+| `q`, `ctrl-c` | Quit |
+
+## Acting safely
+
+- **Every operation asks first.** Release asks for `y`; delete asks you to type
+  `delete`. The prompt names the task, the lease epoch, and the idempotency key
+  the request will carry.
+- **Release is fenced.** The console sends the epoch it showed you. If an agent
+  claimed the task since, the API answers `STALE_LEASE` and nothing is
+  released (see [operator release](API.md#task-leases)).
+- **Retry is safe.** An operation that failed or whose outcome is unknown keeps
+  its key, and `R` sends it again under the same key: the API replays the first
+  outcome instead of acting twice. The key is also sent as `X-Request-Id`, so
+  `magentos logs list --request-id <key>` shows what it changed.
+- **Only offered operations show.** The console reads the token's capabilities
+  from `GET /v1/me` and refuses, without calling the API, an operation the
+  token may not call.
+
+## Live updates
+
+The console follows `GET /v1/logs/stream` and reads again only what a commit
+touched: a task, its lease, changes, tags, or tracker link. When the stream
+reconnects, or a commit cannot be decoded, everything on screen is read again.
+If the stream stops for good, the header says so and `ctrl-r` follows it again.
+
+## Code layout
+
+`crates/magentos-tui` has three layers:
+
+- `core`: state, queries, the cache, the *needs you* rules, and
+  `App::update(Msg) -> Vec<Effect>`. It does no I/O and has no terminal types,
+  so another front end can reuse it and tests drive it directly.
+- `ui`: drawing with ratatui and the key map. Rendering is tested against
+  ratatui's `TestBackend`.
+- `runtime`: the terminal, the event loop, and the effects (API calls and the
+  stream), on tokio.
+
+Operations come from `magentos-ops`, the catalog the CLI also runs, so a
+release from the console and from `magentos tasks release` send the same
+request.

@@ -1,5 +1,6 @@
 //! Shared HTTP client utilities for command handlers.
 
+use magentos_ops::Operation;
 use reqwest::Response;
 use url::Url;
 use uuid::Uuid;
@@ -70,6 +71,19 @@ impl ApiClient {
     /// Returns the typed API client.
     pub(crate) fn api(&self) -> &magentos_client::ApiClient {
         &self.api
+    }
+
+    /// Runs an operation of the shared catalog under the caller's key, or a
+    /// fresh one, and prints the API's answer as JSON.
+    pub(crate) async fn run_operation(
+        &self,
+        operation: Operation,
+        key: Option<String>,
+    ) -> Result<(), CliError> {
+        let key = key.unwrap_or_else(|| operation.new_key("cli"));
+        let answer = operation.run(&self.api, &key).await?;
+        println!("{answer}");
+        Ok(())
     }
 
     /// Prints a successful JSON response without presentation-specific changes.

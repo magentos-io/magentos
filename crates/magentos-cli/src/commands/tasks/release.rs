@@ -1,15 +1,14 @@
 //! `magentos tasks release` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::ReleaseTaskRequest;
+use magentos_contracts::TaskId;
+use magentos_ops::Operation;
 use uuid::Uuid;
 
-use crate::{
-    client::{ApiClient, idempotency_key},
-    error::CliError,
-};
+use crate::{client::ApiClient, error::CliError};
 
-/// Arguments for releasing a task.
+/// Arguments for releasing a task: an agent's own lease, or with the
+/// operator token any holder's.
 #[derive(ClapArgs)]
 pub(crate) struct Args {
     /// Task to give back.
@@ -23,19 +22,11 @@ pub(crate) struct Args {
     idempotency_key: Option<String>,
 }
 
-/// Calls the selected API version's task-release endpoint.
+/// Releases the task's current lease and prints the task.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
-    let response = client
-        .http()
-        .post(client.versioned_endpoint(&format!("tasks/{}/release", args.task_id))?)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "release"),
-        )
-        .json(&ReleaseTaskRequest {
-            lease_epoch: args.lease_epoch,
-        })
-        .send()
-        .await?;
-    client.print_response(response).await
+    let operation = Operation::ReleaseTask {
+        task_id: TaskId(args.task_id),
+        lease_epoch: args.lease_epoch,
+    };
+    client.run_operation(operation, args.idempotency_key).await
 }

@@ -6,7 +6,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChangeId, TaskId, ValidationError, validate_git_sha, validate_lease_epoch};
+use crate::{
+    AgentId, ChangeId, RepositoryId, TaskId, ValidationError, validate_git_sha,
+    validate_lease_epoch,
+};
 
 /// Longest accepted branch name, in bytes.
 pub const MAX_BRANCH_LENGTH: usize = 255;
@@ -54,19 +57,30 @@ pub struct ChangeResponse {
     pub created_at: DateTime<Utc>,
 }
 
-/// Filter for listing changes: the task whose changes to return.
-#[derive(Debug, Deserialize, Serialize)]
+/// Filters for listing changes: one task's, or across tasks.
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListChangesQuery {
-    /// Task whose changes to list.
-    pub task_id: TaskId,
+    /// Task whose changes to list; all of them unless `limit` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    /// Restrict to the tasks of one repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<RepositoryId>,
+    /// Restrict to one lifecycle state, such as `proposed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Maximum number of changes to return. Without a task, it defaults to 50
+    /// and is capped at 200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
 }
 
-/// Every change proposed for one task, oldest first.
+/// The changes a listing matched, oldest first.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ListChangesResponse {
-    /// The task's changes, including stale and rejected ones.
+    /// The matching changes, including stale and rejected ones.
     pub changes: Vec<ChangeResponse>,
 }
 

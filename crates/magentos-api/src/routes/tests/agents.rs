@@ -529,3 +529,117 @@ async fn agent_requests_are_validated_before_storage() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
+    let world = world(pool).await;
+    let user = Uuid::new_v4();
+
+    let response = tower::ServiceExt::oneshot(
+        world.app.clone(),
+        axum::http::Request::get("/v1/me")
+            .header(magentos_contracts::ACTOR_HEADER, user.to_string())
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let operator: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        operator["principal"],
+        json!({"kind": "operator", "label": user})
+    );
+    assert_eq!(operator["server_version"], env!("CARGO_PKG_VERSION"));
+    let capabilities =
+        |me: &Value| -> Vec<String> { serde_json::from_value(me["capabilities"].clone()).unwrap() };
+    assert!(capabilities(&operator).contains(&"io.magentos.task.release_any".to_owned()));
+    assert!(!capabilities(&operator).contains(&"io.magentos.task.lease".to_owned()));
+
+    let (status, agent) = get_as(&world.app, &world.token, "/v1/me").await;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    assert_eq!(agent["principal"]["kind"], "agent");
+    assert_eq!(agent["principal"]["project_id"], world.project_id.as_str());
+    assert_eq!(
+        capabilities(&agent),
+        [
+            "io.magentos.task.read",
+            "io.magentos.task.lease",
+            "io.magentos.task.release_own",
+            "io.magentos.change.read",
+            "io.magentos.change.propose",
+        ]
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_operator_releases_a_stuck_agents_lease_by_its_current_epoch(pool: PgPool) {
+    let world = world(pool).await;
+    let (status, claimed) = world.claim_as(&world.token, "claim").await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    let release = format!("/v1/tasks/{}/release", world.task_id);
+
+    // The listing shows who holds the task without a request per task.
+    let (_, listed) = get(&world.app, "/v1/tasks").await;
+    let lease = &listed["tasks"][0]["lease"];
+    assert_eq!(listed["tasks"][0]["status"], "claimed");
+    assert_eq!(lease["epoch"], 1);
+    assert!(lease["holder_id"].is_string() && lease["expires_at"].is_string());
+
+    let (status, error) = post(
+        &world.app,
+        &release,
+        Some("stale"),
+        json!({"lease_epoch": 2}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["code"], "STALE_LEASE");
+
+    let (status, released) = post(
+        &world.app,
+        &release,
+        Some("release"),
+        json!({"lease_epoch": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+    assert_eq!(released["status"], "ready");
+    let (status, replayed) = post(
+        &world.app,
+        &release,
+        Some("release"),
+        json!({"lease_epoch": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed, released);
+
+    // The release is the operator's, and the event names the holder it ended.
+    let actor_kind: String = sqlx::query_scalar(
+        "SELECT actor_kind FROM change_log
+         WHERE table_name = 'tasks' AND operation = 'tasks.release'",
+    )
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(actor_kind, "operator");
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM events WHERE event_type = 'io.magentos.task.released.v1'",
+    )
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["released_by"], "operator");
+    assert_eq!(payload["agent_id"], lease["holder_id"]);
+
+    // The task is free again, and nothing is left to release.
+    let (status, claimed) = world.claim_as(&world.token, "claim-again").await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    assert_eq!(claimed["lease_epoch"], 2);
+}

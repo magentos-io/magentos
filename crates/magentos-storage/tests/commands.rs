@@ -1065,7 +1065,7 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
 
     assert_eq!(in_repository.len(), 2);
     assert_eq!(only_ready.len(), 1);
-    assert_eq!(only_ready[0].id, ready.id);
+    assert_eq!(only_ready[0].task.id, ready.id);
     assert_eq!(everything.len(), 2);
 }
 

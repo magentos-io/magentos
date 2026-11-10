@@ -11,6 +11,7 @@ mod agents;
 mod change_log;
 mod changes;
 mod groups;
+mod session;
 mod tags;
 mod tracker;
 
@@ -18,6 +19,7 @@ pub use agents::*;
 pub use change_log::*;
 pub use changes::*;
 pub use groups::*;
+pub use session::*;
 pub use tags::*;
 pub use tracker::{
     DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,
@@ -681,7 +683,20 @@ pub struct ListTasksQuery {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ListTasksResponse {
     /// Matching tasks.
-    pub tasks: Vec<TaskResponse>,
+    pub tasks: Vec<TaskListItem>,
+}
+
+/// A task in a listing, with its lease, so that a console showing many tasks
+/// needs no request per task.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TaskListItem {
+    /// The task itself.
+    #[serde(flatten)]
+    pub task: TaskResponse,
+    /// The task's last lease, as in [`TaskDetailResponse::lease`]; it is live
+    /// only while the task is `claimed` or `running` and it has not expired.
+    pub lease: Option<LeaseResponse>,
 }
 
 /// Request for extending a lease the caller still holds.

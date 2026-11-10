@@ -27,6 +27,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 | Method | Endpoint | Purpose |
 |---|---|---|
+| `GET` | `/v1/me` | Describe the caller and the operations its token may call |
 | `POST` | `/v1/organizations` | Create an organization principal |
 | `POST` | `/v1/users` | Create a user principal |
 | `POST` | `/v1/projects` | Create a project |
@@ -36,14 +37,14 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/connections/oauth/authorize` | Begin a PKCE OAuth authorization |
 | `POST` | `/v1/connections/oauth/complete` | Exchange a localhost-captured OAuth code |
 | `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
-| `GET` | `/v1/tasks` | List tasks, optionally filtered by repository and state |
+| `GET` | `/v1/tasks` | List tasks with their current lease, optionally filtered by repository and state |
 | `GET` | `/v1/tasks/{task_id}` | Read a task with its owner, repository, Git connection, and lease |
 | `POST` | `/v1/projects/{project_id}/agents` | Register an agent (see [Authentication](#authentication)) |
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
-| `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back |
+| `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back, as its holder or as the operator |
 | `POST` | `/v1/tasks/{task_id}/changes` | Publish the result of a leased task as a change, after the Git host confirms it |
-| `GET` | `/v1/changes?task_id=` | List every change proposed for a task, oldest first |
+| `GET` | `/v1/changes` | List changes by task, repository, and state, oldest first |
 | `GET` | `/v1/changes/{change_id}` | Read a proposed change |
 | `DELETE` | `/v1/{resource}/{id}` | Delete one organization, user, project, repository, connection, task, or group |
 | `GET` | `/v1/tree/{resource}/{id}` | Return the typed ownership-context tree |
@@ -162,8 +163,8 @@ There are two kinds of token:
   `openssl rand -base64 32`.
 - **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
   agent belongs to one project and may only read and work on that project's
-  tasks: `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim, renew, release,
-  propose a change, `GET /v1/changes?task_id=`, and
+  tasks: `GET /v1/me`, `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim,
+  renew, release, propose a change, `GET /v1/changes`, and
   `GET /v1/changes/{change_id}`. A task or change of another project is
   reported as `404 NOT_FOUND`, as if it did not exist. Agents usually reach
   these routes through the [MCP server](MCP.md).
@@ -171,8 +172,10 @@ There are two kinds of token:
 The agent is the token: claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
 outdated client fails instead of acting as someone else. The agent becomes the
-lease holder and the change's `proposed_by`. These four routes need an agent
-token; the operator, who holds no lease, gets `403 FORBIDDEN`.
+lease holder and the change's `proposed_by`. Claim, renew, and propose need an
+agent token; the operator, who holds no lease, gets `403 FORBIDDEN`. Release is
+the exception: the operator may release a stuck lease (see
+[Task leases](#task-leases)).
 
 | Failure | Answer |
 |---|---|
@@ -182,6 +185,29 @@ token; the operator, who holds no lease, gets `403 FORBIDDEN`.
 Tokens are checked against PostgreSQL on every request, with no cache, so a
 revoked token or a disabled agent is refused from the next request on. Expiry
 uses database time.
+
+### Who am I
+
+`GET /v1/me` describes the token and what it may do, so a client can offer only
+the operations it would be allowed, instead of finding out from a `403`:
+
+```json
+{
+  "principal": {"kind": "operator", "label": null},
+  "server_version": "1.8.0",
+  "capabilities": ["io.magentos.task.read", "io.magentos.task.release_any", "..."]
+}
+```
+
+| Capability | Operator | Agent |
+|---|---|---|
+| `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no |
+| `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
+| `io.magentos.task.release_any` | yes | no |
+
+The list is advice for user interfaces; every route still checks the token
+itself. A capability a client does not know should be ignored.
 
 ### Agents and tokens
 
@@ -421,6 +447,7 @@ Every mutation requires an `Idempotency-Key` header of at most 255 characters: c
 - Reusing a key with different input returns `409 IDEMPOTENCY_KEY_REUSED`.
 - Concurrent requests with the same key are serialized; the later request receives the first request's result.
 - Failed requests are rolled back and leave no record, so they can be retried with the same key.
+- The `magentos-client` crate, and so the CLI and the console, also sends the key as `X-Request-Id` when it is at most 128 characters. The change log's `request_id` then names the key, so one user action can be traced from the client through its retries to the rows it changed.
 - After 24 hours the key is discarded and the request runs again.
 
 Each successful mutation also appends an audit event (for example `io.magentos.task.claimed.v1`) and its outbox rows in the same transaction.
@@ -490,7 +517,11 @@ identifies the ticket.
 `GET /v1/tasks` accepts `repository_id`, `status` (`ready`, `claimed`,
 `running`, `blocked`, `change_proposed`, `completed`, `failed`, `cancelled`),
 and `limit` (default 50, maximum 200, zero is rejected). Tasks are returned
-oldest first as `{"tasks": [...]}`.
+oldest first as `{"tasks": [...]}`. Each task carries its current `lease`
+(`holder_id`, `epoch`, `expires_at`, and so on), or `null` if it was never
+claimed. A lease stays after release with its `expires_at` in the past, so
+compare it with the task's `status` and the clock: a `claimed` or `running`
+task whose lease expired is stuck until someone claims or releases it.
 
 ## Task leases
 
@@ -502,6 +533,7 @@ issued, and the server rejects any other epoch.
 - **Claim.** The claimant is the agent of the token. Repeating the same task, agent, lease duration, and key returns the original lease response. An unexpired lease blocks every claimant, its holder included; the holder extends it with renew. An expired lease can be claimed by anyone, and the epoch increases.
 - **Renew.** Extends the lease to now plus the requested duration. The epoch does not change. A stale epoch fails with `409 STALE_LEASE`; an expired lease fails with `409 CONFLICT` and cannot be revived. A caller that does not hold the lease also receives `409 CONFLICT`.
 - **Release.** Returns the task to `ready` and expires the lease immediately. The epoch is kept, so the next claim continues the sequence. A holder whose lease lapsed but was not taken over may still release.
+- **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
 - **Duration.** Requested durations are capped at 300 seconds, and zero is rejected with `400 VALIDATION_FAILED`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.
@@ -520,7 +552,8 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew" \
   --data '{"lease_epoch": 1, "requested_lease_seconds": 120}'
 ```
 
-The equivalent CLI commands are `tasks create|get|list|claim|renew|release`.
+The equivalent CLI commands are `tasks create|get|list|claim|renew|release`;
+`release` with the operator token is the operator release.
 Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
 `io.magentos.task.released.v1`.
@@ -593,8 +626,15 @@ key, returns `409 CONFLICT`. The result must differ from the task's `base_sha`.
 stale and rejected ones, as `{"changes": [...]}`. It is how an agent recovers
 from a lost answer: a retry under the same key replays the change, but a retry
 under a new key gets `409 CONFLICT` because the task already moved on, and the
-listing shows the change the first attempt created. `task_id` is required; a
-task of another project returns `404 NOT_FOUND`.
+listing shows the change the first attempt created. A task of another project
+returns `404 NOT_FOUND`.
+
+Without `task_id`, the listing spans tasks: an agent sees its project's
+changes, the operator every change. It accepts `repository_id`, `status`
+(`proposed`, `validating`, `validated`, `integrated`, `stale`, `rejected`), and
+`limit` (default 50, maximum 200, zero is rejected); one task's changes are all
+returned unless `limit` is given. `GET /v1/changes?status=proposed` is the
+review queue.
 
 A change can be proposed only for a repository whose connection has a Git host
 adapter; today that is `github`. A repository without a connection, or with a

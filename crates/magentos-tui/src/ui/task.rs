@@ -1,0 +1,204 @@
+//! One task: its chain, lease, changes, and history.
+
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    text::{Line, Span},
+    widgets::{Block, Cell, Paragraph, Row, Table, TableState},
+};
+
+use magentos_contracts::{ActorKind, TaskDetailResponse};
+
+use super::{format, theme::Theme};
+use crate::core::{
+    app::{App, Tab, TaskView, clamp},
+    query::Query,
+};
+
+pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
+    let [detail, lists] =
+        Layout::vertical([Constraint::Length(8), Constraint::Fill(1)]).areas(area);
+    match app.store.task(view.id) {
+        Some(task) => details(frame, detail, app, task, theme),
+        None => {
+            let text = match app.store.error(Query::Task(view.id)) {
+                Some(error) => Line::styled(error.to_string(), theme.danger),
+                None => Line::styled("loading…", theme.dim),
+            };
+            frame.render_widget(Paragraph::new(text).block(Block::bordered()), detail);
+        }
+    }
+    match view.tab {
+        Tab::Changes => changes(frame, lists, app, view, theme),
+        Tab::History => history(frame, lists, app, view, theme),
+    }
+}
+
+fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse, theme: &Theme) {
+    let task = &detail.task;
+    let label = |text: &'static str| Span::styled(format!("{text:<11}"), theme.dim);
+    let lease = match &detail.lease {
+        Some(lease) => {
+            let (text, live) = format::lease(app.now, lease.expires_at);
+            Line::from(vec![
+                label("lease"),
+                Span::raw(format!(
+                    "{} · epoch {} · ",
+                    format::short(&lease.holder_id.0.to_string()),
+                    lease.epoch
+                )),
+                Span::styled(text, if live { theme.ok } else { theme.danger }),
+            ])
+        }
+        None => Line::from(vec![label("lease"), Span::styled("none", theme.dim)]),
+    };
+    let link = match &detail.external_link {
+        Some(link) => format!(
+            "{} {}{}",
+            link.provider,
+            link.external_id,
+            link.url
+                .as_deref()
+                .map(|url| format!("  {url}"))
+                .unwrap_or_default()
+        ),
+        None => "none".to_owned(),
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(task.title.clone(), theme.accent),
+            Span::raw("  "),
+            Span::styled(task.status.clone(), theme.status(&task.status)),
+        ]),
+        Line::from(vec![label("id"), Span::raw(task.id.0.to_string())]),
+        Line::from(vec![
+            label("repository"),
+            Span::raw(format!(
+                "{}  {}",
+                detail.repository.git_remote_url, detail.repository.default_ref
+            )),
+        ]),
+        Line::from(vec![
+            label("base"),
+            Span::raw(task.base_sha.clone()),
+            Span::styled(
+                format!("  created {}", format::ago(app.now, task.created_at)),
+                theme.dim,
+            ),
+        ]),
+        lease,
+        Line::from(vec![label("tracker"), Span::raw(link)]),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().border_style(theme.dim)),
+        area,
+    );
+}
+
+fn tabs(app: &App, view: &TaskView, theme: &Theme) -> Line<'static> {
+    let changes = app.store.changes(view.id).len();
+    let history = app.store.history(view.id).len();
+    let tab = |name: String, active: bool| {
+        Span::styled(name, if active { theme.focus } else { theme.dim })
+    };
+    Line::from(vec![
+        Span::raw(" "),
+        tab(format!("Changes {changes}"), view.tab == Tab::Changes),
+        Span::styled(" │ ", theme.dim),
+        tab(format!("History {history}"), view.tab == Tab::History),
+        Span::raw(" "),
+    ])
+}
+
+fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
+    let changes = app.store.changes(view.id);
+    let rows = changes.iter().map(|change| {
+        Row::new([
+            Cell::from(Span::styled(
+                format::short(&change.id.0.to_string()).to_owned(),
+                theme.dim,
+            )),
+            Cell::from(Span::styled(
+                change.status.clone(),
+                theme.status(&change.status),
+            )),
+            Cell::from(change.branch.clone()),
+            Cell::from(format::short(&change.result_sha).to_owned()),
+            Cell::from(format::short(&change.proposed_by.0.to_string()).to_owned()),
+            Cell::from(Span::styled(format!("e{}", change.lease_epoch), theme.dim)),
+            Cell::from(Span::styled(
+                format::ago(app.now, change.created_at),
+                theme.dim,
+            )),
+        ])
+    });
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(8),
+            Constraint::Length(11),
+            Constraint::Fill(1),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(4),
+            Constraint::Length(14),
+        ],
+    )
+    .header(Row::new(["ID", "STATE", "BRANCH", "RESULT", "BY", "", "PROPOSED"]).style(theme.dim))
+    .block(
+        Block::bordered()
+            .title(tabs(app, view, theme))
+            .border_style(theme.focus),
+    )
+    .row_highlight_style(theme.selected);
+    let mut state = TableState::default().with_selected(Some(clamp(view.scroll, changes.len())));
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
+    let entries = app.store.history(view.id);
+    let rows = entries.iter().map(|entry| {
+        let actor = match entry.actor_kind {
+            Some(ActorKind::Operator) => Span::styled("operator", theme.warn),
+            Some(ActorKind::Agent) => Span::styled(
+                entry.actor.map_or_else(
+                    || "agent".to_owned(),
+                    |id| format::short(&id.to_string()).to_owned(),
+                ),
+                theme.accent,
+            ),
+            Some(ActorKind::Worker) => Span::styled("worker", theme.dim),
+            None => Span::styled("—", theme.dim),
+        };
+        let fields: Vec<&str> = entry.delta.keys().map(String::as_str).collect();
+        Row::new([
+            Cell::from(Span::styled(
+                format::ago(app.now, entry.occurred_at),
+                theme.dim,
+            )),
+            Cell::from(actor),
+            Cell::from(entry.operation.clone().unwrap_or_default()),
+            Cell::from(format!("{} {}", entry.table, entry.change.as_str())),
+            Cell::from(Span::styled(fields.join(", "), theme.dim)),
+        ])
+    });
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(12),
+            Constraint::Length(9),
+            Constraint::Length(20),
+            Constraint::Length(16),
+            Constraint::Fill(1),
+        ],
+    )
+    .header(Row::new(["WHEN", "BY", "OPERATION", "ROW", "FIELDS"]).style(theme.dim))
+    .block(
+        Block::bordered()
+            .title(tabs(app, view, theme))
+            .border_style(theme.focus),
+    )
+    .row_highlight_style(theme.selected);
+    let mut state = TableState::default().with_selected(Some(clamp(view.scroll, entries.len())));
+    frame.render_stateful_widget(table, area, &mut state);
+}

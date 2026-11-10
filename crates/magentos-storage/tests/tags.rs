@@ -226,7 +226,7 @@ async fn lists_filter_by_key_or_exact_value(pool: PgPool) {
     assert_eq!(tasks(Some(&by_key)).await.unwrap().len(), 2);
     let exact = tasks(Some(&by_value)).await.unwrap();
     assert_eq!(exact.len(), 1);
-    assert_eq!(exact[0].id, fixture.task);
+    assert_eq!(exact[0].task.id, fixture.task);
     assert!(tasks(Some(&absent)).await.unwrap().is_empty());
 
     assert_eq!(

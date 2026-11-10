@@ -10,6 +10,8 @@ axum.workspace = true
 clap.workspace = true
 magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts" }
+magentos-ops = { path = "../magentos-ops" }
+magentos-tui = { path = "../magentos-tui", optional = true }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,3 +19,8 @@ thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[features]
+# The operator console, `magentos tui`. Off by default, so agent hosts and
+# scripts build without a terminal UI.
+tui = ["dep:magentos-tui"]

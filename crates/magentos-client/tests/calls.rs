@@ -76,6 +76,7 @@ async fn a_mutation_sends_the_token_and_key_and_reports_the_key_on_failure() {
         .and(path(format!("/v1/tasks/{}/claim", task.0)))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
         .and(header("idempotency-key", "claim-1"))
+        .and(header("x-request-id", "claim-1"))
         .and(body_json(json!({"requested_lease_seconds": 300})))
         .respond_with(
             ResponseTemplate::new(503)

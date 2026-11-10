@@ -56,6 +56,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The console command is behind a feature the workspace build leaves off.
+      - run: cargo clippy --package magentos-cli --features tui --all-targets --locked -- -D warnings
 
   test:
     name: Test (PostgreSQL)
@@ -84,6 +86,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - run: cargo test --package magentos-cli --features tui --locked
 
   build:
     name: Build
@@ -252,7 +255,8 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --package magentos-cli
+      # Released binaries are for people, so they include the console.
+      - run: cargo build --release --locked --package magentos-cli --features tui
       - name: Attach binary to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

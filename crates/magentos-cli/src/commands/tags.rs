@@ -1,13 +1,11 @@
 //! `magentos tags` implementations.
 
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
-use magentos_contracts::{SetTagRequest, TagKey, TagSelector};
+use magentos_contracts::{ResourceKind, TagKey, TagSelector};
+use magentos_ops::Operation;
 use uuid::Uuid;
 
-use crate::{
-    client::{ApiClient, idempotency_key},
-    error::CliError,
-};
+use crate::{client::ApiClient, error::CliError};
 
 /// Tag operations for the selected API version.
 #[derive(Subcommand)]
@@ -53,13 +51,16 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    fn kind(&self) -> ResourceKind {
+        match self.resource {
+            TaggableResource::Project => ResourceKind::Project,
+            TaggableResource::Repository => ResourceKind::Repository,
+            TaggableResource::Task => ResourceKind::Task,
+        }
+    }
+
     fn path(&self) -> String {
-        let resource = match self.resource {
-            TaggableResource::Project => "project",
-            TaggableResource::Repository => "repository",
-            TaggableResource::Task => "task",
-        };
-        format!("tags/{resource}/{}", self.id)
+        format!("tags/{}/{}", self.kind().aggregate_type(), self.id)
     }
 }
 
@@ -89,35 +90,23 @@ pub(crate) struct RemoveArgs {
 
 async fn set(client: &ApiClient, args: SetArgs) -> Result<(), CliError> {
     let tag = TagSelector::parse(&args.tag)?;
-    let path = format!("{}/{}", args.target.path(), tag.key.as_str());
-    let response = client
-        .http()
-        .put(client.versioned_endpoint(&path)?)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "tag-set"),
-        )
-        .json(&SetTagRequest {
-            value: tag.value.unwrap_or_default(),
-        })
-        .send()
-        .await?;
-    client.print_response(response).await
+    let operation = Operation::SetTag {
+        resource: args.target.kind(),
+        id: args.target.id,
+        key: tag.key.as_str().to_owned(),
+        value: tag.value.unwrap_or_default(),
+    };
+    client.run_operation(operation, args.idempotency_key).await
 }
 
 async fn remove(client: &ApiClient, args: RemoveArgs) -> Result<(), CliError> {
     let key = TagKey::new(args.key)?;
-    let path = format!("{}/{}", args.target.path(), key.as_str());
-    let response = client
-        .http()
-        .delete(client.versioned_endpoint(&path)?)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "tag-remove"),
-        )
-        .send()
-        .await?;
-    client.print_response(response).await
+    let operation = Operation::RemoveTag {
+        resource: args.target.kind(),
+        id: args.target.id,
+        key: key.as_str().to_owned(),
+    };
+    client.run_operation(operation, args.idempotency_key).await
 }
 
 async fn list(client: &ApiClient, target: Target) -> Result<(), CliError> {

@@ -42,6 +42,10 @@ pub enum CliError {
     /// A typed call failed: the API refused it or could not be reached.
     #[error("API request failed: {0}")]
     Client(#[from] magentos_client::ApiError),
+    /// The operator console could not start or stopped on an error.
+    #[cfg(feature = "tui")]
+    #[error(transparent)]
+    Tui(#[from] magentos_tui::TuiError),
 }
 
 impl From<magentos_client::ClientError> for CliError {

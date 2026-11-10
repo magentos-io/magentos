@@ -1,0 +1,19 @@
+[package]
+name = "magentos-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+magentos-client = { path = "../magentos-client" }
+magentos-contracts = { path = "../magentos-contracts" }
+magentos-ops = { path = "../magentos-ops" }
+ratatui.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true

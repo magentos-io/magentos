@@ -47,7 +47,8 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
     let route = route.strip_prefix("/v1").unwrap_or(route);
     matches!(
         (method.as_str(), route),
-        ("GET", "/tasks")
+        ("GET", "/me")
+            | ("GET", "/tasks")
             | ("GET", "/tasks/{task_id}")
             | ("POST", "/tasks/{task_id}/claim")
             | ("POST", "/tasks/{task_id}/renew")
@@ -188,6 +189,7 @@ mod tests {
     #[test]
     fn agents_reach_only_their_lease_and_change_routes() {
         for (method, route) in [
+            (Method::GET, "/v1/me"),
             (Method::GET, "/v1/tasks"),
             (Method::GET, "/v1/tasks/{task_id}"),
             (Method::POST, "/v1/tasks/{task_id}/claim"),

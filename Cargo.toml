@@ -6,8 +6,10 @@ members = [
   "crates/magentos-contracts",
   "crates/magentos-domain",
   "crates/magentos-mcp",
+  "crates/magentos-ops",
   "crates/magentos-providers",
   "crates/magentos-storage",
+  "crates/magentos-tui",
   "crates/magentos-worker",
 ]
 resolver = "3"
@@ -26,8 +28,11 @@ axum = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rand = "0.8"
+ratatui = "0.30"
 rmcp = { version = "3.9", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
 serde = { version = "1", features = ["derive"] }

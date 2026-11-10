@@ -1,0 +1,943 @@
+//! The console's state and the one function that changes it.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Duration, Utc};
+use magentos_client::ApiError;
+use magentos_contracts::{
+    ChangeLogCommit, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, capability,
+};
+use magentos_ops::{Danger, Operation};
+use serde_json::Value;
+
+use super::{
+    action::{Action, Mode},
+    attention::{self, Item},
+    query::{Answer, Query},
+    store::{Fetch, Store},
+    sync,
+};
+
+/// How long a message stays in the status line.
+const TOAST_SECONDS: i64 = 6;
+/// What the operator types to confirm a destructive operation.
+pub const DESTRUCTIVE_WORD: &str = "delete";
+/// Prefix of the idempotency keys the console generates.
+const SURFACE: &str = "tui";
+
+/// Something that happened: an intent, an answer, or the clock.
+#[derive(Debug)]
+pub enum Msg {
+    Action(Action),
+    Fetched {
+        fetch: Fetch,
+        result: Result<Answer, ApiError>,
+    },
+    Ran {
+        operation: Operation,
+        key: String,
+        result: Result<Value, ApiError>,
+    },
+    Stream(StreamEvent),
+    Tick(DateTime<Utc>),
+}
+
+/// What the change log stream reported.
+#[derive(Debug)]
+pub enum StreamEvent {
+    Connected,
+    Commit(Box<ChangeLogCommit>),
+    /// Something committed that this console cannot decode, such as from a
+    /// newer API: everything shown may have changed.
+    Unreadable,
+    /// The connection dropped; the stream reconnects on its own.
+    Lost(String),
+    /// Reconnecting failed for now; the stream keeps trying.
+    Retrying(String),
+    /// The stream stopped for good.
+    Ended(ApiError),
+}
+
+/// I/O the runtime performs for the core.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Fetch(Fetch),
+    Run {
+        operation: Operation,
+        key: String,
+    },
+    /// Start following the change log, replacing any earlier stream.
+    Follow,
+}
+
+/// Where the live updates stand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamStatus {
+    Connecting,
+    Live,
+    Reconnecting(String),
+    Down(String),
+}
+
+/// One screen on the navigation stack.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Screen {
+    Home(Home),
+    Task(TaskView),
+    Help,
+}
+
+/// The home screen: what needs the operator, and every task.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Home {
+    pub pane: Pane,
+    /// Selected row of the needs-you list.
+    pub needs: usize,
+    /// Selected row of the task list.
+    pub tasks: usize,
+    /// Text the task list is filtered by.
+    pub filter: String,
+}
+
+/// The two lists of the home screen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Pane {
+    #[default]
+    NeedsYou,
+    Tasks,
+}
+
+/// One task in detail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskView {
+    pub id: TaskId,
+    pub tab: Tab,
+    /// First row shown in the tab.
+    pub scroll: usize,
+}
+
+/// The lists of the task screen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Tab {
+    #[default]
+    Changes,
+    History,
+}
+
+/// A question the console asks before acting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prompt {
+    /// Confirm an operation, which runs under `key` once confirmed.
+    Confirm {
+        operation: Operation,
+        key: String,
+        /// What the operator typed, for a destructive operation.
+        typed: String,
+    },
+    /// Read a line of text.
+    Input { purpose: Purpose, text: String },
+}
+
+/// What a line of text is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Purpose {
+    Filter,
+    SetTag(TaskId),
+    RemoveTag(TaskId),
+    Command,
+}
+
+/// A message in the status line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast {
+    pub text: String,
+    pub error: bool,
+    pub until: DateTime<Utc>,
+}
+
+/// The whole console state.
+#[derive(Debug)]
+pub struct App {
+    pub store: Store,
+    /// Navigation stack; the home screen is always at the bottom.
+    pub screens: Vec<Screen>,
+    pub prompt: Option<Prompt>,
+    pub stream: StreamStatus,
+    pub toast: Option<Toast>,
+    pub now: DateTime<Utc>,
+    /// Operations sent and not answered yet, by key.
+    pub running: Vec<(Operation, String)>,
+    /// The last operation that failed in a way a retry may fix.
+    pub retry: Option<(Operation, String)>,
+    pub quit: bool,
+}
+
+impl App {
+    /// A console showing the home screen at `now`.
+    pub fn new(now: DateTime<Utc>) -> Self {
+        Self {
+            store: Store::default(),
+            screens: vec![Screen::Home(Home::default())],
+            prompt: None,
+            stream: StreamStatus::Connecting,
+            toast: None,
+            now,
+            running: Vec::new(),
+            retry: None,
+            quit: false,
+        }
+    }
+
+    /// The I/O to start with: follow the change log and read the home screen.
+    pub fn start(&mut self) -> Vec<Effect> {
+        let mut effects = vec![Effect::Follow];
+        effects.extend(self.refresh());
+        effects
+    }
+
+    /// Applies one message and returns the I/O it calls for.
+    pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
+        let mut effects = match msg {
+            Msg::Action(action) => self.act(action),
+            Msg::Fetched { fetch, result } => {
+                self.store.answer(fetch, result);
+                Vec::new()
+            }
+            Msg::Ran {
+                operation,
+                key,
+                result,
+            } => self.ran(operation, &key, result),
+            Msg::Stream(event) => self.streamed(event),
+            Msg::Tick(now) => {
+                self.now = now;
+                if self.toast.as_ref().is_some_and(|toast| toast.until <= now) {
+                    self.toast = None;
+                }
+                Vec::new()
+            }
+        };
+        effects.extend(self.refresh());
+        effects
+    }
+
+    /// Which key bindings apply.
+    pub fn mode(&self) -> Mode {
+        if self.prompt.is_some() {
+            Mode::Prompt
+        } else {
+            Mode::Normal
+        }
+    }
+
+    /// The screen on top of the stack.
+    pub fn screen(&self) -> &Screen {
+        self.screens
+            .last()
+            .expect("the home screen is never closed")
+    }
+
+    /// Whether `GET /v1/me` offers `capability`. Unknown until it answers.
+    pub fn can(&self, capability: &str) -> bool {
+        self.store
+            .me()
+            .is_some_and(|me| me.capabilities.iter().any(|offered| offered == capability))
+    }
+
+    /// What waits on the operator now.
+    pub fn needs(&self) -> Vec<Item> {
+        attention::needs_you(&self.store, self.now)
+    }
+
+    /// The tasks the home filter keeps, oldest first.
+    pub fn visible_tasks(&self) -> Vec<&TaskListItem> {
+        let filter = match self.screens.first() {
+            Some(Screen::Home(home)) => home.filter.to_lowercase(),
+            _ => String::new(),
+        };
+        self.store
+            .tasks()
+            .iter()
+            .filter(|item| {
+                filter.is_empty()
+                    || item.task.title.to_lowercase().contains(&filter)
+                    || item.task.status.contains(&filter)
+                    || item.task.id.0.to_string().starts_with(&filter)
+            })
+            .collect()
+    }
+
+    /// The task the operator's next action applies to.
+    pub fn selected_task(&self) -> Option<TaskId> {
+        match self.screen() {
+            Screen::Home(home) => match home.pane {
+                Pane::NeedsYou => {
+                    let needs = self.needs();
+                    needs
+                        .get(clamp(home.needs, needs.len()))
+                        .map(|item| item.task_id)
+                }
+                Pane::Tasks => {
+                    let tasks = self.visible_tasks();
+                    tasks
+                        .get(clamp(home.tasks, tasks.len()))
+                        .map(|item| item.task.id)
+                }
+            },
+            Screen::Task(view) => Some(view.id),
+            Screen::Help => None,
+        }
+    }
+
+    /// The reads the screens on the stack depend on.
+    pub fn wanted(&self) -> HashSet<Query> {
+        let mut wanted: HashSet<Query> = [Query::Me, Query::Tasks, Query::OpenChanges].into();
+        for screen in &self.screens {
+            if let Screen::Task(view) = screen {
+                wanted.extend([
+                    Query::Task(view.id),
+                    Query::Changes(view.id),
+                    Query::History(view.id),
+                ]);
+            }
+        }
+        wanted
+    }
+
+    fn refresh(&mut self) -> Vec<Effect> {
+        let wanted = self.wanted();
+        self.store
+            .want(&wanted)
+            .into_iter()
+            .map(Effect::Fetch)
+            .collect()
+    }
+
+    fn act(&mut self, action: Action) -> Vec<Effect> {
+        if self.prompt.is_some() {
+            return self.prompted(action);
+        }
+        match action {
+            Action::Quit => self.quit = true,
+            Action::Help => {
+                if self.screen() != &Screen::Help {
+                    self.screens.push(Screen::Help);
+                }
+            }
+            Action::Back | Action::Cancel => {
+                if self.screens.len() > 1 {
+                    self.screens.pop();
+                }
+            }
+            Action::Up => self.move_by(-1),
+            Action::Down => self.move_by(1),
+            Action::Top => self.move_by(isize::MIN),
+            Action::Bottom => self.move_by(isize::MAX),
+            Action::NextPane => match self.screens.last_mut() {
+                Some(Screen::Home(home)) => {
+                    home.pane = match home.pane {
+                        Pane::NeedsYou => Pane::Tasks,
+                        Pane::Tasks => Pane::NeedsYou,
+                    };
+                }
+                Some(Screen::Task(view)) => {
+                    view.tab = match view.tab {
+                        Tab::Changes => Tab::History,
+                        Tab::History => Tab::Changes,
+                    };
+                    view.scroll = 0;
+                }
+                _ => {}
+            },
+            Action::Open => {
+                if matches!(self.screen(), Screen::Home(_))
+                    && let Some(id) = self.selected_task()
+                {
+                    self.open(id);
+                }
+            }
+            Action::Refresh => self.store.invalidate_all(),
+            Action::Filter => {
+                if let Some(Screen::Home(home)) = self.screens.first() {
+                    self.prompt = Some(Prompt::Input {
+                        purpose: Purpose::Filter,
+                        text: home.filter.clone(),
+                    });
+                }
+            }
+            Action::Palette => {
+                self.prompt = Some(Prompt::Input {
+                    purpose: Purpose::Command,
+                    text: String::new(),
+                });
+            }
+            Action::Release => self.ask_release(),
+            Action::Delete => {
+                if let Some(task_id) = self.selected_task() {
+                    self.ask(Operation::DeleteTask { task_id });
+                }
+            }
+            Action::Tag | Action::Untag => {
+                if let Some(task_id) = self.selected_task() {
+                    if !self.offered(capability::TAG_WRITE) {
+                        return Vec::new();
+                    }
+                    let purpose = if action == Action::Tag {
+                        Purpose::SetTag(task_id)
+                    } else {
+                        Purpose::RemoveTag(task_id)
+                    };
+                    self.prompt = Some(Prompt::Input {
+                        purpose,
+                        text: String::new(),
+                    });
+                }
+            }
+            Action::Retry => {
+                if let Some((operation, key)) = self.retry.take() {
+                    return vec![self.run(operation, key)];
+                }
+                self.say("nothing to retry", false);
+            }
+            Action::Reconnect => {
+                if matches!(self.stream, StreamStatus::Down(_)) {
+                    self.stream = StreamStatus::Connecting;
+                    return vec![Effect::Follow];
+                }
+            }
+            Action::Input(_) | Action::Erase | Action::Submit => {}
+        }
+        Vec::new()
+    }
+
+    fn prompted(&mut self, action: Action) -> Vec<Effect> {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return Vec::new();
+        };
+        match (prompt, action) {
+            (_, Action::Cancel) => self.prompt = None,
+            (Prompt::Confirm { typed, .. } | Prompt::Input { text: typed, .. }, Action::Erase) => {
+                typed.pop();
+            }
+            (Prompt::Confirm { operation, .. }, Action::Input('y'))
+                if operation.spec().danger != Danger::Destructive =>
+            {
+                return self.confirmed();
+            }
+            (
+                Prompt::Confirm { typed, .. } | Prompt::Input { text: typed, .. },
+                Action::Input(c),
+            ) => {
+                typed.push(c);
+            }
+            (
+                Prompt::Confirm {
+                    operation, typed, ..
+                },
+                Action::Submit,
+            ) => {
+                if operation.spec().danger != Danger::Destructive || typed == DESTRUCTIVE_WORD {
+                    return self.confirmed();
+                }
+            }
+            (Prompt::Input { purpose, text }, Action::Submit) => {
+                let (purpose, text) = (*purpose, text.trim().to_owned());
+                self.prompt = None;
+                return self.submitted(purpose, &text);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn confirmed(&mut self) -> Vec<Effect> {
+        match self.prompt.take() {
+            Some(Prompt::Confirm { operation, key, .. }) => vec![self.run(operation, key)],
+            other => {
+                self.prompt = other;
+                Vec::new()
+            }
+        }
+    }
+
+    fn submitted(&mut self, purpose: Purpose, text: &str) -> Vec<Effect> {
+        match purpose {
+            Purpose::Filter => {
+                if let Some(Screen::Home(home)) = self.screens.first_mut() {
+                    home.filter = text.to_owned();
+                    home.tasks = 0;
+                    home.pane = Pane::Tasks;
+                }
+            }
+            Purpose::SetTag(task_id) => match TagSelector::parse(text) {
+                Ok(tag) => {
+                    let operation = Operation::SetTag {
+                        resource: ResourceKind::Task,
+                        id: task_id.0,
+                        key: tag.key.as_str().to_owned(),
+                        value: tag.value.unwrap_or_default(),
+                    };
+                    let key = operation.new_key(SURFACE);
+                    return vec![self.run(operation, key)];
+                }
+                Err(error) => self.say(&format!("not a tag: {error}"), true),
+            },
+            Purpose::RemoveTag(task_id) => match TagKey::new(text.to_owned()) {
+                Ok(tag) => {
+                    let operation = Operation::RemoveTag {
+                        resource: ResourceKind::Task,
+                        id: task_id.0,
+                        key: tag.as_str().to_owned(),
+                    };
+                    let key = operation.new_key(SURFACE);
+                    return vec![self.run(operation, key)];
+                }
+                Err(error) => self.say(&format!("not a tag key: {error}"), true),
+            },
+            Purpose::Command => return self.command(text),
+        }
+        Vec::new()
+    }
+
+    /// Runs a palette command: the same intents as the keys, by name.
+    fn command(&mut self, text: &str) -> Vec<Effect> {
+        let (name, argument) = text.split_once(' ').unwrap_or((text, ""));
+        let argument = argument.trim();
+        let action = match name {
+            "" => return Vec::new(),
+            "q" | "quit" => Action::Quit,
+            "help" => Action::Help,
+            "refresh" => Action::Refresh,
+            "release" => Action::Release,
+            "delete" => Action::Delete,
+            "retry" => Action::Retry,
+            "reconnect" => Action::Reconnect,
+            "filter" => {
+                return self.submitted(Purpose::Filter, argument);
+            }
+            "tag" | "untag" => {
+                let Some(task_id) = self.selected_task() else {
+                    self.say("select a task first", true);
+                    return Vec::new();
+                };
+                let purpose = if name == "tag" {
+                    Purpose::SetTag(task_id)
+                } else {
+                    Purpose::RemoveTag(task_id)
+                };
+                return self.submitted(purpose, argument);
+            }
+            "task" | "open" => {
+                let matches: Vec<TaskId> = self
+                    .store
+                    .tasks()
+                    .iter()
+                    .map(|item| item.task.id)
+                    .filter(|id| !argument.is_empty() && id.0.to_string().starts_with(argument))
+                    .collect();
+                match matches.as_slice() {
+                    [id] => self.open(*id),
+                    [] => self.say(&format!("no task starts with {argument:?}"), true),
+                    _ => self.say(&format!("several tasks start with {argument:?}"), true),
+                }
+                return Vec::new();
+            }
+            other => {
+                self.say(&format!("unknown command {other:?}; see ? for help"), true);
+                return Vec::new();
+            }
+        };
+        self.act(action)
+    }
+
+    fn ask_release(&mut self) {
+        let Some(task_id) = self.selected_task() else {
+            return;
+        };
+        let lease = self
+            .store
+            .task(task_id)
+            .and_then(|task| {
+                task.lease
+                    .as_ref()
+                    .map(|lease| (task.task.status.clone(), lease.epoch))
+            })
+            .or_else(|| {
+                let item = self.store.listed_task(task_id)?;
+                item.lease
+                    .as_ref()
+                    .map(|lease| (item.task.status.clone(), lease.epoch))
+            });
+        match lease {
+            Some((status, lease_epoch)) if status == "claimed" || status == "running" => {
+                self.ask(Operation::ReleaseTask {
+                    task_id,
+                    lease_epoch,
+                });
+            }
+            _ => self.say("this task holds no lease to release", true),
+        }
+    }
+
+    /// Asks the operator to confirm `operation`, if the API offers it.
+    fn ask(&mut self, operation: Operation) {
+        if !self.offered(operation.spec().capability) {
+            return;
+        }
+        let key = operation.new_key(SURFACE);
+        self.prompt = Some(Prompt::Confirm {
+            operation,
+            key,
+            typed: String::new(),
+        });
+    }
+
+    fn offered(&mut self, capability: &str) -> bool {
+        let offered = self.can(capability);
+        if !offered {
+            self.say("this API does not offer that to your token", true);
+        }
+        offered
+    }
+
+    fn run(&mut self, operation: Operation, key: String) -> Effect {
+        self.say(&format!("{}…", operation.spec().title), false);
+        self.running.push((operation.clone(), key.clone()));
+        Effect::Run { operation, key }
+    }
+
+    fn ran(
+        &mut self,
+        operation: Operation,
+        key: &str,
+        result: Result<Value, ApiError>,
+    ) -> Vec<Effect> {
+        self.running.retain(|(_, running)| running != key);
+        let task = match &operation {
+            Operation::ReleaseTask { task_id, .. } | Operation::DeleteTask { task_id } => {
+                Some(*task_id)
+            }
+            Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
+        };
+        match result {
+            Ok(_) => {
+                self.say(&format!("{}: done", operation.spec().title), false);
+                if let Operation::DeleteTask { task_id } = operation {
+                    self.screens.retain(
+                        |screen| !matches!(screen, Screen::Task(view) if view.id == task_id),
+                    );
+                }
+            }
+            Err(error) => {
+                let hint = if error.retryable { "; R retries" } else { "" };
+                self.say(
+                    &format!("{}: {}{hint}", operation.spec().title, error),
+                    true,
+                );
+                if error.retryable {
+                    self.retry = Some((operation, key.to_owned()));
+                }
+            }
+        }
+        // The stream reports the change too; reading now shows it sooner.
+        self.store.invalidate([Query::Tasks, Query::OpenChanges]);
+        if let Some(task) = task {
+            self.store.invalidate([
+                Query::Task(task),
+                Query::Changes(task),
+                Query::History(task),
+            ]);
+        }
+        Vec::new()
+    }
+
+    fn streamed(&mut self, event: StreamEvent) -> Vec<Effect> {
+        match event {
+            StreamEvent::Connected => {
+                // Every later commit will arrive, so read what is shown now.
+                self.stream = StreamStatus::Live;
+                self.store.invalidate_all();
+            }
+            StreamEvent::Commit(commit) => {
+                self.store.invalidate(sync::affected(&commit));
+            }
+            StreamEvent::Unreadable => self.store.invalidate_all(),
+            StreamEvent::Lost(reason) | StreamEvent::Retrying(reason) => {
+                self.stream = StreamStatus::Reconnecting(reason);
+            }
+            StreamEvent::Ended(error) => {
+                self.say(
+                    &format!("live updates stopped: {error}; ctrl-r reconnects"),
+                    true,
+                );
+                self.stream = StreamStatus::Down(error.to_string());
+            }
+        }
+        Vec::new()
+    }
+
+    fn open(&mut self, id: TaskId) {
+        self.screens.push(Screen::Task(TaskView {
+            id,
+            tab: Tab::default(),
+            scroll: 0,
+        }));
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        let length = match self.screen() {
+            Screen::Home(home) => match home.pane {
+                Pane::NeedsYou => self.needs().len(),
+                Pane::Tasks => self.visible_tasks().len(),
+            },
+            Screen::Task(view) => match view.tab {
+                Tab::Changes => self.store.changes(view.id).len(),
+                Tab::History => self.store.history(view.id).len(),
+            },
+            Screen::Help => 0,
+        };
+        let row = match self.screens.last_mut() {
+            Some(Screen::Home(home)) => match home.pane {
+                Pane::NeedsYou => &mut home.needs,
+                Pane::Tasks => &mut home.tasks,
+            },
+            Some(Screen::Task(view)) => &mut view.scroll,
+            _ => return,
+        };
+        let current = clamp(*row, length);
+        *row = current
+            .saturating_add_signed(delta)
+            .min(length.saturating_sub(1));
+    }
+
+    fn say(&mut self, text: &str, error: bool) {
+        self.toast = Some(Toast {
+            text: text.to_owned(),
+            error,
+            until: self.now + Duration::seconds(TOAST_SECONDS),
+        });
+    }
+}
+
+/// `row`, kept inside a list of `length` rows.
+pub fn clamp(row: usize, length: usize) -> usize {
+    row.min(length.saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, TimeZone, Utc};
+    use magentos_client::ApiError;
+    use magentos_contracts::{MeResponse, Principal, TaskListItem, capability};
+    use magentos_ops::Operation;
+
+    use super::{App, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent, StreamStatus};
+    use crate::core::{
+        action::Action,
+        attention::tests::task,
+        query::{Answer, Query},
+    };
+
+    fn app(capabilities: &[&str], tasks: Vec<TaskListItem>) -> App {
+        let now = Utc.with_ymd_and_hms(2026, 11, 10, 14, 0, 0).unwrap();
+        let mut app = App::new(now);
+        app.store.seed(
+            Query::Me,
+            Answer::Me(MeResponse {
+                principal: Principal::Operator { label: None },
+                server_version: "1.7.0".to_owned(),
+                capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
+            }),
+        );
+        app.store.seed(Query::Tasks, Answer::Tasks(tasks));
+        app.store
+            .seed(Query::OpenChanges, Answer::OpenChanges(Vec::new()));
+        app
+    }
+
+    fn press(app: &mut App, actions: &[Action]) -> Vec<Effect> {
+        actions
+            .iter()
+            .flat_map(|action| app.update(Msg::Action(*action)))
+            .collect()
+    }
+
+    fn runs(effects: &[Effect]) -> Vec<&Operation> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Run { operation, .. } => Some(operation),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_stuck_lease_is_released_after_confirming_with_its_epoch() {
+        let stuck = task("stuck", "claimed", Some(-30));
+        let id = stuck.task.id;
+        let mut app = app(&[capability::TASK_RELEASE_ANY], vec![stuck]);
+
+        let effects = press(&mut app, &[Action::Release]);
+        assert!(runs(&effects).is_empty(), "nothing runs before confirming");
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::ReleaseTask {
+                task_id: id,
+                lease_epoch: 2
+            }]
+        );
+        assert!(app.prompt.is_none());
+        assert_eq!(app.running.len(), 1);
+    }
+
+    #[test]
+    fn an_operation_the_api_does_not_offer_is_refused_before_asking() {
+        let mut app = app(&[], vec![task("stuck", "claimed", Some(-30))]);
+
+        press(&mut app, &[Action::Release]);
+
+        assert!(app.prompt.is_none());
+        assert!(app.toast.as_ref().unwrap().error);
+    }
+
+    #[test]
+    fn deleting_needs_the_word_typed_out() {
+        let mut app = app(
+            &[capability::TASK_DELETE],
+            vec![task("doomed", "failed", None)],
+        );
+        press(
+            &mut app,
+            &[Action::Delete, Action::Input('y'), Action::Submit],
+        );
+        assert!(app.prompt.is_some(), "y alone does not delete");
+
+        let mut actions = vec![Action::Erase];
+        actions.extend(DESTRUCTIVE_WORD.chars().map(Action::Input));
+        actions.push(Action::Submit);
+        let effects = press(&mut app, &actions);
+
+        assert!(matches!(runs(&effects)[..], [Operation::DeleteTask { .. }]));
+    }
+
+    #[test]
+    fn a_retryable_failure_is_retried_under_the_same_key() {
+        let mut app = app(
+            &[capability::TASK_RELEASE_ANY],
+            vec![task("stuck", "running", Some(-1))],
+        );
+        let effects = press(&mut app, &[Action::Release, Action::Input('y')]);
+        let Effect::Run { operation, key } = effects
+            .into_iter()
+            .find(|effect| matches!(effect, Effect::Run { .. }))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+
+        let mut unreachable = ApiError::validation("down");
+        unreachable.code = magentos_client::API_UNREACHABLE.to_owned();
+        unreachable.retryable = true;
+        app.update(Msg::Ran {
+            operation: operation.clone(),
+            key: key.clone(),
+            result: Err(unreachable),
+        });
+        assert!(app.toast.as_ref().unwrap().text.contains("R retries"));
+
+        let effects = press(&mut app, &[Action::Retry]);
+        assert_eq!(
+            effects.first(),
+            Some(&Effect::Run { operation, key }),
+            "the same key replays instead of acting twice"
+        );
+    }
+
+    #[test]
+    fn opening_a_task_reads_it_and_closing_forgets_it() {
+        let listed = task("one", "ready", None);
+        let id = listed.task.id;
+        let mut app = app(&[], vec![listed]);
+        app.update(Msg::Action(Action::NextPane));
+
+        let effects = press(&mut app, &[Action::Open]);
+
+        assert_eq!(
+            app.screen(),
+            &Screen::Task(super::TaskView {
+                id,
+                tab: super::Tab::Changes,
+                scroll: 0
+            })
+        );
+        let fetched: Vec<Query> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Fetch(fetch) => Some(fetch.query),
+                _ => None,
+            })
+            .collect();
+        for query in [Query::Task(id), Query::Changes(id), Query::History(id)] {
+            assert!(fetched.contains(&query), "{query:?}");
+        }
+
+        press(&mut app, &[Action::Back]);
+        assert!(app.store.load(Query::Task(id)).is_none());
+    }
+
+    #[test]
+    fn a_reconnected_stream_rereads_everything_and_a_dead_one_can_be_restarted() {
+        let mut app = app(&[], Vec::new());
+
+        let effects = app.update(Msg::Stream(StreamEvent::Connected));
+        assert_eq!(app.stream, StreamStatus::Live);
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Fetch(_)))
+        );
+
+        app.update(Msg::Stream(StreamEvent::Ended(ApiError::validation(
+            "revoked",
+        ))));
+        assert!(matches!(app.stream, StreamStatus::Down(_)));
+        let effects = press(&mut app, &[Action::Reconnect]);
+        assert_eq!(effects, [Effect::Follow]);
+    }
+
+    #[test]
+    fn the_palette_opens_a_task_by_id_prefix_and_reports_unknown_commands() {
+        let listed = task("one", "ready", None);
+        let id = listed.task.id;
+        let mut app = app(&[], vec![listed]);
+        let prefix: String = id.0.to_string()[..6].to_owned();
+
+        let mut actions = vec![Action::Palette];
+        actions.extend(format!("task {prefix}").chars().map(Action::Input));
+        actions.push(Action::Submit);
+        press(&mut app, &actions);
+        assert!(matches!(app.screen(), Screen::Task(view) if view.id == id));
+
+        let mut actions = vec![Action::Palette];
+        actions.extend("frobnicate".chars().map(Action::Input));
+        actions.push(Action::Submit);
+        press(&mut app, &actions);
+        assert!(app.toast.as_ref().unwrap().text.contains("unknown command"));
+    }
+
+    #[test]
+    fn toasts_expire_with_the_clock() {
+        let mut app = app(&[], Vec::new());
+        press(&mut app, &[Action::Retry]);
+        assert!(app.toast.is_some());
+
+        app.update(Msg::Tick(app.now + Duration::seconds(60)));
+
+        assert!(app.toast.is_none());
+    }
+}

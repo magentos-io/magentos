@@ -13,7 +13,7 @@ mod groups;
 mod outbox;
 mod tags;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
-pub use changes::ChangeProposalTarget;
+pub use changes::{ChangeFilter, ChangeProposalTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, request_hash};
 use magentos_contracts::{
@@ -24,8 +24,8 @@ use magentos_contracts::{
     ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
     RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
     SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagSelector, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskRepositoryResponse,
-    TaskResponse, UserId, UserResponse,
+    TagSelector, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
+    TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -1490,18 +1490,54 @@ impl Store {
         request: ReleaseTaskRequest,
         idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
-        let hash = request_hash(TASK_RELEASE_SCOPE, &(task_id, agent.agent_id, &request))?;
+        self.release(task_id, Some(agent), request, idempotency_key)
+            .await
+    }
+
+    /// Takes a task back from its holder on the operator's behalf, such as
+    /// from an agent that stopped working without releasing it.
+    ///
+    /// The epoch fences the release like an agent's: it must be the current
+    /// lease's, so an operator acting on a stale view cannot release a newer
+    /// holder's lease. The change log attributes the release to the operator.
+    pub async fn release_task_as_operator(
+        &self,
+        task_id: TaskId,
+        request: ReleaseTaskRequest,
+        idempotency_key: &str,
+    ) -> Result<TaskResponse, StorageError> {
+        self.release(task_id, None, request, idempotency_key).await
+    }
+
+    /// Releases a task's lease: the holder's own when `agent` is set, any
+    /// holder's for the operator.
+    async fn release(
+        &self,
+        task_id: TaskId,
+        agent: Option<AgentPrincipal>,
+        request: ReleaseTaskRequest,
+        idempotency_key: &str,
+    ) -> Result<TaskResponse, StorageError> {
+        let releaser = agent.map(|agent| agent.agent_id);
+        let hash = request_hash(TASK_RELEASE_SCOPE, &(task_id, releaser, &request))?;
         self.run_command(
             TASK_RELEASE_SCOPE,
             idempotency_key,
             &hash,
             200,
             async |transaction| {
-                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
+                if let Some(agent) = agent {
+                    ensure_task_in_project(transaction, task_id, agent.project_id).await?;
+                }
                 let task = lock_task(transaction, task_id).await?;
                 let now = database_now(transaction).await?;
                 let lease = current_lease(transaction, task_id).await?;
-                let lease = verify_lease_holder(lease, agent.agent_id.0, request.lease_epoch)?;
+                let lease = match agent {
+                    Some(agent) => {
+                        verify_lease_holder(lease, agent.agent_id.0, request.lease_epoch)?
+                    }
+                    None => verify_lease_epoch(lease, request.lease_epoch)?,
+                };
 
                 if !task.status.can_release() {
                     return Err(StorageError::LeaseNotHeld);
@@ -1533,8 +1569,9 @@ impl Store {
                     "io.magentos.task.released.v1",
                     &serde_json::json!({
                         "task_id": task_id,
-                        "agent_id": agent.agent_id,
+                        "agent_id": lease.holder_id,
                         "lease_epoch": lease.epoch,
+                        "released_by": if agent.is_some() { "agent" } else { "operator" },
                     }),
                 )?;
                 Ok(Executed {
@@ -1599,13 +1636,18 @@ impl Store {
         status: Option<TaskStatus>,
         tag: Option<&TagSelector>,
         limit: Option<u32>,
-    ) -> Result<Vec<TaskResponse>, StorageError> {
+    ) -> Result<Vec<TaskListItem>, StorageError> {
         let limit = limit
             .unwrap_or(DEFAULT_TASK_LIST_LIMIT)
             .clamp(1, MAX_TASK_LIST_LIMIT);
-        let rows = sqlx::query_as::<_, TaskRow>(
-            "SELECT id, repository_id, title, base_sha, status, version, created_at
+        let rows = sqlx::query_as::<_, TaskListRow>(
+            "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
+                    lease.holder_id AS lease_holder_id,
+                    lease.epoch AS lease_epoch,
+                    lease.expires_at AS lease_expires_at
              FROM tasks
+             LEFT JOIN leases lease
+                    ON lease.resource_type = $7 AND lease.resource_id = tasks.id
              WHERE ($1::uuid IS NULL OR repository_id = $1)
                AND ($2::text IS NULL OR status = $2)
                AND ($3::text IS NULL OR EXISTS (
@@ -1616,7 +1658,7 @@ impl Store {
                AND ($6::uuid IS NULL OR repository_id IN (
                    SELECT id FROM repositories WHERE project_id = $6
                ))
-             ORDER BY created_at, id
+             ORDER BY created_at, tasks.id
              LIMIT $5",
         )
         .bind(repository_id.map(|id| id.0))
@@ -1625,9 +1667,10 @@ impl Store {
         .bind(tag.and_then(|tag| tag.value.as_deref()))
         .bind(i64::from(limit))
         .bind(project.map(|id| id.0))
+        .bind(TASK_LEASE_RESOURCE_TYPE)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(TaskResponse::from).collect())
+        Ok(rows.into_iter().map(TaskListItem::from).collect())
     }
 
     /// Deletes an organization and, when requested, its owned resource context.
@@ -2218,12 +2261,18 @@ fn verify_lease_holder(
     agent_id: Uuid,
     lease_epoch: i64,
 ) -> Result<LeaseRow, StorageError> {
+    let lease = verify_lease_epoch(lease, lease_epoch)?;
+    if lease.holder_id != agent_id {
+        return Err(StorageError::LeaseNotHeld);
+    }
+    Ok(lease)
+}
+
+/// Checks that `lease_epoch` names the task's current lease, whoever holds it.
+fn verify_lease_epoch(lease: Option<LeaseRow>, lease_epoch: i64) -> Result<LeaseRow, StorageError> {
     let lease = lease.ok_or(StorageError::LeaseNotHeld)?;
     if lease.epoch != lease_epoch {
         return Err(StorageError::StaleLeaseEpoch);
-    }
-    if lease.holder_id != agent_id {
-        return Err(StorageError::LeaseNotHeld);
     }
     Ok(lease)
 }
@@ -2534,6 +2583,40 @@ struct TaskRow {
     created_at: DateTime<Utc>,
 }
 
+#[derive(FromRow)]
+struct TaskListRow {
+    #[sqlx(flatten)]
+    task: TaskRow,
+    lease_holder_id: Option<Uuid>,
+    lease_epoch: Option<i64>,
+    lease_expires_at: Option<DateTime<Utc>>,
+}
+
+impl From<TaskListRow> for TaskListItem {
+    fn from(row: TaskListRow) -> Self {
+        Self {
+            task: row.task.into(),
+            lease: lease_response(row.lease_holder_id, row.lease_epoch, row.lease_expires_at),
+        }
+    }
+}
+
+/// The lease of a `LEFT JOIN leases`, absent when the task never had one.
+fn lease_response(
+    holder_id: Option<Uuid>,
+    epoch: Option<i64>,
+    expires_at: Option<DateTime<Utc>>,
+) -> Option<LeaseResponse> {
+    match (holder_id, epoch, expires_at) {
+        (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseResponse {
+            holder_id: AgentId(holder_id),
+            epoch,
+            expires_at,
+        }),
+        _ => None,
+    }
+}
+
 impl From<TaskRow> for TaskResponse {
     fn from(row: TaskRow) -> Self {
         Self {
@@ -2582,14 +2665,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             (None, None) => None,
             _ => return Err(StorageError::InvalidProjectOwner),
         };
-        let lease = match (row.lease_holder_id, row.lease_epoch, row.lease_expires_at) {
-            (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseResponse {
-                holder_id: AgentId(holder_id),
-                epoch,
-                expires_at,
-            }),
-            _ => None,
-        };
+        let lease = lease_response(row.lease_holder_id, row.lease_epoch, row.lease_expires_at);
         let external_link = match (
             row.link_provider,
             row.link_connection_id,

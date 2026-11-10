@@ -1,0 +1,281 @@
+//! The console's only copy of API data, kept per [`Query`].
+//!
+//! Screens never fetch: they say which queries they need, and the store asks
+//! for those it lacks or holds stale. A generation number tags every request,
+//! so an answer that arrives after a newer request was sent is dropped.
+
+use std::collections::{HashMap, HashSet};
+
+use magentos_client::ApiError;
+use magentos_contracts::{
+    ChangeLogEntry, ChangeResponse, MeResponse, TaskDetailResponse, TaskId, TaskListItem,
+};
+
+use super::query::{Answer, Query};
+
+/// How far one query got.
+#[derive(Debug)]
+pub enum Load {
+    /// Requested, with no answer yet.
+    Loading,
+    /// Answered; `Answer` holds the data.
+    Ready,
+    /// The last request failed; any earlier answer is kept.
+    Failed(ApiError),
+}
+
+#[derive(Debug)]
+struct Entry {
+    load: Load,
+    answer: Option<Answer>,
+    /// Generation of the request in flight or last sent.
+    generation: u64,
+    /// Whether the answer may be out of date and must be read again.
+    stale: bool,
+}
+
+/// A request the store wants sent: read `query`, tagged `generation`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Fetch {
+    pub query: Query,
+    pub generation: u64,
+}
+
+/// Cached answers by query.
+#[derive(Debug, Default)]
+pub struct Store {
+    entries: HashMap<Query, Entry>,
+    next_generation: u64,
+}
+
+impl Store {
+    /// Requests every query in `wanted` that has no answer or a stale one and
+    /// none in flight, and forgets the queries no screen wants any more.
+    pub fn want(&mut self, wanted: &HashSet<Query>) -> Vec<Fetch> {
+        self.entries.retain(|query, _| wanted.contains(query));
+        let mut fetches = Vec::new();
+        for &query in wanted {
+            let generation = self.next_generation + 1;
+            let entry = self.entries.entry(query).or_insert(Entry {
+                load: Load::Loading,
+                answer: None,
+                generation: 0,
+                stale: true,
+            });
+            let in_flight = matches!(entry.load, Load::Loading) && entry.generation != 0;
+            if entry.stale && !in_flight {
+                self.next_generation = generation;
+                entry.generation = generation;
+                entry.load = Load::Loading;
+                entry.stale = false;
+                fetches.push(Fetch { query, generation });
+            }
+        }
+        fetches
+    }
+
+    /// Records an answer, unless a newer request for the same query was sent
+    /// meanwhile. Returns whether it was recorded.
+    pub fn answer(&mut self, fetch: Fetch, result: Result<Answer, ApiError>) -> bool {
+        let Some(entry) = self.entries.get_mut(&fetch.query) else {
+            return false;
+        };
+        if entry.generation != fetch.generation {
+            return false;
+        }
+        match result {
+            Ok(answer) => {
+                entry.answer = Some(answer);
+                entry.load = Load::Ready;
+            }
+            Err(error) => entry.load = Load::Failed(error),
+        }
+        true
+    }
+
+    /// Marks queries out of date; the next [`Store::want`] reads them again.
+    /// A query in flight is read again once it answers, because its answer
+    /// may predate the change.
+    pub fn invalidate(&mut self, queries: impl IntoIterator<Item = Query>) {
+        for query in queries {
+            if let Some(entry) = self.entries.get_mut(&query) {
+                entry.stale = true;
+                if matches!(entry.load, Load::Loading) {
+                    // Drop the answer in flight and ask again.
+                    entry.load = Load::Ready;
+                }
+            }
+        }
+    }
+
+    /// Marks every query out of date, such as after the stream reconnects.
+    pub fn invalidate_all(&mut self) {
+        let queries: Vec<Query> = self.entries.keys().copied().collect();
+        self.invalidate(queries);
+    }
+
+    /// How far `query` got, if any screen wants it.
+    pub fn load(&self, query: Query) -> Option<&Load> {
+        self.entries.get(&query).map(|entry| &entry.load)
+    }
+
+    /// Whether `query` has never answered and is being read.
+    pub fn is_loading(&self, query: Query) -> bool {
+        self.entries
+            .get(&query)
+            .is_some_and(|entry| entry.answer.is_none() && matches!(entry.load, Load::Loading))
+    }
+
+    /// The last error of `query`, if its last request failed.
+    pub fn error(&self, query: Query) -> Option<&ApiError> {
+        match self.load(query)? {
+            Load::Failed(error) => Some(error),
+            Load::Loading | Load::Ready => None,
+        }
+    }
+
+    fn answer_of(&self, query: Query) -> Option<&Answer> {
+        self.entries.get(&query)?.answer.as_ref()
+    }
+
+    /// The caller, once `GET /v1/me` answered.
+    pub fn me(&self) -> Option<&MeResponse> {
+        match self.answer_of(Query::Me)? {
+            Answer::Me(me) => Some(me),
+            _ => None,
+        }
+    }
+
+    /// Every task, oldest first.
+    pub fn tasks(&self) -> &[TaskListItem] {
+        match self.answer_of(Query::Tasks) {
+            Some(Answer::Tasks(tasks)) => tasks,
+            _ => &[],
+        }
+    }
+
+    /// One task from the listing.
+    pub fn listed_task(&self, id: TaskId) -> Option<&TaskListItem> {
+        self.tasks().iter().find(|item| item.task.id == id)
+    }
+
+    /// Changes still waiting on someone, oldest first.
+    pub fn open_changes(&self) -> &[ChangeResponse] {
+        match self.answer_of(Query::OpenChanges) {
+            Some(Answer::OpenChanges(changes)) => changes,
+            _ => &[],
+        }
+    }
+
+    /// One task in detail.
+    pub fn task(&self, id: TaskId) -> Option<&TaskDetailResponse> {
+        match self.answer_of(Query::Task(id))? {
+            Answer::Task(task) => Some(task),
+            _ => None,
+        }
+    }
+
+    /// Every change of one task, oldest first.
+    pub fn changes(&self, id: TaskId) -> &[ChangeResponse] {
+        match self.answer_of(Query::Changes(id)) {
+            Some(Answer::Changes(changes)) => changes,
+            _ => &[],
+        }
+    }
+
+    /// One task's recent history, newest first.
+    pub fn history(&self, id: TaskId) -> &[ChangeLogEntry] {
+        match self.answer_of(Query::History(id)) {
+            Some(Answer::History(entries)) => entries,
+            _ => &[],
+        }
+    }
+
+    /// Answers a query directly, as if the API had, for tests and demos.
+    #[cfg(test)]
+    pub fn seed(&mut self, query: Query, answer: Answer) {
+        self.entries.insert(
+            query,
+            Entry {
+                load: Load::Ready,
+                answer: Some(answer),
+                generation: 0,
+                stale: false,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use magentos_client::ApiError;
+    use magentos_contracts::TaskId;
+    use uuid::Uuid;
+
+    use super::{Fetch, Store};
+    use crate::core::query::{Answer, Query};
+
+    fn wanted(queries: &[Query]) -> HashSet<Query> {
+        queries.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_wanted_query_is_fetched_once_until_it_answers() {
+        let mut store = Store::default();
+        let want = wanted(&[Query::Tasks]);
+
+        let first = store.want(&want);
+        assert_eq!(first.len(), 1);
+        assert!(store.want(&want).is_empty(), "already in flight");
+        assert!(store.is_loading(Query::Tasks));
+
+        assert!(store.answer(first[0], Ok(Answer::Tasks(Vec::new()))));
+        assert!(store.want(&want).is_empty(), "fresh");
+        assert!(!store.is_loading(Query::Tasks));
+    }
+
+    #[test]
+    fn an_answer_older_than_the_last_request_is_dropped() {
+        let mut store = Store::default();
+        let want = wanted(&[Query::Tasks]);
+        let old = store.want(&want)[0];
+
+        store.invalidate([Query::Tasks]);
+        let new = store.want(&want)[0];
+        assert_ne!(old.generation, new.generation);
+
+        assert!(!store.answer(old, Ok(Answer::Tasks(Vec::new()))));
+        assert!(store.answer(new, Ok(Answer::Tasks(Vec::new()))));
+    }
+
+    #[test]
+    fn an_invalidated_query_is_read_again_and_a_failure_keeps_the_data() {
+        let mut store = Store::default();
+        let want = wanted(&[Query::OpenChanges]);
+        let fetch = store.want(&want)[0];
+        store.answer(fetch, Ok(Answer::OpenChanges(Vec::new())));
+
+        store.invalidate_all();
+        let again = store.want(&want);
+        assert_eq!(again.len(), 1);
+        store.answer(again[0], Err(ApiError::validation("boom")));
+
+        assert_eq!(store.error(Query::OpenChanges).unwrap().message, "boom");
+        assert!(store.open_changes().is_empty());
+        assert!(store.want(&want).is_empty(), "a failure waits for a cue");
+    }
+
+    #[test]
+    fn queries_no_screen_wants_are_forgotten() {
+        let mut store = Store::default();
+        let task = Query::Task(TaskId(Uuid::new_v4()));
+        let fetch: Fetch = store.want(&wanted(&[task]))[0];
+
+        store.want(&wanted(&[Query::Tasks]));
+
+        assert!(store.load(task).is_none());
+        assert!(!store.answer(fetch, Ok(Answer::Tasks(Vec::new()))));
+    }
+}

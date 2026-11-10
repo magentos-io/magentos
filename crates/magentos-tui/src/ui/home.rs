@@ -18,6 +18,8 @@ use crate::core::{
 const SIDE_BY_SIDE: u16 = 120;
 /// Narrower than this, the task list drops its ID and holder columns.
 const FULL_TASK_ROW: u16 = 72;
+/// Width from which the tasks table can also show the model each holder declared.
+const MODEL_TASK_ROW: u16 = 88;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Theme) {
     let [needs, tasks] = if area.width >= SIDE_BY_SIDE {
@@ -100,7 +102,16 @@ fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
         block = block.title_bottom(Line::styled(format!(" {error} "), theme.danger));
     }
     let full = area.width >= FULL_TASK_ROW;
-    let header = if full {
+    // The column costs title width, so it appears only when a holder declared one.
+    let with_model = area.width >= MODEL_TASK_ROW
+        && tasks.iter().any(|item| {
+            item.lease
+                .as_ref()
+                .is_some_and(|lease| lease.holder_harness.is_some() || lease.holder_model.is_some())
+        });
+    let header = if with_model {
+        Row::new(["ID", "TITLE", "STATE", "HOLDER", "MODEL", "LEASE"])
+    } else if full {
         Row::new(["ID", "TITLE", "STATE", "HOLDER", "LEASE"])
     } else {
         Row::new(["TITLE", "STATE", "LEASE"])
@@ -109,15 +120,23 @@ fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
     let rows = tasks.iter().map(|item| {
         let task = &item.task;
         let leased = matches!(task.status.as_str(), "claimed" | "running");
-        let (holder, lease) = match item.lease.as_ref().filter(|_| leased) {
+        let (holder, model, lease) = match item.lease.as_ref().filter(|_| leased) {
             Some(lease) => {
                 let (text, live) = format::lease(app.now, lease.expires_at);
                 (
                     Span::raw(format::short(&lease.holder_id.0.to_string()).to_owned()),
+                    Span::styled(
+                        format::profile(
+                            lease.holder_harness.as_deref(),
+                            lease.holder_model.as_deref(),
+                        )
+                        .unwrap_or_default(),
+                        theme.dim,
+                    ),
                     Span::styled(text, if live { theme.dim } else { theme.danger }),
                 )
             }
-            None => (Span::raw(""), Span::raw("")),
+            None => (Span::raw(""), Span::raw(""), Span::raw("")),
         };
         let title = Cell::from(task.title.clone());
         let state = Cell::from(Span::styled(
@@ -125,7 +144,7 @@ fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
             theme.status(&task.status),
         ));
         if full {
-            Row::new([
+            let mut cells = vec![
                 Cell::from(Span::styled(
                     format::short(&task.id.0.to_string()).to_owned(),
                     theme.dim,
@@ -133,13 +152,26 @@ fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
                 title,
                 state,
                 Cell::from(holder),
-                Cell::from(lease),
-            ])
+            ];
+            if with_model {
+                cells.push(Cell::from(model));
+            }
+            cells.push(Cell::from(lease));
+            Row::new(cells)
         } else {
             Row::new([title, state, Cell::from(lease)])
         }
     });
-    let widths = if full {
+    let widths = if with_model {
+        vec![
+            Constraint::Length(8),
+            Constraint::Min(12),
+            Constraint::Length(15),
+            Constraint::Length(8),
+            Constraint::Length(24),
+            Constraint::Length(16),
+        ]
+    } else if full {
         vec![
             Constraint::Length(8),
             Constraint::Min(12),

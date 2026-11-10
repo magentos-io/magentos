@@ -174,4 +174,83 @@ mod tests {
             "{shown}"
         );
     }
+
+    /// A running task whose holder declared a harness and a model at its claim.
+    fn profiled_task() -> magentos_contracts::TaskListItem {
+        let mut profiled = task("Port the parser", "running", Some(95));
+        let lease = profiled.lease.as_mut().unwrap();
+        lease.holder_harness = Some("opencode".to_owned());
+        lease.holder_model = Some("qwen3-coder-30b".to_owned());
+        profiled
+    }
+
+    #[test]
+    fn the_tasks_list_shows_the_model_a_holder_declared_when_there_is_room() {
+        let mut app = app();
+        app.store
+            .seed(Query::Tasks, Answer::Tasks(vec![profiled_task()]));
+
+        let wide = screen(&app, 160, 48);
+        assert!(wide.contains("MODEL"), "{wide}");
+        assert!(wide.contains("opencode/qwen3-coder-30b"), "{wide}");
+
+        let narrow = screen(&app, 80, 24);
+        assert!(!narrow.contains("MODEL"), "{narrow}");
+    }
+
+    #[test]
+    fn the_task_screen_and_its_changes_show_what_produced_them() {
+        use magentos_contracts::{
+            AgentId, ChangeId, ChangeResponse, RepositoryId, TaskDetailResponse,
+            TaskRepositoryResponse,
+        };
+        use uuid::Uuid;
+
+        let listed = profiled_task();
+        let task_id = listed.task.id;
+        let mut app = app();
+        let same: magentos_contracts::TaskListItem =
+            serde_json::from_value(serde_json::to_value(&listed).unwrap()).unwrap();
+        app.store.seed(Query::Tasks, Answer::Tasks(vec![same]));
+        app.update(Msg::Action(Action::NextPane));
+        app.update(Msg::Action(Action::Open));
+        app.store.seed(
+            Query::Task(task_id),
+            Answer::Task(Box::new(TaskDetailResponse {
+                task: listed.task,
+                project_id: magentos_contracts::ProjectId(Uuid::new_v4()),
+                owner: None,
+                repository: TaskRepositoryResponse {
+                    id: RepositoryId(Uuid::new_v4()),
+                    git_remote_url: "https://example.com/repo.git".parse().unwrap(),
+                    default_ref: "refs/heads/main".to_owned(),
+                    connection_id: None,
+                },
+                lease: listed.lease,
+                external_link: None,
+            })),
+        );
+        app.store.seed(
+            Query::Changes(task_id),
+            Answer::Changes(vec![ChangeResponse {
+                id: ChangeId(Uuid::new_v4()),
+                task_id,
+                proposed_by: AgentId(Uuid::new_v4()),
+                lease_epoch: 2,
+                agent_harness: Some("goose".to_owned()),
+                agent_model: Some("llama-3.3-70b".to_owned()),
+                base_sha: "a".repeat(40),
+                result_sha: "b".repeat(40),
+                branch: "magentos/x".to_owned(),
+                status: "proposed".to_owned(),
+                version: 1,
+                created_at: app.now,
+            }]),
+        );
+
+        let shown = screen(&app, 140, 40);
+
+        assert!(shown.contains("(opencode/qwen3-coder-30b)"), "{shown}");
+        assert!(shown.contains("goose/llama-3.3-70b"), "{shown}");
+    }
 }

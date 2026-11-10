@@ -17,7 +17,7 @@ mod users;
 use axum::{
     Router,
     middleware::from_fn_with_state,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
 };
 
 use crate::{auth::authenticate, state::AppState};
@@ -132,6 +132,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/projects/{project_id}/agents",
             post(agents::create).get(agents::list),
         )
+        .route("/agents/{agent_id}", patch(agents::update))
         .route("/agents/{agent_id}/disable", post(agents::disable))
         .route(
             "/agents/{agent_id}/tokens",

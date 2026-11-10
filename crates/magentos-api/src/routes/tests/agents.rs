@@ -33,6 +33,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, format!("/v1/projects/{id}")),
         (Method::GET, format!("/v1/projects/{id}/agents")),
         (Method::POST, format!("/v1/projects/{id}/agents")),
+        (Method::PATCH, format!("/v1/agents/{id}")),
         (Method::POST, format!("/v1/agents/{id}/disable")),
         (Method::GET, format!("/v1/agents/{id}/tokens")),
         (Method::POST, format!("/v1/agents/{id}/tokens")),
@@ -217,6 +218,11 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
             Method::POST,
             format!("/v1/agents/{agent_id}/tokens"),
             json!({}),
+        ),
+        (
+            Method::PATCH,
+            format!("/v1/agents/{agent_id}"),
+            json!({"model": "gpt-5"}),
         ),
         (
             Method::PUT,
@@ -642,4 +648,150 @@ async fn the_operator_releases_a_stuck_agents_lease_by_its_current_epoch(pool: P
     let (status, claimed) = world.claim_as(&world.token, "claim-again").await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
     assert_eq!(claimed["lease_epoch"], 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_operator_records_a_profile_and_leases_snapshot_it(pool: PgPool) {
+    let world = world(pool).await;
+    let (status, created) = post(
+        &world.app,
+        &format!("/v1/projects/{}/agents", world.project_id),
+        Some("agent-local"),
+        json!({"name": "local", "harness": "opencode", "model": "qwen3-coder-30b"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["harness"], "opencode");
+    let agent_id = created["id"].as_str().unwrap().to_owned();
+    let (_, issued) = post(
+        &world.app,
+        &format!("/v1/agents/{agent_id}/tokens"),
+        Some("token-local"),
+        json!({}),
+    )
+    .await;
+    let token = issued["token"].as_str().unwrap().to_owned();
+
+    let (status, claimed) = world.claim_as(&token, "claim").await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+
+    // Updating the agent afterwards leaves the lease as it was claimed.
+    let (status, updated) = send(
+        &world.app,
+        Method::PATCH,
+        &format!("/v1/agents/{agent_id}"),
+        None,
+        Some("update"),
+        Some(json!({"harness": "goose", "model": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["harness"], "goose");
+    assert_eq!(updated["model"], Value::Null);
+
+    for path in [
+        "/v1/tasks".to_owned(),
+        format!("/v1/tasks/{}", world.task_id),
+    ] {
+        let (_, body) = get_as(&world.app, &token, &path).await;
+        let lease = if path == "/v1/tasks" {
+            &body["tasks"][0]["lease"]
+        } else {
+            &body["lease"]
+        };
+        assert_eq!(lease["holder_harness"], "opencode", "{path}");
+        assert_eq!(lease["holder_model"], "qwen3-coder-30b", "{path}");
+    }
+
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM events WHERE event_type = 'io.magentos.task.claimed.v1'",
+    )
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["harness"], "opencode");
+    assert_eq!(payload["model"], "qwen3-coder-30b");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_profile_update_is_validated_idempotent_and_operator_only(pool: PgPool) {
+    let world = world(pool).await;
+    let (agent_id, agent_token) = agent_token(&world.app, &world.project_id, "second").await;
+    let path = format!("/v1/agents/{agent_id}");
+
+    // An agent cannot rewrite what it is reported to run on.
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &path,
+        Some(&agent_token),
+        Some("self"),
+        Some(json!({"model": "frontier"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+
+    for body in [
+        json!({}),
+        json!({"model": ""}),
+        json!({"harness": "a".repeat(101)}),
+        json!({"model": "line
+break"}),
+        json!({"name": "renamed"}),
+    ] {
+        let (status, error) = send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some("bad"),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {error}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{body}");
+    }
+
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &format!("/v1/agents/{}", Uuid::new_v4()),
+        None,
+        Some("missing"),
+        Some(json!({"model": "x"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+
+    let patch = |key: &'static str, model: &'static str| {
+        send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some(key),
+            Some(json!({"model": model})),
+        )
+    };
+    let (status, first) = patch("same", "llama-3.3-70b").await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, replayed) = patch("same", "llama-3.3-70b").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed, first);
+    let (status, error) = patch("same", "another-model").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &path,
+        None,
+        None,
+        Some(json!({"model": "x"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an update needs a key: {error}"
+    );
 }

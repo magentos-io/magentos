@@ -25,8 +25,9 @@ const RESULT_UNIQUE_CONSTRAINT: &str = "changes_task_id_result_sha_key";
 const ONE_OPEN_CONSTRAINT: &str = "changes_one_open_per_task_idx";
 const DEFAULT_CHANGE_LIST_LIMIT: u32 = 50;
 const MAX_CHANGE_LIST_LIMIT: u32 = 200;
-const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, base_sha, result_sha, \
-                              branch, status, version, created_at";
+const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, agent_harness, \
+                              agent_model, base_sha, result_sha, branch, status, version, \
+                              created_at";
 
 /// Filters for [`Store::query_changes`].
 #[derive(Debug, Default)]
@@ -77,6 +78,8 @@ impl Store {
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
+                    lease.holder_harness AS lease_holder_harness,
+                    lease.holder_model AS lease_holder_model,
                     now() AS now
              FROM tasks task
              JOIN repositories repository ON repository.id = task.repository_id
@@ -97,6 +100,8 @@ impl Store {
                 holder_id,
                 epoch,
                 expires_at,
+                holder_harness: row.lease_holder_harness,
+                holder_model: row.lease_holder_model,
             }),
             _ => None,
         };
@@ -170,14 +175,18 @@ impl Store {
 
                 let row = sqlx::query_as::<_, ChangeRow>(&format!(
                     "INSERT INTO changes
-                        (id, task_id, proposed_by, lease_epoch, base_sha, result_sha, branch, status)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                        (id, task_id, proposed_by, lease_epoch, agent_harness, agent_model,
+                         base_sha, result_sha, branch, status)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                      RETURNING {CHANGE_COLUMNS}"
                 ))
                 .bind(Uuid::new_v4())
                 .bind(task_id.0)
                 .bind(agent.agent_id.0)
                 .bind(lease.epoch)
+                // Copied from the lease: the profile the agent had at claim.
+                .bind(&lease.holder_harness)
+                .bind(&lease.holder_model)
                 .bind(&task.base_sha)
                 .bind(&result_sha)
                 .bind(&request.branch)
@@ -382,6 +391,8 @@ struct ProposalRow {
     lease_holder_id: Option<Uuid>,
     lease_epoch: Option<i64>,
     lease_expires_at: Option<DateTime<Utc>>,
+    lease_holder_harness: Option<String>,
+    lease_holder_model: Option<String>,
     now: DateTime<Utc>,
 }
 
@@ -391,6 +402,8 @@ struct ChangeRow {
     task_id: Uuid,
     proposed_by: Uuid,
     lease_epoch: i64,
+    agent_harness: Option<String>,
+    agent_model: Option<String>,
     base_sha: String,
     result_sha: String,
     branch: String,
@@ -406,6 +419,8 @@ impl From<ChangeRow> for ChangeResponse {
             task_id: TaskId(row.task_id),
             proposed_by: AgentId(row.proposed_by),
             lease_epoch: row.lease_epoch,
+            agent_harness: row.agent_harness,
+            agent_model: row.agent_model,
             base_sha: row.base_sha,
             result_sha: row.result_sha,
             branch: row.branch,

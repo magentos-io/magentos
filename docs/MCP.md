@@ -30,6 +30,15 @@ The server refuses to start without an agent token, and refuses the operator
 token: it is meant for untrusted agents. Give each agent its own token, so the
 API can tell them apart and revoke one without the others.
 
+To report work by model, record what the agent runs on when you register it (the
+operator does this; an agent cannot change it). The claim and the change then
+carry it. See [Agent profile](API.md#agent-profile):
+
+```bash
+magentos agents create --project-id "$project_id" --name local-qwen \
+  --harness opencode --model qwen3-coder-30b
+```
+
 Standard output carries only MCP messages, as newline-delimited JSON-RPC.
 Logs go to standard error. Keep `rmcp` at `warn` or above: at `debug` it logs
 whole requests and results, which copies task data into the client's logs.

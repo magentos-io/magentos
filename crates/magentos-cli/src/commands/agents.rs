@@ -1,7 +1,7 @@
 //! `magentos agents` implementations. These need the operator token.
 
 use clap::{Args as ClapArgs, Subcommand};
-use magentos_contracts::{CreateAgentRequest, IssueAgentTokenRequest};
+use magentos_contracts::{CreateAgentRequest, IssueAgentTokenRequest, UpdateAgentRequest};
 use uuid::Uuid;
 
 use crate::{
@@ -14,6 +14,8 @@ use crate::{
 pub(crate) enum Command {
     /// Register an agent in a project.
     Create(CreateArgs),
+    /// Record the harness and model an agent runs on.
+    Update(UpdateArgs),
     /// List a project's agents.
     List(ProjectArgs),
     /// Disable an agent; all of its tokens stop working.
@@ -39,6 +41,7 @@ impl Command {
     pub(crate) async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
             Self::Create(args) => create(client, args).await,
+            Self::Update(args) => update(client, args).await,
             Self::List(args) => list(client, args).await,
             Self::Disable(args) => disable(client, args).await,
             Self::Tokens(TokenCommand::Issue(args)) => issue(client, args).await,
@@ -57,6 +60,35 @@ pub(crate) struct CreateArgs {
     /// Display name, unique within the project.
     #[arg(long)]
     name: String,
+    /// Program that drives the model, such as `codex-cli` or `opencode`.
+    #[arg(long)]
+    harness: Option<String>,
+    /// Model the harness runs, such as `qwen3-coder-30b`.
+    #[arg(long)]
+    model: Option<String>,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
+}
+
+/// Arguments for changing an agent's profile.
+#[derive(ClapArgs)]
+pub(crate) struct UpdateArgs {
+    /// Agent to update.
+    #[arg(long)]
+    agent_id: Uuid,
+    /// New harness, such as `codex-cli` or `opencode`.
+    #[arg(long, conflicts_with = "clear_harness")]
+    harness: Option<String>,
+    /// Remove the recorded harness.
+    #[arg(long)]
+    clear_harness: bool,
+    /// New model, such as `qwen3-coder-30b`.
+    #[arg(long, conflicts_with = "clear_model")]
+    model: Option<String>,
+    /// Remove the recorded model.
+    #[arg(long)]
+    clear_model: bool,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -123,7 +155,33 @@ async fn create(client: &ApiClient, args: CreateArgs) -> Result<(), CliError> {
             "Idempotency-Key",
             idempotency_key(args.idempotency_key, "agent-create"),
         )
-        .json(&CreateAgentRequest { name: args.name })
+        .json(&CreateAgentRequest {
+            name: args.name,
+            harness: args.harness,
+            model: args.model,
+        })
+        .send()
+        .await?;
+    client.print_response(response).await
+}
+
+/// An absent flag leaves the field alone; `--clear-*` sends `null`.
+fn profile_change(value: Option<String>, clear: bool) -> Option<Option<String>> {
+    if clear { Some(None) } else { value.map(Some) }
+}
+
+async fn update(client: &ApiClient, args: UpdateArgs) -> Result<(), CliError> {
+    let response = client
+        .http()
+        .patch(client.versioned_endpoint(&format!("agents/{}", args.agent_id))?)
+        .header(
+            "Idempotency-Key",
+            idempotency_key(args.idempotency_key, "agent-update"),
+        )
+        .json(&UpdateAgentRequest {
+            harness: profile_change(args.harness, args.clear_harness),
+            model: profile_change(args.model, args.clear_model),
+        })
         .send()
         .await?;
     client.print_response(response).await

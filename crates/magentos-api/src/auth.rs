@@ -207,6 +207,7 @@ mod tests {
             (Method::GET, "/v1/connections/{connection_id}"),
             (Method::PUT, "/v1/repositories/{repository_id}/connection"),
             (Method::POST, "/v1/agents/{agent_id}/tokens"),
+            (Method::PATCH, "/v1/agents/{agent_id}"),
             (Method::GET, "/v1/logs"),
             (Method::GET, ""),
         ] {

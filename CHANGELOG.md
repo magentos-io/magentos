@@ -1,3 +1,11 @@
+# [1.11.0](https://github.com/magentos-io/magentos/compare/v1.10.0...v1.11.0) (2026-11-10)
+
+
+### Features
+
+* **api:** page task lists and filter tasks and changes by project ([695572d](https://github.com/magentos-io/magentos/commit/695572d72113841119817eef9f09ef38f28e921d))
+* **tui:** scope the console to a project or repository ([05f451f](https://github.com/magentos-io/magentos/commit/05f451fba7db6b0152d2ece8a0398e9d114fdaa3))
+
 # [1.10.0](https://github.com/magentos-io/magentos/compare/v1.9.0...v1.10.0) (2026-11-10)
 
 

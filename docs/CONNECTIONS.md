@@ -27,13 +27,13 @@ Magentos resources have an internal UUID used for database relations and a
 canonical external Magentos Resource Name (MRN):
 
 ```text
-mrn:magentos:{resource}:{uuid}
+mrn:io.magentos:{resource}:{uuid}
 ```
 
 For example:
 
 ```text
-mrn:magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44
+mrn:io.magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44
 ```
 
 The connection model has the following hierarchy:
@@ -353,7 +353,7 @@ Connection responses omit credential material:
 ```json
 {
   "id": "00000000-0000-4000-8000-000000000003",
-  "mrn": "mrn:magentos:connection:00000000-0000-4000-8000-000000000003",
+  "mrn": "mrn:io.magentos:connection:00000000-0000-4000-8000-000000000003",
   "owner": {
     "owner_type": "project",
     "owner_id": "00000000-0000-4000-8000-000000000002"

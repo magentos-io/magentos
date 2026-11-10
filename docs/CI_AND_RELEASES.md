@@ -10,10 +10,10 @@ Everything runs in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) wit
 | Format and clippy | yes | yes | `cargo fmt --check`, `cargo clippy -D warnings` |
 | Test (PostgreSQL) | yes | yes | `cargo test --workspace` against a PostgreSQL 17 service |
 | Build | yes | yes | `cargo build --workspace --release --locked`, `docker compose config` |
-| Docker image | yes | yes | Builds the `api` image without pushing it |
+| Docker image | yes | yes | Builds the `api` and `worker` images without pushing them |
 | Release preview | same-repo PRs | no | `semantic-release --dry-run`; informational and non-blocking |
 | Release | no | yes, after the jobs above pass | Runs `semantic-release` |
-| Publish API image | no | when a release was created | Pushes `ghcr.io/<owner>/<repo>/api` tagged `X.Y.Z`, `X.Y`, `latest` |
+| Publish api image, Publish worker image | no | when a release was created | Push `ghcr.io/<owner>/<repo>/api` and `ghcr.io/<owner>/<repo>/worker`, each tagged `X.Y.Z`, `X.Y`, `latest` |
 | Publish CLI | no | when a release was created | Attaches `magentos` binaries for Linux, macOS (arm64), and Windows to the GitHub release |
 
 Rust is pinned to `1.94`, matching `rust-version` in `Cargo.toml` and the `Dockerfile`, so CI also verifies the minimum supported version.

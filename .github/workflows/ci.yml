@@ -20,7 +20,8 @@ env:
   RUST_BACKTRACE: "1"
   # Matches `rust-version` in Cargo.toml and the Dockerfile builder image.
   RUST_TOOLCHAIN: "1.94"
-  IMAGE_NAME: ghcr.io/${{ github.repository }}/api
+  # Images are published as <prefix>/api and <prefix>/worker.
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
 
 jobs:
   commits:
@@ -111,6 +112,14 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build worker image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: worker
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   # Shows which version semantic-release would publish for this pull request.
   # Informational only: it never blocks a merge and never publishes.
@@ -173,13 +182,17 @@ jobs:
         run: npx semantic-release
 
   publish-image:
-    name: Publish API image
+    name: Publish ${{ matrix.image }} image
     needs: release
     if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, worker]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -193,7 +206,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ${{ env.IMAGE_NAME }}
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
           tags: |
             type=semver,pattern={{version}},value=v${{ needs.release.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ needs.release.outputs.version }}
@@ -201,7 +214,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: api
+          target: ${{ matrix.image }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

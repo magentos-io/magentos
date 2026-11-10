@@ -13,6 +13,7 @@ The initial architecture targets Docker/Kubernetes deployments with PostgreSQL a
 - `crates/magentos-storage`: PostgreSQL transactions and persistence.
 - `crates/magentos-api`: Axum REST API.
 - `crates/magentos-cli`: terminal client.
+- `crates/magentos-worker`: outbox worker; runs handlers outside any transaction, as its own process or inside the API.
 - `migrations`: PostgreSQL schema migrations.
 - `docs`: local-development, API, and contributor documentation.
 
@@ -21,6 +22,7 @@ Keep application rules out of HTTP handlers, CLI commands, and future MCP/Web UI
 ## Engineering rules
 
 - Use typed IDs and structured errors at module boundaries.
+- Keep every identifier in the `io.magentos` namespace: resource names are `mrn:io.magentos:<resource>:<uuid>`, event types `io.magentos.<aggregate>.<event>.v<n>`, outbox destinations and labels `io.magentos.<name>`.
 - Require idempotency keys for mutation endpoints and persist/replay their durable outcomes.
 - Use PostgreSQL transactions for state transitions, leases, evidence acceptance, and accepted-ref changes.
 - Keep model calls, Git commands, artifact uploads, and validation execution outside database transactions.

@@ -227,29 +227,42 @@ async fn a_proposal_appends_change_and_task_events_to_the_outbox(pool: PgPool) {
         .unwrap();
 
     let change_events: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT aggregate_id FROM events WHERE event_type = 'magentos.change.proposed.v1'",
+        "SELECT aggregate_id FROM events WHERE event_type = 'io.magentos.change.proposed.v1'",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(change_events, vec![change.id.0]);
     let task_events: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT aggregate_id FROM events WHERE event_type = 'magentos.task.change_proposed.v1'",
+        "SELECT aggregate_id FROM events WHERE event_type = 'io.magentos.task.change_proposed.v1'",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(task_events, vec![task_id.0]);
+    // Both events reach the event bus; the change also reaches the worker
+    // that integrates it.
+    let mut queued: Vec<(String, String)> = sqlx::query_as(
+        "SELECT e.event_type, o.destination FROM outbox o JOIN events e ON e.id = o.event_id
+         WHERE e.event_type IN
+             ('io.magentos.change.proposed.v1', 'io.magentos.task.change_proposed.v1')
+           AND o.published_at IS NULL",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    queued.sort();
     assert_eq!(
-        count(
-            &pool,
-            "SELECT count(*) FROM outbox o JOIN events e ON e.id = o.event_id
-             WHERE e.event_type IN
-                 ('magentos.change.proposed.v1', 'magentos.task.change_proposed.v1')
-               AND o.published_at IS NULL"
-        )
-        .await,
-        2
+        queued,
+        [
+            ("io.magentos.change.proposed.v1", "io.magentos.event_bus"),
+            ("io.magentos.change.proposed.v1", "io.magentos.integration"),
+            (
+                "io.magentos.task.change_proposed.v1",
+                "io.magentos.event_bus"
+            ),
+        ]
+        .map(|(event_type, destination)| (event_type.to_owned(), destination.to_owned()))
     );
 }
 
@@ -306,7 +319,7 @@ async fn repeating_a_key_replays_the_first_change(pool: PgPool) {
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM events WHERE event_type = 'magentos.change.proposed.v1'"
+            "SELECT count(*) FROM events WHERE event_type = 'io.magentos.change.proposed.v1'"
         )
         .await,
         1

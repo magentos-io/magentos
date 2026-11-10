@@ -15,7 +15,8 @@ use auth::OperatorToken;
 
 use axum::Router;
 use magentos_domain::BaseUrlPolicy;
-use magentos_storage::SecretCipher;
+use magentos_storage::{SecretCipher, Store};
+use magentos_worker::{Worker, WorkerSettings, shutdown_on_signal};
 use routes::router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
@@ -33,12 +34,18 @@ use tower_http::{
 /// `tracker_policy` decides which hosts tracker connections may target; use the
 /// strict default except for local development. `operator_token` is the bearer
 /// token that authorizes operator requests; only its hash is kept.
+///
+/// With `worker` settings, the outbox worker also runs in this process, on
+/// the same pool, for deployments without a separate `magentos-worker`. Ctrl+C
+/// or SIGTERM stops both: the server drains its requests, and the worker lets
+/// its handlers in flight finish.
 pub async fn serve(
     database_url: &str,
     bind_address: SocketAddr,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
     operator_token: &str,
+    worker: Option<WorkerSettings>,
 ) -> Result<(), sqlx::Error> {
     let pool = PgPoolOptions::new()
         .max_connections(10)
@@ -46,14 +53,33 @@ pub async fn serve(
         .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
+    let shutdown = shutdown_on_signal();
+    let worker = worker.map(|settings| {
+        let worker = Worker::new(
+            Store::with_secret_cipher(pool.clone(), secret_cipher.clone()),
+            settings,
+        );
+        tracing::info!("the outbox worker runs in the API process");
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move { worker.run(shutdown).await })
+    });
+
     let app = app(pool, secret_cipher, tracker_policy, operator_token);
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!(%bind_address, "Magentos API listening");
+    let mut server_shutdown = shutdown;
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            let _ = server_shutdown.wait_for(|stop| *stop).await;
+        })
         .await
         .expect("HTTP server must run until shutdown");
 
+    if let Some(worker) = worker
+        && let Err(error) = worker.await
+    {
+        tracing::error!(%error, "the in-process worker stopped abnormally");
+    }
     Ok(())
 }
 
@@ -77,10 +103,4 @@ pub fn app(
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http())
-}
-
-async fn shutdown_signal() {
-    tokio::signal::ctrl_c()
-        .await
-        .expect("failed to install Ctrl+C handler");
 }

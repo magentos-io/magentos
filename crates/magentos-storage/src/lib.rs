@@ -10,6 +10,7 @@ mod change_log;
 mod changes;
 mod command;
 mod groups;
+mod outbox;
 mod tags;
 pub use change_log::{ChangeContext, with_change_context};
 pub use changes::ChangeProposalTarget;
@@ -27,6 +28,7 @@ use magentos_contracts::{
     TaskResponse, UserId, UserResponse,
 };
 use magentos_domain::TaskStatus;
+pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
@@ -971,7 +973,7 @@ impl Store {
                 let event = NewEvent::new(
                     "project",
                     response.id.0,
-                    "magentos.project.created.v1",
+                    "io.magentos.project.created.v1",
                     &response,
                 )?;
                 Ok(Executed {
@@ -1076,7 +1078,7 @@ impl Store {
                 let event = NewEvent::new(
                     "repository",
                     response.id.0,
-                    "magentos.repository.created.v1",
+                    "io.magentos.repository.created.v1",
                     &response,
                 )?;
                 Ok(Executed {
@@ -1168,7 +1170,7 @@ impl Store {
                 let event = NewEvent::new(
                     "repository",
                     response.id.0,
-                    "magentos.repository.connection_changed.v1",
+                    "io.magentos.repository.connection_changed.v1",
                     &Audited::new(
                         actor,
                         &RepositoryConnectionChanged {
@@ -1275,8 +1277,12 @@ impl Store {
                 }
 
                 let response = TaskResponse::from(row);
-                let event =
-                    NewEvent::new("task", response.id.0, "magentos.task.created.v1", &response)?;
+                let event = NewEvent::new(
+                    "task",
+                    response.id.0,
+                    "io.magentos.task.created.v1",
+                    &response,
+                )?;
                 Ok(Executed {
                     response,
                     events: vec![event],
@@ -1372,7 +1378,7 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "magentos.task.claimed.v1",
+                    "io.magentos.task.claimed.v1",
                     &serde_json::json!({
                         "task_id": task_id,
                         "agent_id": agent.agent_id,
@@ -1449,7 +1455,7 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "magentos.task.lease_renewed.v1",
+                    "io.magentos.task.lease_renewed.v1",
                     &serde_json::json!({
                         "task_id": task_id,
                         "agent_id": agent.agent_id,
@@ -1519,7 +1525,7 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "magentos.task.released.v1",
+                    "io.magentos.task.released.v1",
                     &serde_json::json!({
                         "task_id": task_id,
                         "agent_id": agent.agent_id,
@@ -1751,7 +1757,7 @@ impl Store {
             ).execute(&mut **transaction).await?;
             let response = DeleteResourceResponse { resource, id, forced: force };
             let event = NewEvent::new(
-                resource.aggregate_type(), id, "magentos.resource.deleted.v1", &response,
+                resource.aggregate_type(), id, "io.magentos.resource.deleted.v1", &response,
             )?;
             Ok(Executed { response, events: vec![event] })
         }).await
@@ -2402,6 +2408,10 @@ pub enum StorageError {
     /// The connection is revoked or needs to be reconnected before use.
     #[error("connection is not active")]
     ConnectionNotActive,
+    /// The outbox row is no longer claimed by this delivery: the claim lapsed,
+    /// another worker claimed the row since, or it was already settled.
+    #[error("outbox delivery is no longer claimed")]
+    DeliveryClaimLost,
     /// A command input or response could not be encoded as JSON.
     #[error("command payload could not be serialized")]
     Serialization(#[from] serde_json::Error),
@@ -2472,7 +2482,7 @@ impl From<UserRow> for UserResponse {
     }
 }
 
-/// Payload of `magentos.repository.connection_changed.v1`.
+/// Payload of `io.magentos.repository.connection_changed.v1`.
 #[derive(serde::Serialize)]
 struct RepositoryConnectionChanged<'a> {
     previous_connection_id: Option<ConnectionId>,

@@ -47,7 +47,7 @@ impl Store {
                 .fetch_one(&mut **transaction)
                 .await?;
                 let response = TagResponse::try_from(row)?;
-                let event = tag_event(target, "magentos.tag.set.v1", actor, &response)?;
+                let event = tag_event(target, "io.magentos.tag.set.v1", actor, &response)?;
                 Ok(Executed {
                     response,
                     events: vec![event],
@@ -84,7 +84,7 @@ impl Store {
                 .await?
                 .ok_or(StorageError::TagNotFound)?;
                 let response = TagResponse::try_from(row)?;
-                let event = tag_event(target, "magentos.tag.removed.v1", actor, &response)?;
+                let event = tag_event(target, "io.magentos.tag.removed.v1", actor, &response)?;
                 Ok(Executed {
                     response,
                     events: vec![event],

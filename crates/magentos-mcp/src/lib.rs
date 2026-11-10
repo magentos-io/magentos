@@ -5,15 +5,14 @@
 //! Configuration comes only from the environment (see [`config`]). Standard
 //! output carries only MCP messages; logs go to standard error.
 
-pub mod client;
 pub mod config;
 pub mod tools;
 
 use rmcp::ServiceExt;
 use tracing_subscriber::EnvFilter;
 
-pub use client::{ApiClient, ToolError};
 pub use config::{Config, ConfigError};
+pub use magentos_client::{ApiClient, ApiError};
 pub use tools::MagentosTools;
 
 /// Log filter used when `RUST_LOG` is unset.
@@ -36,7 +35,7 @@ pub fn init_logging() {
 
 /// Serves the tools over standard input and output until the client disconnects.
 pub async fn serve_stdio(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    let api = ApiClient::new(&config)?;
+    let api = config.api_client()?;
     tracing::info!(api = %config.api_url, "Magentos MCP server starting on stdio");
     let running = MagentosTools::new(api)
         .serve(rmcp::transport::stdio())

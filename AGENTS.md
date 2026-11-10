@@ -13,6 +13,7 @@ The initial architecture targets Docker/Kubernetes deployments with PostgreSQL a
 - `crates/magentos-storage`: PostgreSQL transactions and persistence.
 - `crates/magentos-api`: Axum REST API.
 - `crates/magentos-cli`: terminal client.
+- `crates/magentos-client`: Rust client for the REST API, shared by the CLI, the MCP adapter, and future consoles: connection settings, typed calls, the error envelope, idempotency keys, and the change log stream. Clients never touch the database.
 - `crates/magentos-worker`: outbox worker; runs handlers outside any transaction, as its own process or inside the API.
 - `migrations`: PostgreSQL schema migrations.
 - `docs`: local-development, API, and contributor documentation.

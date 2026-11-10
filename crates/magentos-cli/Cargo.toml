@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 axum.workspace = true
 clap.workspace = true
+magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts" }
 reqwest.workspace = true
 serde.workspace = true

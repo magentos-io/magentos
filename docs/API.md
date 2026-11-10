@@ -339,6 +339,8 @@ An idle stream sends a comment every 15 seconds so that proxies keep it open, an
 
 From a terminal, `magentos logs watch` prints each commit as one line of JSON until interrupted. It takes `--table`, `--resource`, and `--after` as above, plus `--limit` to stop after that many commits, which suits scripts that wait for a change. After a dropped connection it reconnects and resumes after the last event it received, backing off while the API is unreachable. It gives up at once if the first connection fails or the API refuses one, for example over an expired token.
 
+Rust programs, such as a terminal or desktop console, follow the stream with `ApiClient::change_log_stream` from the `magentos-client` crate, which `magentos logs watch` is built on. Each call to `next` returns `Connected` once the API accepts a connection, then each commit; it reports `Lost` and `Retrying` while it reconnects on its own, and fails only on a first connection that fails or a refusal that will not pass.
+
 ```bash
 magentos logs watch --table tasks
 magentos logs watch --resource <task-id> --limit 1

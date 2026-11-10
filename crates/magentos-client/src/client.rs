@@ -1,0 +1,349 @@
+//! Connection settings, typed calls, and raw access to the API.
+
+use std::time::Duration;
+
+use magentos_contracts::{
+    ACTOR_HEADER, AGENT_TOKEN_MARKER, ChangeId, ChangeLogStreamQuery, ChangeResponse,
+    ClaimTaskRequest, ClaimTaskResponse, ListChangesResponse, ListTasksResponse,
+    ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse,
+    TaskId, TaskResponse,
+};
+use reqwest::{
+    RequestBuilder,
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use thiserror::Error;
+use url::Url;
+use uuid::Uuid;
+
+use crate::{error::ApiError, stream::ChangeLogStream};
+
+/// Path prefix of the API version the typed calls speak.
+const API_VERSION: &str = "v1";
+
+/// Why a client cannot be built. Messages never include the token.
+#[derive(Debug, Error)]
+pub enum ClientError {
+    /// The base URL is not an http or https URL.
+    #[error("the Magentos API URL must be an http or https URL")]
+    InvalidBaseUrl,
+    /// The token holds characters an HTTP header cannot carry.
+    #[error("the token contains characters that cannot be sent in a header")]
+    InvalidToken,
+    /// The HTTP client could not be set up.
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+}
+
+/// Settings of an [`ApiClient`], from [`ApiClient::builder`].
+pub struct ClientBuilder {
+    base_url: Url,
+    token: Option<String>,
+    acting_user: Option<Uuid>,
+    user_agent: String,
+    timeout: Option<Duration>,
+}
+
+impl ClientBuilder {
+    /// Sends `token` as the bearer token: the operator token or an agent
+    /// token (`mag_...`).
+    ///
+    /// It is trimmed, because shells and config files add line breaks to
+    /// piped and pasted values; a blank token sends none.
+    #[must_use]
+    pub fn token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
+    /// Labels every request with the user the operator acts for.
+    ///
+    /// Ignored with an agent token: the API refuses the label from agents,
+    /// which act as themselves.
+    #[must_use]
+    pub fn acting_user(mut self, user_id: Uuid) -> Self {
+        self.acting_user = Some(user_id);
+        self
+    }
+
+    /// Names the calling program in `User-Agent`, such as `magentos-cli/1.7.0`.
+    #[must_use]
+    pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        self.user_agent = user_agent.into();
+        self
+    }
+
+    /// Bounds each typed call; past it the call fails with
+    /// [`API_UNREACHABLE`](crate::API_UNREACHABLE). The change log stream and
+    /// requests sent through [`ApiClient::http`] are not bounded by it.
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Builds the client.
+    pub fn build(self) -> Result<ApiClient, ClientError> {
+        let mut base_url = self.base_url;
+        if !matches!(base_url.scheme(), "http" | "https") || base_url.cannot_be_a_base() {
+            return Err(ClientError::InvalidBaseUrl);
+        }
+        // Without a trailing `/`, joining a path would replace the last segment.
+        if !base_url.path().ends_with('/') {
+            let path = format!("{}/", base_url.path());
+            base_url.set_path(&path);
+        }
+
+        let mut headers = HeaderMap::new();
+        let token = self
+            .token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty());
+        let is_agent = token.is_some_and(|token| token.starts_with(AGENT_TOKEN_MARKER));
+        if let Some(token) = token {
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| ClientError::InvalidToken)?;
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+        if let Some(user_id) = self.acting_user.filter(|_| !is_agent) {
+            let value = HeaderValue::from_str(&user_id.to_string())
+                .expect("a UUID is a valid header value");
+            headers.insert(ACTOR_HEADER, value);
+        }
+
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .user_agent(self.user_agent)
+            .build()?;
+        Ok(ApiClient {
+            base_url,
+            http,
+            timeout: self.timeout,
+        })
+    }
+}
+
+/// Filters for [`ApiClient::list_tasks`], mirroring `GET /v1/tasks`.
+#[derive(Default, Serialize)]
+pub struct TaskFilter {
+    /// Restrict to one repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<RepositoryId>,
+    /// Restrict to one lifecycle state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Restrict to tasks carrying a `key` or `key=value` tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// Maximum number of tasks to return.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Client for one Magentos API. Cloning it is cheap and shares connections.
+#[derive(Clone)]
+pub struct ApiClient {
+    base_url: Url,
+    http: reqwest::Client,
+    timeout: Option<Duration>,
+}
+
+impl ApiClient {
+    /// Starts the settings of a client for the API at `base_url`.
+    pub fn builder(base_url: Url) -> ClientBuilder {
+        ClientBuilder {
+            base_url,
+            token: None,
+            acting_user: None,
+            user_agent: concat!("magentos-client/", env!("CARGO_PKG_VERSION")).to_owned(),
+            timeout: None,
+        }
+    }
+
+    /// The API base URL, ending in `/`.
+    pub fn base_url(&self) -> &Url {
+        &self.base_url
+    }
+
+    /// Resolves a path under the base URL, such as `healthz` or `v1/tasks`.
+    pub fn endpoint(&self, path: &str) -> Result<Url, url::ParseError> {
+        self.base_url.join(path)
+    }
+
+    /// The HTTP client, which sends the token and user label on every
+    /// request, for routes without a typed call.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Resolves a path of the API version the typed calls speak.
+    pub(crate) fn route(&self, path: &str) -> Url {
+        self.endpoint(&format!("{API_VERSION}/{path}"))
+            .expect("relative API paths always join")
+    }
+
+    /// `GET /v1/tasks`.
+    pub async fn list_tasks(&self, filter: &TaskFilter) -> Result<ListTasksResponse, ApiError> {
+        self.send(self.http.get(self.route("tasks")).query(filter))
+            .await
+    }
+
+    /// `GET /v1/tasks/{task_id}`.
+    pub async fn get_task(&self, task_id: TaskId) -> Result<TaskDetailResponse, ApiError> {
+        self.send(self.http.get(self.route(&format!("tasks/{}", task_id.0))))
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/claim`.
+    pub async fn claim_task(
+        &self,
+        task_id: TaskId,
+        request: &ClaimTaskRequest,
+        key: &str,
+    ) -> Result<ClaimTaskResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/claim", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/renew`.
+    pub async fn renew_task(
+        &self,
+        task_id: TaskId,
+        request: &RenewTaskRequest,
+        key: &str,
+    ) -> Result<ClaimTaskResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/renew", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/release`.
+    pub async fn release_task(
+        &self,
+        task_id: TaskId,
+        request: &ReleaseTaskRequest,
+        key: &str,
+    ) -> Result<TaskResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/release", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/changes`.
+    pub async fn propose_change(
+        &self,
+        task_id: TaskId,
+        request: &ProposeChangeRequest,
+        key: &str,
+    ) -> Result<ChangeResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/changes", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/changes/{change_id}`.
+    pub async fn get_change(&self, change_id: ChangeId) -> Result<ChangeResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("changes/{}", change_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/changes?task_id=`.
+    pub async fn list_changes(&self, task_id: TaskId) -> Result<ListChangesResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route("changes"))
+                .query(&[("task_id", task_id.0)]),
+        )
+        .await
+    }
+
+    /// `GET /v1/logs/stream`: follows the change log from the point `query`
+    /// names. Nothing is sent until the first [`ChangeLogStream::next`].
+    pub fn change_log_stream(&self, query: ChangeLogStreamQuery) -> ChangeLogStream {
+        ChangeLogStream::new(self.clone(), self.route("logs/stream"), query)
+    }
+
+    async fn mutate<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        key: &str,
+    ) -> Result<T, ApiError> {
+        self.send(
+            self.http
+                .post(self.route(path))
+                .header("Idempotency-Key", key)
+                .json(body),
+        )
+        .await
+        .map_err(|mut error| {
+            if error.code == crate::API_UNREACHABLE {
+                error.message.push_str("; the outcome is unknown");
+            }
+            error.with_key(key)
+        })
+    }
+
+    /// Sends a request and decodes the success body or the API's error envelope.
+    async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, ApiError> {
+        let request = match self.timeout {
+            Some(timeout) => request.timeout(timeout),
+            None => request,
+        };
+        let response = request
+            .send()
+            .await
+            .map_err(|error| ApiError::unreachable(error.is_timeout()))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(ApiError::from_response(response).await);
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| ApiError::unreachable(error.is_timeout()))?;
+        serde_json::from_slice(&body)
+            .map_err(|_| ApiError::undecodable(status, "a body this client does not understand"))
+    }
+}
+
+/// Returns the caller's idempotency key, or a fresh `<prefix>-<uuid>` for a
+/// first attempt.
+///
+/// Retry a mutation whose outcome is uncertain with the key it ran under: the
+/// API replays the first outcome instead of acting twice.
+pub fn idempotency_key(provided: Option<String>, prefix: &str) -> String {
+    provided.unwrap_or_else(|| format!("{prefix}-{}", Uuid::new_v4()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::idempotency_key;
+
+    #[test]
+    fn keeps_a_caller_supplied_key() {
+        assert_eq!(
+            idempotency_key(Some("retry-1".to_owned()), "claim"),
+            "retry-1"
+        );
+    }
+
+    #[test]
+    fn generates_a_prefixed_key_when_none_is_supplied() {
+        let key = idempotency_key(None, "claim");
+
+        assert!(key.starts_with("claim-"));
+        assert!(uuid::Uuid::parse_str(&key["claim-".len()..]).is_ok());
+    }
+
+    #[test]
+    fn generated_keys_are_unique_per_attempt() {
+        assert_ne!(
+            idempotency_key(None, "claim"),
+            idempotency_key(None, "claim")
+        );
+    }
+}

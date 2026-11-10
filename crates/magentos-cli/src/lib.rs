@@ -4,7 +4,6 @@ mod client;
 mod commands;
 mod context;
 mod error;
-mod sse;
 
 use clap::Parser;
 use clap::ValueEnum;

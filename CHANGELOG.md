@@ -1,3 +1,10 @@
+# [1.10.0](https://github.com/magentos-io/magentos/compare/v1.9.0...v1.10.0) (2026-11-10)
+
+
+### Features
+
+* **api:** record the harness and model an agent runs on ([cee68df](https://github.com/magentos-io/magentos/commit/cee68dfebe78cb80d00ed90dc0c96e198757cdf4))
+
 # [1.9.0](https://github.com/magentos-io/magentos/compare/v1.8.0...v1.9.0) (2026-11-10)
 
 

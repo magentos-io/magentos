@@ -1777,6 +1777,7 @@ dependencies = [
  "futures-util",
  "magentos-client",
  "magentos-contracts",
+ "magentos-domain",
  "magentos-ops",
  "ratatui",
  "serde_json",

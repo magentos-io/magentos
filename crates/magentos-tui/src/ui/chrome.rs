@@ -46,6 +46,9 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, chrome: &Chrome, theme: 
         Span::styled(format!("  {dot} "), style),
         Span::styled(live, style),
     ];
+    if let Some(scope) = app.scope_label() {
+        spans.push(Span::styled(format!("   {scope}"), theme.accent));
+    }
     if needs > 0 {
         spans.push(Span::styled(format!("   {needs} need you"), theme.warn));
     }
@@ -169,12 +172,15 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
         }
         Prompt::Input { purpose, text } => {
             let (title, help) = match purpose {
-                Purpose::Filter => ("Filter tasks", "title, state, or ID prefix; empty clears"),
+                Purpose::Filter => (
+                    "Filter tasks",
+                    "words in the title or ID, status:failed, tag:team=payments; empty clears",
+                ),
                 Purpose::SetTag(_) => ("Set tag", "key or key=value"),
                 Purpose::RemoveTag(_) => ("Remove tag", "tag key"),
                 Purpose::Command => (
                     "Command",
-                    "task <id>, filter <text>, tag <k=v>, untag <k>, release, delete, refresh, retry, reconnect, help, quit",
+                    "task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, release, delete, refresh, retry, reconnect, help, quit",
                 ),
             };
             let lines = vec![

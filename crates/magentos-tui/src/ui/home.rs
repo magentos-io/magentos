@@ -11,7 +11,7 @@ use super::{format, theme::Theme};
 use crate::core::{
     app::{App, Home, Pane},
     attention::{Item, Kind},
-    query::Query,
+    query::{MAX_TASK_PAGES, Query},
 };
 
 /// Narrower than this, the two panes stack instead of sitting side by side.
@@ -43,7 +43,7 @@ fn needs_you(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
     let focused = home.pane == Pane::NeedsYou;
     let block = pane(format!("Needs you  {}", items.len()), focused, theme);
     if items.is_empty() {
-        let text = if app.store.is_loading(Query::Tasks) {
+        let text = if app.store.is_loading(&Query::Attention(app.scope)) {
             "loading…"
         } else {
             "nothing waits on you"
@@ -91,13 +91,25 @@ fn needs_you(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Them
 fn task_list(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Theme) {
     let tasks = app.visible_tasks();
     let focused = home.pane == Pane::Tasks;
-    let mut title = format!("Tasks  {}", tasks.len());
-    if !home.filter.is_empty() {
-        title.push_str(&format!("  / {}", home.filter));
+    let list = app.task_list();
+    let more = app.loaded_tasks().is_some_and(|pages| pages.more);
+    let mut title = format!("Tasks  {}{}", tasks.len(), if more { "+" } else { "" });
+    if !home.filter.raw.is_empty() {
+        title.push_str(&format!("  / {}", home.filter.raw));
+    }
+    if app.store.task_list(&list).is_none() {
+        title.push_str("  loading…");
     }
     let mut block = pane(title, focused, theme);
-    if let Some(error) = app.store.error(Query::Tasks) {
+    if let Some(error) = app.store.error(&Query::Tasks(list.clone())) {
         block = block.title_bottom(Line::styled(format!(" {error} "), theme.danger));
+    } else if more && list.pages >= MAX_TASK_PAGES {
+        block = block.title_bottom(Line::styled(
+            " more tasks than the console loads; narrow with / or :project ",
+            theme.warn,
+        ));
+    } else if more {
+        block = block.title_bottom(Line::styled(" more below ", theme.dim));
     }
     let full = area.width >= FULL_TASK_ROW;
     let header = if full {

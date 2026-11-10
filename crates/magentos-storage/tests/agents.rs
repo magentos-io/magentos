@@ -6,7 +6,8 @@
 use magentos_contracts::{
     ActorKind, AgentPrincipal, ChangeLogQuery, ClaimTaskRequest, CreateAgentRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, IssueAgentTokenRequest,
-    OrganizationId, Principal, ProjectId, ProjectOwner, TaskId,
+    OrganizationId, Principal, ProjectId, ProjectOwner, ProposeChangeRequest, ReleaseTaskRequest,
+    TaskId, UpdateAgentRequest,
 };
 use magentos_storage::{ChangeContext, StorageError, Store, with_change_context};
 use sqlx::PgPool;
@@ -71,6 +72,7 @@ async fn agent(store: &Store, project_id: ProjectId, name: &str) -> (AgentPrinci
             project_id,
             CreateAgentRequest {
                 name: name.to_owned(),
+                ..CreateAgentRequest::default()
             },
             None,
             &format!("agent-{name}"),
@@ -94,6 +96,47 @@ async fn agent(store: &Store, project_id: ProjectId, name: &str) -> (AgentPrinci
         principal,
         issued.token.expect("the issuing call returns the token"),
     )
+}
+
+/// Registers an agent that declared the harness and model it runs on.
+async fn profiled_agent(
+    store: &Store,
+    project_id: ProjectId,
+    name: &str,
+    harness: &str,
+    model: &str,
+) -> AgentPrincipal {
+    let agent = store
+        .create_agent(
+            project_id,
+            CreateAgentRequest {
+                name: name.to_owned(),
+                harness: Some(harness.to_owned()),
+                model: Some(model.to_owned()),
+            },
+            None,
+            &format!("agent-{name}"),
+        )
+        .await
+        .unwrap();
+    AgentPrincipal {
+        agent_id: agent.id,
+        project_id,
+    }
+}
+
+fn as_operator() -> ChangeContext {
+    ChangeContext {
+        principal: Some(Principal::Operator { label: None }),
+        request_id: None,
+    }
+}
+
+fn set_profile(harness: Option<Option<&str>>, model: Option<Option<&str>>) -> UpdateAgentRequest {
+    UpdateAgentRequest {
+        harness: harness.map(|value| value.map(str::to_owned)),
+        model: model.map(|value| value.map(str::to_owned)),
+    }
 }
 
 fn claim() -> ClaimTaskRequest {
@@ -229,7 +272,10 @@ async fn a_token_expires_in_database_time(pool: PgPool) {
     let created = store
         .create_agent(
             project_id,
-            CreateAgentRequest { name: "a".into() },
+            CreateAgentRequest {
+                name: "a".into(),
+                ..CreateAgentRequest::default()
+            },
             None,
             "agent",
         )
@@ -370,6 +416,7 @@ async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: Pg
             project_id,
             CreateAgentRequest {
                 name: "claude".into(),
+                ..CreateAgentRequest::default()
             },
             None,
             "dup",
@@ -392,4 +439,256 @@ async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: Pg
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_agent_profile_is_snapshotted_on_the_lease_and_the_change(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let task_id = task(&store, project_id).await;
+    let holder = profiled_agent(&store, project_id, "local", "opencode", "qwen3-coder-30b").await;
+
+    store
+        .claim_task(task_id, holder, claim(), "claim")
+        .await
+        .unwrap();
+    let lease = store.get_task(task_id, None).await.unwrap().lease.unwrap();
+    assert_eq!(lease.holder_harness.as_deref(), Some("opencode"));
+    assert_eq!(lease.holder_model.as_deref(), Some("qwen3-coder-30b"));
+    let listed = store
+        .list_tasks(Some(project_id), None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed[0].lease.as_ref().unwrap().holder_model.as_deref(),
+        Some("qwen3-coder-30b"),
+        "the task list carries the snapshot too"
+    );
+
+    // Upgrading the agent afterwards rewrites neither the lease nor the change.
+    let updated = with_change_context(
+        as_operator(),
+        store.update_agent(
+            holder.agent_id,
+            set_profile(Some(Some("goose")), Some(Some("llama-3.3-70b"))),
+            None,
+            "update",
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.harness.as_deref(), Some("goose"));
+    let lease = store.get_task(task_id, None).await.unwrap().lease.unwrap();
+    assert_eq!(lease.holder_harness.as_deref(), Some("opencode"));
+    assert_eq!(lease.holder_model.as_deref(), Some("qwen3-coder-30b"));
+
+    let change = store
+        .propose_change(
+            task_id,
+            holder,
+            ProposeChangeRequest {
+                lease_epoch: 1,
+                result_sha: "b".repeat(40),
+                branch: "magentos/task".to_owned(),
+            },
+            "propose",
+        )
+        .await
+        .unwrap();
+    assert_eq!(change.agent_harness.as_deref(), Some("opencode"));
+    assert_eq!(change.agent_model.as_deref(), Some("qwen3-coder-30b"));
+
+    // The snapshot is part of the immutable proposal.
+    let error = sqlx::query("UPDATE changes SET agent_model = 'other' WHERE id = $1")
+        .bind(change.id.0)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("immutable"), "{error}");
+    let stored = store.get_proposed_change(change.id, None).await.unwrap();
+    assert_eq!(stored.agent_model.as_deref(), Some("qwen3-coder-30b"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_next_claim_snapshots_its_own_holder_after_an_operator_release(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let task_id = task(&store, project_id).await;
+    let first = profiled_agent(&store, project_id, "first", "opencode", "model-a").await;
+    let second = agent(&store, project_id, "second").await.0;
+
+    store
+        .claim_task(task_id, first, claim(), "claim-1")
+        .await
+        .unwrap();
+    store
+        .release_task_as_operator(task_id, ReleaseTaskRequest { lease_epoch: 1 }, "release")
+        .await
+        .unwrap();
+    let lease = store.get_task(task_id, None).await.unwrap().lease.unwrap();
+    assert_eq!(
+        lease.holder_model.as_deref(),
+        Some("model-a"),
+        "a released lease keeps the profile of its last holder"
+    );
+
+    // An agent with no profile must not inherit the previous holder's.
+    store
+        .claim_task(task_id, second, claim(), "claim-2")
+        .await
+        .unwrap();
+    let lease = store.get_task(task_id, None).await.unwrap().lease.unwrap();
+    assert_eq!(lease.epoch, 2);
+    assert_eq!(lease.holder_harness, None);
+    assert_eq!(lease.holder_model, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_update_changes_only_the_fields_it_names(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let agent = profiled_agent(&store, project_id, "local", "opencode", "model-a").await;
+
+    let only_model = store
+        .update_agent(
+            agent.agent_id,
+            set_profile(None, Some(Some("model-b"))),
+            None,
+            "u1",
+        )
+        .await
+        .unwrap();
+    assert_eq!(only_model.harness.as_deref(), Some("opencode"));
+    assert_eq!(only_model.model.as_deref(), Some("model-b"));
+
+    let cleared = store
+        .update_agent(agent.agent_id, set_profile(Some(None), None), None, "u2")
+        .await
+        .unwrap();
+    assert_eq!(cleared.harness, None);
+    assert_eq!(cleared.model.as_deref(), Some("model-b"));
+
+    let listed = store.list_agents(project_id).await.unwrap();
+    assert_eq!(listed[0].harness, None);
+    assert_eq!(listed[0].model.as_deref(), Some("model-b"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn invalid_profiles_are_refused_and_an_unknown_agent_is_not_found(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let agent = profiled_agent(&store, project_id, "local", "opencode", "model-a").await;
+
+    for bad in ["", "  ", "a\nb", &"a".repeat(101)] {
+        let error = store
+            .create_agent(
+                project_id,
+                CreateAgentRequest {
+                    name: "other".into(),
+                    harness: None,
+                    model: Some(bad.to_owned()),
+                },
+                None,
+                "create-bad",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::InvalidRequest(_)), "{bad:?}");
+        let error = store
+            .update_agent(
+                agent.agent_id,
+                set_profile(Some(Some(bad)), None),
+                None,
+                "update-bad",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::InvalidRequest(_)), "{bad:?}");
+    }
+    let error = store
+        .update_agent(agent.agent_id, UpdateAgentRequest::default(), None, "empty")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::InvalidRequest(_)));
+
+    let error = store
+        .update_agent(
+            magentos_contracts::AgentId(Uuid::new_v4()),
+            set_profile(Some(Some("goose")), None),
+            None,
+            "missing",
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::AgentNotFound));
+    let kept = &store.list_agents(project_id).await.unwrap()[0];
+    assert_eq!(kept.harness.as_deref(), Some("opencode"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn replaying_an_update_acts_once_and_the_operator_is_attributed(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let agent = profiled_agent(&store, project_id, "local", "opencode", "model-a").await;
+    let request = || set_profile(Some(Some("goose")), None);
+
+    let first = with_change_context(
+        as_operator(),
+        store.update_agent(agent.agent_id, request(), None, "same-key"),
+    )
+    .await
+    .unwrap();
+    let replay = with_change_context(
+        as_operator(),
+        store.update_agent(agent.agent_id, request(), None, "same-key"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first, replay);
+
+    // The same key for another request is refused, not replayed.
+    let error = with_change_context(
+        as_operator(),
+        store.update_agent(
+            agent.agent_id,
+            set_profile(Some(Some("cline")), None),
+            None,
+            "same-key",
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, StorageError::IdempotencyKeyReused),
+        "{error:?}"
+    );
+
+    let entries = store
+        .list_changes(&ChangeLogQuery {
+            operation: Some("agents.update".to_owned()),
+            ..ChangeLogQuery::default()
+        })
+        .await
+        .unwrap()
+        .entries;
+    let writes: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.table == "agents")
+        .collect();
+    assert_eq!(writes.len(), 1, "the replay wrote nothing");
+    assert_eq!(writes[0].actor_kind, Some(ActorKind::Operator));
+    let after = writes[0].after.as_ref().unwrap();
+    assert_eq!(after["harness"], "goose");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_new_agent_registered_without_a_profile_has_none(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let (agent, _) = agent(&store, project_id, "plain").await;
+
+    let listed = store.list_agents(project_id).await.unwrap();
+    assert_eq!(listed[0].id, agent.agent_id);
+    assert_eq!(listed[0].harness, None);
+    assert_eq!(listed[0].model, None);
 }

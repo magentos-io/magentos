@@ -641,6 +641,12 @@ pub struct LeaseResponse {
     pub epoch: i64,
     /// Database-authoritative expiry time; past values mean the lease lapsed.
     pub expires_at: DateTime<Utc>,
+    /// Harness the holder declared when it claimed the task, as it was then.
+    #[serde(default)]
+    pub holder_harness: Option<String>,
+    /// Model the holder declared when it claimed the task, as it was then.
+    #[serde(default)]
+    pub holder_model: Option<String>,
 }
 
 /// A task together with the authority chain that governs it.
@@ -762,6 +768,9 @@ pub enum ValidationError {
     /// An agent name was blank, too long, or held control characters.
     #[error("an agent name must be 1 to 100 printable characters")]
     InvalidAgentName,
+    /// An agent's harness or model was blank, too long, or held control characters.
+    #[error("{0} must be 1 to 100 printable characters")]
+    InvalidAgentProfile(&'static str),
     /// A source baseline was not a supported Git object ID.
     #[error("base_sha must be a 40- or 64-character hexadecimal Git object ID")]
     InvalidGitSha,

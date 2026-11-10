@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, ChangeId, ChangeLogPage, ChangeLogStreamQuery,
-    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, DeleteResourceResponse, ListChangesQuery,
-    ListChangesResponse, ListTagsResponse, ListTasksResponse, MeResponse, ProposeChangeRequest,
-    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, ResourceKind, SetTagRequest, TagResponse,
-    TaskDetailResponse, TaskId, TaskResponse,
+    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeId, ChangeLogPage,
+    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
+    DeleteResourceResponse, ListChangesQuery, ListChangesResponse, ListTagsResponse,
+    ListTasksResponse, MeResponse, ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest,
+    RepositoryId, ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse, TaskId,
+    TaskResponse, UpdateAgentRequest,
 };
 use reqwest::{
     RequestBuilder,
@@ -299,6 +300,21 @@ impl ApiClient {
                 .query(&[("limit", limit)]),
         )
         .await
+    }
+
+    /// `PATCH /v1/agents/{agent_id}`: records the harness and model an agent
+    /// runs on. Operator only.
+    pub async fn update_agent(
+        &self,
+        agent_id: AgentId,
+        request: &UpdateAgentRequest,
+        key: &str,
+    ) -> Result<AgentResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("agents/{}", agent_id.0)))
+            .json(request);
+        self.keyed(request, key).await
     }
 
     /// `DELETE /v1/tasks/{task_id}`.

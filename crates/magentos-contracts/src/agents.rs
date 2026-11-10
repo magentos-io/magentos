@@ -13,6 +13,8 @@ pub const AGENT_TOKEN_PREFIX_LENGTH: usize = 8;
 pub const AGENT_TOKEN_SECRET_LENGTH: usize = 32;
 /// Longest accepted agent name.
 pub const MAX_AGENT_NAME_LENGTH: usize = 100;
+/// Longest accepted agent `harness` or `model`.
+pub const MAX_AGENT_PROFILE_LENGTH: usize = 100;
 
 /// Kind of caller that caused a change, as recorded in the change log.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -121,11 +123,51 @@ pub fn agent_token_prefix(token: &str) -> Option<&str> {
 }
 
 /// Request for registering an agent in a project.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgentRequest {
     /// Display name, unique within the project, such as `claude-code-1`.
     pub name: String,
+    /// Program that drives the model, such as `codex-cli` or `opencode`.
+    /// A declaration for reporting, never used to authorize anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// Model the harness runs, such as `qwen3-coder-30b`. A declaration for
+    /// reporting, never used to authorize anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Request for changing an agent's profile. An absent field is left as it is
+/// and `null` clears it; at least one field must be present.
+///
+/// Only the operator may send it: an agent cannot rewrite what it is reported
+/// to run on. Leases and changes keep the profile they were created under.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateAgentRequest {
+    /// New harness, or `null` to clear it.
+    #[serde(
+        default,
+        deserialize_with = "present_or_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub harness: Option<Option<String>>,
+    /// New model, or `null` to clear it.
+    #[serde(
+        default,
+        deserialize_with = "present_or_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<Option<String>>,
+}
+
+/// Tells an absent field (`None`) from an explicit `null` (`Some(None)`).
+fn present_or_null<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// Validates an agent name: 1 to 100 characters, not blank, no control characters.
@@ -139,6 +181,47 @@ pub fn validate_agent_name(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// Validates an agent's `harness` or `model`: 1 to 100 characters, not blank, no
+/// control characters. `field` names it in the error.
+pub fn validate_agent_profile_field(
+    field: &'static str,
+    value: &str,
+) -> Result<(), ValidationError> {
+    if value.trim().is_empty()
+        || value.chars().count() > MAX_AGENT_PROFILE_LENGTH
+        || value.chars().any(char::is_control)
+    {
+        return Err(ValidationError::InvalidAgentProfile(field));
+    }
+    Ok(())
+}
+
+/// Validates a new agent: its name and, when present, its profile.
+pub fn validate_create_agent(request: &CreateAgentRequest) -> Result<(), ValidationError> {
+    validate_agent_name(&request.name)?;
+    if let Some(harness) = &request.harness {
+        validate_agent_profile_field("harness", harness)?;
+    }
+    if let Some(model) = &request.model {
+        validate_agent_profile_field("model", model)?;
+    }
+    Ok(())
+}
+
+/// Validates a profile update: something must change, and what is set must be valid.
+pub fn validate_update_agent(request: &UpdateAgentRequest) -> Result<(), ValidationError> {
+    if request.harness.is_none() && request.model.is_none() {
+        return Err(ValidationError::Required("harness or model"));
+    }
+    if let Some(Some(harness)) = &request.harness {
+        validate_agent_profile_field("harness", harness)?;
+    }
+    if let Some(Some(model)) = &request.model {
+        validate_agent_profile_field("model", model)?;
+    }
+    Ok(())
+}
+
 /// A registered agent.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AgentResponse {
@@ -148,6 +231,12 @@ pub struct AgentResponse {
     pub project_id: ProjectId,
     /// Display name.
     pub name: String,
+    /// Declared harness, if the operator recorded one.
+    #[serde(default)]
+    pub harness: Option<String>,
+    /// Declared model, if the operator recorded one.
+    #[serde(default)]
+    pub model: Option<String>,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
     /// When the agent was disabled; its tokens stop working from then on.
@@ -203,7 +292,10 @@ pub struct ListAgentTokensResponse {
 mod tests {
     use uuid::Uuid;
 
-    use super::{AgentPrincipal, Principal, agent_token_prefix, validate_agent_name};
+    use super::{
+        AgentPrincipal, CreateAgentRequest, Principal, UpdateAgentRequest, agent_token_prefix,
+        validate_agent_name, validate_create_agent, validate_update_agent,
+    };
     use crate::{AgentId, ProjectId, UserId};
 
     #[test]
@@ -259,5 +351,54 @@ mod tests {
         for name in ["", "   ", "a\nb", &"a".repeat(101)] {
             assert!(validate_agent_name(name).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn agent_profiles_are_bounded_and_printable() {
+        let create = |harness: Option<&str>, model: Option<&str>| CreateAgentRequest {
+            name: "agent".into(),
+            harness: harness.map(Into::into),
+            model: model.map(Into::into),
+        };
+        assert!(validate_create_agent(&create(None, None)).is_ok());
+        assert!(validate_create_agent(&create(Some("opencode"), Some("qwen3-coder-30b"))).is_ok());
+        assert!(validate_create_agent(&create(Some(&"a".repeat(100)), None)).is_ok());
+        for bad in ["", "  ", "a\nb", &"a".repeat(101)] {
+            let error = validate_create_agent(&create(Some(bad), None)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "harness must be 1 to 100 printable characters"
+            );
+            let error = validate_create_agent(&create(None, Some(bad))).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "model must be 1 to 100 printable characters"
+            );
+        }
+    }
+
+    #[test]
+    fn an_update_tells_absent_from_null() {
+        let parse = |json: &str| serde_json::from_str::<UpdateAgentRequest>(json).unwrap();
+
+        let both = parse(r#"{"harness":"goose","model":null}"#);
+        assert_eq!(both.harness, Some(Some("goose".to_owned())));
+        assert_eq!(both.model, Some(None));
+        assert!(validate_update_agent(&both).is_ok());
+
+        let only_model = parse(r#"{"model":"llama-3.3-70b"}"#);
+        assert_eq!(only_model.harness, None);
+        assert!(validate_update_agent(&only_model).is_ok());
+
+        // Nothing to change, a blank value, and an unknown field are all refused.
+        assert!(validate_update_agent(&parse("{}")).is_err());
+        assert!(validate_update_agent(&parse(r#"{"model":" "}"#)).is_err());
+        assert!(serde_json::from_str::<UpdateAgentRequest>(r#"{"name":"x"}"#).is_err());
+
+        // What is sent round-trips: absent stays absent and null stays null.
+        assert_eq!(
+            serde_json::to_string(&both).unwrap(),
+            r#"{"harness":"goose","model":null}"#
+        );
     }
 }

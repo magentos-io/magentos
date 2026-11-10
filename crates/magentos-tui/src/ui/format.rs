@@ -32,6 +32,16 @@ pub fn lease(now: DateTime<Utc>, expires_at: DateTime<Utc>) -> (String, bool) {
     }
 }
 
+/// The harness and model an agent declared, such as `opencode/qwen3-coder-30b`,
+/// or `None` when it declared neither.
+pub fn profile(harness: Option<&str>, model: Option<&str>) -> Option<String> {
+    match (harness, model) {
+        (Some(harness), Some(model)) => Some(format!("{harness}/{model}")),
+        (Some(only), None) | (None, Some(only)) => Some(only.to_owned()),
+        (None, None) => None,
+    }
+}
+
 /// The first eight characters of a Git object ID or UUID.
 pub fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
@@ -68,7 +78,7 @@ mod tests {
     use magentos_contracts::ChangeKind;
     use serde_json::json;
 
-    use super::{delta, lease, short, span};
+    use super::{delta, lease, profile, short, span};
     use crate::core::fixtures::entry;
 
     #[test]
@@ -106,6 +116,17 @@ mod tests {
         assert_eq!(span(Duration::seconds(7_500)), "2h05m");
         assert_eq!(span(Duration::days(4)), "4d");
         assert_eq!(short("0123456789abcdef"), "01234567");
+    }
+
+    #[test]
+    fn a_profile_names_the_harness_and_the_model() {
+        assert_eq!(
+            profile(Some("opencode"), Some("qwen3")),
+            Some("opencode/qwen3".to_owned())
+        );
+        assert_eq!(profile(None, Some("qwen3")), Some("qwen3".to_owned()));
+        assert_eq!(profile(Some("goose"), None), Some("goose".to_owned()));
+        assert_eq!(profile(None, None), None);
     }
 
     #[test]

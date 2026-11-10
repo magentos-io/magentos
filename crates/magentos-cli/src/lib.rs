@@ -174,6 +174,20 @@ mod tests {
                 "--name",
                 "claude-code",
             ],
+            vec![
+                "agents",
+                "create",
+                "--project-id",
+                id,
+                "--name",
+                "local",
+                "--harness",
+                "opencode",
+                "--model",
+                "qwen3-coder-30b",
+            ],
+            vec!["agents", "update", "--agent-id", id, "--model", "m"],
+            vec!["agents", "update", "--agent-id", id, "--clear-harness"],
             vec!["agents", "list", "--project-id", id],
             vec!["agents", "disable", "--agent-id", id],
             vec![
@@ -191,6 +205,21 @@ mod tests {
         ] {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_update_cannot_set_and_clear_the_same_field() {
+        let id = "00000000-0000-0000-0000-000000000000";
+
+        for extra in [
+            ["--model", "m", "--clear-model"],
+            ["--harness", "h", "--clear-harness"],
+        ] {
+            let args = ["magentos", "agents", "update", "--agent-id", id]
+                .into_iter()
+                .chain(extra);
+            assert!(Cli::try_parse_from(args).is_err(), "{extra:?}");
         }
     }
 

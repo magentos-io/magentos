@@ -215,8 +215,9 @@ These routes need the operator token.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project |
+| `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project, with an optional `harness` and `model` (see [Agent profile](#agent-profile)) |
 | `GET /v1/projects/{project_id}/agents` | List a project's agents |
+| `PATCH /v1/agents/{agent_id}` | Change an agent's `harness` and `model` |
 | `POST /v1/agents/{agent_id}/disable` | Disable an agent; all of its tokens stop working |
 | `POST /v1/agents/{agent_id}/tokens` | Issue a token: `{}` or `{"expires_in_seconds": 86400}` |
 | `GET /v1/agents/{agent_id}/tokens` | List an agent's tokens, without secrets |
@@ -246,6 +247,9 @@ first time.
 ```bash
 export MAGENTOS_TOKEN="$OPERATOR_TOKEN"
 magentos agents create --project-id "$project_id" --name claude-code-1
+magentos agents create --project-id "$project_id" --name local-qwen \
+  --harness opencode --model qwen3-coder-30b
+magentos agents update --agent-id "$agent_id" --model qwen3-coder-next
 magentos agents tokens issue --agent-id "$agent_id"     # prints the token once
 magentos agents tokens list --agent-id "$agent_id"
 magentos agents tokens revoke --token-id "$token_id"
@@ -255,6 +259,41 @@ MAGENTOS_TOKEN="$agent_token" magentos tasks claim --task-id "$task_id"
 
 The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
 break a shell may add, and sends `X-Magentos-User` only with the operator token.
+
+### Agent profile
+
+An agent may record the `harness` that drives it (such as `codex-cli` or
+`opencode`) and the `model` it runs (such as `qwen3-coder-30b`): each 1 to 100
+characters, not blank, no control characters. Both are free text so that a new
+model needs no migration, and both are optional.
+
+They are **declarations, not proofs**. Magentos never calls a model, so it cannot
+check them, and no authorization decision reads them; they exist so work can be
+attributed and reported by model. Only the operator sets them: `PATCH
+/v1/agents/{agent_id}` returns `403 FORBIDDEN` to an agent token, which cannot
+rewrite what it is reported to run on.
+
+```bash
+curl -X PATCH "$MAGENTOS_API_URL/v1/agents/$agent_id" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data '{"harness": "goose", "model": null}'
+```
+
+An absent field is left as it is and `null` clears it. A body that changes
+nothing, a blank or oversized value, or an unknown field (the name cannot be
+changed) returns `400 VALIDATION_FAILED`. The CLI uses `--harness`, `--model`,
+`--clear-harness`, and `--clear-model`.
+
+The profile is **snapshotted** so that history stays correct when an agent is
+upgraded: the claim copies it onto the lease (`holder_harness`, `holder_model`)
+and the proposal copies it from the lease onto the change (`agent_harness`,
+`agent_model`, immutable like `result_sha`). Updating an agent later changes
+neither. A released lease keeps the snapshot of its last holder until the next
+claim replaces it; an agent with no profile claims with none, never with the
+previous holder's. `io.magentos.task.claimed.v1` carries `harness` and `model`,
+`io.magentos.change.proposed.v1` carries `agent_harness` and `agent_model`, and
+the update emits `io.magentos.agent.updated.v1`.
 
 ### User label
 
@@ -486,14 +525,18 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
     "id": "...", "git_remote_url": "https://example.com/repo.git",
     "default_ref": "refs/heads/main", "connection_id": "..."
   },
-  "lease": {"holder_id": "...", "epoch": 1, "expires_at": "..."},
+  "lease": {
+    "holder_id": "...", "epoch": 1, "expires_at": "...",
+    "holder_harness": "opencode", "holder_model": "qwen3-coder-30b"
+  },
   "external_link": null
 }
 ```
 
 Credential material is never returned. `lease` is `null` until the first claim;
 after a release or expiry it still shows the last holder, with a past
-`expires_at`.
+`expires_at`. `holder_harness` and `holder_model` are the holder's
+[profile](#agent-profile) as it was at the claim, or `null`.
 
 `POST /v1/tasks` fails with `404 NOT_FOUND` when the repository does not exist.
 It accepts an optional tracker link:

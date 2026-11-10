@@ -1,3 +1,11 @@
+# [1.8.0](https://github.com/magentos-io/magentos/compare/v1.7.0...v1.8.0) (2026-11-10)
+
+
+### Features
+
+* adds SSE keep up-to-date connection ([d0e8e2a](https://github.com/magentos-io/magentos/commit/d0e8e2acc5705d0dfe5c02c70140d39c7e355e0c))
+* **cli:** adds CLI::logs::watch command ([db8420c](https://github.com/magentos-io/magentos/commit/db8420c5b72e6979855d002ad4edaa81c8e17f89))
+
 # [1.7.0](https://github.com/magentos-io/magentos/compare/v1.6.0...v1.7.0) (2026-11-10)
 
 

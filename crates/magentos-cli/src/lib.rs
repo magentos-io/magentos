@@ -4,6 +4,7 @@ mod client;
 mod commands;
 mod context;
 mod error;
+mod sse;
 
 use clap::Parser;
 use clap::ValueEnum;
@@ -214,11 +215,28 @@ mod tests {
             ],
             vec!["logs", "resource", "repo", id, "--operation", "tasks.claim"],
             vec!["logs", "show", "42"],
+            vec!["logs", "watch"],
+            vec![
+                "logs",
+                "watch",
+                "--table",
+                "tasks",
+                "--resource",
+                id,
+                "--after",
+                "0",
+                "--limit",
+                "1",
+            ],
         ] {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
         }
         assert!(Cli::try_parse_from(["magentos", "logs", "list", "--change", "nope"]).is_err());
+        for invalid in [["--after", "-1"], ["--after", "abc"], ["--limit", "0"]] {
+            let command = ["magentos", "logs", "watch"].into_iter().chain(invalid);
+            assert!(Cli::try_parse_from(command).is_err(), "{invalid:?}");
+        }
     }
 
     #[test]

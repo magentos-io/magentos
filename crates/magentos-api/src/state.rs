@@ -10,9 +10,10 @@ use magentos_providers::{
 use magentos_storage::{OAuthProviderConfiguration, SecretCipher, Store};
 use sqlx::PgPool;
 use std::sync::Arc;
+use tokio::sync::watch;
 use url::Url;
 
-use crate::{auth::OperatorToken, error::ApiError};
+use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError};
 
 /// Dependencies required by API handlers.
 #[derive(Clone)]
@@ -23,6 +24,7 @@ pub(crate) struct AppState {
     pub(crate) git_hosts: GitHostRegistry,
     pub(crate) http: reqwest::Client,
     pub(crate) operator_token: OperatorToken,
+    pub(crate) change_feed: ChangeFeed,
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -39,7 +41,7 @@ pub(crate) struct GitHostConnection {
 
 impl AppState {
     /// Builds application state with the strict tracker host policy and the
-    /// test operator token.
+    /// test operator token. Nothing shuts it down.
     #[cfg(test)]
     pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
         Self::with_policy(
@@ -47,21 +49,27 @@ impl AppState {
             secret_cipher,
             BaseUrlPolicy::default(),
             OperatorToken::new(crate::routes::TEST_OPERATOR_TOKEN),
+            watch::channel(false).1,
         )
     }
 
     /// Builds application state from the authoritative PostgreSQL pool.
     ///
     /// `tracker_policy` governs both connection validation and the hosts the
-    /// tracker transport may reach.
+    /// tracker transport may reach. Open change log streams end when
+    /// `shutdown` turns true, so that the server can drain. Must be called
+    /// inside a Tokio runtime: it starts the change log listener.
     pub(crate) fn with_policy(
         pool: PgPool,
         secret_cipher: SecretCipher,
         tracker_policy: BaseUrlPolicy,
         operator_token: OperatorToken,
+        shutdown: watch::Receiver<bool>,
     ) -> Self {
+        let store = Store::with_secret_cipher(pool, secret_cipher);
         Self {
-            store: Store::with_secret_cipher(pool, secret_cipher),
+            change_feed: ChangeFeed::start(store.clone(), shutdown),
+            store,
             connection_providers: ConnectionProviderRegistry::with_builtin_policy(tracker_policy),
             trackers: TrackerRegistry::with_builtin(tracker_policy),
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),

@@ -1,5 +1,7 @@
 //! `magentos logs` implementations.
 
+mod watch;
+
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use uuid::Uuid;
 
@@ -18,6 +20,8 @@ pub(crate) enum Command {
     Resource(ResourceArgs),
     /// Show one entry with its before and after states and its delta.
     Show(ShowArgs),
+    /// Print each new commit as one JSON line as it happens, until interrupted.
+    Watch(watch::Args),
 }
 
 impl Command {
@@ -34,6 +38,7 @@ impl Command {
                 let response = client.http().get(url).send().await?;
                 client.print_response(response).await
             }
+            Self::Watch(args) => watch::run(client, args).await,
         }
     }
 }

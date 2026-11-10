@@ -35,7 +35,7 @@ pub(crate) enum Command {
     Delete(delete::Args),
     /// Display the ownership context below one resource.
     Tree(tree::Args),
-    /// Read the change log of every modification.
+    /// Read or watch the change log of every modification.
     #[command(subcommand)]
     Logs(logs::Command),
     /// Manage provider and Git connections.

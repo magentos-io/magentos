@@ -25,6 +25,7 @@ use super::{TEST_OPERATOR_TOKEN, router};
 use crate::{auth::OperatorToken, state::AppState};
 
 mod agents;
+mod browser;
 mod changes;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.
@@ -806,6 +807,7 @@ fn tracker_app(pool: PgPool) -> Router {
         cipher,
         policy,
         OperatorToken::new(TEST_OPERATOR_TOKEN),
+        tokio::sync::watch::channel(false).1,
     ))
     .layer(map_request(operator_by_default))
 }

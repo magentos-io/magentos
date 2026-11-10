@@ -46,6 +46,8 @@ services:
       MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY:?set MAGENTOS_SECRET_KEY to a base64-encoded 32-byte root key}
       MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
       MAGENTOS_OPERATOR_TOKEN: ${MAGENTOS_OPERATOR_TOKEN:?set MAGENTOS_OPERATOR_TOKEN to a random token of at least 32 characters}
+      # Browser origins, such as a web console, allowed to call the API.
+      MAGENTOS_CORS_ALLOWED_ORIGINS: ${MAGENTOS_CORS_ALLOWED_ORIGINS:-}
       RUST_LOG: magentos_api=debug,tower_http=info
     depends_on:
       postgres:

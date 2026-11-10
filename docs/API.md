@@ -245,6 +245,21 @@ MAGENTOS_USER_ID=<user-id> magentos get groups --mine
 
 The selection is stored in `$XDG_CONFIG_HOME/magentos/context.json`, or `~/.config/magentos/context.json`. `groups add-member` and `groups remove-member` default to the selected user, and `get --mine` uses it as `--user-id`. `--mine` on groups returns direct memberships only.
 
+### Browser clients
+
+A web page served from another origin, such as a console on
+`http://localhost:5173`, may call the API once its origin is listed in
+`MAGENTOS_CORS_ALLOWED_ORIGINS`. List origins comma-separated and exactly as
+browsers send them: scheme, host, and any non-default port, with no path or
+wildcard, such as `https://console.example.com,http://localhost:5173`. The API
+refuses to start on an entry that is not an origin. Unset, it allows no other
+origin.
+
+Pages still authenticate with a bearer token, so cookies are not allowed. CORS
+lets them send `Authorization`, `Content-Type`, `Idempotency-Key`,
+`X-Magentos-User`, and `Last-Event-ID`, and read `X-Request-Id` and
+`Retry-After`.
+
 ## Change log
 
 The change log is the book of every modification. PostgreSQL row triggers write it in the same transaction as the change, so cascades, forced deletes, and manual SQL are all recorded, and a rolled-back change leaves no entry. Failed requests and reads are not recorded. History starts when migration `0012` runs: earlier changes are not backfilled.
@@ -254,10 +269,11 @@ The change log is the book of every modification. PostgreSQL row triggers write 
 | `GET /v1/logs` | Read everything, newest first |
 | `GET /v1/logs/{resource}/{id}` | Read one resource's history |
 | `GET /v1/logs/{entry_id}` | Read one entry |
+| `GET /v1/logs/stream` | [Follow new commits as they happen](#streaming-the-change-log) |
 
 `{resource}` is any public resource kind. A resource's history stays readable after it is deleted, so an unknown ID returns an empty page rather than `404`. It contains the row's own changes and those of rows that directly reference it, such as a task's tags and leases or a project's repositories. Tasks therefore appear under their repository but not under its project. A change stays filed under a parent it was detached from.
 
-Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operation` (such as `tasks.claim`), `actor`, `actor_kind` (`operator`, `agent`, or `worker`), `request_id`, `since`, `until` (RFC 3339, `since` inclusive, `until` exclusive), `before`, and `limit` (default 50, maximum 200). Pass a page's `next_before` as `before` to read the next page. A page does not include transactions still in flight, whose entries may later appear behind your cursor.
+Both lists accept `table`, `change` (`insert`, `update`, or `delete`), `operation` (such as `tasks.claim`), `actor`, `actor_kind` (`operator`, `agent`, or `worker`), `request_id`, `since`, `until` (RFC 3339, `since` inclusive, `until` exclusive), `before`, and `limit` (default 50, maximum 200). Pass a page's `next_before` as `before` to read the next page. A page does not include transactions still in flight, whose entries may later appear behind your cursor; the [stream](#streaming-the-change-log) has no such gap.
 
 ```json
 {
@@ -292,6 +308,62 @@ magentos logs show 42
 ```
 
 Audit events and the change log answer different questions: events record domain intent and feed the outbox, while the change log records resulting state.
+
+### Streaming the change log
+
+`GET /v1/logs/stream` sends the change log as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) while it happens, so that a console can keep its views current without polling. Like the rest of `/v1/logs`, it is for the operator only.
+
+Each committed transaction is one event, holding the transaction's entries in the shape shown above, oldest first:
+
+```text
+id: 1834
+event: io.magentos.change_log.committed.v1
+data: {"position":1834,"transaction_id":9182,"committed_at":"2026-11-10T10:15:00.123Z","entries":[...]}
+```
+
+`position`, also the event `id`, follows commit order: once you have received a commit, no earlier one can still arrive. Some positions are never used, such as that of a transaction that failed while committing. Migration `0017` introduced positions and numbered the history before it in the order its transactions began writing.
+
+| Request | First event |
+| --- | --- |
+| `Last-Event-ID: <id>` header | The commit after `<id>`. SSE clients send it when they reconnect. |
+| `?after=<position>` | The commit after `<position>`; `after=0` replays the whole log |
+| Neither | The next commit |
+
+`Last-Event-ID` takes precedence over `after`. Both must be non-negative integers, or the answer is `400 VALIDATION_FAILED`. The stream opens with a frame holding only `id:`, the position it starts after: clients record it as the last event ID without dispatching an event, so one that reconnects before any commit still misses nothing.
+
+`resource=<id>` keeps the entries filed under one resource, by the same rule as `GET /v1/logs/{resource}/{id}`, and `table=<name>` keeps one table's entries. A commit with no matching entry is not sent.
+
+To show current state without missing a change, open the stream first, wait for its response headers, and only then read what you display over REST. The stream fixes its start before it answers, so every later commit arrives as an event; some may already be reflected in what you read, so apply each entry's `after` state or treat the event as a cue to read again. After a disconnect, reconnect with the last `id` you received. When the API shuts down it ends open streams, and clients resume the same way.
+
+An idle stream sends a comment every 15 seconds so that proxies keep it open, and the response carries `X-Accel-Buffering: no` so that nginx passes events through at once.
+
+From a terminal, `magentos logs watch` prints each commit as one line of JSON until interrupted. It takes `--table`, `--resource`, and `--after` as above, plus `--limit` to stop after that many commits, which suits scripts that wait for a change. After a dropped connection it reconnects and resumes after the last event it received, backing off while the API is unreachable. It gives up at once if the first connection fails or the API refuses one, for example over an expired token.
+
+```bash
+magentos logs watch --table tasks
+magentos logs watch --resource <task-id> --limit 1
+# Without the CLI:
+curl -N -H "Authorization: Bearer $MAGENTOS_TOKEN" \
+  'http://127.0.0.1:8080/v1/logs/stream?table=tasks'
+```
+
+A browser's `EventSource` cannot send an `Authorization` header, so read the stream with `fetch`, for example through [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source), which also resends `Last-Event-ID` when it reconnects. A page on another origin must be [allowed](#browser-clients) too.
+
+```js
+import { fetchEventSource } from "@microsoft/fetch-event-source";
+
+await fetchEventSource(`${apiUrl}/v1/logs/stream`, {
+  headers: { Authorization: `Bearer ${token}` },
+  onmessage(message) {
+    // The opening frame, which carries only the start position, has no event.
+    if (message.event !== "io.magentos.change_log.committed.v1") return;
+    const commit = JSON.parse(message.data);
+    // Update the views that show commit.entries.
+  },
+});
+```
+
+To keep this order, transactions that write the log commit one at a time. Each takes its position under a lock held until its commit completes, which is negligible at control-plane write rates.
 
 ## Reading from trackers
 

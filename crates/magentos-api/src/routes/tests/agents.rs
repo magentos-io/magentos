@@ -61,6 +61,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, format!("/v1/tags/task/{id}")),
         (Method::PUT, format!("/v1/tags/task/{id}/team")),
         (Method::GET, "/v1/logs".to_owned()),
+        (Method::GET, "/v1/logs/stream".to_owned()),
         (Method::GET, format!("/v1/logs/task/{id}")),
     ]
     .into()
@@ -228,6 +229,7 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
             json!({}),
         ),
         (Method::GET, "/v1/logs".to_owned(), json!({})),
+        (Method::GET, "/v1/logs/stream".to_owned(), json!({})),
         (
             Method::GET,
             format!("/v1/connections/{}", Uuid::new_v4()),

@@ -1,19 +1,27 @@
-//! Attribution and reads for the change log.
+//! Attribution, reads, and the live stream of the change log.
 //!
 //! Database triggers write the log, so a mutation cannot skip it. This module
 //! tells those triggers who is acting: open every writing transaction with
 //! [`Store::begin_change`], or its changes are recorded without attribution.
+//!
+//! Each transaction that writes the log also takes a commit position as it
+//! commits (migration 0017). Positions follow commit order, which makes them
+//! a cursor for following the log live: see [`Store::read_commits`].
 
-use std::future::Future;
+use std::{collections::HashMap, future::Future};
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    ActorKind, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeLogPage, ChangeLogQuery,
-    Principal,
+    ActorKind, CHANGE_LOG_CHANNEL, ChangeKind, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
+    ChangeLogPage, ChangeLogPosition, ChangeLogQuery, ChangeLogStreamQuery, Principal,
 };
 use magentos_domain::field_delta;
 use serde_json::Value;
-use sqlx::{FromRow, Postgres, Transaction, types::Json};
+use sqlx::{
+    FromRow, PgPool, Postgres, Transaction,
+    postgres::{PgListener, PgPoolOptions},
+    types::Json,
+};
 use uuid::Uuid;
 
 use crate::{StorageError, Store, list_limit};
@@ -170,6 +178,143 @@ impl Store {
             entries,
             next_before,
         })
+    }
+}
+
+/// Commits read from the change log stream.
+#[derive(Debug)]
+pub struct CommitBatch {
+    /// Commits with at least one entry that matches the filters, in commit order.
+    pub commits: Vec<ChangeLogCommit>,
+    /// Last position read, whether or not its commit matched; read after it
+    /// next. Absent when no commit follows the requested position.
+    pub scanned_to: Option<ChangeLogPosition>,
+}
+
+impl Store {
+    /// Returns the position of the latest commit, or [`ChangeLogPosition::START`]
+    /// before the first one.
+    pub async fn change_log_head(&self) -> Result<ChangeLogPosition, StorageError> {
+        let position: i64 =
+            sqlx::query_scalar("SELECT COALESCE(max(position), 0) FROM change_log_commits")
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(ChangeLogPosition(position))
+    }
+
+    /// Reads up to `limit` commits after `after`, in commit order, with their
+    /// entries that match `query`. `query.after` is ignored: `after` is the
+    /// reader's own cursor.
+    ///
+    /// No commit can later appear before the last one returned, so a reader
+    /// that continues after [`CommitBatch::scanned_to`] misses nothing.
+    pub async fn read_commits(
+        &self,
+        after: ChangeLogPosition,
+        query: &ChangeLogStreamQuery,
+        limit: u32,
+    ) -> Result<CommitBatch, StorageError> {
+        let commits = sqlx::query_as::<_, (i64, i64, DateTime<Utc>)>(
+            "SELECT position, transaction_id, committed_at FROM change_log_commits
+             WHERE position > $1
+             ORDER BY position
+             LIMIT $2",
+        )
+        .bind(after.0)
+        .bind(i64::from(limit.max(1)))
+        .fetch_all(&self.pool)
+        .await?;
+        let Some(&(last_position, _, _)) = commits.last() else {
+            return Ok(CommitBatch {
+                commits: Vec::new(),
+                scanned_to: None,
+            });
+        };
+
+        // The commit rows above are committed, so their entries are visible.
+        let transaction_ids: Vec<i64> = commits.iter().map(|commit| commit.1).collect();
+        let rows = sqlx::query_as::<_, ChangeRow>(&format!(
+            "SELECT {ENTRY_COLUMNS} FROM change_log
+             WHERE transaction_id = ANY($1)
+               AND ($2::uuid IS NULL OR resources @> ARRAY[$2::uuid])
+               AND ($3::text IS NULL OR table_name = $3)
+             ORDER BY id"
+        ))
+        .bind(&transaction_ids)
+        .bind(query.resource)
+        .bind(query.table.as_deref())
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut entries: HashMap<i64, Vec<ChangeLogEntry>> = HashMap::new();
+        for row in rows {
+            let entry = ChangeLogEntry::try_from(row)?;
+            entries.entry(entry.transaction_id).or_default().push(entry);
+        }
+        let commits = commits
+            .into_iter()
+            .filter_map(|(position, transaction_id, committed_at)| {
+                entries
+                    .remove(&transaction_id)
+                    .map(|entries| ChangeLogCommit {
+                        position: ChangeLogPosition(position),
+                        transaction_id,
+                        committed_at,
+                        entries,
+                    })
+            })
+            .collect();
+        Ok(CommitBatch {
+            commits,
+            scanned_to: Some(ChangeLogPosition(last_position)),
+        })
+    }
+
+    /// Listens for new commits on a connection of its own.
+    ///
+    /// The listener holds its connection for as long as it lives, so it does
+    /// not take one from the store's pool. It stops when that pool is closed.
+    pub async fn listen_for_commits(&self) -> Result<CommitListener, StorageError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(self.pool.connect_options().as_ref().clone());
+        let mut listener = PgListener::connect_with(&pool).await?;
+        listener.listen(CHANGE_LOG_CHANNEL).await?;
+        Ok(CommitListener {
+            listener,
+            store: self.pool.clone(),
+        })
+    }
+}
+
+/// Announcements of new commits, received after each commit is visible.
+pub struct CommitListener {
+    listener: PgListener,
+    /// Pool of the store that opened the listener, which outlives it.
+    store: PgPool,
+}
+
+impl CommitListener {
+    /// Waits for the next commit and returns its position.
+    ///
+    /// Returns `None` when the connection was lost: commits made meanwhile were
+    /// not announced, so read the log again. The next call reconnects. Fails
+    /// once the store's pool is closed; drop the listener to close its
+    /// connection too.
+    pub async fn next(&mut self) -> Result<Option<ChangeLogPosition>, StorageError> {
+        loop {
+            let received = tokio::select! {
+                received = self.listener.try_recv() => received?,
+                () = self.store.close_event() => return Err(sqlx::Error::PoolClosed.into()),
+            };
+            let Some(notification) = received else {
+                return Ok(None);
+            };
+            // Anything else sent on the channel is not a commit; skip it.
+            if let Ok(position) = notification.payload().parse() {
+                return Ok(Some(position));
+            }
+        }
     }
 }
 

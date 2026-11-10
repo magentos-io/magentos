@@ -2,6 +2,7 @@
 members = [
   "crates/magentos-api",
   "crates/magentos-cli",
+  "crates/magentos-client",
   "crates/magentos-contracts",
   "crates/magentos-domain",
   "crates/magentos-mcp",

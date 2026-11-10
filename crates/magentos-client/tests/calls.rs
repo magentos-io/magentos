@@ -1,18 +1,25 @@
-//! The API client against a mock API: what it sends and how it reports errors.
+//! The typed calls against a mock API: what they send and how they report
+//! errors.
 
-use magentos_contracts::{ClaimTaskRequest, TaskId};
-use magentos_mcp::{ApiClient, Config};
+use std::time::Duration;
+
+use magentos_client::{ApiClient, ClientError};
+use magentos_contracts::{ACTOR_HEADER, ClaimTaskRequest, TaskId};
 use serde_json::json;
+use url::Url;
 use uuid::Uuid;
 use wiremock::{
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request, ResponseTemplate,
     matchers::{body_json, header, method, path, query_param},
 };
 
 const TOKEN: &str = "mag_test_0123456789";
 
 fn client(url: &str) -> ApiClient {
-    ApiClient::new(&Config::from_values(Some(url), Some(TOKEN)).unwrap()).unwrap()
+    ApiClient::builder(Url::parse(url).unwrap())
+        .token(TOKEN)
+        .build()
+        .unwrap()
 }
 
 fn claim() -> ClaimTaskRequest {
@@ -22,7 +29,7 @@ fn claim() -> ClaimTaskRequest {
 }
 
 #[tokio::test]
-async fn every_api_error_code_reaches_the_tool_unchanged() {
+async fn every_api_error_code_reaches_the_caller_unchanged() {
     let server = MockServer::start().await;
     let task = TaskId(Uuid::new_v4());
     let api = client(&server.uri());
@@ -112,7 +119,29 @@ async fn an_unreachable_api_is_a_retryable_uncertain_outcome() {
     assert!(error.retryable);
     assert_eq!(error.http_status, None);
     assert_eq!(error.idempotency_key.as_deref(), Some("claim-1"));
+    assert!(error.message.ends_with("the outcome is unknown"), "{error}");
     assert!(!error.message.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn a_call_past_the_timeout_counts_as_unanswered() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/tasks/{}", task.0)))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+        .mount(&server)
+        .await;
+    let api = ApiClient::builder(Url::parse(&server.uri()).unwrap())
+        .timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let error = api.get_task(task).await.unwrap_err();
+
+    assert_eq!(error.code, "API_UNREACHABLE");
+    assert_eq!(error.message, "the Magentos API did not answer in time");
+    assert!(error.retryable);
 }
 
 #[tokio::test]
@@ -147,4 +176,79 @@ async fn listing_changes_names_the_task_in_the_query() {
     let listed = client(&server.uri()).list_changes(task).await.unwrap();
 
     assert!(listed.changes.is_empty());
+}
+
+#[tokio::test]
+async fn the_operator_labels_requests_with_the_acting_user_and_an_agent_never_does() {
+    let server = MockServer::start().await;
+    let user = Uuid::new_v4();
+    Mock::given(method("GET"))
+        .and(path("/v1/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tasks": []})))
+        .mount(&server)
+        .await;
+    let url = Url::parse(&server.uri()).unwrap();
+
+    for token in ["operator-token", TOKEN] {
+        ApiClient::builder(url.clone())
+            .token(token)
+            .acting_user(user)
+            .build()
+            .unwrap()
+            .list_tasks(&Default::default())
+            .await
+            .unwrap();
+    }
+
+    let labels: Vec<Option<String>> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request: &Request| {
+            request
+                .headers
+                .get(ACTOR_HEADER)
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(labels, [Some(user.to_string()), None]);
+}
+
+#[test]
+fn a_base_url_keeps_its_path_prefix() {
+    let api = ApiClient::builder(Url::parse("https://example.com/magentos").unwrap())
+        .build()
+        .unwrap();
+
+    assert_eq!(api.base_url().as_str(), "https://example.com/magentos/");
+    assert_eq!(
+        api.endpoint("v1/tasks").unwrap().as_str(),
+        "https://example.com/magentos/v1/tasks"
+    );
+}
+
+#[test]
+fn a_base_url_that_is_not_http_or_a_token_that_cannot_be_sent_is_refused() {
+    for url in ["ftp://example.com", "mailto:ops@example.com"] {
+        assert!(
+            matches!(
+                ApiClient::builder(Url::parse(url).unwrap()).build(),
+                Err(ClientError::InvalidBaseUrl)
+            ),
+            "{url}"
+        );
+    }
+
+    let url = Url::parse("http://localhost:8080").unwrap();
+    assert!(
+        ApiClient::builder(url.clone())
+            .token("tok\r\n")
+            .build()
+            .is_ok()
+    );
+    assert!(matches!(
+        ApiClient::builder(url).token("to\u{7}k").build(),
+        Err(ClientError::InvalidToken)
+    ));
 }

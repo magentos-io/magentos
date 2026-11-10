@@ -1,29 +1,13 @@
 //! `magentos logs watch`: follows the change log stream as commits happen.
 
-use std::{
-    io::{self, Write},
-    time::Duration,
-};
+use std::io::{self, Write};
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{CHANGE_LOG_COMMITTED_EVENT, ChangeLogPosition};
-use reqwest::{StatusCode, header::ACCEPT};
-use url::Url;
+use magentos_client::StreamItem;
+use magentos_contracts::{ChangeLogPosition, ChangeLogStreamQuery};
 use uuid::Uuid;
 
-use crate::{
-    client::{ApiClient, ensure_success},
-    commands::get::{append_string, append_uuid},
-    error::CliError,
-    sse,
-};
-
-/// Longest silence before the connection counts as dead. The API sends a
-/// keep-alive comment every 15 seconds.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
-/// First pause before reconnecting; it doubles after each failed attempt.
-const MIN_RECONNECT_PAUSE: Duration = Duration::from_secs(1);
-const MAX_RECONNECT_PAUSE: Duration = Duration::from_secs(30);
+use crate::{client::ApiClient, error::CliError};
 
 /// What to follow, and from where.
 #[derive(ClapArgs)]
@@ -43,25 +27,6 @@ pub(crate) struct Args {
     limit: Option<u64>,
 }
 
-/// How far a watch got, across reconnections.
-#[derive(Default)]
-struct Progress {
-    /// Last event ID received, sent back as `Last-Event-ID` to resume.
-    last_id: Option<String>,
-    /// Commits printed so far.
-    printed: u64,
-    /// Whether any connection was accepted.
-    opened: bool,
-}
-
-/// Why an open connection stopped.
-enum Stop {
-    /// As many commits as asked for were printed, or the reader went away.
-    Done,
-    /// The stream ended or broke; resume on a new connection.
-    Lost(String),
-}
-
 /// Prints each commit as one JSON line until interrupted, reconnecting after
 /// a dropped connection without missing or repeating a commit.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
@@ -69,99 +34,33 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
 }
 
 async fn watch(client: &ApiClient, args: Args, out: &mut impl Write) -> Result<(), CliError> {
-    let url = stream_url(client, &args)?;
-    let mut progress = Progress::default();
-    let mut pause = MIN_RECONNECT_PAUSE;
+    let mut stream = client.api().change_log_stream(ChangeLogStreamQuery {
+        after: args.after,
+        resource: args.resource,
+        table: args.table,
+    });
+    let mut printed = 0;
     loop {
-        match follow(client, &url, args.limit, &mut progress, out).await {
-            Ok(Stop::Done) => return Ok(()),
-            Ok(Stop::Lost(reason)) => {
-                // The connection worked, so back off afresh.
-                pause = MIN_RECONNECT_PAUSE;
-                eprintln!(
-                    "magentos: the change log stream {reason}; reconnecting in {}s",
-                    pause.as_secs()
-                );
-                tokio::time::sleep(pause).await;
+        match stream.next().await? {
+            StreamItem::Connected => {}
+            StreamItem::Commit(commit) => {
+                match writeln!(out, "{}", commit.data).and_then(|()| out.flush()) {
+                    Ok(()) => {}
+                    // The reader, such as `head`, has what it wanted.
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                    Err(error) => return Err(error.into()),
+                }
+                printed += 1;
+                if args.limit == Some(printed) {
+                    return Ok(());
+                }
             }
-            // A first connection that fails is a mistake to report, such as a
-            // wrong URL or token, not an outage to wait out.
-            Err(error) if !progress.opened || !retryable(&error) => return Err(error),
-            Err(error) => {
-                eprintln!("magentos: {error}; retrying in {}s", pause.as_secs());
-                tokio::time::sleep(pause).await;
-                pause = (pause * 2).min(MAX_RECONNECT_PAUSE);
-            }
-        }
-    }
-}
-
-fn stream_url(client: &ApiClient, args: &Args) -> Result<Url, CliError> {
-    let mut url = client.versioned_endpoint("logs/stream")?;
-    append_string(&mut url, "table", args.table.as_deref());
-    append_uuid(&mut url, "resource", args.resource);
-    append_string(
-        &mut url,
-        "after",
-        args.after.map(|position| position.to_string()).as_deref(),
-    );
-    Ok(url)
-}
-
-/// Whether a failed connection attempt may succeed later.
-fn retryable(error: &CliError) -> bool {
-    match error {
-        CliError::Http(_) => true,
-        CliError::Api { status, .. } => {
-            status.is_server_error() || *status == StatusCode::TOO_MANY_REQUESTS
-        }
-        _ => false,
-    }
-}
-
-/// Opens one connection, resuming after the last event received, and prints
-/// its commits until it stops. Fails only when the connection is refused.
-async fn follow(
-    client: &ApiClient,
-    url: &Url,
-    limit: Option<u64>,
-    progress: &mut Progress,
-    out: &mut impl Write,
-) -> Result<Stop, CliError> {
-    let mut request = client
-        .http()
-        .get(url.clone())
-        .header(ACCEPT, "text/event-stream");
-    if let Some(id) = &progress.last_id {
-        request = request.header("last-event-id", id);
-    }
-    let mut response = ensure_success(request.send().await?).await?;
-    progress.opened = true;
-
-    let mut parser = sse::Parser::default();
-    loop {
-        let chunk = match tokio::time::timeout(IDLE_TIMEOUT, response.chunk()).await {
-            Ok(Ok(Some(chunk))) => chunk,
-            Ok(Ok(None)) => return Ok(Stop::Lost("ended".to_owned())),
-            Ok(Err(error)) => return Ok(Stop::Lost(format!("broke: {error}"))),
-            Err(_) => return Ok(Stop::Lost("went silent".to_owned())),
-        };
-        for event in parser.push(&chunk) {
-            if let Some(id) = event.id {
-                progress.last_id = Some(id);
-            }
-            if event.event.as_deref() != Some(CHANGE_LOG_COMMITTED_EVENT) {
-                continue;
-            }
-            match writeln!(out, "{}", event.data).and_then(|()| out.flush()) {
-                Ok(()) => {}
-                // The reader, such as `head`, has what it wanted.
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(Stop::Done),
-                Err(error) => return Err(error.into()),
-            }
-            progress.printed += 1;
-            if limit == Some(progress.printed) {
-                return Ok(Stop::Done);
+            StreamItem::Lost { reason, retry_in } => eprintln!(
+                "magentos: the change log stream {reason}; reconnecting in {}s",
+                retry_in.as_secs()
+            ),
+            StreamItem::Retrying { error, retry_in } => {
+                eprintln!("magentos: {error}; retrying in {}s", retry_in.as_secs());
             }
         }
     }
@@ -264,7 +163,7 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "{\"position\":8}\n{\"position\":9}\n"
         );
-        let query = Some("table=tasks&after=5".to_owned());
+        let query = Some("after=5&table=tasks".to_owned());
         assert_eq!(
             *fake.seen.lock().unwrap(),
             [
@@ -279,14 +178,14 @@ mod tests {
     async fn a_refused_first_connection_is_reported_at_once() {
         let (client, fake) = fake_api(vec![(
             StatusCode::UNAUTHORIZED,
-            r#"{"code":"UNAUTHENTICATED"}"#,
+            r#"{"code":"UNAUTHENTICATED","message":"no valid token","retryable":false}"#,
         )])
         .await;
 
         let error = watch(&client, args(1), &mut Vec::new()).await.unwrap_err();
 
         assert!(
-            matches!(error, CliError::Api { status, .. } if status == StatusCode::UNAUTHORIZED),
+            matches!(&error, CliError::Client(error) if error.code == "UNAUTHENTICATED" && error.http_status == Some(401)),
             "{error:?}"
         );
         assert_eq!(fake.seen.lock().unwrap().len(), 1);
@@ -302,6 +201,9 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(matches!(error, CliError::Http(_)), "{error:?}");
+        assert!(
+            matches!(&error, CliError::Client(error) if error.code == magentos_client::API_UNREACHABLE),
+            "{error:?}"
+        );
     }
 }

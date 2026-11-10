@@ -1,21 +1,19 @@
 //! Shared HTTP client utilities for command handlers.
 
-use magentos_contracts::{ACTOR_HEADER, AGENT_TOKEN_MARKER};
-use reqwest::{
-    Response,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue},
-};
+use reqwest::Response;
 use url::Url;
 use uuid::Uuid;
 
+pub(crate) use magentos_client::idempotency_key;
+
 use crate::{ApiVersion, error::CliError};
 
-/// Thin client wrapper that centralizes API URL handling and response output.
+/// Thin wrapper around the shared API client that adds the selected user and
+/// response output.
 pub(crate) struct ApiClient {
-    base_url: Url,
+    api: magentos_client::ApiClient,
     api_version: ApiVersion,
     selected_user: Option<Uuid>,
-    http: reqwest::Client,
 }
 
 impl ApiClient {
@@ -32,30 +30,18 @@ impl ApiClient {
         selected_user: Option<Uuid>,
         token: Option<String>,
     ) -> Result<Self, CliError> {
-        let mut headers = HeaderMap::new();
-        let token = token
-            .as_deref()
-            .map(str::trim)
-            .filter(|token| !token.is_empty());
-        let is_agent = token.is_some_and(|token| token.starts_with(AGENT_TOKEN_MARKER));
+        let mut builder = magentos_client::ApiClient::builder(base_url)
+            .user_agent(concat!("magentos-cli/", env!("CARGO_PKG_VERSION")));
         if let Some(token) = token {
-            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| CliError::InvalidToken)?;
-            value.set_sensitive(true);
-            headers.insert(AUTHORIZATION, value);
+            builder = builder.token(token);
         }
-        if let Some(user_id) = selected_user.filter(|_| !is_agent) {
-            let value = HeaderValue::from_str(&user_id.to_string())
-                .expect("a UUID is a valid header value");
-            headers.insert(ACTOR_HEADER, value);
+        if let Some(user_id) = selected_user {
+            builder = builder.acting_user(user_id);
         }
         Ok(Self {
-            base_url,
+            api: builder.build()?,
             api_version,
             selected_user,
-            http: reqwest::Client::builder()
-                .default_headers(headers)
-                .build()?,
         })
     }
 
@@ -68,7 +54,7 @@ impl ApiClient {
 
     /// Resolves an API path relative to the configured base URL.
     pub(crate) fn endpoint(&self, path: &str) -> Result<Url, CliError> {
-        Ok(self.base_url.join(path)?)
+        Ok(self.api.endpoint(path)?)
     }
 
     /// Resolves a versioned API path relative to the configured base URL.
@@ -78,7 +64,12 @@ impl ApiClient {
 
     /// Returns the shared HTTP client.
     pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
+        self.api.http()
+    }
+
+    /// Returns the typed API client.
+    pub(crate) fn api(&self) -> &magentos_client::ApiClient {
+        &self.api
     }
 
     /// Prints a successful JSON response without presentation-specific changes.
@@ -87,13 +78,6 @@ impl ApiClient {
         println!("{}", response.text().await?);
         Ok(())
     }
-}
-
-/// Returns the caller's idempotency key, or a fresh one for a single attempt.
-///
-/// Pass `--idempotency-key` to retry a mutation whose outcome is uncertain.
-pub(crate) fn idempotency_key(provided: Option<String>, prefix: &str) -> String {
-    provided.unwrap_or_else(|| format!("{prefix}-{}", uuid::Uuid::new_v4()))
 }
 
 /// Converts non-success API responses into a typed CLI error.
@@ -112,7 +96,7 @@ mod tests {
     use url::Url;
     use uuid::Uuid;
 
-    use super::{ApiClient, idempotency_key};
+    use super::ApiClient;
     use crate::{ApiVersion, error::CliError};
 
     fn client(selected_user: Option<Uuid>) -> ApiClient {
@@ -152,26 +136,12 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_caller_supplied_key() {
-        assert_eq!(
-            idempotency_key(Some("retry-1".to_owned()), "claim"),
-            "retry-1"
-        );
-    }
+    fn an_api_url_that_is_not_http_is_refused() {
+        let url = Url::parse("mailto:ops@example.com").unwrap();
 
-    #[test]
-    fn generates_a_prefixed_key_when_none_is_supplied() {
-        let key = idempotency_key(None, "claim");
-
-        assert!(key.starts_with("claim-"));
-        assert!(uuid::Uuid::parse_str(&key["claim-".len()..]).is_ok());
-    }
-
-    #[test]
-    fn generated_keys_are_unique_per_attempt() {
-        assert_ne!(
-            idempotency_key(None, "claim"),
-            idempotency_key(None, "claim")
-        );
+        assert!(matches!(
+            ApiClient::new(url, ApiVersion::V1, None, None),
+            Err(CliError::InvalidApiUrl)
+        ));
     }
 }

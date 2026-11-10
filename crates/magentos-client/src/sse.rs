@@ -2,19 +2,19 @@
 
 /// One event, dispatched at the blank line that ends it.
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct Event {
+pub struct Event {
     /// The event's ID, when it set one: the stream position to resume after.
-    pub(crate) id: Option<String>,
+    pub id: Option<String>,
     /// The event type; absent for unnamed events.
-    pub(crate) event: Option<String>,
+    pub event: Option<String>,
     /// The data lines, joined with line breaks; empty for an event that only
     /// sets an ID.
-    pub(crate) data: String,
+    pub data: String,
 }
 
 /// Turns chunks of a stream into events, whatever the chunk boundaries.
 #[derive(Default)]
-pub(crate) struct Parser {
+pub struct Parser {
     /// Bytes after the last complete line.
     partial: Vec<u8>,
     /// Fields of the event being read.
@@ -25,7 +25,7 @@ pub(crate) struct Parser {
 
 impl Parser {
     /// Consumes one chunk and returns the events it completes.
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<Event> {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<Event> {
         self.partial.extend_from_slice(chunk);
         let mut events = Vec::new();
         while let Some(end) = self.partial.iter().position(|&byte| byte == b'\n') {

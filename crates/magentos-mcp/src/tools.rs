@@ -6,7 +6,7 @@
 //! Tools take their arguments as a raw object and decode it themselves, with
 //! the published schema generated from the same argument type. `rmcp`'s own
 //! decoding would report a bad argument as unstructured text; decoding here
-//! reports it as [`VALIDATION_FAILED`](crate::client::VALIDATION_FAILED), as
+//! reports it as [`VALIDATION_FAILED`](magentos_client::VALIDATION_FAILED), as
 //! the API does, including for an unknown argument such as a smuggled `token`.
 
 use magentos_contracts::{
@@ -23,7 +23,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::client::{ApiClient, TaskFilter, ToolError};
+use magentos_client::{ApiClient, ApiError, TaskFilter, idempotency_key};
 
 /// Lease length a claim or renewal asks for when the agent names none. The
 /// server caps every lease at this value.
@@ -343,21 +343,21 @@ impl ServerHandler for MagentosTools {
 /// Decodes a tool's arguments, refusing unknown ones.
 fn decode<T: DeserializeOwned>(raw: JsonObject) -> Result<T, CallToolResult> {
     serde_json::from_value(serde_json::Value::Object(raw))
-        .map_err(|error| failure(ToolError::validation(format!("invalid arguments: {error}"))))
+        .map_err(|error| failure(ApiError::validation(format!("invalid arguments: {error}"))))
 }
 
-/// The caller's key, or a fresh one for a first attempt.
+/// The caller's key, or a fresh `mcp-<tool>-<uuid>` for a first attempt.
 fn key_for(tool: &str, provided: Option<String>) -> String {
-    provided.unwrap_or_else(|| format!("mcp-{tool}-{}", uuid::Uuid::new_v4()))
+    idempotency_key(provided, &format!("mcp-{tool}"))
 }
 
-fn answer<T>(result: Result<T, ToolError>) -> Result<Json<T>, CallToolResult> {
+fn answer<T>(result: Result<T, ApiError>) -> Result<Json<T>, CallToolResult> {
     result.map(Json).map_err(failure)
 }
 
 fn mutation<T>(
     idempotency_key: String,
-    result: Result<T, ToolError>,
+    result: Result<T, ApiError>,
 ) -> Result<Json<Mutation<T>>, CallToolResult> {
     answer(result.map(|result| Mutation {
         idempotency_key,
@@ -366,7 +366,7 @@ fn mutation<T>(
 }
 
 /// A tool error: `isError: true` with the error as structured content.
-fn failure(error: ToolError) -> CallToolResult {
+fn failure(error: ApiError) -> CallToolResult {
     CallToolResult::structured_error(
         serde_json::to_value(error).expect("a tool error always serializes"),
     )

@@ -3,6 +3,9 @@
 //! The token never travels as a tool argument: an agent cannot choose whose
 //! identity it acts under, and the token never enters the model's context.
 
+use std::time::Duration;
+
+use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::AGENT_TOKEN_MARKER;
 use thiserror::Error;
 use url::Url;
@@ -13,6 +16,8 @@ pub const API_URL_VARIABLE: &str = "MAGENTOS_API_URL";
 pub const TOKEN_VARIABLE: &str = "MAGENTOS_TOKEN";
 /// API used when [`API_URL_VARIABLE`] is unset, as for the CLI.
 pub const DEFAULT_API_URL: &str = "http://localhost:8080";
+/// How long one API call may take before its outcome counts as unknown.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Settings of one MCP server process.
 pub struct Config {
@@ -79,6 +84,15 @@ impl Config {
             api_url,
             token: token.to_owned(),
         })
+    }
+
+    /// Builds a client that sends the agent token on every request.
+    pub fn api_client(&self) -> Result<ApiClient, ClientError> {
+        ApiClient::builder(self.api_url.clone())
+            .token(self.token.clone())
+            .user_agent(concat!("magentos-mcp/", env!("CARGO_PKG_VERSION")))
+            .timeout(REQUEST_TIMEOUT)
+            .build()
     }
 }
 

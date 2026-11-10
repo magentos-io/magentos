@@ -188,8 +188,8 @@ defaults:
 ## Tests
 
 - `cargo test -p magentos-mcp --lib`: the tool list and its schemas.
-- `cargo test -p magentos-mcp --test client`: error and request mapping against
-  a mock API.
+- `cargo test -p magentos-client`: error and request mapping of the shared
+  API client the tools call, against a mock API.
 - `cargo test -p magentos-mcp --test stdio`: the real API in-process and two
   server processes driven over stdio. Needs `DATABASE_URL` (see
   [local development](LOCAL_DEVELOPMENT.md)).

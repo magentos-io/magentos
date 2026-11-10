@@ -141,59 +141,22 @@ pub fn short_id(id: uuid::Uuid) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use chrono::{Duration, TimeZone, Utc};
-    use magentos_contracts::{
-        AgentId, ChangeId, ChangeResponse, LeaseResponse, RepositoryId, TaskId, TaskListItem,
-        TaskResponse,
-    };
-    use uuid::Uuid;
-
+mod tests {
     use super::{Kind, needs_you};
     use crate::core::{
+        fixtures::{change, now, task},
         query::{Answer, Query},
         store::Store,
     };
 
-    pub(crate) fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListItem {
-        let now = Utc.with_ymd_and_hms(2026, 11, 10, 14, 0, 0).unwrap();
-        TaskListItem {
-            task: TaskResponse {
-                id: TaskId(Uuid::new_v4()),
-                repository_id: RepositoryId(Uuid::new_v4()),
-                title: title.to_owned(),
-                base_sha: "a".repeat(40),
-                status: status.to_owned(),
-                version: 1,
-                created_at: now - Duration::hours(1),
-            },
-            lease: lease_ends_in.map(|seconds| LeaseResponse {
-                holder_id: AgentId(Uuid::new_v4()),
-                epoch: 2,
-                expires_at: now + Duration::seconds(seconds),
-            }),
-        }
-    }
-
     #[test]
     fn stuck_leases_come_first_and_live_ones_are_not_listed() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 10, 14, 0, 0).unwrap();
+        let now = now();
         let stuck = task("stuck", "claimed", Some(-30));
         let working = task("working", "running", Some(120));
         let failed = task("failed", "failed", None);
         let ready = task("ready", "ready", Some(-600));
-        let change = ChangeResponse {
-            id: ChangeId(Uuid::new_v4()),
-            task_id: working.task.id,
-            proposed_by: AgentId(Uuid::new_v4()),
-            lease_epoch: 1,
-            base_sha: "a".repeat(40),
-            result_sha: "b".repeat(40),
-            branch: "magentos/x".to_owned(),
-            status: "proposed".to_owned(),
-            version: 1,
-            created_at: now - Duration::minutes(5),
-        };
+        let change = change(working.task.id, "proposed");
         let mut store = Store::default();
         store.seed(
             Query::Tasks,

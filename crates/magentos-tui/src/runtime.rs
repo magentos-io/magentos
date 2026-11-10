@@ -3,7 +3,11 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use crossterm::event::{Event, EventStream};
+use crossterm::{
+    clipboard::CopyToClipboard,
+    event::{Event, EventStream},
+    execute,
+};
 use futures_util::StreamExt;
 use magentos_client::{ApiClient, ApiError, StreamItem};
 use magentos_contracts::{ChangeLogStreamQuery, Principal};
@@ -129,6 +133,11 @@ impl Runtime {
                 Effect::Follow => {
                     self.stop();
                     self.follower = Some(tokio::spawn(follow(api, sender)));
+                }
+                Effect::Copy(text) => {
+                    // OSC 52: the terminal, even over SSH, sets its clipboard.
+                    // A terminal that does not support it ignores the sequence.
+                    let _ = execute!(std::io::stdout(), CopyToClipboard::to_clipboard_from(text));
                 }
             }
         }

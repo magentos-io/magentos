@@ -10,6 +10,18 @@ pub enum Scope {
     Everywhere,
     Home,
     Task,
+    Change,
+    /// Wherever a task is selected: the home and task screens.
+    Tasks,
+}
+
+impl Scope {
+    /// Whether a binding of this scope applies on a screen of scope `place`.
+    pub fn covers(self, place: Scope) -> bool {
+        self == Scope::Everywhere
+            || self == place
+            || (self == Scope::Tasks && matches!(place, Scope::Home | Scope::Task))
+    }
 }
 
 /// One key and the action it triggers.
@@ -55,7 +67,7 @@ const fn ctrl(c: char, action: Action, keys: &'static str, help: &'static str) -
 }
 
 use KeyCode::Char;
-use Scope::{Everywhere, Home, Task};
+use Scope::{Everywhere, Home, Tasks};
 
 /// Bindings outside a prompt.
 pub const NORMAL: &[Binding] = &[
@@ -72,24 +84,26 @@ pub const NORMAL: &[Binding] = &[
         "next pane or tab",
         Everywhere,
     ),
-    key(KeyCode::Enter, Action::Open, "⏎", "open the task", Home),
+    key(
+        KeyCode::Enter,
+        Action::Open,
+        "⏎",
+        "open the task or change",
+        Everywhere,
+    ),
     key(KeyCode::Esc, Action::Back, "esc", "back", Everywhere),
+    key(Char('r'), Action::Release, "r", "release the lease", Tasks),
+    key(Char('d'), Action::Delete, "d", "delete the task", Tasks),
+    key(Char('t'), Action::Tag, "t", "set a tag", Tasks),
+    key(Char('T'), Action::Untag, "T", "remove a tag", Tasks),
+    key(Char('y'), Action::Copy, "y", "copy the id", Everywhere),
     key(
-        Char('r'),
-        Action::Release,
-        "r",
-        "release the lease",
+        Char('Y'),
+        Action::CopyCommit,
+        "Y",
+        "copy the commit",
         Everywhere,
     ),
-    key(
-        Char('d'),
-        Action::Delete,
-        "d",
-        "delete the task",
-        Everywhere,
-    ),
-    key(Char('t'), Action::Tag, "t", "set a tag", Everywhere),
-    key(Char('T'), Action::Untag, "T", "remove a tag", Everywhere),
     key(
         Char('R'),
         Action::Retry,
@@ -104,7 +118,7 @@ pub const NORMAL: &[Binding] = &[
     key(Char('?'), Action::Help, "?", "help", Everywhere),
     key(Char('q'), Action::Quit, "q", "quit", Everywhere),
     ctrl('c', Action::Quit, "", ""),
-    key(Char('h'), Action::Back, "", "", Task),
+    key(Char('h'), Action::Back, "", "", Everywhere),
 ];
 
 /// The action `event` triggers in `mode`, if any.

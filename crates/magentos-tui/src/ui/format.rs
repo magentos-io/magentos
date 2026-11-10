@@ -1,6 +1,11 @@
 //! How times and IDs read on screen.
 
 use chrono::{DateTime, Duration, Utc};
+use magentos_contracts::{ChangeKind, ChangeLogEntry};
+use serde_json::Value;
+
+/// Longest value shown inline in a history row.
+const SHORT_VALUE: usize = 24;
 
 /// A span such as `45s`, `3m12s`, `2h05m`, or `4d`.
 pub fn span(duration: Duration) -> String {
@@ -32,11 +37,67 @@ pub fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+/// What an entry changed: the fields of a created or deleted row, and
+/// `field before→after` for an updated one when both values are short.
+pub fn delta(entry: &ChangeLogEntry) -> String {
+    let fields = entry.delta.iter().map(|(field, change)| {
+        match (entry.change, inline(&change.before), inline(&change.after)) {
+            (ChangeKind::Update, Some(before), Some(after)) => {
+                format!("{field} {before}→{after}")
+            }
+            _ => field.clone(),
+        }
+    });
+    fields.collect::<Vec<_>>().join(", ")
+}
+
+/// A JSON value short enough to show inline.
+fn inline(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => Some("∅".to_owned()),
+        Value::Bool(value) => Some(value.to_string()),
+        Value::Number(value) => Some(value.to_string()),
+        Value::String(value) if value.chars().count() <= SHORT_VALUE => Some(value.clone()),
+        Value::String(_) | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
+    use magentos_contracts::ChangeKind;
+    use serde_json::json;
 
-    use super::{lease, short, span};
+    use super::{delta, lease, short, span};
+    use crate::core::fixtures::entry;
+
+    #[test]
+    fn an_update_shows_short_values_and_a_new_row_its_fields() {
+        let updated = entry(
+            1,
+            "tasks",
+            ChangeKind::Update,
+            &[],
+            &[
+                ("status", json!("claimed"), json!("ready")),
+                ("version", json!(3), json!(4)),
+                ("description", json!("a"), json!("x".repeat(40))),
+            ],
+        );
+        assert_eq!(
+            delta(&updated),
+            "description, status claimed→ready, version 3→4"
+        );
+
+        let created = entry(
+            2,
+            "tasks",
+            ChangeKind::Insert,
+            &[],
+            &[("status", json!(null), json!("ready"))],
+        );
+        assert_eq!(delta(&created), "status");
+    }
 
     #[test]
     fn spans_read_at_a_glance() {

@@ -8,6 +8,8 @@ pub mod action;
 pub mod app;
 pub mod attention;
 pub mod cursor;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub mod query;
 pub mod store;
 pub mod sync;

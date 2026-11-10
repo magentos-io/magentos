@@ -20,7 +20,7 @@ pub enum Action {
     Bottom,
     /// Switch to the next pane or tab.
     NextPane,
-    /// Open the selected task.
+    /// Open the selected task or change.
     Open,
     /// Read everything on screen again.
     Refresh,
@@ -36,6 +36,11 @@ pub enum Action {
     Tag,
     /// Remove a tag from the selected task.
     Untag,
+    /// Copy the selected ID to the clipboard.
+    Copy,
+    /// Copy the selected commit to the clipboard: a task's base, or a
+    /// change's result.
+    CopyCommit,
     /// Run the last failed operation again, under the same key.
     Retry,
     /// Follow the change log again after it stopped for good.

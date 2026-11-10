@@ -5,9 +5,9 @@ use std::time::Duration;
 use magentos_contracts::{
     ACTOR_HEADER, AGENT_TOKEN_MARKER, ChangeId, ChangeLogPage, ChangeLogStreamQuery,
     ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, DeleteResourceResponse, ListChangesQuery,
-    ListChangesResponse, ListTasksResponse, MeResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenewTaskRequest, RepositoryId, ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse,
-    TaskId, TaskResponse,
+    ListChangesResponse, ListTagsResponse, ListTasksResponse, MeResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, ResourceKind, SetTagRequest, TagResponse,
+    TaskDetailResponse, TaskId, TaskResponse,
 };
 use reqwest::{
     RequestBuilder,
@@ -311,6 +311,17 @@ impl ApiClient {
             .http
             .delete(self.route(&format!("tasks/{}", task_id.0)));
         self.keyed(request, key).await
+    }
+
+    /// `GET /v1/tags/{resource}/{id}`: one resource's tags, ordered by key.
+    pub async fn list_tags(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+    ) -> Result<ListTagsResponse, ApiError> {
+        let kind = resource.aggregate_type();
+        self.send(self.http.get(self.route(&format!("tags/{kind}/{id}"))))
+            .await
     }
 
     /// `PUT /v1/tags/{resource}/{id}/{tag}`; an empty `value` sets a bare tag.

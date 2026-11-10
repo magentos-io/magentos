@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, Cell, Paragraph, Row, Table, TableState},
 };
 
-use magentos_contracts::{ActorKind, TaskDetailResponse};
+use magentos_contracts::{ActorKind, ChangeLogEntry, TaskDetailResponse};
 
 use super::{format, theme::Theme};
 use crate::core::{
@@ -17,7 +17,7 @@ use crate::core::{
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
     let [detail, lists] =
-        Layout::vertical([Constraint::Length(8), Constraint::Fill(1)]).areas(area);
+        Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(area);
     match app.store.task(view.id) {
         Some(task) => details(frame, detail, app, task, theme),
         None => {
@@ -64,6 +64,19 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
         ),
         None => "none".to_owned(),
     };
+    let tags = app.store.tags(task.id);
+    let tags = if tags.is_empty() {
+        Span::styled("none", theme.dim)
+    } else {
+        let shown: Vec<String> = tags
+            .iter()
+            .map(|tag| match tag.value.as_str() {
+                "" => tag.key.as_str().to_owned(),
+                value => format!("{}={value}", tag.key.as_str()),
+            })
+            .collect();
+        Span::styled(shown.join("  "), theme.accent)
+    };
     let lines = vec![
         Line::from(vec![
             Span::styled(task.title.clone(), theme.accent),
@@ -88,6 +101,7 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
         ]),
         lease,
         Line::from(vec![label("tracker"), Span::raw(link)]),
+        Line::from(vec![label("tags"), tags]),
     ];
     frame.render_widget(
         Paragraph::new(lines).block(Block::bordered().border_style(theme.dim)),
@@ -157,7 +171,24 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
 }
 
 fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
-    let entries = app.store.history(view.id);
+    let entries: Vec<&ChangeLogEntry> = app.store.history(view.id).iter().collect();
+    let table = history_table(app, &entries, theme).block(
+        Block::bordered()
+            .title(tabs(app, view, theme))
+            .border_style(theme.focus),
+    );
+    let selected = view.history.index(entries.iter().map(|entry| entry.id));
+    let mut state = TableState::default().with_selected(Some(selected));
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// Change-log entries as a table, newest first: when, who, what, and the
+/// fields that changed.
+pub(super) fn history_table<'a>(
+    app: &App,
+    entries: &[&ChangeLogEntry],
+    theme: &Theme,
+) -> Table<'a> {
     let rows = entries.iter().map(|entry| {
         let actor = match entry.actor_kind {
             Some(ActorKind::Operator) => Span::styled("operator", theme.warn),
@@ -171,7 +202,6 @@ fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             Some(ActorKind::Worker) => Span::styled("worker", theme.dim),
             None => Span::styled("—", theme.dim),
         };
-        let fields: Vec<&str> = entry.delta.keys().map(String::as_str).collect();
         Row::new([
             Cell::from(Span::styled(
                 format::ago(app.now, entry.occurred_at),
@@ -180,10 +210,10 @@ fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             Cell::from(actor),
             Cell::from(entry.operation.clone().unwrap_or_default()),
             Cell::from(format!("{} {}", entry.table, entry.change.as_str())),
-            Cell::from(Span::styled(fields.join(", "), theme.dim)),
+            Cell::from(Span::styled(format::delta(entry), theme.dim)),
         ])
     });
-    let table = Table::new(
+    Table::new(
         rows,
         [
             Constraint::Length(12),
@@ -194,13 +224,5 @@ fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
         ],
     )
     .header(Row::new(["WHEN", "BY", "OPERATION", "ROW", "FIELDS"]).style(theme.dim))
-    .block(
-        Block::bordered()
-            .title(tabs(app, view, theme))
-            .border_style(theme.focus),
-    )
-    .row_highlight_style(theme.selected);
-    let selected = view.history.index(entries.iter().map(|entry| entry.id));
-    let mut state = TableState::default().with_selected(Some(selected));
-    frame.render_stateful_widget(table, area, &mut state);
+    .row_highlight_style(theme.selected)
 }

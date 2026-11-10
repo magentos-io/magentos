@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
-use magentos_contracts::{ACTOR_HEADER, ClaimTaskRequest, TaskId};
+use magentos_contracts::{ACTOR_HEADER, ClaimTaskRequest, ResourceKind, TaskId};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -177,6 +177,28 @@ async fn listing_changes_names_the_task_in_the_query() {
     let listed = client(&server.uri()).list_changes(task).await.unwrap();
 
     assert!(listed.changes.is_empty());
+}
+
+#[tokio::test]
+async fn listing_tags_reads_the_resource_by_its_singular_name() {
+    let server = MockServer::start().await;
+    let task = Uuid::new_v4();
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/tags/task/{task}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tags": [
+            {"key": "team", "value": "payments", "created_at": "2026-11-10T14:00:00Z"}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let listed = client(&server.uri())
+        .list_tags(ResourceKind::Task, task)
+        .await
+        .unwrap();
+
+    assert_eq!(listed.tags[0].key.as_str(), "team");
+    assert_eq!(listed.tags[0].value, "payments");
 }
 
 #[tokio::test]

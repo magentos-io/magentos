@@ -80,27 +80,51 @@ pub fn footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 }
 
 fn hints(app: &App, theme: &Theme) -> Line<'static> {
-    let scope = match app.screen() {
-        Screen::Home(_) => Scope::Home,
-        Screen::Task(_) => Scope::Task,
+    // The keys worth a reminder on each screen; help lists them all.
+    let (place, shown): (Scope, &[Action]) = match app.screen() {
+        Screen::Home(_) => (
+            Scope::Home,
+            &[
+                Action::Open,
+                Action::NextPane,
+                Action::Release,
+                Action::Delete,
+                Action::Tag,
+                Action::Filter,
+                Action::Palette,
+                Action::Help,
+                Action::Quit,
+            ],
+        ),
+        Screen::Task(_) => (
+            Scope::Task,
+            &[
+                Action::Back,
+                Action::NextPane,
+                Action::Open,
+                Action::Release,
+                Action::Tag,
+                Action::Copy,
+                Action::Palette,
+                Action::Help,
+            ],
+        ),
+        Screen::Change(_) => (
+            Scope::Change,
+            &[
+                Action::Back,
+                Action::Copy,
+                Action::CopyCommit,
+                Action::Palette,
+                Action::Help,
+                Action::Quit,
+            ],
+        ),
         Screen::Help => return Line::styled(" esc back   q quit", theme.dim),
     };
-    const SHOWN: [Action; 9] = [
-        Action::Open,
-        Action::NextPane,
-        Action::Release,
-        Action::Delete,
-        Action::Tag,
-        Action::Filter,
-        Action::Palette,
-        Action::Help,
-        Action::Quit,
-    ];
     let mut spans = vec![Span::raw(" ")];
     for binding in NORMAL.iter().filter(|binding| {
-        !binding.keys.is_empty()
-            && SHOWN.contains(&binding.action)
-            && (binding.scope == Scope::Everywhere || binding.scope == scope)
+        !binding.keys.is_empty() && shown.contains(&binding.action) && binding.scope.covers(place)
     }) {
         spans.push(Span::styled(format!(" {} ", binding.keys), theme.badge));
         spans.push(Span::styled(format!(" {}  ", binding.help), theme.dim));

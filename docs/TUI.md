@@ -32,6 +32,10 @@ command. `NO_COLOR` turns colors off.
 - **Help** (`?`) lists the keys and every operation, marking the ones the
   token may not call, with the server version.
 
+Lists reload as the change log reports commits, so the selection follows its
+task rather than its row: a task created above it does not move it to another
+task, and when the selected task leaves a list, its neighbour is selected.
+
 The header shows whether live updates are flowing (`● live`), how many items
 need you, how many operations are in flight, and the API URL.
 

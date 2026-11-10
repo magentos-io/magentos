@@ -11,7 +11,7 @@ use magentos_contracts::{ActorKind, TaskDetailResponse};
 
 use super::{format, theme::Theme};
 use crate::core::{
-    app::{App, Tab, TaskView, clamp},
+    app::{App, Tab, TaskView},
     query::Query,
 };
 
@@ -151,7 +151,8 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             .border_style(theme.focus),
     )
     .row_highlight_style(theme.selected);
-    let mut state = TableState::default().with_selected(Some(clamp(view.scroll, changes.len())));
+    let selected = view.changes.index(changes.iter().map(|change| change.id));
+    let mut state = TableState::default().with_selected(Some(selected));
     frame.render_stateful_widget(table, area, &mut state);
 }
 
@@ -199,6 +200,7 @@ fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             .border_style(theme.focus),
     )
     .row_highlight_style(theme.selected);
-    let mut state = TableState::default().with_selected(Some(clamp(view.scroll, entries.len())));
+    let selected = view.history.index(entries.iter().map(|entry| entry.id));
+    let mut state = TableState::default().with_selected(Some(selected));
     frame.render_stateful_widget(table, area, &mut state);
 }

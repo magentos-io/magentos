@@ -1,3 +1,17 @@
+# [1.7.0](https://github.com/magentos-io/magentos/compare/v1.6.0...v1.7.0) (2026-11-10)
+
+
+### Bug Fixes
+
+* **mcp:** describe the last lease that task_get returns ([59f301c](https://github.com/magentos-io/magentos/commit/59f301ca70eb9513040e1500e48a8c7dc7d3ea78))
+
+
+### Features
+
+* **api:** list a task's changes ([4fd6bbf](https://github.com/magentos-io/magentos/commit/4fd6bbf160b4bae9dbe8aea9be989d1959f0f3d3))
+* **mcp:** add the magentos-mcp stdio server ([a238162](https://github.com/magentos-io/magentos/commit/a2381628423d806afbad16b5fba1e91b1c3576f4))
+* **worker:** adds the outbox worker ([9309153](https://github.com/magentos-io/magentos/commit/9309153e40be1b603bff6d761783ff7428cf9445))
+
 # [1.6.0](https://github.com/magentos-io/magentos/compare/v1.5.0...v1.6.0) (2026-11-08)
 
 

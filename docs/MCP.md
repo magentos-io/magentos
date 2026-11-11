@@ -2,8 +2,9 @@
 
 `magentos-mcp` lets a coding agent (Claude Code, OpenAI Codex CLI, Cursor) drive
 Magentos through the [Model Context Protocol](https://modelcontextprotocol.io)
-over stdio. The agent's client starts the binary as a child process; the binary
-calls the Magentos API with the agent's own token.
+over stdio or Streamable HTTP. With stdio, the agent's client starts the binary
+as a child process; with HTTP, the client connects to a running server. Either
+way, the server calls the Magentos API with the agent's own token.
 
 The server is only a translator. Every tool calls one agent route of the
 [HTTP API](API.md), and every rule (leases, epochs, idempotency, project scope,
@@ -112,6 +113,95 @@ agent CLI reads the same file ([Cursor MCP docs](https://cursor.com/docs/mcp)):
 
 If `${env:MAGENTOS_TOKEN}` does not resolve under the agent CLI, use `envFile`
 with a git-ignored dotenv file instead.
+
+## Streamable HTTP
+
+Harnesses that run in a remote sandbox, or that cannot start a local process,
+reach the same eight tools over
+[Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
+
+```bash
+magentos-mcp --transport http --listen 127.0.0.1:8090
+# the endpoint is http://127.0.0.1:8090/mcp
+```
+
+One server process serves many agents. Identity therefore comes from each
+request, not from the environment: the agent sends its own token as
+`Authorization: Bearer mag_...`, and every tool call reaches the API under the
+token of the request that made it. There is still one identity per connection,
+and still no token in tool arguments.
+
+| Setting | Meaning |
+|---|---|
+| `--listen <addr>` | Address and port; defaults to `127.0.0.1:8090` |
+| `--allowed-host <name>` or `MAGENTOS_MCP_ALLOWED_HOSTS` | Host names clients use, besides loopback, such as `mcp.example.com`; repeat the flag or separate names with commas |
+| `MAGENTOS_API_URL` | API base URL, as for stdio |
+| `MAGENTOS_TOKEN` | Not used: the server holds no token |
+
+- **The token check.** A request without `Authorization: Bearer mag_...` gets
+  `401` with `{"code": "UNAUTHENTICATED", ...}` and `WWW-Authenticate: Bearer`,
+  before any tool runs. So does the operator token or any other credential: the
+  server never accepts them, as on stdio. It only checks the shape. The API
+  decides whether the token is valid, for which project, on every call, so a
+  revoked token is refused on its next call with `UNAUTHENTICATED` as a tool
+  error.
+- **No sessions.** The server keeps no state between requests and answers in
+  plain JSON. There is no session ID to steal, and an `Mcp-Session-Id` header
+  grants nothing: the token decides who acts. It opens no server-to-client
+  stream, so `GET /mcp` answers `405`.
+- **TLS and hosts.** The server speaks plain HTTP. Put an ingress with TLS in
+  front of it and keep it on loopback or a private network. It serves only
+  loopback `Host` names unless you list others with `--allowed-host`, which
+  keeps a web page in a browser from reaching a server bound to a private
+  address (DNS rebinding); a request for any other host gets `403`.
+- **Health.** `GET /healthz` answers `204` without a token and calls nothing.
+- **Logs** go to standard error, as on stdio, and never contain a token.
+
+With Docker Compose, the opt-in `mcp` service builds and runs it, published on
+`127.0.0.1:8090` only:
+
+```bash
+docker compose --profile mcp up mcp
+```
+
+Client configuration, with the token read from the client's environment:
+
+```bash
+# Claude Code
+claude mcp add --transport http magentos http://127.0.0.1:8090/mcp \
+  --header "Authorization: Bearer $MAGENTOS_TOKEN"
+```
+
+```toml
+# OpenAI Codex CLI, in config.toml
+[mcp_servers.magentos]
+url = "http://127.0.0.1:8090/mcp"
+bearer_token_env_var = "MAGENTOS_TOKEN"
+```
+
+```json
+{
+  "mcpServers": {
+    "magentos": {
+      "url": "http://127.0.0.1:8090/mcp",
+      "headers": { "Authorization": "Bearer ${env:MAGENTOS_TOKEN}" }
+    }
+  }
+}
+```
+
+The last snippet is for Cursor (`.cursor/mcp.json`; `${env:NAME}` is its syntax
+for environment variables, and `envFile` works only for stdio servers).
+
+`claude mcp add` writes the header, with the token the shell expanded, into
+Claude Code's own configuration. To keep the token out of any file, use
+`.mcp.json` with `"type": "http"` and `"headers": { "Authorization": "Bearer
+${MAGENTOS_TOKEN}" }`, which Claude Code expands when it starts. Codex's
+`bearer_token_env_var` and Cursor's `${env:...}` already read the environment.
+
+These options were checked against the Claude Code, Codex CLI, and Cursor
+documentation on 2026-11-11; the names for remote servers have changed between
+releases, so check them against your client's version.
 
 ## Tools
 
@@ -270,8 +360,14 @@ An unknown tool name is a JSON-RPC error (`-32602`), not a tool result.
 ## Implementation notes
 
 The server uses the official Rust SDK, `rmcp`, chosen after a one-day spike
-against a hand-written JSON-RPC server. Three choices differ from the SDK's
+against a hand-written JSON-RPC server. These choices differ from the SDK's
 defaults:
+
+- Over HTTP the SDK's session mode is off. A tool reads the token from its own
+  request (the front door stores it in the request's extensions after checking
+  its shape) and derives an API client from a shared one, which reuses the
+  connections but sends that token. Nothing identifies a caller except the
+  token of the request in hand.
 
 - Tools take their arguments as a raw JSON object and decode them, with the
   input schema generated from the same argument type. The SDK's own decoding
@@ -288,11 +384,15 @@ defaults:
   schema compaction, the argument check, and the hints.
 - `cargo test -p magentos-client`: error and request mapping of the shared
   API client the tools call, against a mock API.
-- `cargo test -p magentos-mcp --test stdio`: the real API in-process and two
-  server processes driven over stdio, including the conformance transcripts of
+- `cargo test -p magentos-mcp --test stdio` and `--test http`: the real API
+  in-process and the same scenarios (`tests/suite`), driven over stdio against
+  one server process per agent, and over HTTP against one server shared by every
+  agent. They include the conformance transcripts of
   the mistakes a weaker tool-caller makes (an epoch sent as a string, a missing
   epoch, a smuggled argument, a proposal before a claim, a new key after an
   uncertain proposal, a renewal after expiry, a stale epoch). Each must end in a
   structured error naming the argument or the tool to call, and none may change
-  the task. Needs `DATABASE_URL` (see [local development](LOCAL_DEVELOPMENT.md)).
+  the task. The HTTP tests also cover the token check, the host check, and
+  concurrent agents never acting as each other. Needs `DATABASE_URL` (see
+  [local development](LOCAL_DEVELOPMENT.md)).
 - `scripts/e2e.sh`: the real binaries, including MCP and CLI error parity.

@@ -372,3 +372,34 @@ fn a_base_url_that_is_not_http_or_a_token_that_cannot_be_sent_is_refused() {
         Err(ClientError::InvalidToken)
     ));
 }
+
+#[tokio::test]
+async fn a_derived_client_sends_its_own_token_and_leaves_the_original_alone() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    for (token, status) in [(TOKEN, 404), ("mag_other_9876543210", 409)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/tasks/{}", task.0)))
+            .and(header("authorization", format!("Bearer {token}").as_str()))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "code": "SEEN", "message": token, "retryable": false,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let original = client(&server.uri());
+    // Surrounding whitespace, as a pasted token carries, is trimmed.
+    let derived = original.with_token(" mag_other_9876543210\n").unwrap();
+
+    let own = original.get_task(task).await.unwrap_err();
+    let other = derived.get_task(task).await.unwrap_err();
+
+    assert_eq!((own.http_status, own.message.as_str()), (Some(404), TOKEN));
+    assert_eq!(other.http_status, Some(409));
+    assert_eq!(other.message, "mag_other_9876543210");
+    assert!(
+        original.with_token("bad\ntoken").is_err(),
+        "a token a header cannot carry is refused"
+    );
+}

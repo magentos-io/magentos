@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+axum.workspace = true
 chrono.workspace = true
+clap.workspace = true
 magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts", features = ["schemars"] }
 rmcp.workspace = true
@@ -20,7 +22,6 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-axum.workspace = true
 magentos-api = { path = "../magentos-api" }
 magentos-domain = { path = "../magentos-domain" }
 magentos-storage = { path = "../magentos-storage" }

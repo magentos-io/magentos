@@ -129,6 +129,7 @@ impl ClientBuilder {
             base_url,
             http,
             timeout: self.timeout,
+            bearer: None,
         })
     }
 }
@@ -162,6 +163,8 @@ pub struct ApiClient {
     base_url: Url,
     http: reqwest::Client,
     timeout: Option<Duration>,
+    /// Token of [`ApiClient::with_token`], sent in place of the default one.
+    bearer: Option<HeaderValue>,
 }
 
 impl ApiClient {
@@ -174,6 +177,23 @@ impl ApiClient {
             user_agent: concat!("magentos-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             timeout: None,
         }
+    }
+
+    /// A client for the same API that sends `token` instead of this client's own.
+    ///
+    /// It shares this client's connections, so a server acting for many callers
+    /// builds one client and derives one of these per request instead of
+    /// opening new connections. Only the typed calls send `token`:
+    /// [`ApiClient::http`] and the change log stream do not, and are refused by
+    /// the API for lack of a token.
+    pub fn with_token(&self, token: &str) -> Result<Self, ClientError> {
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", token.trim()))
+            .map_err(|_| ClientError::InvalidToken)?;
+        value.set_sensitive(true);
+        Ok(Self {
+            bearer: Some(value),
+            ..self.clone()
+        })
     }
 
     /// The API base URL, ending in `/`.
@@ -459,6 +479,10 @@ impl ApiClient {
     async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, ApiError> {
         let request = match self.timeout {
             Some(timeout) => request.timeout(timeout),
+            None => request,
+        };
+        let request = match &self.bearer {
+            Some(bearer) => request.header(AUTHORIZATION, bearer.clone()),
             None => request,
         };
         let response = request

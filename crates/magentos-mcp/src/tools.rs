@@ -32,6 +32,7 @@ use magentos_client::{ApiClient, ApiError, TaskFilter, idempotency_key};
 use crate::{
     guidance::{self, Next, WORKFLOW, WORKFLOW_PROMPT},
     schema::{self, FieldProblem},
+    streamable_http::AgentToken,
 };
 
 /// Result of a mutation, together with the key that makes it safe to retry and
@@ -150,10 +151,20 @@ pub struct ChangeListArgs {
     pub task_id: TaskId,
 }
 
+/// Whose token the tools call the API with.
+#[derive(Clone)]
+enum Identity {
+    /// The one token the process was started with (stdio).
+    Process,
+    /// The token of each request, as the HTTP front door validated it.
+    Request,
+}
+
 /// The MCP server: the eight tools over one API client.
 #[derive(Clone)]
 pub struct MagentosTools {
     api: ApiClient,
+    identity: Identity,
     tool_router: ToolRouter<Self>,
 }
 
@@ -166,11 +177,41 @@ fn input<T: JsonSchema + 'static>() -> std::sync::Arc<JsonObject> {
 
 #[tool_router(router = tool_router)]
 impl MagentosTools {
-    /// Builds the server over a client for the configured API.
+    /// Builds the server over a client that carries the agent's token, as for
+    /// stdio, where one process is one agent.
     pub fn new(api: ApiClient) -> Self {
         Self {
             api,
+            identity: Identity::Process,
             tool_router: Self::router(),
+        }
+    }
+
+    /// Builds the server for HTTP, where one process serves many agents: `api`
+    /// carries no token, and each call uses the token of its own request.
+    pub fn per_request(api: ApiClient) -> Self {
+        Self {
+            api,
+            identity: Identity::Request,
+            tool_router: Self::router(),
+        }
+    }
+
+    /// The client to call the API with for this request: under the agent's own
+    /// token, never another request's.
+    fn client(&self, context: &RequestContext<RoleServer>) -> Result<ApiClient, CallToolResult> {
+        match self.identity {
+            Identity::Process => Ok(self.api.clone()),
+            Identity::Request => {
+                let token = context
+                    .extensions
+                    .get::<axum::http::request::Parts>()
+                    .and_then(|parts| parts.extensions.get::<AgentToken>())
+                    .ok_or_else(|| unauthenticated("the request carries no agent token"))?;
+                self.api
+                    .with_token(token.expose())
+                    .map_err(|_| unauthenticated("the agent token cannot be sent"))
+            }
         }
     }
 
@@ -195,7 +236,9 @@ impl MagentosTools {
     async fn task_list(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<ListTasksResponse>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: TaskListArgs = decode(raw)?;
         let filter = TaskFilter {
             repository_id: args.repository_id,
@@ -204,7 +247,7 @@ impl MagentosTools {
             limit: args.limit,
             ..TaskFilter::default()
         };
-        answer("task_list", self.api.list_tasks(&filter).await)
+        answer("task_list", api.list_tasks(&filter).await)
     }
 
     /// Reads one task with its repository and lease. Call this to check a task
@@ -217,9 +260,11 @@ impl MagentosTools {
     async fn task_get(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<TaskDetailResponse>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: TaskGetArgs = decode(raw)?;
-        answer("task_get", self.api.get_task(args.task_id).await)
+        answer("task_get", api.get_task(args.task_id).await)
     }
 
     /// Claims a ready task. Returns `lease_epoch`, `expires_at`, `renew_before`
@@ -231,7 +276,9 @@ impl MagentosTools {
     async fn task_claim(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<Mutation<ClaimTaskResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: TaskClaimArgs = decode(raw)?;
         let key = key_for("task_claim", args.idempotency_key);
         let request = ClaimTaskRequest {
@@ -241,7 +288,7 @@ impl MagentosTools {
         mutation(
             "task_claim",
             key.clone(),
-            self.api.claim_task(task_id, &request, &key).await,
+            api.claim_task(task_id, &request, &key).await,
             |lease| Some(Next::renew(task_id, lease.lease_epoch, lease.renew_before)),
         )
     }
@@ -255,7 +302,9 @@ impl MagentosTools {
     async fn task_renew(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<Mutation<ClaimTaskResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: TaskRenewArgs = decode(raw)?;
         let key = key_for("task_renew", args.idempotency_key);
         let request = RenewTaskRequest {
@@ -266,7 +315,7 @@ impl MagentosTools {
         mutation(
             "task_renew",
             key.clone(),
-            self.api.renew_task(task_id, &request, &key).await,
+            api.renew_task(task_id, &request, &key).await,
             |lease| Some(Next::renew(task_id, lease.lease_epoch, lease.renew_before)),
         )
     }
@@ -280,7 +329,9 @@ impl MagentosTools {
     async fn task_release(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<Mutation<TaskResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: TaskReleaseArgs = decode(raw)?;
         let key = key_for("task_release", args.idempotency_key);
         let request = ReleaseTaskRequest {
@@ -289,7 +340,7 @@ impl MagentosTools {
         mutation(
             "task_release",
             key.clone(),
-            self.api.release_task(args.task_id, &request, &key).await,
+            api.release_task(args.task_id, &request, &key).await,
             |_| Some(Next::find_work()),
         )
     }
@@ -304,7 +355,9 @@ impl MagentosTools {
     async fn change_propose(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<Mutation<ChangeResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: ChangeProposeArgs = decode(raw)?;
         let key = key_for("change_propose", args.idempotency_key);
         let request = ProposeChangeRequest {
@@ -315,7 +368,7 @@ impl MagentosTools {
         mutation(
             "change_propose",
             key.clone(),
-            self.api.propose_change(args.task_id, &request, &key).await,
+            api.propose_change(args.task_id, &request, &key).await,
             |change| Some(Next::check_change(change.id)),
         )
     }
@@ -329,9 +382,11 @@ impl MagentosTools {
     async fn change_get(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<ChangeResponse>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: ChangeGetArgs = decode(raw)?;
-        answer("change_get", self.api.get_change(args.change_id).await)
+        answer("change_get", api.get_change(args.change_id).await)
     }
 
     /// Lists a task's changes, including stale and rejected ones. Call this to
@@ -343,9 +398,11 @@ impl MagentosTools {
     async fn change_list(
         &self,
         Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<ListChangesResponse>, CallToolResult> {
+        let api = self.client(&context)?;
         let args: ChangeListArgs = decode(raw)?;
-        answer("change_list", self.api.list_changes(args.task_id).await)
+        answer("change_list", api.list_changes(args.task_id).await)
     }
 }
 
@@ -458,6 +515,21 @@ fn failure(tool: &str, error: ApiError) -> CallToolResult {
         received: None,
         hint,
     })
+}
+
+/// A call with no usable agent token, which the API would refuse the same way.
+fn unauthenticated(message: &str) -> CallToolResult {
+    failure(
+        "",
+        ApiError {
+            code: "UNAUTHENTICATED".to_owned(),
+            message: message.to_owned(),
+            retryable: false,
+            http_status: Some(401),
+            retry_after_seconds: None,
+            idempotency_key: None,
+        },
+    )
 }
 
 /// A refused call: `VALIDATION_FAILED` naming the argument, or, when no single

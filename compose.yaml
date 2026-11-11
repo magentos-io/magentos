@@ -72,6 +72,26 @@ services:
       postgres:
         condition: service_healthy
 
+  # Opt-in: `docker compose --profile mcp up mcp`. The agent tools over
+  # Streamable HTTP, for harnesses that cannot start a local process (see
+  # docs/MCP.md). Each agent sends its own token; the server holds none. It is
+  # published on loopback only: put an ingress with TLS in front of it, and
+  # list its host name in MAGENTOS_MCP_ALLOWED_HOSTS, to reach it from elsewhere.
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      target: mcp
+    labels:
+      io.magentos.component: mcp
+    environment:
+      MAGENTOS_API_URL: http://api:8080
+      MAGENTOS_MCP_ALLOWED_HOSTS: ${MAGENTOS_MCP_ALLOWED_HOSTS:-}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:8090:8090"
+
 volumes:
   minio-data:
   postgres-data:

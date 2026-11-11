@@ -1,3 +1,11 @@
+# [1.12.0](https://github.com/magentos-io/magentos/compare/v1.11.0...v1.12.0) (2026-11-11)
+
+
+### Features
+
+* **api:** cap leases per project and say when to renew ([ccbcd6e](https://github.com/magentos-io/magentos/commit/ccbcd6ed8fd8d00c6e50010ee256ffc170bf8324))
+* **mcp:** help weaker tool-callers recover from their mistakes ([de5717f](https://github.com/magentos-io/magentos/commit/de5717f33a1b7d8e079df8aa665865aa224e9f58))
+
 # [1.11.0](https://github.com/magentos-io/magentos/compare/v1.10.0...v1.11.0) (2026-11-10)
 
 

@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Bot,
   GitPullRequestArrow,
   History,
   LayoutGrid,
@@ -14,10 +15,11 @@ import { leaseIsLive, leaseIsStuck } from "@/domain/status";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
+import { AGENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 type Item = {
-  to: "/" | "/tasks" | "/changes" | "/graph" | "/log" | "/settings";
+  to: "/" | "/tasks" | "/changes" | "/graph" | "/agents" | "/log" | "/settings";
   label: string;
   icon: ReactNode;
   hint?: ReactNode;
@@ -58,6 +60,17 @@ export function Sidebar({
       ),
     },
     { to: "/graph", label: "Task graph", icon: <Network className={icon} />, hint: <Kbd>G G</Kbd> },
+    // The agent list is the operator's: an agent token reads none of it.
+    ...(can(AGENT_MANAGE)
+      ? [
+          {
+            to: "/agents" as const,
+            label: "Agents",
+            icon: <Bot className={icon} />,
+            hint: <Kbd>G A</Kbd>,
+          },
+        ]
+      : []),
   ];
   const govern: Item[] = [
     ...(can("io.magentos.log.read")

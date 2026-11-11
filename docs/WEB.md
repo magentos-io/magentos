@@ -73,17 +73,19 @@ as; it is sent as `X-Magentos-User`, a label for the change log only (see
 
 | Screen | Keys | What it shows |
 | --- | --- | --- |
-| Overview | `g o` | Active and stuck leases, the review queue, stale changes; claims and proposals per day or hour; open tasks by state; the live events of the stream |
+| Overview | `g o` | What needs you (stuck and silent leases, changes to approve, failed and blocked tasks, each with its action); active and stuck leases, the review queue, stale changes; claims and proposals per day or hour; open tasks by state; the live events of the stream |
 | Tasks | `g t` | Every task of the project, filtered by state and searched by title or ID |
-| Task | `↵` on a task | Properties, the lease timeline read back from the change log (one bar per epoch, renewals as gaps, the TTL left dashed), tags, changes, and history |
-| Changes | `g c` | The review queue, oldest first, by Open, Stale, Integrated, Rejected; the selected change with its history |
+| Task | `↵` on a task | Properties, the lease timeline read back from the change log (one bar per epoch, renewals as gaps, the TTL left dashed), tags, changes, history, the diff of the latest change, and its evidence (checks, approvals, pull request) |
+| Changes | `g c` | The review queue, oldest first, by Open, Stale, Integrated, Rejected; the selected change with its pull request, checks, approvals, and history, its diff below, and `a` to approve or `x` to reject it |
 | Change log | `g l` | Every write with its actor, transaction, and request; filters by actor kind, table, and resource; new commits arrive at the top, `Space` pauses; the selected entry shows its row before and after; export as JSONL |
 | Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
+| Agents | `g a` | The project's agents with what each is doing (working, silent, lease expired, awaiting review, idle, disabled), the task it holds, and a button to disable it; operator token only |
 | Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
 
 `Ctrl K` opens the command palette (pages, tasks, changes, sign out), `Ctrl B`
 folds the sidebar, `j` and `k` move in lists, `↵` opens, `r` releases the
-selected lease. Filters, tabs, periods, and selections are in the URL, so a
+selected lease, and on Changes `a` approves and `x` rejects the selected
+change. Filters, tabs, periods, and selections are in the URL, so a
 link shows what its sender saw.
 
 The project comes from the header. An operator with several projects picks
@@ -100,8 +102,19 @@ level decides how the console asks:
 - **Confirm** (release a lease) asks first, with focus on *Cancel*. The release
   carries the epoch the screen shows, so a lease claimed since then is not
   released: the API answers `STALE_LEASE`.
-- **Destructive** (delete a task) fetches what goes with the task when the
-  dialog opens, names it, and waits for the task's short ID to be typed.
+- **Confirm** (approve or reject a change) also takes an optional note for the
+  record, says where the approvals stand once yours is added, flags the action
+  as an intervention (the pilot counts how often an operator steps in per
+  change merged), and shows the `magentos changes approve` command that makes
+  the same request. The answer is the change's new integration, which replaces
+  the one on screen; the worker merges once its checks pass and the policy has
+  its approvals.
+- **Confirm** (requeue a failed or blocked task, `e` on the task) takes the
+  attempts to add, 1 to 10, shows the budget it leaves (`1/3 → 1/4`), and is
+  also an intervention.
+- **Destructive** (delete a task, disable an agent) fetches what goes with the
+  target when the dialog opens, names it (for an agent, the tokens that stop
+  working), and waits for the task's short ID or the agent's name to be typed.
 
 Each intent gets one idempotency key, `web-<operation>-<uuid>`, made when the
 dialog opens or the user commits, and reused on every retry of that intent.
@@ -116,8 +129,10 @@ The console follows `GET /v1/logs/stream` once for all screens. A browser's
 `@microsoft/fetch-event-source`, which resends `Last-Event-ID` after a drop:
 the API replays every commit after it, and the change log screen says how long
 the stream was down and how many commits were replayed. Each commit marks the
-queries it touched as stale (tasks and leases, changes, tags, agents), and
-those refetch; nothing polls. The stream needs the operator token.
+queries it touched as stale (tasks and leases, changes and their checks and
+verdicts, tags, agents), and those refetch; nothing polls. A change's diff is
+the exception: its base and result never move, so it is read once. The stream
+needs the operator token.
 
 ## Not in the API yet
 
@@ -125,12 +140,40 @@ Some parts of the [layouts](https://claude.ai/artifact/YRJ7aSL5Z4E89HLQpTe7fs)
 need data the API does not serve. The console marks them *Planned* rather
 than inventing it:
 
-- diffs of a change, and a run's agent log;
-- evidence (checks observed on the result commit), and the integrate and
-  reject actions;
-- task dependencies and the critical path, so the graph shows ownership;
+- a run's agent log;
 - a pilot report with lead times against a baseline, so the overview charts
   claims and proposals from the change log, and changes by outcome.
+
+## Needs you, and Wait
+
+The Overview lists what waits on the operator, most urgent first and oldest
+first within a kind, worked out from the tasks and changes it already read
+(the same list as the TUI's):
+
+| Kind | When | Offered |
+| --- | --- | --- |
+| stuck | a claimed or running task whose lease expired | Release |
+| silent | the lease still holds, but its holder let the time to renew pass (the last third of the duration granted) | Release, Wait |
+| approve | a change whose checks passed | Approve… (opens the change) |
+| failed, blocked | a task out of attempts, or waiting on something outside the agents' reach | Requeue |
+| review | a change still proposed or validating | Review (opens the change) |
+
+*Wait* hides a silent lease until it lapses, then any agent may claim the task.
+It is the operator's note to themselves, kept in this browser's
+`localStorage` by task and epoch: the API does not know of it, and another
+operator, or another browser, still sees the agent as silent. A later lease on
+the same task is not hidden, and the toast offers *Undo*.
+
+## Not in the console yet
+
+The API serves these and [the TUI](TUI.md) offers them; the console does not
+yet:
+
+- task dependencies (`GET /v1/dependencies`), so the graph shows ownership
+  only and still marks them *Planned*, and adding or removing one;
+- the intervention report and the dead letters;
+- creating tasks, importing tracker issues, and the catalog of organisations,
+  users, groups, projects, and repositories.
 
 ## Types shared with Rust
 

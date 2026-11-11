@@ -125,11 +125,19 @@ export function changeTone(status: string): Tone {
   }
 }
 
+/** Whether a task in `status` can be sent back to the queue with more attempts. */
+export function taskIsRequeueable(status: string): boolean {
+  return status === "failed" || status === "blocked";
+}
+
+/** Whether a change in `status` still awaits a decision. */
+export function changeStatusIsOpen(status: string): boolean {
+  return status === "proposed" || status === "validating" || status === "validated";
+}
+
 /** Changes that still await a decision: the review queue. */
 export function changeIsOpen(change: ChangeResponse): boolean {
-  return (
-    change.status === "proposed" || change.status === "validating" || change.status === "validated"
-  );
+  return changeStatusIsOpen(change.status);
 }
 
 /** Groups for the task table, in the order an operator looks at them. */

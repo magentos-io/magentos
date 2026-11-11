@@ -131,6 +131,12 @@ const graphRoute = createRoute({
   }),
 });
 
+const agentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents",
+  component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -144,6 +150,7 @@ const routeTree = rootRoute.addChildren([
   changesRoute,
   logRoute,
   graphRoute,
+  agentsRoute,
   settingsRoute,
 ]);
 

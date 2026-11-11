@@ -26,6 +26,7 @@ import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import { useNow } from "@/hooks/use-now";
 import { LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { NeedsYou } from "./NeedsYou";
 
 const OUTCOMES = ["integrated", "stale", "rejected", "open"] as const;
 type Outcome = (typeof OUTCOMES)[number];
@@ -153,6 +154,8 @@ export function OverviewPage() {
           and tasks.
         </Card>
       )}
+
+      <NeedsYou tasks={taskList} changes={changeList} />
 
       <section
         aria-label="Key figures"

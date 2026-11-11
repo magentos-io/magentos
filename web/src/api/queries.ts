@@ -5,10 +5,13 @@
  * touches what they show, so screens never poll.
  */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
+import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
+import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
 import type { ListChangesResponse } from "@/gen/ListChangesResponse";
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
@@ -39,11 +42,16 @@ export const keys = {
   projects: scopes.projects,
   repositories: (project: string) => [...scopes.repositories, project] as const,
   agents: (project: string) => [...scopes.agents, project] as const,
+  agentTokens: (agent: string) => [...scopes.agents, "tokens", agent] as const,
   tasks: (project: string) => [...scopes.tasks, project] as const,
   task: (id: string) => ["task", id] as const,
   changes: (project: string) => [...scopes.changes, project] as const,
   taskChanges: (task: string) => [...scopes.changes, "task", task] as const,
   change: (id: string | null) => ["change", id] as const,
+  /** Under `change`, so whatever marks a change stale marks its integration too. */
+  integration: (id: string | null) => ["change", id, "integration"] as const,
+  /** Not under `change`: a change's base and result never move, so neither does its diff. */
+  diff: (id: string | null) => ["diff", id] as const,
   tags: (resource: string, id: string) => [...scopes.tags, resource, id] as const,
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
   logs: (filters: LogFilters) => ["logs", filters] as const,
@@ -95,6 +103,17 @@ export function useAgents(project: string | null, enabled: boolean) {
       api.get<ListAgentsResponse>(`/v1/projects/${project}/agents`, undefined, signal),
     enabled: enabled && project !== null,
     staleTime: 60_000,
+  });
+}
+
+/** An agent's tokens, without their secrets: what disabling it would stop. */
+export function useAgentTokens(agent: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.agentTokens(agent),
+    queryFn: ({ signal }) =>
+      api.get<ListAgentTokensResponse>(`/v1/agents/${agent}/tokens`, undefined, signal),
+    enabled,
+    staleTime: 0,
   });
 }
 
@@ -155,6 +174,28 @@ export function useChange(id: string | null) {
     queryKey: keys.change(id),
     queryFn: ({ signal }) => api.get<ChangeResponse>(`/v1/changes/${id}`, undefined, signal),
     enabled: id !== null,
+  });
+}
+
+/** A change's pull request, checks, verdicts, and the policy they meet. */
+export function useChangeIntegration(id: string | null) {
+  return useQuery({
+    queryKey: keys.integration(id),
+    queryFn: ({ signal }) =>
+      api.get<ChangeIntegrationResponse>(`/v1/changes/${id}/integration`, undefined, signal),
+    enabled: id !== null,
+  });
+}
+
+/** What a change does to its base, asked of the Git host through the API. The
+ * answer cannot change, so it is read once. */
+export function useChangeDiff(id: string | null) {
+  return useQuery({
+    queryKey: keys.diff(id),
+    queryFn: ({ signal }) =>
+      api.get<ChangeDiffResponse>(`/v1/changes/${id}/diff`, undefined, signal),
+    enabled: id !== null,
+    staleTime: Number.POSITIVE_INFINITY,
   });
 }
 

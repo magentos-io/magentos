@@ -21,16 +21,19 @@ src/
 │   └── layout/         AppShell, Sidebar, CommandPalette
 ├── features/           One folder per screen; a screen's own parts stay with it
 │   ├── auth/           LoginPage
-│   ├── overview/       OverviewPage
+│   ├── overview/       OverviewPage, NeedsYou
+│   ├── agents/         AgentsPage
 │   ├── tasks/          TasksPage, TaskPage, LeaseTimeline
 │   ├── changes/        ChangesPage
 │   ├── log/            LogPage
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage
 ├── components/         Parts shared by several screens
-│   ├── operations/     The catalog's actions: ReleaseLeaseDialog, DeleteTaskDialog, TagEditor
+│   ├── operations/     The catalog's actions: ReleaseLeaseDialog, ReviewChangeDialog, RequeueTaskDialog, DisableAgentDialog, DeleteTaskDialog, TagEditor
 │   ├── ui/             Generic primitives (shadcn/ui style), one per file, no Magentos knowledge
 │   ├── TaskTable.tsx   The task list of Overview and Tasks
+│   ├── DiffView.tsx    A change's commits and per-file patches, for Changes and Task
+│   ├── ChangeStanding.tsx  A change's pull request, checks, approvals, and policy
 │   ├── LogEntry.tsx    Actor badge and history line of a change log entry
 │   └── Logo.tsx
 ├── workspace/          Who is signed in, their capabilities, the current project
@@ -40,8 +43,9 @@ src/
 │   ├── live.ts         The change log stream, which invalidates those keys
 │   ├── query-client.ts Cache and retry policy
 │   ├── session.ts      Token, user label, and project kept in the browser
+│   ├── waiting.ts      The silent leases the operator chose to wait for, kept in the browser
 │   └── idempotency.ts  Keys for mutations
-├── domain/             Pure functions reading API data: status, format, describe, leases, buckets
+├── domain/             Pure functions reading API data: status, format, describe, leases, buckets, diff, integration, attention, agents, commands
 ├── hooks/              Generic React hooks: use-now, use-hotkeys
 ├── lib/                Framework-free helpers: utils (cn), clipboard
 ├── testing/            Fixtures shared by tests

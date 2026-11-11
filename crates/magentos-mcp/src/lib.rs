@@ -1,13 +1,15 @@
-//! MCP adapter that lets coding agents drive Magentos over stdio.
+//! MCP adapter that lets coding agents drive Magentos over stdio or Streamable HTTP.
 //!
 //! The server is a thin translation layer: every tool calls one agent route of
 //! the HTTP API with the agent's own token, and every rule stays in the API.
-//! Configuration comes only from the environment (see [`config`]). Standard
-//! output carries only MCP messages; logs go to standard error.
+//! On stdio, configuration comes only from the environment (see [`config`]) and
+//! standard output carries only MCP messages; logs go to standard error. Over
+//! HTTP each request brings its own agent token (see [`streamable_http`]).
 
 pub mod config;
 pub mod guidance;
 pub mod schema;
+pub mod streamable_http;
 pub mod tools;
 
 use rmcp::ServiceExt;
@@ -15,6 +17,7 @@ use tracing_subscriber::EnvFilter;
 
 pub use config::{Config, ConfigError};
 pub use magentos_client::{ApiClient, ApiError};
+pub use streamable_http::{HttpConfig, HttpConfigError, serve_http};
 pub use tools::MagentosTools;
 
 /// Log filter used when `RUST_LOG` is unset.

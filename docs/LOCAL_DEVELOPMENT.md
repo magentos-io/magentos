@@ -191,9 +191,15 @@ routes.
 calls one tool over stdio, and fails if standard output carries anything but
 JSON-RPC.
 
-The `magentos-mcp` integration tests (`crates/magentos-mcp/tests/stdio.rs`) run
-the API in-process and drive two server processes over stdio; like the other
-database tests, they need `DATABASE_URL`.
+The `magentos-mcp` integration tests (`crates/magentos-mcp/tests/stdio.rs` and
+`http.rs`) run the API in-process and drive the same scenarios over stdio (one
+server process per agent) and over HTTP (one server for all agents); like the
+other database tests, they need `DATABASE_URL`.
+
+To serve agents over Streamable HTTP, run `magentos-mcp --transport http`, or
+`docker compose --profile mcp up mcp`, which publishes it on
+`127.0.0.1:8090` (endpoint `http://127.0.0.1:8090/mcp`). Port 8090 is not used
+by the rest of the stack; see [MCP](MCP.md#streamable-http).
 
 ## Worker
 

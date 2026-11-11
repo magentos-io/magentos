@@ -67,18 +67,7 @@ impl Config {
             return Err(ConfigError::NotAnAgentToken);
         }
 
-        let api_url = api_url
-            .map(str::trim)
-            .filter(|url| !url.is_empty())
-            .unwrap_or(DEFAULT_API_URL);
-        let mut api_url = Url::parse(api_url).map_err(|_| ConfigError::InvalidApiUrl)?;
-        if !matches!(api_url.scheme(), "http" | "https") || api_url.cannot_be_a_base() {
-            return Err(ConfigError::InvalidApiUrl);
-        }
-        if !api_url.path().ends_with('/') {
-            let path = format!("{}/", api_url.path());
-            api_url.set_path(&path);
-        }
+        let api_url = parse_api_url(api_url)?;
 
         Ok(Self {
             api_url,
@@ -88,12 +77,38 @@ impl Config {
 
     /// Builds a client that sends the agent token on every request.
     pub fn api_client(&self) -> Result<ApiClient, ClientError> {
-        ApiClient::builder(self.api_url.clone())
-            .token(self.token.clone())
-            .user_agent(concat!("magentos-mcp/", env!("CARGO_PKG_VERSION")))
-            .timeout(REQUEST_TIMEOUT)
-            .build()
+        api_client(&self.api_url, Some(&self.token))
     }
+}
+
+/// Parses the API base URL, or the default one when unset, so that relative
+/// paths join under it.
+pub fn parse_api_url(api_url: Option<&str>) -> Result<Url, ConfigError> {
+    let api_url = api_url
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or(DEFAULT_API_URL);
+    let mut api_url = Url::parse(api_url).map_err(|_| ConfigError::InvalidApiUrl)?;
+    if !matches!(api_url.scheme(), "http" | "https") || api_url.cannot_be_a_base() {
+        return Err(ConfigError::InvalidApiUrl);
+    }
+    if !api_url.path().ends_with('/') {
+        let path = format!("{}/", api_url.path());
+        api_url.set_path(&path);
+    }
+    Ok(api_url)
+}
+
+/// Builds the client every tool calls the API through. Without a `token` it
+/// sends none, for a server that picks the token of each request.
+pub fn api_client(api_url: &Url, token: Option<&str>) -> Result<ApiClient, ClientError> {
+    let mut builder = ApiClient::builder(api_url.clone())
+        .user_agent(concat!("magentos-mcp/", env!("CARGO_PKG_VERSION")))
+        .timeout(REQUEST_TIMEOUT);
+    if let Some(token) = token {
+        builder = builder.token(token);
+    }
+    builder.build()
 }
 
 #[cfg(test)]

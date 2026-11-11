@@ -12,7 +12,7 @@ The initial foundation provides:
 - lease claim, renew, and release fenced by monotonic epochs for stale-worker rejection;
 - proposed changes: an agent that holds a lease publishes a branch, and Magentos checks with the Git host that the branch carries the proposed commit and builds on the task's base before it records the change;
 - a GitHub adapter that can also open pull requests, read check runs, and merge only a pinned commit (not exposed through the API yet);
-- an Axum API, a Rust CLI, and an MCP server over stdio through which Claude Code, Codex CLI, and Cursor agents claim tasks and propose changes with their own token ([MCP](docs/MCP.md));
+- an Axum API, a Rust CLI, and an MCP server (stdio or Streamable HTTP) through which Claude Code, Codex CLI, and Cursor agents claim tasks and propose changes with their own token ([MCP](docs/MCP.md));
 - an operator console, `magentos tui`, that shows what needs you and acts on tasks, live from the change log ([Console](docs/TUI.md));
 - a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
 - resource names (`mrn:io.magentos:<resource>:<uuid>`), event types, and queues all live in the `io.magentos` namespace;

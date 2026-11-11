@@ -2837,6 +2837,7 @@ impl From<TaskRow> for TaskResponse {
     fn from(row: TaskRow) -> Self {
         Self {
             id: TaskId(row.id),
+            mrn: magentos_contracts::Mrn::new("task", row.id),
             repository_id: RepositoryId(row.repository_id),
             title: row.title,
             base_sha: row.base_sha,
@@ -2919,6 +2920,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
         Ok(Self {
             task: TaskResponse {
                 id: TaskId(row.id),
+                mrn: magentos_contracts::Mrn::new("task", row.id),
                 repository_id: RepositoryId(row.repository_id),
                 title: row.title,
                 base_sha: row.base_sha,
@@ -3038,7 +3040,27 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use super::{ProjectResponse, ProjectRow, SecretCipher, granted_lease_seconds};
+    use super::{
+        ProjectResponse, ProjectRow, SecretCipher, TaskResponse, TaskRow, granted_lease_seconds,
+    };
+
+    #[test]
+    fn a_task_is_named_by_its_mrn() {
+        let id = Uuid::new_v4();
+        let task = TaskResponse::from(TaskRow {
+            id,
+            repository_id: Uuid::new_v4(),
+            title: "Fix the login".to_owned(),
+            base_sha: "a".repeat(40),
+            status: "ready".to_owned(),
+            version: 1,
+            created_at: Utc::now(),
+            attempts: 0,
+            max_attempts: 3,
+        });
+
+        assert_eq!(task.mrn.as_str(), format!("mrn:io.magentos:task:{id}"));
+    }
 
     #[test]
     fn encrypts_credentials_with_distinct_ciphertext_and_round_trips() {

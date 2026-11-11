@@ -4,9 +4,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { useResourceLog, useTask, useTaskChanges } from "@/api/queries";
+import { ChangeStanding } from "@/components/ChangeStanding";
+import { DiffView } from "@/components/DiffView";
 import { HistoryLine } from "@/components/LogEntry";
 import { DeleteTaskDialog } from "@/components/operations/DeleteTaskDialog";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
+import { RequeueTaskDialog } from "@/components/operations/RequeueTaskDialog";
 import { TagEditor } from "@/components/operations/TagEditor";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,10 +25,11 @@ import {
   changeTone,
   leaseIsLive,
   leaseIsStuck,
+  taskIsRequeueable,
   taskStatusLabel,
   taskTone,
 } from "@/domain/status";
-import { TASK_DELETE, TASK_RELEASE } from "@/gen/ops";
+import { TASK_DELETE, TASK_RELEASE, TASK_REQUEUE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useNow } from "@/hooks/use-now";
 import { copy } from "@/lib/clipboard";
@@ -43,13 +47,15 @@ export function TaskPage() {
   const task = useTask(taskId);
   const changes = useTaskChanges(taskId);
   const history = useResourceLog(taskId, can(LOG_READ));
-  const [dialog, setDialog] = useState<"release" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"release" | "requeue" | "delete" | null>(null);
 
   const detail = task.data;
   const lease = detail?.lease ?? null;
   const live = detail ? leaseIsLive(detail.status, lease, now) : false;
   const stuck = detail ? leaseIsStuck(detail.status, lease, now) : false;
   const canRelease = offers(TASK_RELEASE) && (live || stuck);
+  const canRequeue =
+    offers(TASK_REQUEUE) && detail !== undefined && taskIsRequeueable(detail.status);
   const setTab = (next: string) =>
     void navigate({ search: { tab: next as TaskTab }, replace: true });
 
@@ -60,6 +66,9 @@ export function TaskPage() {
     "4": () => setTab("logs"),
     r: () => {
       if (canRelease) setDialog("release");
+    },
+    e: () => {
+      if (canRequeue) setDialog("requeue");
     },
   });
 
@@ -105,6 +114,11 @@ export function TaskPage() {
           {canRelease && (
             <Button onClick={() => setDialog("release")}>
               Release lease <Kbd>R</Kbd>
+            </Button>
+          )}
+          {canRequeue && (
+            <Button onClick={() => setDialog("requeue")}>
+              Requeue <Kbd>E</Kbd>
             </Button>
           )}
           {offers(TASK_DELETE) && (
@@ -198,14 +212,17 @@ export function TaskPage() {
             </Card>
           </TabsContent>
           <TabsContent value="diff">
-            <Planned title="Diff">
-              The API does not serve diffs yet (planned:{" "}
-              <span className="font-mono">GET /v1/changes/{"{id}"}/diff</span>, computed by the API
-              outside any transaction).{" "}
-              {latest
-                ? `The latest result is ${latest.branch} at ${shortSha(latest.result_sha)}, on base ${shortSha(latest.base_sha)}.`
-                : "No change has been proposed for this task."}
-            </Planned>
+            <Card aria-label="Diff of the latest change">
+              <CardHeader>
+                <CardTitle>Diff</CardTitle>
+                <CardDescription>
+                  {latest
+                    ? `the latest change, ${changeLabel(latest.id)} on ${latest.branch}`
+                    : "the latest change"}
+                </CardDescription>
+              </CardHeader>
+              {latest ? <DiffView changeId={latest.id} /> : <Empty>No change proposed yet.</Empty>}
+            </Card>
           </TabsContent>
           <TabsContent value="logs">
             <Planned title="Agent log">
@@ -299,15 +316,29 @@ export function TaskPage() {
             )}
           </Card>
 
-          <Planned title="Evidence">
-            Checks observed by the worker on the result commit will show here once the API records
-            them.
-          </Planned>
+          <Card aria-label="Evidence">
+            <CardHeader>
+              <CardTitle>Evidence</CardTitle>
+              <CardDescription>
+                {latest
+                  ? `checks and verdicts of ${changeLabel(latest.id)}`
+                  : "checks and verdicts"}
+              </CardDescription>
+            </CardHeader>
+            {latest ? (
+              <ChangeStanding changeId={latest.id} />
+            ) : (
+              <Empty>No change proposed yet.</Empty>
+            )}
+          </Card>
         </aside>
       </div>
 
       {dialog === "release" && (
         <ReleaseLeaseDialog task={detail} open onOpenChange={(open) => !open && setDialog(null)} />
+      )}
+      {dialog === "requeue" && (
+        <RequeueTaskDialog task={detail} open onOpenChange={(open) => !open && setDialog(null)} />
       )}
       {dialog === "delete" && (
         <DeleteTaskDialog task={detail} open onOpenChange={(open) => !open && setDialog(null)} />

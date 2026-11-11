@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, AgentTokenId, ProjectId, UserId, ValidationError};
+use crate::{AgentId, AgentTokenId, Mrn, ProjectId, UserId, ValidationError};
 
 /// Every agent token starts with this marker.
 pub const AGENT_TOKEN_MARKER: &str = "mag_";
@@ -231,6 +231,8 @@ pub fn validate_update_agent(request: &UpdateAgentRequest) -> Result<(), Validat
 pub struct AgentResponse {
     /// Stable agent identifier, recorded as the holder of its leases.
     pub id: AgentId,
+    /// Public resource name of the agent.
+    pub mrn: Mrn,
     /// Project the agent works in.
     pub project_id: ProjectId,
     /// Display name.
@@ -267,9 +269,12 @@ pub struct IssueAgentTokenRequest {
 
 /// An agent token's metadata, and the token itself exactly once.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AgentTokenResponse {
     /// Stable token identifier, used to revoke it.
     pub id: AgentTokenId,
+    /// Public resource name of the token.
+    pub mrn: Mrn,
     /// Agent the token authenticates.
     pub agent_id: AgentId,
     /// Public part of the token, for recognizing it in lists.
@@ -288,6 +293,7 @@ pub struct AgentTokenResponse {
 
 /// Tokens of one agent, oldest first, without their secrets.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListAgentTokensResponse {
     /// The agent's tokens.
     pub tokens: Vec<AgentTokenResponse>,

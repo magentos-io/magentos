@@ -15,6 +15,24 @@ describe("invalidationsFor", () => {
     expect(invalidationsFor(commit)).toEqual([["tasks"], ["task", TASK], ["logs", "resource"]]);
   });
 
+  it("marks a change and its integration stale when a check or a review is recorded", () => {
+    const change = "0f3c1a2b-0000-4000-8000-000000000003";
+    for (const table of ["change_checks", "change_reviews", "change_integrations"]) {
+      const commit: ChangeLogCommit = {
+        position: 12,
+        transaction_id: 14,
+        committed_at: "2026-11-11T13:00:00Z",
+        entries: [entry({ table, resources: [change, TASK] })],
+      };
+
+      const keys = invalidationsFor(commit);
+
+      expect(keys, table).toContainEqual(["changes"]);
+      // The prefix of the change's detail and its integration.
+      expect(keys, table).toContainEqual(["change", change]);
+    }
+  });
+
   it("lists each key once for a transaction of many rows", () => {
     const commit: ChangeLogCommit = {
       position: 8,

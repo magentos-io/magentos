@@ -61,7 +61,11 @@ curl -i http://127.0.0.1:8080/readyz
 Organizations and users are top-level principals. Every project has exactly one
 owner specified as an organization or user, and every repository belongs to one
 project. Responses include a canonical URI-style Magentos Resource Name (MRN),
-for example `mrn:io.magentos:organization:{uuid}`.
+for example `mrn:io.magentos:organization:{uuid}`. Tasks, changes, agents, and
+agent tokens carry one too (`mrn:io.magentos:task:{uuid}`, `change`, `agent`,
+`agent_token`). The `id` stays the bare UUID that routes and request bodies use;
+the `mrn` is the name to show, log, and quote. A lease has no identity of its
+own, so it has no MRN: it is the lease of a task.
 
 Connections are owned by a user, organization, or project. GitHub and GitLab
 accept OAuth or personal access token connections; generic Git accepts public,

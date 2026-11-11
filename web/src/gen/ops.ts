@@ -7,6 +7,8 @@ export type OperationSpec = {
   title: string;
   capability: string;
   danger: Danger;
+  /** Whether the operator steps in where agents and the worker should have got on alone. */
+  intervention: boolean;
 };
 
 export const TASK_CREATE: OperationSpec = {
@@ -14,6 +16,7 @@ export const TASK_CREATE: OperationSpec = {
   title: "Create task",
   capability: "io.magentos.task.create",
   danger: "confirm",
+  intervention: false,
 };
 
 export const TASK_DEPEND: OperationSpec = {
@@ -21,6 +24,7 @@ export const TASK_DEPEND: OperationSpec = {
   title: "Add dependency",
   capability: "io.magentos.task.create",
   danger: "safe",
+  intervention: false,
 };
 
 export const TASK_UNDEPEND: OperationSpec = {
@@ -28,6 +32,7 @@ export const TASK_UNDEPEND: OperationSpec = {
   title: "Remove dependency",
   capability: "io.magentos.task.create",
   danger: "safe",
+  intervention: false,
 };
 
 export const TASK_RELEASE: OperationSpec = {
@@ -35,6 +40,7 @@ export const TASK_RELEASE: OperationSpec = {
   title: "Release lease",
   capability: "io.magentos.task.release_any",
   danger: "confirm",
+  intervention: true,
 };
 
 export const TASK_DELETE: OperationSpec = {
@@ -42,6 +48,7 @@ export const TASK_DELETE: OperationSpec = {
   title: "Delete task",
   capability: "io.magentos.task.delete",
   danger: "destructive",
+  intervention: false,
 };
 
 export const TAG_SET: OperationSpec = {
@@ -49,6 +56,7 @@ export const TAG_SET: OperationSpec = {
   title: "Set tag",
   capability: "io.magentos.tag.write",
   danger: "safe",
+  intervention: false,
 };
 
 export const TAG_REMOVE: OperationSpec = {
@@ -56,6 +64,7 @@ export const TAG_REMOVE: OperationSpec = {
   title: "Remove tag",
   capability: "io.magentos.tag.write",
   danger: "safe",
+  intervention: false,
 };
 
 export const AGENT_DISABLE: OperationSpec = {
@@ -63,6 +72,7 @@ export const AGENT_DISABLE: OperationSpec = {
   title: "Disable agent",
   capability: "io.magentos.agent.manage",
   danger: "destructive",
+  intervention: false,
 };
 
 export const CHANGE_APPROVE: OperationSpec = {
@@ -70,6 +80,7 @@ export const CHANGE_APPROVE: OperationSpec = {
   title: "Approve change",
   capability: "io.magentos.change.review",
   danger: "confirm",
+  intervention: true,
 };
 
 export const CHANGE_REJECT: OperationSpec = {
@@ -77,6 +88,7 @@ export const CHANGE_REJECT: OperationSpec = {
   title: "Reject change",
   capability: "io.magentos.change.review",
   danger: "confirm",
+  intervention: true,
 };
 
 export const TASK_REQUEUE: OperationSpec = {
@@ -84,6 +96,7 @@ export const TASK_REQUEUE: OperationSpec = {
   title: "Requeue task",
   capability: "io.magentos.task.requeue",
   danger: "confirm",
+  intervention: true,
 };
 
 export const DELIVERY_RETRY: OperationSpec = {
@@ -91,6 +104,7 @@ export const DELIVERY_RETRY: OperationSpec = {
   title: "Retry dead letter",
   capability: "io.magentos.delivery.manage",
   danger: "confirm",
+  intervention: false,
 };
 
 export const CATALOG_CREATE: OperationSpec = {
@@ -98,6 +112,7 @@ export const CATALOG_CREATE: OperationSpec = {
   title: "Create",
   capability: "io.magentos.catalog.manage",
   danger: "safe",
+  intervention: false,
 };
 
 export const CATALOG_RENAME: OperationSpec = {
@@ -105,6 +120,7 @@ export const CATALOG_RENAME: OperationSpec = {
   title: "Rename",
   capability: "io.magentos.catalog.manage",
   danger: "safe",
+  intervention: false,
 };
 
 export const PROJECT_UPDATE: OperationSpec = {
@@ -112,6 +128,7 @@ export const PROJECT_UPDATE: OperationSpec = {
   title: "Edit project",
   capability: "io.magentos.catalog.manage",
   danger: "confirm",
+  intervention: false,
 };
 
 export const REPOSITORY_UPDATE: OperationSpec = {
@@ -119,6 +136,7 @@ export const REPOSITORY_UPDATE: OperationSpec = {
   title: "Edit repository",
   capability: "io.magentos.catalog.manage",
   danger: "confirm",
+  intervention: false,
 };
 
 export const CATALOG_MOVE: OperationSpec = {
@@ -126,6 +144,7 @@ export const CATALOG_MOVE: OperationSpec = {
   title: "Move",
   capability: "io.magentos.catalog.manage",
   danger: "confirm",
+  intervention: false,
 };
 
 export const CATALOG_DELETE: OperationSpec = {
@@ -133,6 +152,7 @@ export const CATALOG_DELETE: OperationSpec = {
   title: "Delete",
   capability: "io.magentos.catalog.manage",
   danger: "destructive",
+  intervention: false,
 };
 
 export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];

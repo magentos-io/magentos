@@ -424,6 +424,7 @@ impl From<ChangeRow> for ChangeResponse {
     fn from(row: ChangeRow) -> Self {
         Self {
             id: ChangeId(row.id),
+            mrn: magentos_contracts::Mrn::new("change", row.id),
             task_id: TaskId(row.task_id),
             proposed_by: AgentId(row.proposed_by),
             lease_epoch: row.lease_epoch,

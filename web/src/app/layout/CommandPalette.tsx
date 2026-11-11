@@ -13,6 +13,7 @@ const PAGES = [
   { to: "/tasks", label: "Tasks", keys: "G T" },
   { to: "/changes", label: "Changes", keys: "G C" },
   { to: "/graph", label: "Task graph", keys: "G G" },
+  { to: "/agents", label: "Agents", keys: "G A" },
   { to: "/log", label: "Change log", keys: "G L" },
   { to: "/settings", label: "Settings", keys: "G S" },
 ] as const;

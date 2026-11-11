@@ -60,6 +60,14 @@ export function invalidationsFor(commit: ChangeLogCommit): QueryKey[] {
           add(keys.task(id));
         }
         break;
+      case "change_integrations":
+      case "change_checks":
+      case "change_reviews":
+        // Rows of the change's integration: they name the change, and its
+        // status moves with them.
+        add(scopes.changes);
+        for (const id of entry.resources) add(keys.change(id));
+        break;
       case "tags":
         add(scopes.tags);
         break;

@@ -26,6 +26,7 @@ describe("lease state", () => {
   it("shows a stuck task as stale", () => {
     const task: TaskListItem = {
       id: TASK,
+      mrn: `mrn:io.magentos:task:${TASK}`,
       repository_id: TASK,
       title: "t",
       base_sha: "a".repeat(40),

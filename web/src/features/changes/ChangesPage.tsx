@@ -1,16 +1,21 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useChanges, useResourceLog, useTasks } from "@/api/queries";
+import { useState } from "react";
+import { useChangeIntegration, useChanges, useResourceLog, useTasks } from "@/api/queries";
+import { ChangeStanding } from "@/components/ChangeStanding";
+import { DiffView } from "@/components/DiffView";
 import { HistoryLine } from "@/components/LogEntry";
+import { ReviewChangeDialog, type Verdict } from "@/components/operations/ReviewChangeDialog";
+import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
-import { Planned } from "@/components/ui/planned";
 import { Prop } from "@/components/ui/prop";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusDot } from "@/components/ui/status-dot";
 import { age, changeLabel, dateTime, shortSha, taskLabel } from "@/domain/format";
-import { changeIsOpen, changeStatusLabel, changeTone } from "@/domain/status";
+import { changeIsOpen, changeStatusIsOpen, changeStatusLabel, changeTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
+import { CHANGE_APPROVE, CHANGE_REJECT } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
@@ -37,10 +42,11 @@ const ROW =
 export function ChangesPage() {
   const { status = "open", change: selectedId } = useSearch({ from: "/changes" });
   const navigate = useNavigate({ from: "/changes" });
-  const { projectId, agentName } = useWorkspace();
+  const { projectId, agentName, offers } = useWorkspace();
   const now = useNow(30_000);
   const changes = useChanges(projectId);
   const tasks = useTasks(projectId);
+  const [review, setReview] = useState<Verdict | null>(null);
   const titles = new Map((tasks.data?.tasks ?? []).map((task) => [task.id, task.title]));
 
   const all = changes.data?.changes ?? [];
@@ -49,6 +55,13 @@ export function ChangesPage() {
   const shown = all.filter(filter?.match ?? (() => true));
   const selected = all.find((change) => change.id === selectedId) ?? shown[0] ?? null;
   const index = selected ? shown.indexOf(selected) : -1;
+
+  // The integration's status is the fresher of the two; the API still judges.
+  const integration = useChangeIntegration(selected?.id ?? null);
+  const reviewable =
+    selected !== null && changeStatusIsOpen(integration.data?.status ?? selected.status);
+  const canApprove = reviewable && offers(CHANGE_APPROVE);
+  const canReject = reviewable && offers(CHANGE_REJECT);
 
   const select = (change: ChangeResponse | undefined) => {
     if (change)
@@ -59,6 +72,12 @@ export function ChangesPage() {
     k: () => select(shown[index - 1]),
     enter: () => {
       if (selected) void navigate({ to: "/tasks/$taskId", params: { taskId: selected.task_id } });
+    },
+    a: () => {
+      if (canApprove) setReview("approve");
+    },
+    x: () => {
+      if (canReject) setReview("reject");
     },
   });
 
@@ -183,18 +202,55 @@ export function ChangesPage() {
         </Card>
 
         {selected ? (
-          <ChangeDetail change={selected} title={titles.get(selected.task_id)} />
+          <ChangeDetail
+            change={selected}
+            title={titles.get(selected.task_id)}
+            onReview={{
+              approve: canApprove ? () => setReview("approve") : undefined,
+              reject: canReject ? () => setReview("reject") : undefined,
+            }}
+          />
         ) : (
           <Card className="min-w-0 flex-[1_1_400px]">
             <Empty>Select a change.</Empty>
           </Card>
         )}
       </div>
+
+      {selected && (
+        <Card aria-label="Diff of the selected change">
+          <CardHeader>
+            <CardTitle>Diff · {changeLabel(selected.id)}</CardTitle>
+            <CardDescription>
+              what the change does to its base, as the Git host sees it
+            </CardDescription>
+          </CardHeader>
+          <DiffView changeId={selected.id} />
+        </Card>
+      )}
+
+      {review && selected && (
+        <ReviewChangeDialog
+          change={selected}
+          verdict={review}
+          open
+          onOpenChange={(open) => !open && setReview(null)}
+        />
+      )}
     </div>
   );
 }
 
-function ChangeDetail({ change, title }: { change: ChangeResponse; title?: string }) {
+function ChangeDetail({
+  change,
+  title,
+  onReview,
+}: {
+  change: ChangeResponse;
+  title?: string;
+  /** Each verdict the caller may give on this change; absent when it may not. */
+  onReview: { approve?: () => void; reject?: () => void };
+}) {
   const { agentName, can } = useWorkspace();
   const history = useResourceLog(change.id, can(LOG_READ));
   return (
@@ -253,14 +309,20 @@ function ChangeDetail({ change, title }: { change: ChangeResponse; title?: strin
         )}
       </div>
 
-      <div className="px-3.5 pb-3">
-        <Planned title="Evidence and integration">
-          Checks the worker observes on the result, and the Integrate and Reject actions, arrive
-          with their endpoints. The console offers an action only when{" "}
-          <span className="font-mono">GET /v1/me</span> lists its capability.
-        </Planned>
+      <div className="border-t border-border">
+        <ChangeStanding changeId={change.id} />
       </div>
       <div className="flex flex-wrap gap-2 border-t border-border px-3.5 py-3">
+        {onReview.approve && (
+          <Button size="lg" variant="primary" onClick={onReview.approve}>
+            Approve <Kbd>A</Kbd>
+          </Button>
+        )}
+        {onReview.reject && (
+          <Button size="lg" variant="danger" onClick={onReview.reject}>
+            Reject <Kbd>X</Kbd>
+          </Button>
+        )}
         <Link
           to="/tasks/$taskId"
           params={{ taskId: change.task_id }}

@@ -7,6 +7,7 @@ use crate::{ProjectId, RepositoryId, TaskId, TaskResponse};
 
 /// One task waiting on another.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskDependencyResponse {
     /// The task that waits.
     pub task_id: TaskId,
@@ -28,6 +29,7 @@ pub struct ListDependenciesQuery {
 /// The dependencies in scope and every task they name, so a client can draw
 /// the graph without reading each task.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListDependenciesResponse {
     pub dependencies: Vec<TaskDependencyResponse>,
     pub tasks: Vec<TaskResponse>,

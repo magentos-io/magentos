@@ -1002,7 +1002,7 @@ pub fn catalog_typescript() -> String {
     let mut out = String::from(
         "// Generated from magentos_ops::CATALOG by `cargo test -p magentos-ops`. Do not edit.\n\n\
          export type Danger = \"safe\" | \"confirm\" | \"destructive\";\n\n\
-         export type OperationSpec = {\n  id: string;\n  title: string;\n  capability: string;\n  danger: Danger;\n};\n\n",
+         export type OperationSpec = {\n  id: string;\n  title: string;\n  capability: string;\n  danger: Danger;\n  /** Whether the operator steps in where agents and the worker should have got on alone. */\n  intervention: boolean;\n};\n\n",
     );
     // `io.magentos.task.release` becomes `TASK_RELEASE`.
     let constant = |spec: &Spec| {
@@ -1013,12 +1013,13 @@ pub fn catalog_typescript() -> String {
     };
     for spec in CATALOG {
         out.push_str(&format!(
-            "export const {}: OperationSpec = {{\n  id: \"{}\",\n  title: \"{}\",\n  capability: \"{}\",\n  danger: \"{}\",\n}};\n\n",
+            "export const {}: OperationSpec = {{\n  id: \"{}\",\n  title: \"{}\",\n  capability: \"{}\",\n  danger: \"{}\",\n  intervention: {},\n}};\n\n",
             constant(spec),
             spec.id,
             spec.title,
             spec.capability,
             spec.danger.as_str(),
+            spec.intervention,
         ));
     }
     let names: Vec<String> = CATALOG.iter().map(|spec| constant(spec)).collect();
@@ -1090,6 +1091,21 @@ mod tests {
             );
         }
         assert!(typescript.contains("danger: \"destructive\""));
+    }
+
+    #[test]
+    fn the_exported_catalog_says_which_operations_are_interventions() {
+        let typescript = super::catalog_typescript();
+        let entry = |spec: &super::Spec| {
+            let start = typescript.find(&format!("id: \"{}\"", spec.id)).unwrap();
+            let end = typescript[start..]
+                .find("};")
+                .expect("each entry ends with `};`");
+            typescript[start..start + end].to_owned()
+        };
+
+        assert!(entry(&super::APPROVE_CHANGE).contains("intervention: true"));
+        assert!(entry(&super::DELETE_TASK).contains("intervention: false"));
     }
 
     #[test]

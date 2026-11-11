@@ -72,6 +72,7 @@ pub struct ChangeResponse {
 /// Request for approving or rejecting a change.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ReviewChangeRequest {
     /// Why, for the record: what the operator checked, or what is wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +94,7 @@ pub fn validate_review_change(request: &ReviewChangeRequest) -> Result<(), Valid
 /// The pull request that carries a change.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct PullRequestResponse {
     /// Number the Git host assigned.
     pub number: u64,
@@ -105,6 +107,7 @@ pub struct PullRequestResponse {
 /// The latest run of one check on a change's result commit.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeCheckResponse {
     /// Name of the check, such as `test`.
     pub name: String,
@@ -126,6 +129,7 @@ pub struct ChangeCheckResponse {
 /// An operator's verdict on a change.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeReviewResponse {
     /// `approved` or `rejected`.
     pub verdict: String,
@@ -141,6 +145,7 @@ pub struct ChangeReviewResponse {
 /// its result commit, the verdicts, and the policy they are weighed against.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeIntegrationResponse {
     /// The change.
     pub change_id: ChangeId,
@@ -165,6 +170,7 @@ pub struct ChangeIntegrationResponse {
 /// One file a change touches, as the Git host compares the base and result.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangedFileResponse {
     /// Path in the result commit.
     pub path: String,
@@ -182,6 +188,7 @@ pub struct ChangedFileResponse {
 /// One commit of a change, from its base to its result.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeCommitResponse {
     /// The commit, in lower case.
     pub sha: String,
@@ -194,6 +201,7 @@ pub struct ChangeCommitResponse {
 /// What a change does to its base, file by file.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeDiffResponse {
     /// The task's base commit.
     pub base_sha: String,

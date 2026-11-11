@@ -269,12 +269,13 @@ pub struct IssueAgentTokenRequest {
 
 /// An agent token's metadata, and the token itself exactly once.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AgentTokenResponse {
     /// Stable token identifier, used to revoke it.
     pub id: AgentTokenId,
-    /// Agent the token authenticates.
     /// Public resource name of the token.
     pub mrn: Mrn,
+    /// Agent the token authenticates.
     pub agent_id: AgentId,
     /// Public part of the token, for recognizing it in lists.
     pub prefix: String,
@@ -292,6 +293,7 @@ pub struct AgentTokenResponse {
 
 /// Tokens of one agent, oldest first, without their secrets.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListAgentTokensResponse {
     /// The agent's tokens.
     pub tokens: Vec<AgentTokenResponse>,

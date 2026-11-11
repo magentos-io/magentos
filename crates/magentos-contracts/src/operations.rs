@@ -17,6 +17,7 @@ pub const DEFAULT_REPORT_DAYS: u32 = 14;
 /// Request for sending a failed or blocked task back to the queue.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RequeueTaskRequest {
     /// Claims the task gets from now on, 1 to 10: its attempt budget becomes
     /// the attempts it used plus these.
@@ -52,6 +53,7 @@ pub fn report_days(query: &InterventionReportQuery) -> Result<u32, ValidationErr
 
 /// One day of the report, in UTC.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InterventionDay {
     pub date: NaiveDate,
     /// Times the operator stepped in.
@@ -62,6 +64,7 @@ pub struct InterventionDay {
 
 /// How often one kind of intervention was needed.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InterventionCount {
     /// The operation, as the change log names it, such as `tasks.release`.
     pub operation: String,
@@ -71,6 +74,7 @@ pub struct InterventionCount {
 /// `GET /v1/reports/interventions`: how often the operator had to step in
 /// for each change that landed.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InterventionReportResponse {
     /// Every day covered, oldest first, today included.
     pub days: Vec<InterventionDay>,
@@ -84,6 +88,7 @@ pub struct InterventionReportResponse {
 
 /// An outbox delivery the worker gave up on.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DeadLetterResponse {
     pub id: Uuid,
     pub mrn: Mrn,
@@ -101,6 +106,7 @@ pub struct DeadLetterResponse {
 
 /// `GET /v1/dead-letters`: newest first.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListDeadLettersResponse {
     pub dead_letters: Vec<DeadLetterResponse>,
 }

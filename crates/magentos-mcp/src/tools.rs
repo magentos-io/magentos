@@ -15,9 +15,13 @@ use magentos_contracts::{
     TaskDetailResponse, TaskId, TaskResponse,
 };
 use rmcp::{
-    Json, ServerHandler,
+    ErrorData as McpError, Json, RoleServer, ServerHandler,
     handler::server::{common::schema_for_input, router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, Implementation, JsonObject, ServerCapabilities, ServerConfig},
+    model::{
+        CallToolResult, GetPromptRequestParams, GetPromptResponse, Implementation, JsonObject,
+        ListPromptsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
     tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
@@ -25,18 +29,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use magentos_client::{ApiClient, ApiError, TaskFilter, idempotency_key};
 
-const INSTRUCTIONS: &str = "\
-Magentos coordinates coding tasks between agents. Work on a task only while you hold its lease:
-1. task_list or task_get to find a ready task; task_claim it and keep the returned lease_epoch.
-2. Call task_renew before the lease expires (expires_at) while you work; renew_before says when.
-3. Push your result commit to a branch, then change_propose it with the same lease_epoch.
-   Or task_release the task if you give up.
-Every mutation returns an idempotency_key. If a call fails with retryable: true or its outcome \
-is unknown, retry it with that same idempotency_key: a repeat returns the original outcome \
-instead of acting twice. Never retry with a new key after an uncertain change_propose: use \
-change_list to find the change you already created.";
+use crate::{
+    guidance::{self, Next, WORKFLOW, WORKFLOW_PROMPT},
+    schema::{self, FieldProblem},
+};
 
-/// Result of a mutation, together with the key that makes it safe to retry.
+/// Result of a mutation, together with the key that makes it safe to retry and
+/// the call to make next.
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct Mutation<T> {
     /// Key this call ran under. Retrying with it returns this same outcome.
@@ -44,6 +43,9 @@ pub struct Mutation<T> {
     /// The API's response.
     #[serde(flatten)]
     pub result: T,
+    /// The call to make after this one, when there is an obvious one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Next>,
 }
 
 /// Arguments of `task_list`.
@@ -76,12 +78,12 @@ pub struct TaskGetArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskClaimArgs {
-    /// Task to claim. It must be `ready`.
+    /// Task to claim; its status must be `ready`.
     pub task_id: TaskId,
     /// Lease length in seconds; omit it for the longest the project allows.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
-    /// Key of an earlier attempt to retry; omit it on a first attempt.
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -92,13 +94,12 @@ pub struct TaskClaimArgs {
 pub struct TaskRenewArgs {
     /// Task whose lease to extend.
     pub task_id: TaskId,
-    /// `lease_epoch` returned by the claim.
+    /// The `lease_epoch` that `task_claim` returned.
     pub lease_epoch: i64,
-    /// New lease length from now, in seconds; omit it for the longest the
-    /// project allows.
+    /// New lease length from now, in seconds; omit it for the longest allowed.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
-    /// Key of an earlier attempt to retry; omit it on a first attempt.
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -109,9 +110,9 @@ pub struct TaskRenewArgs {
 pub struct TaskReleaseArgs {
     /// Task to give back.
     pub task_id: TaskId,
-    /// `lease_epoch` returned by the claim.
+    /// The `lease_epoch` that `task_claim` returned.
     pub lease_epoch: i64,
-    /// Key of an earlier attempt to retry; omit it on a first attempt.
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -122,13 +123,13 @@ pub struct TaskReleaseArgs {
 pub struct ChangeProposeArgs {
     /// Task the result belongs to.
     pub task_id: TaskId,
-    /// `lease_epoch` returned by the claim.
+    /// The `lease_epoch` that `task_claim` returned.
     pub lease_epoch: i64,
     /// Full SHA of the result commit, already pushed to `branch`.
     pub result_sha: String,
     /// Short branch name that carries the result, without `refs/heads/`.
     pub branch: String,
-    /// Key of an earlier attempt to retry; omit it on a first attempt.
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -156,9 +157,11 @@ pub struct MagentosTools {
     tool_router: ToolRouter<Self>,
 }
 
-/// Input schema of a tool, generated from its argument type.
+/// Input schema of a tool, generated from its argument type and compacted for
+/// a small model (see [`schema::compact`]).
 fn input<T: JsonSchema + 'static>() -> std::sync::Arc<JsonObject> {
-    schema_for_input::<T>().expect("tool arguments are JSON objects")
+    let schema = schema_for_input::<T>().expect("tool arguments are JSON objects");
+    std::sync::Arc::new(schema::compact((*schema).clone()))
 }
 
 #[tool_router(router = tool_router)]
@@ -167,12 +170,24 @@ impl MagentosTools {
     pub fn new(api: ApiClient) -> Self {
         Self {
             api,
-            tool_router: Self::tool_router(),
+            tool_router: Self::router(),
         }
     }
 
-    /// Lists tasks of your project, oldest first, optionally filtered by
-    /// repository, state, or tag.
+    /// The tools with the lean `tools/list` a small model can afford: input
+    /// schemas only. Results are described in each tool's text and in
+    /// `docs/MCP.md`, because a generated output schema is several times the
+    /// size of everything else in the list and a model does not need it.
+    fn router() -> ToolRouter<Self> {
+        let mut router = Self::tool_router();
+        for route in router.map.values_mut() {
+            route.attr.output_schema = None;
+        }
+        router
+    }
+
+    /// Lists your project's tasks, oldest first, each with its lease. Call this
+    /// to find a task with status `ready` to claim.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<TaskListArgs>()
@@ -188,12 +203,12 @@ impl MagentosTools {
             tag: args.tag,
             limit: args.limit,
         };
-        answer(self.api.list_tasks(&filter).await)
+        answer("task_list", self.api.list_tasks(&filter).await)
     }
 
-    /// Reads a task with its repository and lease. After a release or expiry
-    /// the lease still shows the last holder with a past `expires_at`: the
-    /// task is free to claim when its `status` is `ready`.
+    /// Reads one task with its repository and lease. Call this to check a task
+    /// before claiming it, or after an error. It is free to claim when `status`
+    /// is `ready`, even if the lease still names a past holder.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<TaskGetArgs>()
@@ -203,12 +218,11 @@ impl MagentosTools {
         Parameters(raw): Parameters<JsonObject>,
     ) -> Result<Json<TaskDetailResponse>, CallToolResult> {
         let args: TaskGetArgs = decode(raw)?;
-        answer(self.api.get_task(args.task_id).await)
+        answer("task_get", self.api.get_task(args.task_id).await)
     }
 
-    /// Claims a ready task and returns its lease. Keep `lease_epoch`: every
-    /// later call on the task needs it. If the outcome is uncertain, retry
-    /// with the returned `idempotency_key`.
+    /// Claims a ready task. Returns `lease_epoch`, `expires_at`, `renew_before`
+    /// and `next`. Call this once to start work, then keep `lease_epoch`.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<TaskClaimArgs>()
@@ -222,14 +236,17 @@ impl MagentosTools {
         let request = ClaimTaskRequest {
             requested_lease_seconds: args.requested_lease_seconds,
         };
+        let task_id = args.task_id;
         mutation(
+            "task_claim",
             key.clone(),
-            self.api.claim_task(args.task_id, &request, &key).await,
+            self.api.claim_task(task_id, &request, &key).await,
+            |lease| Some(Next::renew(task_id, lease.lease_epoch, lease.renew_before)),
         )
     }
 
-    /// Extends the lease you hold on a task. If the outcome is uncertain, retry
-    /// with the returned `idempotency_key`.
+    /// Extends the lease you hold. Returns the new `expires_at` and
+    /// `renew_before`. Call this before `renew_before` while you work.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<TaskRenewArgs>()
@@ -244,14 +261,17 @@ impl MagentosTools {
             lease_epoch: args.lease_epoch,
             requested_lease_seconds: args.requested_lease_seconds,
         };
+        let task_id = args.task_id;
         mutation(
+            "task_renew",
             key.clone(),
-            self.api.renew_task(args.task_id, &request, &key).await,
+            self.api.renew_task(task_id, &request, &key).await,
+            |lease| Some(Next::renew(task_id, lease.lease_epoch, lease.renew_before)),
         )
     }
 
-    /// Gives a claimed task back so another agent can claim it. If the outcome
-    /// is uncertain, retry with the returned `idempotency_key`.
+    /// Gives the task back so another agent can claim it. Call this if you
+    /// cannot finish.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<TaskReleaseArgs>()
@@ -266,15 +286,16 @@ impl MagentosTools {
             lease_epoch: args.lease_epoch,
         };
         mutation(
+            "task_release",
             key.clone(),
             self.api.release_task(args.task_id, &request, &key).await,
+            |_| Some(Next::find_work()),
         )
     }
 
-    /// Proposes the result commit you pushed to a branch as the task's change.
-    /// Magentos checks with the Git host that the branch carries it. If the
-    /// outcome is uncertain, retry with the returned `idempotency_key`, or call
-    /// `change_list`; never retry with a new key.
+    /// Proposes the commit you pushed to a branch as the task's result;
+    /// Magentos checks it with the Git host. Call this once the work is pushed.
+    /// If the outcome is uncertain, use `change_list`, never a new key.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<ChangeProposeArgs>()
@@ -291,12 +312,15 @@ impl MagentosTools {
             branch: args.branch,
         };
         mutation(
+            "change_propose",
             key.clone(),
             self.api.propose_change(args.task_id, &request, &key).await,
+            |change| Some(Next::check_change(change.id)),
         )
     }
 
-    /// Reads a proposed change and its current state.
+    /// Reads one proposed change and its state. Call this to see whether your
+    /// change was accepted.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<ChangeGetArgs>()
@@ -306,11 +330,11 @@ impl MagentosTools {
         Parameters(raw): Parameters<JsonObject>,
     ) -> Result<Json<ChangeResponse>, CallToolResult> {
         let args: ChangeGetArgs = decode(raw)?;
-        answer(self.api.get_change(args.change_id).await)
+        answer("change_get", self.api.get_change(args.change_id).await)
     }
 
-    /// Lists every change proposed for a task, oldest first, including stale
-    /// and rejected ones. Use it to find a change whose proposal answer was lost.
+    /// Lists a task's changes, including stale and rejected ones. Call this to
+    /// find a change whose answer you lost.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<ChangeListArgs>()
@@ -320,23 +344,65 @@ impl MagentosTools {
         Parameters(raw): Parameters<JsonObject>,
     ) -> Result<Json<ListChangesResponse>, CallToolResult> {
         let args: ChangeListArgs = decode(raw)?;
-        answer(self.api.list_changes(args.task_id).await)
+        answer("change_list", self.api.list_changes(args.task_id).await)
     }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for MagentosTools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("magentos", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_prompts()
+                .build(),
+        )
+        .with_server_info(Implementation::new("magentos", env!("CARGO_PKG_VERSION")))
+        .with_instructions(WORKFLOW)
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        Ok(ListPromptsResult::with_all_items(vec![
+            guidance::workflow_prompt(),
+        ]))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        if request.name == WORKFLOW_PROMPT {
+            Ok(guidance::workflow_prompt_text().into())
+        } else {
+            Err(McpError::invalid_params(
+                format!(
+                    "no prompt {}; the only one is {WORKFLOW_PROMPT}",
+                    request.name
+                ),
+                None,
+            ))
+        }
     }
 }
 
-/// Decodes a tool's arguments, refusing unknown ones.
-fn decode<T: DeserializeOwned>(raw: JsonObject) -> Result<T, CallToolResult> {
-    serde_json::from_value(serde_json::Value::Object(raw))
-        .map_err(|error| failure(ApiError::validation(format!("invalid arguments: {error}"))))
+/// Decodes a tool's arguments, refusing unknown ones. A refusal names the
+/// argument, what it should have been, and what it was.
+fn decode<T: DeserializeOwned + JsonSchema + 'static>(
+    raw: JsonObject,
+) -> Result<T, CallToolResult> {
+    let schema = input::<T>();
+    match serde_json::from_value(serde_json::Value::Object(raw.clone())) {
+        Ok(args) => Ok(args),
+        Err(error) => Err(refusal(
+            schema::diagnose(&schema, &raw),
+            &format!("invalid arguments: {error}"),
+        )),
+    }
 }
 
 /// The caller's key, or a fresh `mcp-<tool>-<uuid>` for a first attempt.
@@ -344,22 +410,89 @@ fn key_for(tool: &str, provided: Option<String>) -> String {
     idempotency_key(provided, &format!("mcp-{tool}"))
 }
 
-fn answer<T>(result: Result<T, ApiError>) -> Result<Json<T>, CallToolResult> {
-    result.map(Json).map_err(failure)
+fn answer<T>(tool: &str, result: Result<T, ApiError>) -> Result<Json<T>, CallToolResult> {
+    result.map(Json).map_err(|error| failure(tool, error))
 }
 
+/// A successful mutation with its key and the call to make next.
 fn mutation<T>(
+    tool: &str,
     idempotency_key: String,
     result: Result<T, ApiError>,
+    next: impl FnOnce(&T) -> Option<Next>,
 ) -> Result<Json<Mutation<T>>, CallToolResult> {
-    answer(result.map(|result| Mutation {
-        idempotency_key,
-        result,
-    }))
+    answer(
+        tool,
+        result.map(|result| Mutation {
+            idempotency_key,
+            next: next(&result),
+            result,
+        }),
+    )
+}
+
+/// An error result as a model reads it: the API's error, plus which argument
+/// was wrong when the caller refused it, plus what to do about it.
+#[derive(Debug, Serialize)]
+struct ToolError {
+    #[serde(flatten)]
+    error: ApiError,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    received: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<&'static str>,
 }
 
 /// A tool error: `isError: true` with the error as structured content.
-fn failure(error: ApiError) -> CallToolResult {
+fn failure(tool: &str, error: ApiError) -> CallToolResult {
+    let hint = guidance::hint(tool, &error);
+    reply(ToolError {
+        error,
+        field: None,
+        expected: None,
+        received: None,
+        hint,
+    })
+}
+
+/// A refused call: `VALIDATION_FAILED` naming the argument, or, when no single
+/// argument explains it, the parser's own `fallback` message.
+fn refusal(problem: Option<FieldProblem>, fallback: &str) -> CallToolResult {
+    let Some(FieldProblem {
+        field,
+        expected,
+        received,
+    }) = problem
+    else {
+        return reply(ToolError {
+            error: ApiError::validation(fallback),
+            field: None,
+            expected: None,
+            received: None,
+            hint: None,
+        });
+    };
+    let sentence = if expected.ends_with('.') {
+        expected.clone()
+    } else {
+        format!("{expected}.")
+    };
+    reply(ToolError {
+        error: ApiError::validation(format!(
+            "invalid argument `{field}`. Expected: {sentence} Received: {received}."
+        )),
+        field: Some(field),
+        expected: Some(expected),
+        received: Some(received),
+        hint: None,
+    })
+}
+
+fn reply(error: ToolError) -> CallToolResult {
     CallToolResult::structured_error(
         serde_json::to_value(error).expect("a tool error always serializes"),
     )
@@ -373,7 +506,7 @@ mod tests {
     use super::MagentosTools;
 
     fn tools() -> Vec<Tool> {
-        MagentosTools::tool_router().list_all()
+        MagentosTools::router().list_all()
     }
 
     fn tool(name: &str) -> Tool {
@@ -401,6 +534,55 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// A model reads the whole list on every session, so it has a budget.
+    const TOOL_LIST_TOKEN_BUDGET: usize = 2_500;
+
+    /// A deliberately pessimistic count: JSON with identifiers and punctuation
+    /// costs a model about one token per three bytes.
+    fn estimated_tokens(text: &str) -> usize {
+        text.len().div_ceil(3)
+    }
+
+    #[test]
+    fn the_tool_list_fits_the_token_budget() {
+        let listed = serde_json::to_string(&tools()).unwrap();
+
+        assert!(
+            estimated_tokens(&listed) <= TOOL_LIST_TOKEN_BUDGET,
+            "tools/list is about {} tokens ({} bytes), over the {TOOL_LIST_TOKEN_BUDGET} budget; \
+             shorten a description or an argument, do not raise the budget",
+            estimated_tokens(&listed),
+            listed.len()
+        );
+    }
+
+    #[test]
+    fn every_tool_says_what_it_is_for_and_when_to_call_it() {
+        for tool in tools() {
+            let description = tool.description.as_deref().unwrap_or_default();
+            assert!(
+                description.contains("Call this") || description.contains("call this"),
+                "{} does not say when to call it: {description}",
+                tool.name
+            );
+            assert!(description.len() <= 220, "{}: {description}", tool.name);
+        }
+    }
+
+    #[test]
+    fn schemas_carry_no_boilerplate_a_model_would_have_to_read() {
+        for tool in tools() {
+            let schema = serde_json::to_string(&tool.input_schema).unwrap();
+            for noise in ["$schema", "$defs", "$ref", "\"default\":null", "\"title\""] {
+                assert!(
+                    !schema.contains(noise),
+                    "{} has {noise}: {schema}",
+                    tool.name
+                );
+            }
+        }
     }
 
     #[test]
@@ -480,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn schemas_refuse_unknown_arguments_and_describe_outputs() {
+    fn schemas_refuse_unknown_arguments_and_the_list_leaves_out_output_schemas() {
         for tool in tools() {
             assert_eq!(
                 tool.input_schema.get("additionalProperties"),
@@ -488,20 +670,11 @@ mod tests {
                 "{}",
                 tool.name
             );
-            let output = tool.output_schema.as_ref().expect("an output schema");
-            assert_eq!(output["type"], "object", "{}", tool.name);
-            assert!(
-                tool.description
-                    .as_deref()
-                    .is_some_and(|text| !text.is_empty()),
-                "{}",
-                tool.name
-            );
+            assert!(tool.output_schema.is_none(), "{}", tool.name);
         }
         let claim = tool("task_claim");
-        let claim_output = claim.output_schema.unwrap();
-        let output = claim_output["properties"].as_object().unwrap();
-        assert!(output.contains_key("idempotency_key"));
-        assert!(output.contains_key("lease_epoch"));
+        let description = claim.description.unwrap();
+        assert!(description.contains("lease_epoch"));
+        assert!(description.contains("renew_before"));
     }
 }

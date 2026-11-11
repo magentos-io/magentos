@@ -34,6 +34,8 @@ const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, agent_harne
 pub struct ChangeFilter {
     /// Restrict to one task.
     pub task_id: Option<TaskId>,
+    /// Restrict to the tasks of one project.
+    pub project_id: Option<ProjectId>,
     /// Restrict to the tasks of one repository.
     pub repository_id: Option<RepositoryId>,
     /// Restrict to one lifecycle state.
@@ -323,6 +325,11 @@ impl Store {
                    JOIN repositories repository ON repository.id = task.repository_id
                    WHERE repository.project_id = $4
                ))
+               AND ($6::uuid IS NULL OR task_id IN (
+                   SELECT task.id FROM tasks task
+                   JOIN repositories repository ON repository.id = task.repository_id
+                   WHERE repository.project_id = $6
+               ))
              ORDER BY created_at, id
              LIMIT $5"
         ))
@@ -331,6 +338,7 @@ impl Store {
         .bind(filter.repository_id.map(|id| id.0))
         .bind(project.map(|id| id.0))
         .bind(limit)
+        .bind(filter.project_id.map(|id| id.0))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(ChangeResponse::from).collect())

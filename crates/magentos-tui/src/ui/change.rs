@@ -20,9 +20,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &ChangeView, theme
     match app.change(view) {
         Some(change) => details(frame, detail, app, change, theme),
         None => {
-            let text = match app.store.error(Query::Changes(view.task)) {
+            let text = match app.store.error(&Query::Changes(view.task)) {
                 Some(error) => Line::styled(error.to_string(), theme.danger),
-                None if app.store.is_loading(Query::Changes(view.task)) => {
+                None if app.store.is_loading(&Query::Changes(view.task)) => {
                     Line::styled("loading…", theme.dim)
                 }
                 None => Line::styled("this change is gone", theme.dim),
@@ -44,7 +44,6 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &ChangeView, theme
 fn details(frame: &mut Frame, area: Rect, app: &App, change: &ChangeResponse, theme: &Theme) {
     let label = |text: &'static str| Span::styled(format!("{text:<11}"), theme.dim);
     let task = app
-        .store
         .listed_task(change.task_id)
         .map_or_else(String::new, |item| item.task.title.clone());
     let compare = app

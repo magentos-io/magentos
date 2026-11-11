@@ -10,7 +10,7 @@ use magentos_contracts::{
     TaskExternalLinkRequest, TaskId,
 };
 use magentos_domain::TaskStatus;
-use magentos_storage::{StorageError, Store};
+use magentos_storage::{StorageError, Store, TaskListFilter};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -1044,29 +1044,52 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
         .await
         .unwrap();
 
-    let in_repository = store
-        .list_tasks(None, Some(first_repository), None, None, None)
-        .await
-        .unwrap();
-    let only_ready = store
-        .list_tasks(
-            None,
-            Some(first_repository),
-            Some(TaskStatus::Ready),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let everything = store
-        .list_tasks(None, None, None, None, Some(2))
-        .await
-        .unwrap();
+    let list = |filter: TaskListFilter| {
+        let store = store.clone();
+        async move { store.list_tasks(None, &filter).await.unwrap() }
+    };
+    let in_repository = list(TaskListFilter {
+        repository_id: Some(first_repository),
+        ..TaskListFilter::default()
+    })
+    .await;
+    let only_ready = list(TaskListFilter {
+        repository_id: Some(first_repository),
+        status: Some(TaskStatus::Ready),
+        ..TaskListFilter::default()
+    })
+    .await;
+    let first_page = list(TaskListFilter {
+        limit: Some(2),
+        ..TaskListFilter::default()
+    })
+    .await;
 
-    assert_eq!(in_repository.len(), 2);
-    assert_eq!(only_ready.len(), 1);
-    assert_eq!(only_ready[0].task.id, ready.id);
-    assert_eq!(everything.len(), 2);
+    assert_eq!(in_repository.tasks.len(), 2);
+    assert!(
+        in_repository.next.is_none(),
+        "nothing follows the last page"
+    );
+    assert_eq!(only_ready.tasks.len(), 1);
+    assert_eq!(only_ready.tasks[0].task.id, ready.id);
+    assert_eq!(first_page.tasks.len(), 2);
+
+    // The next page starts after the first, with nothing repeated or skipped.
+    let second_page = list(TaskListFilter {
+        after: first_page.next,
+        ..TaskListFilter::default()
+    })
+    .await;
+    let everything = list(TaskListFilter::default()).await;
+    let paged: Vec<_> = first_page
+        .tasks
+        .iter()
+        .chain(&second_page.tasks)
+        .map(|item| item.task.id)
+        .collect();
+    let all: Vec<_> = everything.tasks.iter().map(|item| item.task.id).collect();
+    assert_eq!(paged, all);
+    assert!(second_page.next.is_none());
 }
 
 #[sqlx::test(migrations = "../../migrations")]

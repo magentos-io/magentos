@@ -12,7 +12,8 @@ use magentos_storage::ChangeFilter;
 use crate::{auth::Caller, error::ApiError, state::AppState};
 
 /// Lists changes oldest first, including stale and rejected ones: every change
-/// of one task, or the changes of many filtered by repository and state. An
+/// of one task, or the changes of many filtered by project, repository, and
+/// state. An
 /// agent sees only its own project's tasks.
 pub(crate) async fn handler(
     State(state): State<AppState>,
@@ -29,6 +30,7 @@ pub(crate) async fn handler(
         .map_err(ApiError::validation)?;
     let filter = ChangeFilter {
         task_id: query.task_id,
+        project_id: query.project_id,
         repository_id: query.repository_id,
         status,
         limit: query.limit,

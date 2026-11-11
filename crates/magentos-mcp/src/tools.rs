@@ -202,6 +202,7 @@ impl MagentosTools {
             status: args.status,
             tag: args.tag,
             limit: args.limit,
+            ..TaskFilter::default()
         };
         answer("task_list", self.api.list_tasks(&filter).await)
     }

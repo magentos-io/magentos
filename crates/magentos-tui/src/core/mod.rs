@@ -8,6 +8,7 @@ pub mod action;
 pub mod app;
 pub mod attention;
 pub mod cursor;
+pub mod filter;
 #[cfg(test)]
 pub(crate) mod fixtures;
 pub mod query;

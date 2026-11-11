@@ -57,7 +57,7 @@ mod tests {
         action::Action,
         app::{App, ChangeView, Msg, Screen},
         fixtures::{change, entry, task},
-        query::{Answer, Query},
+        query::{Answer, Query, Scope},
     };
 
     fn app() -> App {
@@ -71,16 +71,15 @@ mod tests {
                 capabilities: vec![capability::TASK_RELEASE_ANY.to_owned()],
             }),
         );
+        app.seed_tasks(vec![
+            task("Fix the flaky login test", "claimed", Some(-30)),
+            task("Add retry to the webhook", "running", Some(95)),
+            task("Bump the TLS stack", "ready", None),
+        ]);
         app.store.seed(
-            Query::Tasks,
-            Answer::Tasks(vec![
-                task("Fix the flaky login test", "claimed", Some(-30)),
-                task("Add retry to the webhook", "running", Some(95)),
-                task("Bump the TLS stack", "ready", None),
-            ]),
+            Query::OpenChanges(Scope::default()),
+            Answer::OpenChanges(Vec::new()),
         );
-        app.store
-            .seed(Query::OpenChanges, Answer::OpenChanges(Vec::new()));
         app
     }
 
@@ -132,7 +131,7 @@ mod tests {
     #[test]
     fn a_change_shows_its_commits_and_how_its_state_moved() {
         let mut app = app();
-        let id = app.store.tasks()[0].task.id;
+        let id = app.visible_tasks()[0].task.id;
         let change = change(id, "validating");
         app.screens
             .push(Screen::Change(ChangeView::new(change.id, id)));
@@ -187,8 +186,7 @@ mod tests {
     #[test]
     fn the_tasks_list_shows_the_model_a_holder_declared_when_there_is_room() {
         let mut app = app();
-        app.store
-            .seed(Query::Tasks, Answer::Tasks(vec![profiled_task()]));
+        app.seed_tasks(vec![profiled_task()]);
 
         let wide = screen(&app, 160, 48);
         assert!(wide.contains("MODEL"), "{wide}");
@@ -211,7 +209,7 @@ mod tests {
         let mut app = app();
         let same: magentos_contracts::TaskListItem =
             serde_json::from_value(serde_json::to_value(&listed).unwrap()).unwrap();
-        app.store.seed(Query::Tasks, Answer::Tasks(vec![same]));
+        app.seed_tasks(vec![same]);
         app.update(Msg::Action(Action::NextPane));
         app.update(Msg::Action(Action::Open));
         app.store.seed(

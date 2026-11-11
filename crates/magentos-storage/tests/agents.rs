@@ -9,7 +9,7 @@ use magentos_contracts::{
     OrganizationId, Principal, ProjectId, ProjectOwner, ProposeChangeRequest, ReleaseTaskRequest,
     TaskId, UpdateAgentRequest,
 };
-use magentos_storage::{ChangeContext, StorageError, Store, with_change_context};
+use magentos_storage::{ChangeContext, StorageError, Store, TaskListFilter, with_change_context};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -336,16 +336,18 @@ async fn an_agent_cannot_reach_another_projects_task(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotFound));
     assert!(
         store
-            .list_tasks(Some(second), None, None, None, None)
+            .list_tasks(Some(second), &TaskListFilter::default())
             .await
             .unwrap()
+            .tasks
             .is_empty()
     );
     assert_eq!(
         store
-            .list_tasks(Some(first), None, None, None, None)
+            .list_tasks(Some(first), &TaskListFilter::default())
             .await
             .unwrap()
+            .tasks
             .len(),
         1
     );
@@ -456,9 +458,10 @@ async fn an_agent_profile_is_snapshotted_on_the_lease_and_the_change(pool: PgPoo
     assert_eq!(lease.holder_harness.as_deref(), Some("opencode"));
     assert_eq!(lease.holder_model.as_deref(), Some("qwen3-coder-30b"));
     let listed = store
-        .list_tasks(Some(project_id), None, None, None, None)
+        .list_tasks(Some(project_id), &TaskListFilter::default())
         .await
-        .unwrap();
+        .unwrap()
+        .tasks;
     assert_eq!(
         listed[0].lease.as_ref().unwrap().holder_model.as_deref(),
         Some("qwen3-coder-30b"),

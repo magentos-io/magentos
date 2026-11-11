@@ -10,12 +10,14 @@ use magentos_contracts::{
 };
 use magentos_ops::{Danger, Operation};
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::{
     action::{Action, Mode},
-    attention::{self, Item, ItemKey},
+    attention::{self, Item, ItemKey, short_id},
     cursor::Cursor,
-    query::{Answer, Query},
+    filter::Filter,
+    query::{Answer, MAX_TASK_PAGES, Query, Scope, TaskList, TaskPages},
     store::{Fetch, Store},
     sync,
 };
@@ -100,8 +102,12 @@ pub struct Home {
     pub needs: Cursor<ItemKey>,
     /// Selection in the task list.
     pub tasks: Cursor<TaskId>,
-    /// Text the task list is filtered by.
-    pub filter: String,
+    /// What the task list is filtered by.
+    pub filter: Filter,
+    /// Pages of the task list to load beyond the first.
+    pub more_pages: u8,
+    /// The last task list that answered, shown while another one loads.
+    pub shown: Option<TaskList>,
 }
 
 /// The two lists of the home screen.
@@ -199,6 +205,8 @@ pub struct Toast {
 #[derive(Debug)]
 pub struct App {
     pub store: Store,
+    /// The part of the system shown.
+    pub scope: Scope,
     /// Navigation stack; the home screen is always at the bottom.
     pub screens: Vec<Screen>,
     pub prompt: Option<Prompt>,
@@ -217,6 +225,7 @@ impl App {
     pub fn new(now: DateTime<Utc>) -> Self {
         Self {
             store: Store::default(),
+            scope: Scope::default(),
             screens: vec![Screen::Home(Home::default())],
             prompt: None,
             stream: StreamStatus::Connecting,
@@ -257,6 +266,7 @@ impl App {
                 Vec::new()
             }
         };
+        self.remember_shown();
         self.settle();
         effects.extend(self.refresh());
         effects
@@ -285,27 +295,121 @@ impl App {
             .is_some_and(|me| me.capabilities.iter().any(|offered| offered == capability))
     }
 
-    /// What waits on the operator now.
+    /// What waits on the operator now, in scope, whatever the list shows.
     pub fn needs(&self) -> Vec<Item> {
-        attention::needs_you(&self.store, self.now)
+        let title = |id: TaskId| {
+            self.listed_task(id)
+                .map_or_else(|| short_id(id.0), |item| item.task.title.clone())
+        };
+        attention::needs_you(
+            self.store.attention(self.scope),
+            self.store.open_changes(self.scope),
+            title,
+            self.now,
+        )
     }
 
-    /// The tasks the home filter keeps, oldest first.
-    pub fn visible_tasks(&self) -> Vec<&TaskListItem> {
-        let filter = match self.screens.first() {
-            Some(Screen::Home(home)) => home.filter.to_lowercase(),
-            _ => String::new(),
-        };
+    /// Answers the task list and the tasks that may need the operator with
+    /// `tasks`, as if the API had.
+    #[cfg(test)]
+    pub fn seed_tasks(&mut self, tasks: Vec<TaskListItem>) {
+        self.store.seed(
+            Query::Attention(self.scope),
+            Answer::Attention(tasks.clone()),
+        );
+        let pages = TaskPages { tasks, more: false };
         self.store
-            .tasks()
-            .iter()
-            .filter(|item| {
-                filter.is_empty()
-                    || item.task.title.to_lowercase().contains(&filter)
-                    || item.task.status.contains(&filter)
-                    || item.task.id.0.to_string().starts_with(&filter)
+            .seed(Query::Tasks(self.task_list()), Answer::Tasks(pages));
+    }
+
+    /// The home screen, always at the bottom of the stack.
+    pub fn home(&self) -> &Home {
+        match self.screens.first() {
+            Some(Screen::Home(home)) => home,
+            _ => unreachable!("the home screen is never closed"),
+        }
+    }
+
+    fn home_mut(&mut self) -> &mut Home {
+        match self.screens.first_mut() {
+            Some(Screen::Home(home)) => home,
+            _ => unreachable!("the home screen is never closed"),
+        }
+    }
+
+    /// The task list the scope and filter ask for.
+    pub fn task_list(&self) -> TaskList {
+        let home = self.home();
+        TaskList {
+            scope: self.scope,
+            status: home.filter.status.clone(),
+            tag: home.filter.tag.clone(),
+            pages: 1 + home.more_pages,
+        }
+    }
+
+    /// The loaded task list: the one asked for, or while it loads, the one
+    /// shown before.
+    pub fn loaded_tasks(&self) -> Option<&TaskPages> {
+        self.store.task_list(&self.task_list()).or_else(|| {
+            let shown = self.home().shown.as_ref()?;
+            self.store.task_list(shown)
+        })
+    }
+
+    /// The loaded tasks the filter's words keep, oldest first.
+    pub fn visible_tasks(&self) -> Vec<&TaskListItem> {
+        let filter = &self.home().filter;
+        self.loaded_tasks()
+            .map(|pages| {
+                pages
+                    .tasks
+                    .iter()
+                    .filter(|item| filter.matches(item))
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
+    }
+
+    /// A task the console has read in a list.
+    pub fn listed_task(&self, id: TaskId) -> Option<&TaskListItem> {
+        let loaded = self.loaded_tasks().map(|pages| pages.tasks.as_slice());
+        loaded
+            .unwrap_or_default()
+            .iter()
+            .chain(self.store.attention(self.scope))
+            .find(|item| item.task.id == id)
+    }
+
+    /// How the scope reads in the header; `None` for everything.
+    pub fn scope_label(&self) -> Option<String> {
+        let name =
+            |found: Option<&str>, id: Uuid| found.map_or_else(|| short_id(id), str::to_owned);
+        match (self.scope.project, self.scope.repository) {
+            (_, Some(repository)) => {
+                let found = self
+                    .store
+                    .repositories()
+                    .iter()
+                    .find(|candidate| candidate.id == repository);
+                Some(format!(
+                    "repo {}",
+                    name(found.map(|found| found.name.as_str()), repository.0)
+                ))
+            }
+            (Some(project), None) => {
+                let found = self
+                    .store
+                    .projects()
+                    .iter()
+                    .find(|candidate| candidate.id == project);
+                Some(format!(
+                    "project {}",
+                    name(found.map(|found| found.name.as_str()), project.0)
+                ))
+            }
+            (None, None) => None,
+        }
     }
 
     /// The task the operator's next action applies to.
@@ -346,7 +450,22 @@ impl App {
 
     /// The reads the screens on the stack depend on.
     pub fn wanted(&self) -> HashSet<Query> {
-        let mut wanted: HashSet<Query> = [Query::Me, Query::Tasks, Query::OpenChanges].into();
+        let list = self.task_list();
+        let mut wanted: HashSet<Query> = [
+            Query::Me,
+            Query::Projects,
+            Query::Repositories,
+            Query::Attention(self.scope),
+            Query::OpenChanges(self.scope),
+        ]
+        .into();
+        // Keep the list shown until the one asked for answers.
+        if self.store.task_list(&list).is_none()
+            && let Some(shown) = &self.home().shown
+        {
+            wanted.insert(Query::Tasks(shown.clone()));
+        }
+        wanted.insert(Query::Tasks(list));
         for screen in &self.screens {
             match screen {
                 Screen::Task(view) => wanted.extend([
@@ -427,12 +546,10 @@ impl App {
             }
             Action::Refresh => self.store.invalidate_all(),
             Action::Filter => {
-                if let Some(Screen::Home(home)) = self.screens.first() {
-                    self.prompt = Some(Prompt::Input {
-                        purpose: Purpose::Filter,
-                        text: home.filter.clone(),
-                    });
-                }
+                self.prompt = Some(Prompt::Input {
+                    purpose: Purpose::Filter,
+                    text: self.home().filter.raw.clone(),
+                });
             }
             Action::Palette => {
                 self.prompt = Some(Prompt::Input {
@@ -531,13 +648,19 @@ impl App {
 
     fn submitted(&mut self, purpose: Purpose, text: &str) -> Vec<Effect> {
         match purpose {
-            Purpose::Filter => {
-                if let Some(Screen::Home(home)) = self.screens.first_mut() {
+            Purpose::Filter => match Filter::parse(text) {
+                Ok(filter) => {
+                    let home = self.home_mut();
+                    // A new status or tag is a new list, read from its start.
+                    if (&filter.status, &filter.tag) != (&home.filter.status, &home.filter.tag) {
+                        home.more_pages = 0;
+                    }
                     // The selection stays on its task if the filter keeps it.
-                    home.filter = text.to_owned();
+                    home.filter = filter;
                     home.pane = Pane::Tasks;
                 }
-            }
+                Err(error) => self.say(&error, true),
+            },
             Purpose::SetTag(task_id) => match TagSelector::parse(text) {
                 Ok(tag) => {
                     let operation = Operation::SetTag {
@@ -596,14 +719,30 @@ impl App {
                 };
                 return self.submitted(purpose, argument);
             }
+            "project" => {
+                self.scope_to_project(argument);
+                return Vec::new();
+            }
+            "repo" | "repository" => {
+                self.scope_to_repository(argument);
+                return Vec::new();
+            }
+            "all" => {
+                self.set_scope(Scope::default());
+                return Vec::new();
+            }
             "task" | "open" => {
-                let matches: Vec<TaskId> = self
-                    .store
-                    .tasks()
+                let mut matches: Vec<TaskId> = self
+                    .loaded_tasks()
+                    .map(|pages| pages.tasks.as_slice())
+                    .unwrap_or_default()
                     .iter()
+                    .chain(self.store.attention(self.scope))
                     .map(|item| item.task.id)
                     .filter(|id| !argument.is_empty() && id.0.to_string().starts_with(argument))
                     .collect();
+                matches.sort_by_key(|id| id.0);
+                matches.dedup();
                 match matches.as_slice() {
                     [id] => self.open(*id),
                     [] => self.say(&format!("no task starts with {argument:?}"), true),
@@ -647,7 +786,7 @@ impl App {
                 self.store
                     .task(id)
                     .map(|detail| &detail.task)
-                    .or_else(|| self.store.listed_task(id).map(|item| &item.task))
+                    .or_else(|| self.listed_task(id).map(|item| &item.task))
                     .map(|task| task.base_sha.clone())
             }
             Screen::Change(view) => {
@@ -659,6 +798,72 @@ impl App {
             }
             Screen::Help => None,
         }
+    }
+
+    /// Shows one project, by name or ID prefix; no name shows everything.
+    fn scope_to_project(&mut self, wanted: &str) {
+        if wanted.is_empty() {
+            return self.set_scope(Scope::default());
+        }
+        let projects = self.store.projects();
+        match find(projects, wanted, |project| (&project.name, project.id.0)) {
+            Ok(project) => {
+                let scope = Scope {
+                    project: Some(project.id),
+                    repository: None,
+                };
+                self.set_scope(scope);
+            }
+            Err(error) => self.say(&format!("{error} project"), true),
+        }
+    }
+
+    /// Shows one repository, by name or ID prefix; no name widens the scope
+    /// to the repository's project.
+    fn scope_to_repository(&mut self, wanted: &str) {
+        if wanted.is_empty() {
+            let scope = Scope {
+                repository: None,
+                ..self.scope
+            };
+            return self.set_scope(scope);
+        }
+        let in_project: Vec<_> = self
+            .store
+            .repositories()
+            .iter()
+            .filter(|repository| {
+                self.scope
+                    .project
+                    .is_none_or(|project| repository.project_id == project)
+            })
+            .collect();
+        let found = find(&in_project, wanted, |repository| {
+            (&repository.name, repository.id.0)
+        })
+        .map(|repository| Scope {
+            project: Some(repository.project_id),
+            repository: Some(repository.id),
+        });
+        match found {
+            Ok(scope) => self.set_scope(scope),
+            Err(error) => self.say(&format!("{error} repository"), true),
+        }
+    }
+
+    fn set_scope(&mut self, scope: Scope) {
+        if scope == self.scope {
+            return;
+        }
+        self.scope = scope;
+        let home = self.home_mut();
+        home.more_pages = 0;
+        // Another scope's tasks would mislead while this one loads.
+        home.shown = None;
+        let label = self
+            .scope_label()
+            .unwrap_or_else(|| "everything".to_owned());
+        self.say(&format!("showing {label}"), false);
     }
 
     fn ask_release(&mut self) {
@@ -674,7 +879,7 @@ impl App {
                     .map(|lease| (task.task.status.clone(), lease.epoch))
             })
             .or_else(|| {
-                let item = self.store.listed_task(task_id)?;
+                let item = self.listed_task(task_id)?;
                 item.lease
                     .as_ref()
                     .map(|lease| (item.task.status.clone(), lease.epoch))
@@ -753,7 +958,12 @@ impl App {
             }
         }
         // The stream reports the change too; reading now shows it sooner.
-        self.store.invalidate([Query::Tasks, Query::OpenChanges]);
+        self.store.invalidate_where(|query| {
+            matches!(
+                query,
+                Query::Tasks(_) | Query::Attention(_) | Query::OpenChanges(_)
+            )
+        });
         if let Some(task) = task {
             self.store.invalidate([
                 Query::Task(task),
@@ -773,7 +983,8 @@ impl App {
                 self.store.invalidate_all();
             }
             StreamEvent::Commit(commit) => {
-                self.store.invalidate(sync::affected(&commit));
+                let affected = sync::affected(&commit);
+                self.store.invalidate_where(|query| affected.touches(query));
             }
             StreamEvent::Unreadable => self.store.invalidate_all(),
             StreamEvent::Lost(reason) | StreamEvent::Retrying(reason) => {
@@ -797,10 +1008,18 @@ impl App {
     fn move_by(&mut self, delta: isize) {
         let (needs, tasks) = self.home_keys();
         let store = &self.store;
+        let more = self.loaded_tasks().is_some_and(|pages| pages.more);
         match self.screens.last_mut() {
             Some(Screen::Home(home)) => match home.pane {
                 Pane::NeedsYou => home.needs.move_by(delta, &needs),
-                Pane::Tasks => home.tasks.move_by(delta, &tasks),
+                Pane::Tasks => {
+                    home.tasks.move_by(delta, &tasks);
+                    // Reaching the end of the loaded tasks loads the next page.
+                    let at_end = home.tasks.index(tasks.iter().copied()) + 1 >= tasks.len();
+                    if delta > 0 && at_end && more && 1 + home.more_pages < MAX_TASK_PAGES {
+                        home.more_pages += 1;
+                    }
+                }
             },
             Some(Screen::Task(view)) => match view.tab {
                 Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
@@ -811,6 +1030,15 @@ impl App {
                 view.history.move_by(delta, &keys);
             }
             Some(Screen::Help) | None => {}
+        }
+    }
+
+    /// Notes the task list that answered, to keep showing it while the next
+    /// one loads.
+    fn remember_shown(&mut self) {
+        let list = self.task_list();
+        if self.store.task_list(&list).is_some() {
+            self.home_mut().shown = Some(list);
         }
     }
 
@@ -857,6 +1085,31 @@ impl App {
     }
 }
 
+/// The item whose name is `wanted`, ignoring case, or else the only one whose
+/// name or ID starts with it.
+fn find<'a, T>(
+    items: &'a [T],
+    wanted: &str,
+    identity: impl Fn(&T) -> (&String, Uuid),
+) -> Result<&'a T, &'static str> {
+    let wanted = wanted.to_lowercase();
+    if let Some(item) = items
+        .iter()
+        .find(|item| identity(item).0.to_lowercase() == wanted)
+    {
+        return Ok(item);
+    }
+    let mut matches = items.iter().filter(|item| {
+        let (name, id) = identity(item);
+        name.to_lowercase().starts_with(&wanted) || id.to_string().starts_with(&wanted)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(item), None) => Ok(item),
+        (None, _) => Err("no such"),
+        (Some(_), Some(_)) => Err("more than one"),
+    }
+}
+
 fn change_keys(store: &Store, task: TaskId) -> Vec<ChangeId> {
     store.changes(task).iter().map(|change| change.id).collect()
 }
@@ -890,8 +1143,8 @@ mod tests {
     use super::{App, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent, StreamStatus};
     use crate::core::{
         action::Action,
-        fixtures::{change, entry, task},
-        query::{Answer, Query},
+        fixtures::{change, entry, project, repository, task},
+        query::{Answer, Query, Scope, TaskList, TaskPages},
     };
 
     fn app(capabilities: &[&str], tasks: Vec<TaskListItem>) -> App {
@@ -905,9 +1158,11 @@ mod tests {
                 capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
             }),
         );
-        app.store.seed(Query::Tasks, Answer::Tasks(tasks));
-        app.store
-            .seed(Query::OpenChanges, Answer::OpenChanges(Vec::new()));
+        app.seed_tasks(tasks);
+        app.store.seed(
+            Query::OpenChanges(Scope::default()),
+            Answer::OpenChanges(Vec::new()),
+        );
         app
     }
 
@@ -1027,7 +1282,7 @@ mod tests {
         let fetched: Vec<Query> = effects
             .iter()
             .filter_map(|effect| match effect {
-                Effect::Fetch(fetch) => Some(fetch.query),
+                Effect::Fetch(fetch) => Some(fetch.query.clone()),
                 _ => None,
             })
             .collect();
@@ -1036,7 +1291,7 @@ mod tests {
         }
 
         press(&mut app, &[Action::Back]);
-        assert!(app.store.load(Query::Task(id)).is_none());
+        assert!(app.store.load(&Query::Task(id)).is_none());
     }
 
     #[test]
@@ -1089,15 +1344,12 @@ mod tests {
 
         // A task created meanwhile lands above the selection.
         let new = task("new", "ready", None);
-        app.store.seed(
-            Query::Tasks,
-            Answer::Tasks(vec![new.clone(), a.clone(), b, c.clone()]),
-        );
+        app.seed_tasks(vec![new.clone(), a.clone(), b, c.clone()]);
         app.update(Msg::Tick(app.now));
         assert_eq!(app.selected_task(), Some(ids[1]), "still b");
 
         // b is deleted: its neighbour takes the selection, not a task above.
-        app.store.seed(Query::Tasks, Answer::Tasks(vec![new, a, c]));
+        app.seed_tasks(vec![new, a, c]);
         app.update(Msg::Tick(app.now));
         assert_eq!(app.selected_task(), Some(ids[2]));
     }
@@ -1112,10 +1364,7 @@ mod tests {
         assert_eq!(app.selected_task(), Some(failed_id));
 
         // A stuck lease ranks above a failure.
-        app.store.seed(
-            Query::Tasks,
-            Answer::Tasks(vec![failed, task("stuck", "claimed", Some(-5))]),
-        );
+        app.seed_tasks(vec![failed, task("stuck", "claimed", Some(-5))]);
         app.update(Msg::Tick(app.now));
 
         assert_eq!(app.needs()[0].title, "stuck");
@@ -1220,6 +1469,127 @@ mod tests {
         });
 
         assert!(matches!(app.screen(), Screen::Home(_)));
+    }
+
+    fn fetched(effects: &[Effect]) -> Vec<Query> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Fetch(fetch) => Some(fetch.query.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Opens a prompt, replaces whatever it holds with `text`, and submits.
+    fn type_in(app: &mut App, open: Action, text: &str) -> Vec<Effect> {
+        let mut actions = vec![open];
+        actions.extend(std::iter::repeat_n(Action::Erase, 100));
+        actions.extend(text.chars().map(Action::Input));
+        actions.push(Action::Submit);
+        press(app, &actions)
+    }
+
+    #[test]
+    fn scrolling_past_the_last_task_loads_the_next_page_and_keeps_the_list_shown() {
+        let first = vec![task("a", "ready", None), task("b", "ready", None)];
+        let mut app = app(&[], first.clone());
+        let list = app.task_list();
+        app.store.seed(
+            Query::Tasks(list.clone()),
+            Answer::Tasks(TaskPages {
+                tasks: first.clone(),
+                more: true,
+            }),
+        );
+        press(&mut app, &[Action::NextPane]);
+        assert_eq!(app.home().more_pages, 0, "not at the end yet");
+
+        // Reaching the last loaded task asks for the next page.
+        let effects = press(&mut app, &[Action::Down]);
+
+        let next = TaskList { pages: 2, ..list };
+        assert_eq!(app.task_list(), next);
+        assert!(fetched(&effects).contains(&Query::Tasks(next.clone())));
+        assert_eq!(
+            app.visible_tasks().len(),
+            2,
+            "the first page stays while the next loads"
+        );
+
+        let mut both = first;
+        both.push(task("c", "ready", None));
+        app.store.seed(
+            Query::Tasks(next),
+            Answer::Tasks(TaskPages {
+                tasks: both,
+                more: false,
+            }),
+        );
+        app.update(Msg::Tick(app.now));
+        assert_eq!(app.visible_tasks().len(), 3);
+        assert_eq!(app.selected_task(), Some(app.visible_tasks()[1].task.id));
+    }
+
+    #[test]
+    fn a_project_or_repository_scopes_every_list() {
+        let mut app = app(&[], Vec::new());
+        let acme = project("acme");
+        let other = project("other");
+        let web = repository(acme.id, "web");
+        let acme_id = acme.id;
+        let web_id = web.id;
+        app.store
+            .seed(Query::Projects, Answer::Projects(vec![acme, other]));
+        app.store
+            .seed(Query::Repositories, Answer::Repositories(vec![web]));
+
+        let effects = type_in(&mut app, Action::Palette, "project ACME");
+
+        let scope = Scope {
+            project: Some(acme_id),
+            repository: None,
+        };
+        assert_eq!(app.scope, scope);
+        assert_eq!(app.scope_label().as_deref(), Some("project acme"));
+        let fetched = fetched(&effects);
+        assert!(fetched.contains(&Query::Attention(scope)), "{fetched:?}");
+        assert!(fetched.contains(&Query::OpenChanges(scope)), "{fetched:?}");
+        assert!(
+            fetched.contains(&Query::Tasks(app.task_list())),
+            "{fetched:?}"
+        );
+
+        type_in(&mut app, Action::Palette, "repo web");
+        assert_eq!(app.scope.repository, Some(web_id));
+        assert_eq!(app.scope_label().as_deref(), Some("repo web"));
+
+        type_in(&mut app, Action::Palette, "project nope");
+        assert!(app.toast.as_ref().unwrap().error);
+        assert_eq!(app.scope.repository, Some(web_id), "a typo changes nothing");
+
+        type_in(&mut app, Action::Palette, "all");
+        assert_eq!(app.scope, Scope::default());
+    }
+
+    #[test]
+    fn a_filter_narrows_the_list_on_the_server_and_a_bad_one_changes_nothing() {
+        let mut app = app(&[], vec![task("login", "failed", None)]);
+
+        type_in(
+            &mut app,
+            Action::Filter,
+            "status:failed tag:team=payments login",
+        );
+
+        let list = app.task_list();
+        assert_eq!(list.status.as_deref(), Some("failed"));
+        assert_eq!(list.tag.as_deref(), Some("team=payments"));
+        assert_eq!(app.home().filter.words, ["login"]);
+
+        type_in(&mut app, Action::Filter, "status:sleeping");
+        assert!(app.toast.as_ref().unwrap().error);
+        assert_eq!(app.task_list(), list);
     }
 
     #[test]

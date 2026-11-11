@@ -7,6 +7,7 @@ mod delete;
 mod groups;
 mod logs;
 mod me;
+mod operations;
 mod organizations;
 mod projects;
 mod repositories;
@@ -99,7 +100,13 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/repositories/{repository_id}",
-            get(repositories::get::handler).delete(delete::repository),
+            get(repositories::get::handler)
+                .patch(repositories::update::handler)
+                .delete(delete::repository),
+        )
+        .route(
+            "/repositories/{repository_id}/head",
+            get(repositories::head::handler),
         )
         .route(
             "/repositories/{repository_id}/connection",
@@ -123,9 +130,28 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
+        .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
+        .route(
+            "/tasks/{task_id}/dependencies/{depends_on_task_id}",
+            put(tasks::dependencies::add).delete(tasks::dependencies::remove),
+        )
+        .route("/dependencies", get(tasks::dependencies::list))
+        .route("/reports/interventions", get(operations::interventions))
+        .route("/dead-letters", get(operations::dead_letters))
+        .route("/dead-letters/{delivery_id}/retry", post(operations::retry))
         .route("/tasks/{task_id}/changes", post(changes::propose::handler))
         .route("/changes", get(changes::list::handler))
         .route("/changes/{change_id}", get(changes::get::handler))
+        .route(
+            "/changes/{change_id}/integration",
+            get(changes::integration::handler),
+        )
+        .route("/changes/{change_id}/diff", get(changes::diff::handler))
+        .route(
+            "/changes/{change_id}/approve",
+            post(changes::review::approve),
+        )
+        .route("/changes/{change_id}/reject", post(changes::review::reject))
         .route("/logs", get(logs::list))
         .route("/logs/stream", get(logs::stream))
         .route("/logs/{entry_id}", get(logs::get))

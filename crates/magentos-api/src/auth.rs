@@ -56,6 +56,8 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/changes")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
+            | ("GET", "/changes/{change_id}/integration")
+            | ("GET", "/changes/{change_id}/diff")
     )
 }
 
@@ -198,6 +200,8 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/changes"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
+            (Method::GET, "/v1/changes/{change_id}/integration"),
+            (Method::GET, "/v1/changes/{change_id}/diff"),
         ] {
             assert!(agent_may_call(&method, route), "{method} {route}");
         }
@@ -209,6 +213,23 @@ mod tests {
             (Method::POST, "/v1/agents/{agent_id}/tokens"),
             (Method::PATCH, "/v1/agents/{agent_id}"),
             (Method::PATCH, "/v1/projects/{project_id}"),
+            (Method::PATCH, "/v1/repositories/{repository_id}"),
+            (Method::GET, "/v1/repositories/{repository_id}/head"),
+            (Method::GET, "/v1/dependencies"),
+            (
+                Method::PUT,
+                "/v1/tasks/{task_id}/dependencies/{depends_on_task_id}",
+            ),
+            (
+                Method::DELETE,
+                "/v1/tasks/{task_id}/dependencies/{depends_on_task_id}",
+            ),
+            (Method::POST, "/v1/changes/{change_id}/approve"),
+            (Method::POST, "/v1/changes/{change_id}/reject"),
+            (Method::POST, "/v1/tasks/{task_id}/requeue"),
+            (Method::GET, "/v1/reports/interventions"),
+            (Method::GET, "/v1/dead-letters"),
+            (Method::POST, "/v1/dead-letters/{delivery_id}/retry"),
             (Method::GET, "/v1/logs"),
             (Method::GET, ""),
         ] {

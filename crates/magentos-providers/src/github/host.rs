@@ -15,9 +15,9 @@ use super::{
     DEFAULT_API_ROOT, GithubAdapter, array, endpoint, malformed, parse_repository, string_field,
 };
 use crate::{
-    BaseRelation, BranchInspection, CheckConclusion, CheckRun, CheckStatus, GitHostAdapter,
-    MergeMethod, MergeOutcome, NewPullRequest, ProviderError, PullRequest, PullRequestState,
-    TrackerContext,
+    BaseRelation, BranchInspection, ChangedFile, CheckConclusion, CheckRun, CheckStatus,
+    ComparedCommit, Comparison, GitHostAdapter, MergeMethod, MergeOutcome, NewPullRequest,
+    ProviderError, PullRequest, PullRequestState, TrackerContext,
 };
 
 const CHECK_RUNS_PER_PAGE: u32 = 100;
@@ -25,6 +25,8 @@ const CHECK_RUNS_PER_PAGE: u32 = 100;
 /// because a missing run could hide a failing check.
 const MAX_CHECK_RUN_PAGES: u32 = 5;
 const MAX_TITLE_CHARS: usize = 256;
+/// Files GitHub lists in one comparison; it leaves out the rest.
+const MAX_COMPARED_FILES: usize = 300;
 
 #[async_trait]
 impl GitHostAdapter for GithubAdapter {
@@ -53,16 +55,14 @@ impl GitHostAdapter for GithubAdapter {
         Ok(target)
     }
 
-    async fn inspect_branch(
+    async fn branch_head(
         &self,
         context: &TrackerContext,
         target: &str,
         branch: &str,
-        base_sha: &str,
-    ) -> Result<BranchInspection, ProviderError> {
+    ) -> Result<String, ProviderError> {
         let (owner, repository) = parse_repository(target)?;
         validate_branch_name(branch).map_err(invalid)?;
-        validate_git_sha(base_sha).map_err(invalid)?;
         let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
 
         let mut segments = vec!["repos", owner, repository, "git", "ref", "heads"];
@@ -72,13 +72,26 @@ impl GitHostAdapter for GithubAdapter {
             .send(self.request(context, endpoint(&root, &segments)?)?)
             .await?
             .json()?;
-        let head_sha = reference
+        Ok(reference
             .get("object")
             .and_then(|object| object.get("sha"))
             .and_then(Value::as_str)
             .filter(|sha| validate_git_sha(sha).is_ok())
             .ok_or_else(|| malformed("object.sha"))?
-            .to_ascii_lowercase();
+            .to_ascii_lowercase())
+    }
+
+    async fn inspect_branch(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<BranchInspection, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_git_sha(base_sha).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let head_sha = self.branch_head(context, target, branch).await?;
 
         // Compare against the commit just read, not the branch name, so a push
         // between the two calls cannot make the relation describe another commit.
@@ -231,6 +244,23 @@ impl GitHostAdapter for GithubAdapter {
         )))
     }
 
+    async fn compare(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<Comparison, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_git_sha(base_sha).map_err(invalid)?;
+        validate_git_sha(head_sha).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let basehead = format!("{base_sha}...{head_sha}");
+        let url = endpoint(&root, &["repos", owner, repository, "compare", &basehead])?;
+        let body = self.http.send(self.request(context, url)?).await?.json()?;
+        comparison_from_json(&body)
+    }
+
     async fn merge_pull_request(
         &self,
         context: &TrackerContext,
@@ -323,6 +353,57 @@ fn pull_request_from_json(value: &Value) -> Result<PullRequest, ProviderError> {
         head_branch: string_field(head, "ref")?.to_owned(),
         base_branch: string_field(base, "ref")?.to_owned(),
         mergeable: value.get("mergeable").and_then(Value::as_bool),
+        // GitHub fills it for open pull requests too, with a trial merge.
+        merge_commit_sha: value
+            .get("merge_commit_sha")
+            .and_then(Value::as_str)
+            .filter(|_| state == PullRequestState::Merged)
+            .map(str::to_ascii_lowercase),
+    })
+}
+
+fn comparison_from_json(value: &Value) -> Result<Comparison, ProviderError> {
+    let commits = value
+        .get("commits")
+        .ok_or_else(|| malformed("commits"))
+        .and_then(array)?
+        .iter()
+        .map(|commit| {
+            let message = commit
+                .get("commit")
+                .and_then(|commit| string_field(commit, "message").ok())
+                .unwrap_or_default();
+            Ok(ComparedCommit {
+                sha: string_field(commit, "sha")?.to_ascii_lowercase(),
+                summary: message.lines().next().unwrap_or_default().to_owned(),
+                author: commit
+                    .get("commit")
+                    .and_then(|commit| commit.get("author"))
+                    .and_then(|author| author.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            })
+        })
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    let files = match value.get("files") {
+        Some(files) => array(files)?
+            .iter()
+            .map(|file| {
+                Ok(ChangedFile {
+                    path: string_field(file, "filename")?.to_owned(),
+                    status: string_field(file, "status")?.to_owned(),
+                    additions: file.get("additions").and_then(Value::as_u64).unwrap_or(0),
+                    deletions: file.get("deletions").and_then(Value::as_u64).unwrap_or(0),
+                    patch: file.get("patch").and_then(Value::as_str).map(str::to_owned),
+                })
+            })
+            .collect::<Result<Vec<_>, ProviderError>>()?,
+        None => Vec::new(),
+    };
+    Ok(Comparison {
+        truncated: files.len() >= MAX_COMPARED_FILES,
+        commits,
+        files,
     })
 }
 
@@ -483,6 +564,27 @@ mod tests {
         assert_eq!(inspection.ahead_by, 3);
         assert_eq!(inspection.behind_by, 0);
         assert_eq!(inspection.verify_result(HEAD), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_branch_head_is_the_commit_its_ref_points_to() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/git/ref/heads/release/2026"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "ref": "refs/heads/release/2026",
+                "object": {"sha": HEAD.to_ascii_uppercase(), "type": "commit"},
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let head = adapter()
+            .branch_head(&context(&server), "acme/app", "release/2026")
+            .await
+            .unwrap();
+
+        assert_eq!(head, HEAD);
     }
 
     #[tokio::test]
@@ -779,6 +881,91 @@ mod tests {
         assert_eq!(open.mergeable, Some(true));
         assert_eq!(closed.state, PullRequestState::Closed);
         assert_eq!(closed.mergeable, None, "null means still being computed");
+    }
+
+    #[tokio::test]
+    async fn only_a_merged_pull_request_reports_its_merge_commit() {
+        let server = MockServer::start().await;
+        let mut open = pull_json(11, "open");
+        open["merge_commit_sha"] = json!("D".repeat(40));
+        let mut merged = pull_json(12, "closed");
+        merged["merged"] = json!(true);
+        merged["merge_commit_sha"] = json!("D".repeat(40));
+        for (number, body) in [(11, open), (12, merged)] {
+            Mock::given(method("GET"))
+                .and(path(format!("/repos/acme/app/pulls/{number}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+
+        let open = adapter()
+            .get_pull_request(&context(&server), "acme/app", 11)
+            .await
+            .unwrap();
+        let merged = adapter()
+            .get_pull_request(&context(&server), "acme/app", 12)
+            .await
+            .unwrap();
+
+        assert_eq!(open.merge_commit_sha, None, "an open one has a trial merge");
+        assert_eq!(merged.merge_commit_sha, Some("d".repeat(40)));
+    }
+
+    #[tokio::test]
+    async fn a_comparison_lists_commits_and_files_with_their_patches() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/compare/{BASE}...{HEAD}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "ahead",
+                "commits": [{
+                    "sha": HEAD.to_ascii_uppercase(),
+                    "commit": {
+                        "message": "Fix the parser\n\nIt dropped the last token.",
+                        "author": {"name": "agent"},
+                    },
+                }],
+                "files": [
+                    {"filename": "src/parse.rs", "status": "modified", "additions": 3,
+                     "deletions": 1, "patch": "@@ -1 +1,3 @@"},
+                    {"filename": "logo.png", "status": "added", "additions": 0, "deletions": 0},
+                ],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let comparison = adapter()
+            .compare(&context(&server), "acme/app", BASE, HEAD)
+            .await
+            .unwrap();
+
+        assert_eq!(comparison.commits.len(), 1);
+        assert_eq!(comparison.commits[0].sha, HEAD);
+        assert_eq!(comparison.commits[0].summary, "Fix the parser");
+        assert_eq!(comparison.commits[0].author.as_deref(), Some("agent"));
+        assert_eq!(comparison.files.len(), 2);
+        assert_eq!(comparison.files[0].path, "src/parse.rs");
+        assert_eq!(comparison.files[0].additions, 3);
+        assert_eq!(comparison.files[0].patch.as_deref(), Some("@@ -1 +1,3 @@"));
+        assert_eq!(
+            comparison.files[1].patch, None,
+            "binary files have no patch"
+        );
+        assert!(!comparison.truncated);
+    }
+
+    #[tokio::test]
+    async fn comparing_unsafe_commits_is_refused_without_a_request() {
+        let server = MockServer::start().await;
+
+        let result = adapter()
+            .compare(&context(&server), "acme/app", "main", HEAD)
+            .await;
+
+        assert!(matches!(result, Err(ProviderError::InvalidRequest(_))));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

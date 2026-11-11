@@ -10,7 +10,9 @@ use uuid::Uuid;
 mod agents;
 mod change_log;
 mod changes;
+mod dependencies;
 mod groups;
+mod operations;
 mod session;
 mod tags;
 mod tracker;
@@ -18,7 +20,9 @@ mod tracker;
 pub use agents::*;
 pub use change_log::*;
 pub use changes::*;
+pub use dependencies::*;
 pub use groups::*;
+pub use operations::*;
 pub use session::*;
 pub use tags::*;
 pub use tracker::{
@@ -515,8 +519,86 @@ pub struct RepositoryResponse {
     pub default_ref: String,
     /// Optional connection used for authenticated Git access.
     pub connection_id: Option<ConnectionId>,
+    /// Approvals a change needs before the worker merges it.
+    #[serde(default = "default_required_approvals")]
+    pub required_approvals: u32,
+    /// How the worker merges a change's pull request: `merge`, `squash`, or
+    /// `rebase`.
+    #[serde(default = "default_merge_method")]
+    pub merge_method: String,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
+}
+
+/// Where a repository's default ref points on its Git host, read when asked:
+/// the base a new task starts from.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RepositoryHeadResponse {
+    /// Repository read.
+    pub repository_id: RepositoryId,
+    /// The repository's default ref.
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    /// Commit the ref pointed to when it was read.
+    pub sha: String,
+    /// Connection the host was read through; its tracker lists the issues.
+    pub connection_id: ConnectionId,
+    /// The host's name for the repository, such as `acme/app`.
+    pub target: String,
+}
+
+/// Approvals a repository requires unless the operator set another number.
+pub const DEFAULT_REQUIRED_APPROVALS: u32 = 1;
+/// Most approvals a repository may require.
+pub const MAX_REQUIRED_APPROVALS: u32 = 10;
+/// Ways the worker may merge a pull request.
+pub const MERGE_METHODS: [&str; 3] = ["merge", "squash", "rebase"];
+
+fn default_required_approvals() -> u32 {
+    DEFAULT_REQUIRED_APPROVALS
+}
+
+fn default_merge_method() -> String {
+    MERGE_METHODS[0].to_owned()
+}
+
+/// Request for changing a repository's integration policy. Omitted fields
+/// stay as they are; the new policy applies to the next decision the worker
+/// makes, including for changes already open.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRepositoryRequest {
+    /// Approvals a change needs before the worker merges it, from 0 to 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_approvals: Option<u32>,
+    /// `merge`, `squash`, or `rebase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_method: Option<String>,
+}
+
+/// Verifies a repository policy update.
+pub fn validate_update_repository(
+    request: &UpdateRepositoryRequest,
+) -> Result<(), ValidationError> {
+    if request
+        .required_approvals
+        .is_some_and(|approvals| approvals > MAX_REQUIRED_APPROVALS)
+    {
+        return Err(ValidationError::InvalidRequiredApprovals);
+    }
+    if request
+        .merge_method
+        .as_deref()
+        .is_some_and(|method| !MERGE_METHODS.contains(&method))
+    {
+        return Err(ValidationError::InvalidMergeMethod);
+    }
+    if request.required_approvals.is_none() && request.merge_method.is_none() {
+        return Err(ValidationError::Required(
+            "required_approvals or merge_method",
+        ));
+    }
+    Ok(())
 }
 
 /// Filters for listing repositories.
@@ -621,6 +703,18 @@ pub struct TaskResponse {
     pub version: i64,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
+    /// Claims made so far; each claim uses one attempt.
+    #[serde(default)]
+    pub attempts: u32,
+    /// Claims allowed before the task fails for good.
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: u32,
+}
+
+/// Attempts a task allows unless created with another limit; also what an
+/// outcome stored before the field existed reads as.
+fn default_max_attempts() -> u32 {
+    3
 }
 
 /// Request for acquiring a time-limited task lease.
@@ -699,6 +793,21 @@ pub struct LeaseResponse {
     /// Model the holder declared when it claimed the task, as it was then.
     #[serde(default)]
     pub holder_model: Option<String>,
+    /// When the holder last claimed or renewed the lease; absent for leases
+    /// written before the field existed. With `expires_at` it gives the
+    /// duration granted, and so when the holder should have renewed.
+    #[serde(default)]
+    pub renewed_at: Option<DateTime<Utc>>,
+}
+
+impl LeaseResponse {
+    /// When the holder should renew: the last third of the duration granted
+    /// at its last call. `None` without [`LeaseResponse::renewed_at`].
+    pub fn renew_before(&self) -> Option<DateTime<Utc>> {
+        let renewed_at = self.renewed_at?;
+        let granted = (self.expires_at - renewed_at).num_seconds();
+        Some(self.expires_at - chrono::Duration::seconds(granted / 3))
+    }
 }
 
 /// A task together with the authority chain that governs it.
@@ -868,6 +977,21 @@ pub enum ValidationError {
     /// A project's lease cap was outside the allowed range.
     #[error("max_lease_seconds must be between 60 and 1800")]
     InvalidMaxLeaseSeconds,
+    /// A repository asked for more approvals than a policy may require.
+    #[error("required_approvals must be between 0 and 10")]
+    InvalidRequiredApprovals,
+    /// A repository named a merge method the worker does not know.
+    #[error("merge_method must be merge, squash, or rebase")]
+    InvalidMergeMethod,
+    /// A review note was too long.
+    #[error("a review note must be at most 2000 characters")]
+    InvalidReviewNote,
+    /// A requeue asked for no attempts, or too many.
+    #[error("extra_attempts must be between 1 and 10")]
+    InvalidExtraAttempts,
+    /// A report asked for no days, or too many.
+    #[error("days must be between 1 and 90")]
+    InvalidReportDays,
     /// A source baseline was not a supported Git object ID.
     #[error("base_sha must be a 40- or 64-character hexadecimal Git object ID")]
     InvalidGitSha,

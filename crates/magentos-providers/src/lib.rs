@@ -16,9 +16,9 @@ pub use adapter::{TrackerAdapter, TrackerRegistry};
 pub use context::TrackerContext;
 pub use error::ProviderError;
 pub use git_host::{
-    BaseRelation, BranchCheckError, BranchInspection, CheckConclusion, CheckRun, CheckStatus,
-    GitHostAdapter, GitHostRegistry, MergeMethod, MergeOutcome, NewPullRequest, PullRequest,
-    PullRequestState,
+    BaseRelation, BranchCheckError, BranchInspection, ChangedFile, CheckConclusion, CheckRun,
+    CheckStatus, ComparedCommit, Comparison, GitHostAdapter, GitHostRegistry, MergeMethod,
+    MergeOutcome, NewPullRequest, PullRequest, PullRequestState,
 };
 pub use github::GithubAdapter;
 pub use http::TrackerHttp;

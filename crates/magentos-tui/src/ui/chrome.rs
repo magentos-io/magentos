@@ -10,14 +10,16 @@ use ratatui::{
 use magentos_contracts::Principal;
 use magentos_ops::Danger;
 
+use magentos_ops::Operation;
+
 use super::{
-    Chrome,
-    keymap::{NORMAL, Scope},
+    Chrome, format,
+    keymap::{self, NORMAL, Scope},
     theme::Theme,
 };
 use crate::core::{
-    action::Action,
-    app::{App, DESTRUCTIVE_WORD, Prompt, Purpose, Screen, StreamStatus},
+    action::{Action, View},
+    app::{App, Prompt, Purpose, Screen, StreamStatus, confirm_word},
 };
 
 /// The top bar: where the console points, who it acts as, and liveness.
@@ -52,6 +54,24 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, chrome: &Chrome, theme: 
     if needs > 0 {
         spans.push(Span::styled(format!("   {needs} need you"), theme.warn));
     }
+    if let Some(report) = app.store.report() {
+        // The last week of interventions, and the fortnight's ratio.
+        let week: Vec<u32> = report
+            .days
+            .iter()
+            .rev()
+            .take(7)
+            .rev()
+            .map(|day| day.interventions)
+            .collect();
+        spans.push(Span::styled(
+            format!("   ◆ {}", super::report::sparkline(&week)),
+            theme.mark,
+        ));
+        if let Some(ratio) = report.per_integrated {
+            spans.push(Span::styled(format!(" {ratio:.2}/merge"), theme.dim));
+        }
+    }
     if !app.running.is_empty() {
         spans.push(Span::styled(
             format!("   {} running", app.running.len()),
@@ -70,6 +90,91 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, chrome: &Chrome, theme: 
     );
 }
 
+/// The second bar: the views by key, or where a deeper screen sits.
+pub fn tabs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let mut spans = vec![Span::raw(" ")];
+    match app.screen() {
+        Screen::Home(home) => {
+            for (key, view) in View::ALL.into_iter().enumerate() {
+                let style = if view == home.view {
+                    theme.focus
+                } else {
+                    theme.dim
+                };
+                spans.push(Span::styled(format!("{} ", key + 1), theme.dim));
+                spans.push(Span::styled(format!("{}   ", view.name()), style));
+            }
+            spans.push(Span::styled("◆", theme.mark));
+            spans.push(Span::styled(" counts as an intervention", theme.dim));
+        }
+        screen => {
+            spans.push(Span::styled(
+                format!("{} › ", app.home().view.name()),
+                theme.dim,
+            ));
+            spans.extend(crumb(app, screen, theme));
+            spans.push(Span::styled("   esc back", theme.dim));
+        }
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// What a screen above the views shows, as the tab bar names it.
+fn crumb(app: &App, screen: &Screen, theme: &Theme) -> Vec<Span<'static>> {
+    let task = |id: magentos_contracts::TaskId| {
+        let short = format::short(&id.0.to_string()).to_owned();
+        match app
+            .store
+            .task(id)
+            .map(|detail| &detail.task)
+            .or_else(|| app.listed_task(id).map(|item| &item.task))
+        {
+            Some(task) => vec![
+                Span::raw(format!("{short}  {}  ", task.title)),
+                Span::styled(format!("[{}]", task.status), theme.status(&task.status)),
+            ],
+            None => vec![Span::raw(short)],
+        }
+    };
+    match screen {
+        Screen::Import(view) => vec![Span::raw(format!(
+            "import issues into {}",
+            app.repository_name(view.repository)
+        ))],
+        Screen::Task(view) => task(view.id),
+        Screen::Lease(view) => {
+            let mut spans = task(view.task);
+            if let Some(lease) = app.lease_of(view.task) {
+                let (text, style) = if lease.expires_at <= app.now {
+                    (
+                        format!("lapsed {}", format::ago(app.now, lease.expires_at)),
+                        theme.danger,
+                    )
+                } else {
+                    let since = lease.renewed_at.unwrap_or(lease.expires_at);
+                    (
+                        format!("silent {}", format::span(app.now - since)),
+                        theme.warn,
+                    )
+                };
+                spans.push(Span::raw(format!(
+                    "  {}  ",
+                    app.agent_name(lease.holder_id)
+                )));
+                spans.push(Span::styled(text, style));
+            }
+            spans
+        }
+        Screen::Change(view) => vec![Span::raw(format!(
+            "{} › change {}",
+            format::short(&view.task.0.to_string()),
+            format::short(&view.id.0.to_string())
+        ))],
+        Screen::Help => vec![Span::raw("Help")],
+        Screen::Home(_) => Vec::new(),
+    }
+}
+
 /// The bottom bar: the latest message, or the keys that matter here.
 pub fn footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let line = match &app.toast {
@@ -85,18 +190,64 @@ pub fn footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 fn hints(app: &App, theme: &Theme) -> Line<'static> {
     // The keys worth a reminder on each screen; help lists them all.
     let (place, shown): (Scope, &[Action]) = match app.screen() {
+        Screen::Home(home) if home.view == View::Report => (
+            Scope::Home,
+            &[
+                Action::Open,
+                Action::Requeue,
+                Action::Refresh,
+                Action::Palette,
+                Action::Help,
+                Action::Quit,
+            ],
+        ),
+        Screen::Home(home) if home.view == View::Graph => (
+            Scope::Home,
+            &[
+                Action::Open,
+                Action::Requeue,
+                Action::Palette,
+                Action::Help,
+                Action::Quit,
+            ],
+        ),
+        Screen::Home(home) if home.view == View::Queues => (
+            Scope::Home,
+            &[
+                Action::Open,
+                Action::Approve,
+                Action::Reject,
+                Action::Palette,
+                Action::Help,
+                Action::Quit,
+            ],
+        ),
         Screen::Home(_) => (
             Scope::Home,
             &[
                 Action::Open,
                 Action::NextPane,
+                Action::Approve,
+                Action::Requeue,
                 Action::Release,
+                Action::Wait,
                 Action::Delete,
-                Action::Tag,
                 Action::Filter,
                 Action::Palette,
                 Action::Help,
                 Action::Quit,
+            ],
+        ),
+        Screen::Lease(_) => (
+            Scope::Lease,
+            &[
+                Action::Back,
+                Action::Release,
+                Action::Wait,
+                Action::DisableAgent,
+                Action::FullLog,
+                Action::Copy,
+                Action::Help,
             ],
         ),
         Screen::Task(_) => (
@@ -116,29 +267,40 @@ fn hints(app: &App, theme: &Theme) -> Line<'static> {
             Scope::Change,
             &[
                 Action::Back,
-                Action::Copy,
-                Action::CopyCommit,
-                Action::Palette,
+                Action::Approve,
+                Action::Reject,
+                Action::NextFile,
+                Action::NextHunk,
+                Action::WideDiff,
+                Action::NextPane,
+                Action::CopyCheckout,
                 Action::Help,
-                Action::Quit,
             ],
         ),
         Screen::Help => return Line::styled(" esc back   q quit", theme.dim),
+        Screen::Import(_) => {
+            return Line::styled(
+                " ⏎ make a task of the issue   j k move   y copy its id   esc back",
+                theme.dim,
+            );
+        }
     };
     let mut spans = vec![Span::raw(" ")];
     for binding in NORMAL.iter().filter(|binding| {
         !binding.keys.is_empty() && shown.contains(&binding.action) && binding.scope.covers(place)
     }) {
         spans.push(Span::styled(format!(" {} ", binding.keys), theme.badge));
-        spans.push(Span::styled(format!(" {}  ", binding.help), theme.dim));
+        spans.push(Span::styled(format!(" {}", binding.help), theme.dim));
+        if keymap::intervenes(binding.action) {
+            spans.push(Span::styled(" ◆", theme.mark));
+        }
+        spans.push(Span::raw("  "));
     }
     Line::from(spans)
 }
 
 /// The open prompt, drawn over the screen.
-pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
-    let area = centered(frame.area(), 92, 8);
-    frame.render_widget(Clear, area);
+pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
     let (title, lines) = match prompt {
         Prompt::Confirm {
             operation,
@@ -149,25 +311,43 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
             let ask = match spec.danger {
                 Danger::Destructive => Line::from(vec![
                     Span::raw("This cannot be undone. Type "),
-                    Span::styled(DESTRUCTIVE_WORD, theme.danger),
+                    Span::styled(confirm_word(operation), theme.danger),
                     Span::raw(" and press enter: "),
                     Span::styled(typed.clone(), theme.accent),
                     Span::styled("▏", theme.accent),
                 ]),
-                Danger::Confirm | Danger::Safe => Line::from(vec![
-                    Span::styled("y", theme.badge),
-                    Span::raw(" confirm   "),
-                    Span::styled("esc", theme.badge),
-                    Span::raw(" cancel"),
-                ]),
+                Danger::Confirm | Danger::Safe => {
+                    let mut keys = vec![Span::styled(" y ", theme.badge), Span::raw(" confirm   ")];
+                    if matches!(operation, Operation::ReleaseTask { .. }) {
+                        keys.extend([
+                            Span::styled(" w ", theme.badge),
+                            Span::raw(" wait instead   "),
+                        ]);
+                    }
+                    keys.extend([Span::styled(" esc ", theme.badge), Span::raw(" cancel")]);
+                    Line::from(keys)
+                }
             };
-            let lines = vec![
-                Line::raw(capitalize(&operation.to_string())),
-                Line::raw(""),
-                ask,
-                Line::raw(""),
-                Line::styled(format!("key {key}"), theme.dim),
-            ];
+            let mut lines = vec![Line::raw(capitalize(&operation.to_string()))];
+            if spec.intervention {
+                lines.push(Line::from(vec![
+                    Span::styled("◆ ", theme.mark),
+                    Span::styled("counts as an intervention", theme.dim),
+                ]));
+            }
+            lines.push(Line::raw(""));
+            lines.extend(consequences(operation, app, theme));
+            lines.extend([Line::raw(""), ask, Line::raw("")]);
+            if let Some(command) = operation.command() {
+                // Wrapped here so the box is tall enough for every row.
+                let width = usize::from(frame.area().width.min(PROMPT_WIDTH).saturating_sub(2));
+                lines.extend(
+                    format::wrap(&format!("$ {command}"), width)
+                        .into_iter()
+                        .map(|row| Line::styled(row, theme.dim)),
+                );
+            }
+            lines.push(Line::styled(format!("key {key}"), theme.dim));
             (spec.title, lines)
         }
         Prompt::Input { purpose, text } => {
@@ -178,9 +358,21 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
                 ),
                 Purpose::SetTag(_) => ("Set tag", "key or key=value"),
                 Purpose::RemoveTag(_) => ("Remove tag", "tag key"),
+                Purpose::Approve(_) => (
+                    "Approve change",
+                    "a note for the record, such as what you checked; enter to continue, empty for none",
+                ),
+                Purpose::Reject(_) => (
+                    "Reject change",
+                    "what is wrong, for the agent's next attempt; enter to continue, empty for none",
+                ),
+                Purpose::NewTask(_) => (
+                    "New task",
+                    "a concise title for the work; enter to continue, where it starts is shown next",
+                ),
                 Purpose::Command => (
                     "Command",
-                    "task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, release, delete, refresh, retry, reconnect, help, quit",
+                    "home, tasks, changes, agents, log, report, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
                 ),
             };
             let lines = vec![
@@ -195,6 +387,8 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
             (title, lines)
         }
     };
+    let area = centered(frame.area(), PROMPT_WIDTH, lines.len() as u16 + 2);
+    frame.render_widget(Clear, area);
     let block = Block::bordered()
         .title(format!(" {title} "))
         .border_style(theme.focus);
@@ -202,6 +396,267 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, theme: &Theme) {
         Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
         area,
     );
+}
+
+/// Widest a prompt gets.
+const PROMPT_WIDTH: u16 = 100;
+
+/// What running `operation` changes, said before the operator confirms.
+fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'static>> {
+    let label = |text: &str| Span::styled(format!("{text:<10}"), theme.dim);
+    match operation {
+        Operation::ReleaseTask {
+            task_id,
+            lease_epoch,
+        } => {
+            let holder = app
+                .lease_of(*task_id)
+                .map(|lease| (app.agent_name(lease.holder_id), lease.expires_at));
+            let attempts = app
+                .listed_task(*task_id)
+                .map(|item| {
+                    format!(
+                        " · attempt {}/{} stays used",
+                        item.task.attempts, item.task.max_attempts
+                    )
+                })
+                .unwrap_or_default();
+            let mut lines = Vec::new();
+            if let Some((_, expires_at)) = &holder
+                && *expires_at > app.now
+            {
+                lines.push(Line::from(vec![
+                    Span::raw("Or wait: the lease lapses at "),
+                    Span::styled(format::clock(*expires_at), theme.warn),
+                    Span::raw(format!(
+                        ", in {}. Any agent can then claim it, at no cost.",
+                        format::countdown(*expires_at - app.now)
+                    )),
+                ]));
+            }
+            let holder = holder.map_or_else(|| "the holder".to_owned(), |(name, _)| name);
+            lines.extend([
+                Line::from(vec![
+                    label("task"),
+                    Span::raw(format!("→ ready now{attempts}")),
+                ]),
+                Line::from(vec![
+                    label("holder"),
+                    Span::raw(format!(
+                        "{holder}'s next call with epoch {lease_epoch} → 409 STALE_LEASE"
+                    )),
+                ]),
+                Line::from(vec![
+                    label("work"),
+                    Span::raw("its branch and proposed changes are kept"),
+                ]),
+            ]);
+            lines
+        }
+        Operation::DisableAgent { agent_id } => vec![
+            Line::from(vec![
+                label("tokens"),
+                Span::raw(format!(
+                    "every token of {} stops working at once",
+                    app.agent_name(*agent_id)
+                )),
+            ]),
+            Line::from(vec![
+                label("leases"),
+                Span::raw("stay until they lapse; release them to free the tasks sooner"),
+            ]),
+        ],
+        Operation::RequeueTask {
+            task_id,
+            extra_attempts,
+        } => {
+            let budget = app.listed_task(*task_id).map_or_else(
+                || format!("{extra_attempts} more attempt"),
+                |item| {
+                    format!(
+                        "attempt {}/{} → {}/{}",
+                        item.task.attempts,
+                        item.task.max_attempts,
+                        item.task.attempts,
+                        item.task.attempts + extra_attempts
+                    )
+                },
+            );
+            vec![
+                Line::from(vec![
+                    label("task"),
+                    Span::raw(format!("→ ready now · {budget}")),
+                ]),
+                Line::from(vec![
+                    label("lease"),
+                    Span::raw("any left over ends; the next claim starts a new epoch"),
+                ]),
+                Line::from(vec![
+                    label("work"),
+                    Span::raw("its branch and earlier changes are kept"),
+                ]),
+            ]
+        }
+        Operation::CreateTask {
+            repository_id,
+            base_sha,
+            issue,
+            ..
+        } => {
+            let git_ref = app.store.head(*repository_id).map_or("its head", |head| {
+                head.git_ref
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(&head.git_ref)
+            });
+            let mut lines = vec![
+                Line::from(vec![
+                    label("base"),
+                    Span::raw(format!("{} @ {}", git_ref, format::short(base_sha))),
+                    Span::styled(
+                        format!(" of {}", app.repository_name(*repository_id)),
+                        theme.dim,
+                    ),
+                ]),
+                Line::from(vec![
+                    label("task"),
+                    Span::raw("→ ready: any agent of the project may claim it"),
+                ]),
+            ];
+            if let Some(issue) = issue {
+                lines.push(Line::from(vec![
+                    label("issue"),
+                    Span::raw(format!(
+                        "mirrors {}; a second task of it is refused",
+                        issue.external_id
+                    )),
+                ]));
+            }
+            lines
+        }
+        Operation::AddDependency {
+            task_id,
+            depends_on,
+        } => vec![Line::from(vec![
+            label("task"),
+            Span::raw(format!(
+                "{} waits until {} completes; agents cannot claim it before",
+                format::short(&task_id.0.to_string()),
+                format::short(&depends_on.0.to_string())
+            )),
+        ])],
+        Operation::RemoveDependency { task_id, .. } => vec![Line::from(vec![
+            label("task"),
+            Span::raw(format!(
+                "{} no longer waits on it",
+                format::short(&task_id.0.to_string())
+            )),
+        ])],
+        Operation::RetryDeadLetter { delivery_id } => {
+            let dead = app
+                .store
+                .dead_letters()
+                .iter()
+                .find(|dead| dead.id == *delivery_id);
+            let what = dead.map_or_else(
+                || "the delivery".to_owned(),
+                |dead| format!("{} to {}", dead.event_type, dead.destination),
+            );
+            let mut lines = vec![Line::from(vec![
+                label("worker"),
+                Span::raw(format!("delivers {what} again, with fresh attempts")),
+            ])];
+            if let Some(error) = dead.and_then(|dead| dead.last_error.as_deref()) {
+                lines.push(Line::from(vec![
+                    label("last"),
+                    Span::styled(error.to_owned(), theme.danger),
+                ]));
+                lines.push(Line::styled(
+                    "Fix that cause first, or it dies again.",
+                    theme.dim,
+                ));
+            }
+            lines
+        }
+        Operation::DeleteTask { .. } => vec![Line::from(vec![
+            label("lost"),
+            Span::raw("the task, its leases, changes, and tags"),
+        ])],
+        Operation::ApproveChange { change_id, note } => {
+            let mut lines = Vec::new();
+            if let Some(integration) = app.store.integration(*change_id) {
+                let given = integration
+                    .reviews
+                    .iter()
+                    .filter(|review| review.verdict == "approved")
+                    .count() as u32
+                    + 1;
+                let required = integration.required_approvals;
+                lines.push(Line::from(vec![
+                    label("approvals"),
+                    Span::raw(format!("{given} of {required} with yours")),
+                ]));
+                let target = integration
+                    .pull_request
+                    .as_ref()
+                    .map_or("the target branch", |pull| pull.target_branch.as_str());
+                let merge = if given < required {
+                    format!("it still needs {} more", required - given)
+                } else if integration.status == "validated" {
+                    format!(
+                        "the worker merges it into {target} by {} at once",
+                        integration.merge_method
+                    )
+                } else {
+                    format!("the worker merges it into {target} once its checks pass")
+                };
+                lines.push(Line::from(vec![label("merge"), Span::raw(merge)]));
+            }
+            lines.push(Line::from(vec![
+                label("pinned"),
+                Span::raw("to the result commit: a branch that moves is not merged"),
+            ]));
+            lines.push(note_line(note.as_deref(), theme));
+            lines
+        }
+        Operation::RejectChange { change_id, note } => {
+            let next = app
+                .change_task(*change_id)
+                .and_then(|task| app.listed_task(task))
+                .map_or_else(
+                    || "back to ready while it has attempts left".to_owned(),
+                    |item| {
+                        if item.task.attempts < item.task.max_attempts {
+                            format!(
+                                "→ ready, attempt {}/{} used",
+                                item.task.attempts, item.task.max_attempts
+                            )
+                        } else {
+                            "→ failed: no attempts left".to_owned()
+                        }
+                    },
+                );
+            vec![
+                Line::from(vec![label("change"), Span::raw("→ rejected, for good")]),
+                Line::from(vec![label("task"), Span::raw(next)]),
+                Line::from(vec![
+                    label("pull"),
+                    Span::raw("its pull request stays open on the host for you to close"),
+                ]),
+                note_line(note.as_deref(), theme),
+            ]
+        }
+        Operation::SetTag { .. } | Operation::RemoveTag { .. } => Vec::new(),
+    }
+}
+
+fn note_line(note: Option<&str>, theme: &Theme) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{:<10}", "note"), theme.dim),
+        match note {
+            Some(note) => Span::raw(note.to_owned()),
+            None => Span::styled("none", theme.dim),
+        },
+    ])
 }
 
 fn capitalize(text: &str) -> String {

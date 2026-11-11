@@ -21,23 +21,75 @@ command. `NO_COLOR` turns colors off.
 
 ## Screens
 
-- **Home** shows *Needs you* beside *Tasks*, or above it in a terminal narrower
-  than 120 columns. *Needs you* lists, most urgent first, tasks `claimed` or
-  `running` whose lease expired (stuck until claimed again or released),
-  `failed` and `blocked` tasks, and changes still `proposed`, `validating`, or
-  `validated`. *Tasks* lists every task with its state, holder, and lease
-  countdown, oldest first. In a wide pane, a *Model* column shows the harness
-  and model each holder declared when it claimed the task, once any holder
-  declared one. The list loads 200 tasks at a time: moving onto the last
-  loaded task loads the next 200, up to 2,000.
+A tab bar under the header switches between eight views, `1` to `8`:
+
+- **Home** shows *Needs you* above *Tasks*, beside *Agents*; the panes stack in
+  a terminal narrower than 120 columns. `tab` moves between them.
+  - *Needs you* lists, most urgent first: tasks `claimed` or `running` whose
+    lease expired (*stuck* until claimed again or released); leases whose
+    holder let the time to renew pass (*silent*: the lease still holds and
+    lapses on its own); changes `validated` and waiting for approval; `failed`
+    and `blocked` tasks; and changes still `proposed` or `validating`. Each
+    row says why on a second line and offers the keys that settle it.
+  - *Tasks* lists every task with its state, agent, lease countdown, attempts
+    used (`TRY 1/3`), and where its open change stands, oldest first, with a
+    count per state at the bottom. The list loads 200 tasks at a time: moving
+    onto the last loaded task loads the next 200, up to 2,000.
+  - *Agents* lists the agents of the projects in scope, what each runs on, the
+    task it holds, and what it does: working (renewing in time), silent, lease
+    lapsed, waiting on checks or on your approval, idle, or disabled.
+- **Tasks** shows the task list alone, wide enough for a *Model* column with
+  the harness and model each holder declared when it claimed the task.
+- **Changes** lists the open changes in scope; `⏎` opens one.
+- **Agents** shows the agent list alone.
+- **Log** shows the latest 200 change log entries, newest first; `⏎` opens
+  the task an entry belongs to.
+- **Report** shows how often you stepped in over the last 14 days against the
+  changes merged: a bar per day for each, the totals, interventions per
+  change merged, and the operations you ran most. Below, the deliveries the
+  worker gave up on, with their last error; `e` sends the selected one back
+  to the worker, and `⏎` opens the change it was about. See
+  [Stepping in](API.md#stepping-in).
+- **Queues** shows each repository in scope with its policy (`into main · 1
+  approval · merge`) and its open changes by stage: *opening* (the worker has
+  yet to open the pull request), *checks*, *your approval*, and *merging*,
+  with how many checks passed or approvals were given. `⏎` opens a change;
+  `a` and `x` give a verdict from the list.
+- **Graph** shows which tasks wait on which: each task under the depth of its
+  longest chain of prerequisites, what it still waits on (`◷ Add the schema`,
+  or `✓` once they completed), and how many tasks wait on it. `:depend <id
+  prefix>` makes the selected task wait on another and `:undepend <id prefix>`
+  stops it; an agent cannot claim a task while it waits. See
+  [Task dependencies](API.md#task-dependencies).
+
+Deeper screens replace the tab bar with where they are, such as
+`Home › e21b04d9  Reject stale epoch  [claimed]`:
+
+- **Lease** (`⏎` on a *stuck* or *silent* item, or on an agent holding a
+  task) answers "release, or wait?": the lease from its claim to its lapse,
+  each renewal on one line, the holder's renewal rhythm, the agent with its
+  token, what the task produced so far, and the task's timeline.
 - **Task** shows the task, its repository, base, lease, tracker link, and
   tags, then its changes and its change-log history (`tab` switches). History
-  rows show short values as `status claimed→ready`. The lease line and each
-  change show the harness and model the agent declared at the claim, not what
-  the agent runs on today (see [Agent profile](API.md#agent-profile)).
-- **Change** (`⏎` on a change) shows its branch, base and result commits, who
-  proposed it under which epoch, a compare link for GitHub repositories, and
-  the history of its own row.
+  rows show short values as `status claimed→ready` and agents by name. The
+  lease line and each change show the harness and model the agent declared
+  at the claim, not what the agent runs on today (see
+  [Agent profile](API.md#agent-profile)).
+- **Change** (`⏎` on a change) is where you review it. The top shows its
+  commits, who proposed it under which epoch, its pull request, the
+  repository's policy (`0 of 1 approvals · checks must pass · merges by merge
+  at the result`), and how it ended, if it did. Below, the diff the Git host
+  computes between the base and the result, the checks observed on the result
+  (`✓` passed, `✗` failed, `◷` running) with the verdicts given, and the
+  history of the change. `]` `[` jump between files, `}` `{` between hunks, and
+  `j` `k` scroll; `d` gives the diff the whole screen; `tab` moves to the
+  history. `c` copies `git fetch` and `git checkout` commands to try the
+  result locally. See [Integrating a change](API.md#integrating-a-change).
+- **Import** (`i`) lists the open issues of the tracker behind the repository
+  in scope, newest first, under the commit a task made of one starts from
+  (`main @ c0ffee12 of acme/app`). `⏎` makes a task of the selected issue,
+  titled like it and linked to it; the screen stays open for the next one. An
+  issue that already has a task is refused.
 - **Help** (`?`) lists the keys and every operation, marking the ones the
   token may not call, with the server version.
 
@@ -46,7 +98,17 @@ task rather than its row: a task created above it does not move it to another
 task, and when the selected task leaves a list, its neighbour is selected.
 
 The header shows whether live updates are flowing (`● live`), how many items
-need you, how many operations are in flight, and the API URL.
+need you, your interventions over the last seven days as a bar per day with
+the fortnight's interventions per merged change (`◆ ·▃█ 0.75/merge`), how many
+operations are in flight, and the API URL.
+
+With more than one repository in scope, the task list in a wide enough
+terminal names each task's repository.
+
+A new task (`n`) or an import (`i`) goes to the repository in scope, or to the
+only repository of the project in scope; otherwise narrow it with `:repo`
+first. Both start the task from where the repository's default branch points
+when you ask (see [Where a repository stands](API.md#where-a-repository-stands)).
 
 ## Scope and filters
 
@@ -74,20 +136,35 @@ narrowed to.
 
 ## Keys
 
+The key bar at the bottom shows the keys that matter on each screen; `◆`
+marks the operations that count as an *intervention*, an operator stepping in
+where the agents and the worker should have got on alone.
+
 | Key | Action |
 |---|---|
+| `1` … `8` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph |
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
-| `⏎` | Open the selected task, or on a task's changes, the selected change |
+| `⏎` | Open the selected item |
 | `esc`, `h` | Back |
 | `y` | Copy the selected task's ID, or the change's on a change screen |
 | `Y` | Copy the selected task's base commit, or the change's result commit |
-| `r` | Release the selected task's lease |
-| `d` | Delete the selected task |
+| `R` | Release the selected task's lease ◆ |
+| `w` | Wait for a silent lease to lapse instead of releasing it |
+| `D` | Disable the selected agent, or the holder of the selected lease |
+| `L` | The task's whole history, from the lease screen |
+| `X` | Delete the selected task |
+| `n` | New task: asks for a title, then shows the commit it starts from |
+| `i` | Make tasks of the open issues of the repository's tracker |
+| `e` | Requeue the selected `failed` or `blocked` task with one more attempt ◆, or retry the selected dead letter |
+| `a`, `x` | Approve ◆ or reject ◆ the selected or shown change, with a note |
+| `]` `[`, `}` `{` | Next or previous file, next or previous hunk of the diff |
+| `d` | Give the diff the whole screen, or give the rest back |
+| `c` | Copy the commands that check the change's result out |
 | `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
 | `/` | Filter tasks |
-| `:` | Command: `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `release`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit` |
-| `R` | Retry the last failed operation |
+| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
+| `r` | Retry the last failed operation |
 | `ctrl-l` | Read everything on screen again |
 | `ctrl-r` | Follow live updates again after they stopped |
 | `?` | Help |
@@ -95,14 +172,25 @@ narrowed to.
 
 ## Acting safely
 
-- **Every operation asks first.** Release asks for `y`; delete asks you to type
-  `delete`. The prompt names the task, the lease epoch, and the idempotency key
-  the request will carry.
+- **Every operation asks first.** Release, requeue, creating a task, and
+  retrying a dead letter ask for `y`; delete asks you to type `delete`, and
+  disabling an agent `disable`. The prompt names the task, the lease epoch,
+  what the operation changes, the `magentos` command that makes the same
+  request, and the idempotency key the request will carry.
+- **A verdict takes a note, then a `y`.** `a` and `x` first ask for an
+  optional note, kept with the verdict, then show what follows: how many
+  approvals the policy still needs and whether the worker merges at once, or
+  whether the task goes back to `ready` or to `failed`. Typing a note never
+  confirms. An approval merges only the result commit you reviewed: a branch
+  that moved is not merged.
+- **Waiting is free.** A silent agent's lease lapses on its own; `w`, on the
+  item or in the release prompt, takes it off *Needs you* until then. If it
+  lapses with nobody claiming the task, it comes back as *stuck*.
 - **Release is fenced.** The console sends the epoch it showed you. If an agent
   claimed the task since, the API answers `STALE_LEASE` and nothing is
   released (see [operator release](API.md#task-leases)).
 - **Retry is safe.** An operation that failed or whose outcome is unknown keeps
-  its key, and `R` sends it again under the same key: the API replays the first
+  its key, and `r` sends it again under the same key: the API replays the first
   outcome instead of acting twice. The key is also sent as `X-Request-Id`, so
   `magentos logs list --request-id <key>` shows what it changed.
 - **Only offered operations show.** The console reads the token's capabilities
@@ -118,7 +206,10 @@ not support OSC 52 ignores it; the status line still shows what was copied.
 ## Live updates
 
 The console follows `GET /v1/logs/stream` and reads again only what a commit
-touched: a task, its lease, changes, tags, or tracker link. When the stream
+touched: a task, its lease, changes, tags, or tracker link, or a change's
+pull request, checks, or verdicts. The report and the dead letters are read
+again after any commit. A change's diff is read once: its base and
+result never move. When the stream
 reconnects, or a commit cannot be decoded, everything on screen is read again.
 If the stream stops for good, the header says so and `ctrl-r` follows it again.
 

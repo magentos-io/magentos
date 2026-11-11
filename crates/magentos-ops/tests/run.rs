@@ -1,8 +1,8 @@
 //! Each operation makes its one API call, under the attempt's key.
 
 use magentos_client::ApiClient;
-use magentos_contracts::{ResourceKind, TaskId};
-use magentos_ops::Operation;
+use magentos_contracts::{ConnectionId, RepositoryId, ResourceKind, TaskId};
+use magentos_ops::{IssueLink, Operation};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -28,12 +28,14 @@ async fn each_operation_calls_its_route_with_the_key() {
     });
     let deleted = json!({"resource": "task", "id": task, "forced": false});
     let tag = json!({"key": "team", "value": "payments", "created_at": "2026-11-10T10:00:00Z"});
+    let repository = Uuid::new_v4();
+    let connection = Uuid::new_v4();
     for (verb, route, body, answer) in [
         (
             "POST",
             format!("/v1/tasks/{task}/release"),
             Some(json!({"lease_epoch": 3})),
-            task_json,
+            task_json.clone(),
         ),
         ("DELETE", format!("/v1/tasks/{task}"), None, deleted),
         // A `/` in a tag key stays inside its path segment.
@@ -44,6 +46,15 @@ async fn each_operation_calls_its_route_with_the_key() {
             tag.clone(),
         ),
         ("DELETE", format!("/v1/tags/task/{task}/team"), None, tag),
+        (
+            "POST",
+            "/v1/tasks".to_owned(),
+            Some(json!({
+                "repository_id": repository, "title": "Fix the login", "base_sha": "b".repeat(40),
+                "external_link": {"connection_id": connection, "external_id": "acme/app#42"},
+            })),
+            task_json.clone(),
+        ),
     ] {
         let mut mock = Mock::given(method(verb))
             .and(path(route))
@@ -76,6 +87,16 @@ async fn each_operation_calls_its_route_with_the_key() {
             resource: ResourceKind::Task,
             id: task,
             key: "team".to_owned(),
+        },
+        Operation::CreateTask {
+            repository_id: RepositoryId(repository),
+            title: "Fix the login".to_owned(),
+            base_sha: "b".repeat(40),
+            issue: Some(IssueLink {
+                connection_id: ConnectionId(connection),
+                external_id: "acme/app#42".to_owned(),
+                url: None,
+            }),
         },
     ] {
         let result = operation.run(&api, "key-1").await;

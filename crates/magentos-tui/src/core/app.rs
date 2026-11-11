@@ -5,18 +5,21 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Utc};
 use magentos_client::ApiError;
 use magentos_contracts::{
-    ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeResponse, ResourceKind,
-    TagKey, TagSelector, TaskId, TaskListItem, capability,
+    AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
+    ChangeResponse, DeadLetterResponse, Principal, RepositoryId, ResourceKind, TagKey, TagSelector,
+    TaskId, TaskListItem, TrackerIssue, capability,
 };
-use magentos_ops::{Danger, Operation};
+use magentos_ops::{Danger, IssueLink, Operation};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    action::{Action, Mode},
-    attention::{self, Item, ItemKey, short_id},
+    action::{Action, Mode, View},
+    attention::{self, Item, ItemKey, Kind, short_id},
     cursor::Cursor,
+    diff::{self, LineKind},
     filter::Filter,
+    graph, palette,
     query::{Answer, MAX_TASK_PAGES, Query, Scope, TaskList, TaskPages},
     store::{Fetch, Store},
     sync,
@@ -24,8 +27,10 @@ use super::{
 
 /// How long a message stays in the status line.
 const TOAST_SECONDS: i64 = 6;
-/// What the operator types to confirm a destructive operation.
+/// What the operator types to confirm deleting.
 pub const DESTRUCTIVE_WORD: &str = "delete";
+/// What the operator types to confirm disabling an agent.
+pub const DISABLE_WORD: &str = "disable";
 /// Prefix of the idempotency keys the console generates.
 const SURFACE: &str = "tui";
 
@@ -88,20 +93,38 @@ pub enum StreamStatus {
 /// One screen on the navigation stack.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Screen {
-    Home(Home),
+    Home(Box<Home>),
     Task(TaskView),
     Change(ChangeView),
+    /// A lease whose holder may have stopped: release it, or wait.
+    Lease(LeaseView),
+    /// The open issues of a repository's tracker, to make tasks of.
+    Import(ImportView),
     Help,
 }
 
 /// The home screen: what needs the operator, and every task.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Home {
+    /// The top-level view shown.
+    pub view: View,
     pub pane: Pane,
     /// Selection in the needs-you list.
     pub needs: Cursor<ItemKey>,
     /// Selection in the task list.
     pub tasks: Cursor<TaskId>,
+    /// Selection in the list of open changes.
+    pub changes: Cursor<ChangeId>,
+    /// Selection in the integration queues.
+    pub queues: Cursor<ChangeId>,
+    /// Selection in the dependency graph.
+    pub graph: Cursor<TaskId>,
+    /// Selection in the agent list.
+    pub agents: Cursor<AgentId>,
+    /// Selection in the log.
+    pub log: Cursor<ChangeLogEntryId>,
+    /// Selection in the dead letters.
+    pub dead_letters: Cursor<Uuid>,
     /// What the task list is filtered by.
     pub filter: Filter,
     /// Pages of the task list to load beyond the first.
@@ -110,12 +133,52 @@ pub struct Home {
     pub shown: Option<TaskList>,
 }
 
-/// The two lists of the home screen.
+/// The lists of the top-level views.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Pane {
     #[default]
     NeedsYou,
     Tasks,
+    Agents,
+    Changes,
+    Log,
+    DeadLetters,
+    Queues,
+    Graph,
+}
+
+impl Pane {
+    /// The panes of `view`, in `tab` order.
+    pub fn of(view: View) -> &'static [Pane] {
+        match view {
+            View::Home => &[Pane::NeedsYou, Pane::Tasks, Pane::Agents],
+            View::Tasks => &[Pane::Tasks],
+            View::Changes => &[Pane::Changes],
+            View::Agents => &[Pane::Agents],
+            View::Log => &[Pane::Log],
+            View::Report => &[Pane::DeadLetters],
+            View::Queues => &[Pane::Queues],
+            View::Graph => &[Pane::Graph],
+        }
+    }
+}
+
+/// A leased task whose holder may have stopped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeaseView {
+    pub task: TaskId,
+    /// Selection in the task's timeline.
+    pub history: Cursor<ChangeLogEntryId>,
+}
+
+impl LeaseView {
+    /// The lease screen of `task`.
+    pub fn new(task: TaskId) -> Self {
+        Self {
+            task,
+            history: Cursor::default(),
+        }
+    }
 }
 
 /// One task in detail.
@@ -141,7 +204,7 @@ impl TaskView {
     }
 }
 
-/// One change of a task in detail.
+/// One change of a task in detail, to review it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeView {
     pub id: ChangeId,
@@ -149,6 +212,37 @@ pub struct ChangeView {
     pub task: TaskId,
     /// Selection in the change's history.
     pub history: Cursor<ChangeLogEntryId>,
+    /// Which list the movement keys move through.
+    pub focus: ChangeFocus,
+    /// First line of the diff shown.
+    pub scroll: usize,
+    /// Whether the diff has the whole screen.
+    pub wide: bool,
+}
+
+/// The lists of the change screen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ChangeFocus {
+    #[default]
+    Diff,
+    History,
+}
+
+/// The open issues of one repository's tracker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportView {
+    pub repository: RepositoryId,
+    /// Selection among the issues, by external ID.
+    pub issues: Cursor<String>,
+}
+
+impl ImportView {
+    pub fn new(repository: RepositoryId) -> Self {
+        Self {
+            repository,
+            issues: Cursor::default(),
+        }
+    }
 }
 
 impl ChangeView {
@@ -158,6 +252,9 @@ impl ChangeView {
             id,
             task,
             history: Cursor::default(),
+            focus: ChangeFocus::Diff,
+            scroll: 0,
+            wide: false,
         }
     }
 }
@@ -168,6 +265,23 @@ pub enum Tab {
     #[default]
     Changes,
     History,
+}
+
+/// What an agent is doing, from its lease and its open changes.
+#[derive(Debug)]
+pub enum Activity<'a> {
+    /// Its tokens stopped working at this time.
+    Disabled(DateTime<Utc>),
+    /// Its lease on the task ran out while the task still counts as leased.
+    Lapsed(&'a TaskListItem),
+    /// It holds the task's lease but let the time to renew pass.
+    Silent(&'a TaskListItem),
+    /// It holds the task's lease and renews it in time.
+    Working(&'a TaskListItem),
+    /// It holds no lease and a change it proposed is still open.
+    Waiting(&'a ChangeResponse),
+    /// It holds nothing the console can see.
+    Idle,
 }
 
 /// A question the console asks before acting.
@@ -191,6 +305,12 @@ pub enum Purpose {
     SetTag(TaskId),
     RemoveTag(TaskId),
     Command,
+    /// The note of an approval of a change.
+    Approve(ChangeId),
+    /// The note of a rejection of a change.
+    Reject(ChangeId),
+    /// The title of a new task in a repository.
+    NewTask(RepositoryId),
 }
 
 /// A message in the status line.
@@ -217,6 +337,9 @@ pub struct App {
     pub running: Vec<(Operation, String)>,
     /// The last operation that failed in a way a retry may fix.
     pub retry: Option<(Operation, String)>,
+    /// Silent leases the operator chose to let lapse, by task and epoch:
+    /// they leave the needs-you list until they lapse.
+    pub waiting: Vec<(TaskId, i64)>,
     pub quit: bool,
 }
 
@@ -226,13 +349,14 @@ impl App {
         Self {
             store: Store::default(),
             scope: Scope::default(),
-            screens: vec![Screen::Home(Home::default())],
+            screens: vec![Screen::Home(Box::default())],
             prompt: None,
             stream: StreamStatus::Connecting,
             toast: None,
             now,
             running: Vec::new(),
             retry: None,
+            waiting: Vec::new(),
             quit: false,
         }
     }
@@ -301,12 +425,97 @@ impl App {
             self.listed_task(id)
                 .map_or_else(|| short_id(id.0), |item| item.task.title.clone())
         };
-        attention::needs_you(
+        let mut items = attention::needs_you(
             self.store.attention(self.scope),
             self.store.open_changes(self.scope),
             title,
             self.now,
-        )
+        );
+        items.retain(|item| match item.kind {
+            Kind::Silent { lease_epoch, .. } => {
+                !self.waiting.contains(&(item.task_id, lease_epoch))
+            }
+            _ => true,
+        });
+        items
+    }
+
+    /// The agents of the projects in scope.
+    pub fn agents(&self) -> &[AgentResponse] {
+        self.store.agents(self.scope)
+    }
+
+    /// The agent `id`, once the agents were read.
+    pub fn agent(&self, id: AgentId) -> Option<&AgentResponse> {
+        self.agents().iter().find(|agent| agent.id == id)
+    }
+
+    /// How the console names agent `id`: its name, or its short ID until the
+    /// agents are read.
+    pub fn agent_name(&self, id: AgentId) -> String {
+        self.agent(id)
+            .map_or_else(|| short_id(id.0), |agent| agent.name.clone())
+    }
+
+    /// The task agent `id` holds a lease on, among the tasks read.
+    pub fn held_by(&self, id: AgentId) -> Option<&TaskListItem> {
+        let loaded = self.loaded_tasks().map(|pages| pages.tasks.as_slice());
+        self.store
+            .attention(self.scope)
+            .iter()
+            .chain(loaded.unwrap_or_default())
+            .find(|item| {
+                matches!(item.task.status.as_str(), "claimed" | "running")
+                    && item
+                        .lease
+                        .as_ref()
+                        .is_some_and(|lease| lease.holder_id == id)
+            })
+    }
+
+    /// What agent `agent` is doing, as far as the console can tell.
+    pub fn activity(&self, agent: &AgentResponse) -> Activity<'_> {
+        if let Some(at) = agent.disabled_at {
+            return Activity::Disabled(at);
+        }
+        if let Some(item) = self.held_by(agent.id) {
+            let lease = item.lease.as_ref().expect("held_by finds leased tasks");
+            return if lease.expires_at <= self.now {
+                Activity::Lapsed(item)
+            } else if lease.renew_before().is_some_and(|due| due <= self.now) {
+                Activity::Silent(item)
+            } else {
+                Activity::Working(item)
+            };
+        }
+        let waiting = self
+            .store
+            .open_changes(self.scope)
+            .iter()
+            .rev()
+            .find(|change| change.proposed_by == agent.id);
+        match waiting {
+            Some(change) => Activity::Waiting(change),
+            None => Activity::Idle,
+        }
+    }
+
+    /// The open change of a task, newest first, if it has one.
+    pub fn open_change(&self, task: TaskId) -> Option<&ChangeResponse> {
+        self.store
+            .open_changes(self.scope)
+            .iter()
+            .rev()
+            .find(|change| change.task_id == task)
+    }
+
+    /// The lease a lease screen shows: from the task read in detail, or as
+    /// listed.
+    pub fn lease_of(&self, task: TaskId) -> Option<&magentos_contracts::LeaseResponse> {
+        self.store
+            .task(task)
+            .and_then(|detail| detail.lease.as_ref())
+            .or_else(|| self.listed_task(task)?.lease.as_ref())
     }
 
     /// Answers the task list and the tasks that may need the operator with
@@ -416,22 +625,261 @@ impl App {
     pub fn selected_task(&self) -> Option<TaskId> {
         match self.screen() {
             Screen::Home(home) => match home.pane {
-                Pane::NeedsYou => {
-                    let needs = self.needs();
-                    needs
-                        .get(home.needs.index(needs.iter().map(Item::key)))
-                        .map(|item| item.task_id)
-                }
+                Pane::NeedsYou => self.selected_need(home).map(|item| item.task_id),
                 Pane::Tasks => {
                     let tasks = self.visible_tasks();
                     tasks
                         .get(home.tasks.index(tasks.iter().map(|item| item.task.id)))
                         .map(|item| item.task.id)
                 }
+                Pane::Agents => {
+                    let agent = self.selected_agent()?;
+                    self.held_by(agent).map(|item| item.task.id)
+                }
+                Pane::Changes | Pane::Queues => {
+                    self.selected_change(home).map(|change| change.task_id)
+                }
+                Pane::Graph => {
+                    let ids = self.graph_ids();
+                    ids.get(home.graph.index(ids.iter().copied())).copied()
+                }
+                Pane::Log | Pane::DeadLetters => None,
             },
             Screen::Task(view) => Some(view.id),
-            Screen::Change(_) | Screen::Help => None,
+            Screen::Lease(view) => Some(view.task),
+            Screen::Change(_) | Screen::Import(_) | Screen::Help => None,
         }
+    }
+
+    /// The agent the operator's next action applies to: the selected one, or
+    /// the holder of the selected lease.
+    pub fn selected_agent(&self) -> Option<AgentId> {
+        match self.screen() {
+            Screen::Home(home) if home.pane == Pane::Agents => {
+                let agents = self.agents();
+                agents
+                    .get(home.agents.index(agents.iter().map(|agent| agent.id)))
+                    .map(|agent| agent.id)
+            }
+            Screen::Home(home) if home.pane == Pane::NeedsYou => {
+                match self.selected_need(home)?.kind {
+                    Kind::StuckLease { holder, .. } | Kind::Silent { holder, .. } => Some(holder),
+                    _ => None,
+                }
+            }
+            Screen::Lease(view) => self.lease_of(view.task).map(|lease| lease.holder_id),
+            _ => None,
+        }
+    }
+
+    /// The selected item of the needs-you list.
+    pub fn selected_need(&self, home: &Home) -> Option<Item> {
+        let needs = self.needs();
+        let index = home.needs.index(needs.iter().map(Item::key));
+        needs.into_iter().nth(index)
+    }
+
+    /// The selected change of the list of open changes.
+    pub fn selected_change(&self, home: &Home) -> Option<&ChangeResponse> {
+        if home.pane == Pane::Queues {
+            let changes = self.queued_changes();
+            return changes
+                .get(home.queues.index(changes.iter().map(|change| change.id)))
+                .copied();
+        }
+        let changes = self.store.open_changes(self.scope);
+        changes.get(home.changes.index(changes.iter().map(|change| change.id)))
+    }
+
+    /// The open changes of the integration queues, repository by
+    /// repository, as listed.
+    pub fn queued_changes(&self) -> Vec<&ChangeResponse> {
+        self.store
+            .queues(self.scope)
+            .iter()
+            .flat_map(|queue| &queue.changes)
+            .collect()
+    }
+
+    /// A repository's name, or its short ID until the repositories are read.
+    pub fn repository_name(&self, id: RepositoryId) -> String {
+        self.store
+            .repositories()
+            .iter()
+            .find(|repository| repository.id == id)
+            .map_or_else(
+                || id.0.to_string()[..8].to_owned(),
+                |repository| repository.name.clone(),
+            )
+    }
+
+    /// The tasks of the dependency graph, in the order shown.
+    pub fn graph_ids(&self) -> Vec<TaskId> {
+        self.store
+            .dependencies(self.scope)
+            .map(|graph| {
+                graph::nodes(graph)
+                    .iter()
+                    .map(|node| node.task.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The one task whose ID starts with `prefix`, among the loaded tasks
+    /// and the graph's; says why when there is not exactly one.
+    fn task_by_prefix(&mut self, prefix: &str) -> Option<TaskId> {
+        let mut matches: Vec<TaskId> = self
+            .loaded_tasks()
+            .map(|pages| pages.tasks.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .chain(self.store.attention(self.scope))
+            .map(|item| item.task.id)
+            .chain(self.graph_ids())
+            .filter(|id| !prefix.is_empty() && id.0.to_string().starts_with(prefix))
+            .collect();
+        matches.sort_by_key(|id| id.0);
+        matches.dedup();
+        match matches.as_slice() {
+            [id] => return Some(*id),
+            [] => self.say(&format!("no task starts with {prefix:?}"), true),
+            _ => self.say(&format!("several tasks start with {prefix:?}"), true),
+        }
+        None
+    }
+
+    /// Whether the token is the operator's, which reads the reports.
+    pub fn is_operator(&self) -> bool {
+        matches!(
+            self.store.me().map(|me| me.principal),
+            Some(Principal::Operator { .. })
+        )
+    }
+
+    /// The repository a new task goes to: the one in scope, or the only one
+    /// of the project in scope.
+    pub fn target_repository(&self) -> Option<RepositoryId> {
+        if let Some(repository) = self.scope.repository {
+            return Some(repository);
+        }
+        let mut repositories = self.store.repositories().iter().filter(|repository| {
+            self.scope
+                .project
+                .is_none_or(|project| repository.project_id == project)
+        });
+        match (repositories.next(), repositories.next()) {
+            (Some(only), None) => Some(only.id),
+            _ => None,
+        }
+    }
+
+    /// The issue selected on an import screen.
+    pub fn selected_issue(&self, view: &ImportView) -> Option<&TrackerIssue> {
+        let issues = &self.store.issues(view.repository)?.issues;
+        issues.get(
+            view.issues
+                .index(issues.iter().map(|issue| issue.external_id.clone())),
+        )
+    }
+
+    /// Asks to make a task of the selected issue, on the head read with it.
+    fn ask_import(&mut self) {
+        let Screen::Import(view) = self.screen() else {
+            return;
+        };
+        let repository_id = view.repository;
+        let (Some(issue), Some(issues)) =
+            (self.selected_issue(view), self.store.issues(repository_id))
+        else {
+            return;
+        };
+        let operation = Operation::CreateTask {
+            repository_id,
+            title: issue.title.clone(),
+            base_sha: issues.head.sha.clone(),
+            issue: Some(IssueLink {
+                connection_id: issues.head.connection_id,
+                external_id: issue.external_id.clone(),
+                url: issue.url.as_deref().and_then(|url| url.parse().ok()),
+            }),
+        };
+        self.ask(operation);
+    }
+
+    /// The dead letter selected on the report.
+    pub fn selected_dead_letter(&self) -> Option<Uuid> {
+        match self.screen() {
+            Screen::Home(home) if home.pane == Pane::DeadLetters => {
+                self.selected_dead_letter_row(home).map(|dead| dead.id)
+            }
+            _ => None,
+        }
+    }
+
+    fn selected_dead_letter_row(&self, home: &Home) -> Option<&DeadLetterResponse> {
+        let dead_letters = self.store.dead_letters();
+        dead_letters.get(
+            home.dead_letters
+                .index(dead_letters.iter().map(|dead| dead.id)),
+        )
+    }
+
+    /// The open change the operator's next verdict applies to: the change
+    /// shown, or the one selected among the open changes or needs.
+    pub fn selected_open_change(&self) -> Option<ChangeId> {
+        let id = match self.screen() {
+            Screen::Change(view) => view.id,
+            Screen::Home(home) => match home.pane {
+                Pane::Changes | Pane::Queues => self.selected_change(home)?.id,
+                Pane::NeedsYou => match self.selected_need(home)?.kind {
+                    Kind::OpenChange { change_id, .. } => change_id,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let status = self
+            .store
+            .integration(id)
+            .map(|integration| integration.status.as_str())
+            .or_else(|| {
+                self.store
+                    .open_changes(self.scope)
+                    .iter()
+                    .find(|change| change.id == id)
+                    .map(|change| change.status.as_str())
+            });
+        // Unknown counts as open: the API is the judge.
+        (!matches!(status, Some("integrated" | "stale" | "rejected"))).then_some(id)
+    }
+
+    /// The task change `id` was proposed for, if the console knows it.
+    pub fn change_task(&self, id: ChangeId) -> Option<TaskId> {
+        self.screens
+            .iter()
+            .find_map(|screen| match screen {
+                Screen::Change(view) if view.id == id => Some(view.task),
+                _ => None,
+            })
+            .or_else(|| {
+                self.store
+                    .open_changes(self.scope)
+                    .iter()
+                    .find(|change| change.id == id)
+                    .map(|change| change.task_id)
+            })
+    }
+
+    fn screen_change(&self) -> Option<&Screen> {
+        Some(self.screen()).filter(|screen| matches!(screen, Screen::Change(_)))
+    }
+
+    /// The selected entry of the log.
+    pub fn selected_entry(&self, home: &Home) -> Option<&ChangeLogEntry> {
+        let log = self.store.log();
+        log.get(home.log.index(log.iter().map(|entry| entry.id)))
     }
 
     /// The change a change screen shows, from its task's changes.
@@ -457,8 +905,33 @@ impl App {
             Query::Repositories,
             Query::Attention(self.scope),
             Query::OpenChanges(self.scope),
+            // Holders are shown by name everywhere.
+            Query::Agents(self.scope),
         ]
         .into();
+        match self.home().view {
+            View::Log => {
+                wanted.insert(Query::Log);
+            }
+            View::Report => wanted.extend([Query::Report, Query::DeadLetters]),
+            View::Queues => {
+                wanted.insert(Query::Queues(self.scope));
+                // Each change shows how far its checks and approvals got.
+                wanted.extend(
+                    self.queued_changes()
+                        .iter()
+                        .map(|change| Query::Integration(change.id)),
+                );
+            }
+            View::Graph => {
+                wanted.insert(Query::Dependencies(self.scope));
+            }
+            View::Home | View::Tasks | View::Changes | View::Agents => {}
+        }
+        // The header shows the interventions trend.
+        if self.is_operator() {
+            wanted.insert(Query::Report);
+        }
         // Keep the list shown until the one asked for answers.
         if self.store.task_list(&list).is_none()
             && let Some(shown) = &self.home().shown
@@ -479,9 +952,31 @@ impl App {
                     Query::Task(view.task),
                     Query::Changes(view.task),
                     Query::History(view.task),
+                    Query::Integration(view.id),
+                    Query::Diff(view.id),
                 ]),
+                Screen::Lease(view) => {
+                    wanted.extend([
+                        Query::Task(view.task),
+                        Query::Changes(view.task),
+                        Query::History(view.task),
+                    ]);
+                    if let Some(lease) = self.lease_of(view.task) {
+                        wanted.insert(Query::AgentTokens(lease.holder_id));
+                    }
+                }
+                Screen::Import(view) => {
+                    wanted.insert(Query::Issues(view.repository));
+                }
                 Screen::Home(_) | Screen::Help => {}
             }
+        }
+        if let Some(Prompt::Input {
+            purpose: Purpose::NewTask(repository),
+            ..
+        }) = &self.prompt
+        {
+            wanted.insert(Query::Head(*repository));
         }
         wanted
     }
@@ -517,10 +1012,9 @@ impl App {
             Action::Bottom => self.move_by(isize::MAX),
             Action::NextPane => match self.screens.last_mut() {
                 Some(Screen::Home(home)) => {
-                    home.pane = match home.pane {
-                        Pane::NeedsYou => Pane::Tasks,
-                        Pane::Tasks => Pane::NeedsYou,
-                    };
+                    let panes = Pane::of(home.view);
+                    let at = panes.iter().position(|pane| *pane == home.pane);
+                    home.pane = panes[at.map_or(0, |at| (at + 1) % panes.len())];
                 }
                 Some(Screen::Task(view)) => {
                     view.tab = match view.tab {
@@ -528,8 +1022,15 @@ impl App {
                         Tab::History => Tab::Changes,
                     };
                 }
+                Some(Screen::Change(view)) => {
+                    view.focus = match view.focus {
+                        ChangeFocus::Diff => ChangeFocus::History,
+                        ChangeFocus::History => ChangeFocus::Diff,
+                    };
+                }
                 _ => {}
             },
+            Action::Open if matches!(self.screen(), Screen::Import(_)) => self.ask_import(),
             Action::Open => {
                 if let Some(screen) = self.opened() {
                     self.screens.push(screen);
@@ -557,11 +1058,136 @@ impl App {
                     text: String::new(),
                 });
             }
+            Action::Show(view) => {
+                self.screens.truncate(1);
+                let home = self.home_mut();
+                if home.view != view {
+                    home.view = view;
+                    home.pane = Pane::of(view)[0];
+                }
+            }
             Action::Release => self.ask_release(),
+            Action::Wait => self.wait(),
+            Action::DisableAgent => match self.selected_agent() {
+                Some(agent_id) => self.ask(Operation::DisableAgent { agent_id }),
+                None => self.say("select an agent first", true),
+            },
+            Action::FullLog => {
+                if let Some(task) = self.selected_task() {
+                    let mut view = TaskView::new(task);
+                    view.tab = Tab::History;
+                    self.screens.push(Screen::Task(view));
+                }
+            }
             Action::Delete => {
                 if let Some(task_id) = self.selected_task() {
                     self.ask(Operation::DeleteTask { task_id });
                 }
+            }
+            Action::NewTask | Action::Import => {
+                let Some(repository) = self.target_repository() else {
+                    self.say("narrow to one repository first: :repo <name>", true);
+                    return Vec::new();
+                };
+                if !self.offered(capability::TASK_CREATE) {
+                    return Vec::new();
+                }
+                // The head moves: read it again for this task.
+                if action == Action::NewTask {
+                    self.store.invalidate([Query::Head(repository)]);
+                    self.prompt = Some(Prompt::Input {
+                        purpose: Purpose::NewTask(repository),
+                        text: String::new(),
+                    });
+                } else {
+                    self.store.invalidate([Query::Issues(repository)]);
+                    self.screens
+                        .push(Screen::Import(ImportView::new(repository)));
+                }
+            }
+            Action::Requeue => {
+                if let Some(delivery_id) = self.selected_dead_letter() {
+                    self.ask(Operation::RetryDeadLetter { delivery_id });
+                    return Vec::new();
+                }
+                let Some(task_id) = self.selected_task() else {
+                    return Vec::new();
+                };
+                let status = self
+                    .store
+                    .task(task_id)
+                    .map(|detail| detail.task.status.as_str())
+                    .or_else(|| {
+                        self.listed_task(task_id)
+                            .map(|item| item.task.status.as_str())
+                    });
+                if matches!(status, Some("failed" | "blocked")) {
+                    self.ask(Operation::RequeueTask {
+                        task_id,
+                        extra_attempts: 1,
+                    });
+                } else {
+                    self.say("only a failed or blocked task can be requeued", true);
+                }
+            }
+            Action::Approve | Action::Reject => {
+                let Some(change) = self.selected_open_change() else {
+                    self.say("select an open change first", true);
+                    return Vec::new();
+                };
+                if !self.offered(capability::CHANGE_REVIEW) {
+                    return Vec::new();
+                }
+                let purpose = if action == Action::Approve {
+                    Purpose::Approve(change)
+                } else {
+                    Purpose::Reject(change)
+                };
+                self.prompt = Some(Prompt::Input {
+                    purpose,
+                    text: String::new(),
+                });
+            }
+            Action::NextFile | Action::PreviousFile | Action::NextHunk | Action::PreviousHunk => {
+                let Some(Screen::Change(view)) = self.screens.last() else {
+                    return Vec::new();
+                };
+                let lines = self
+                    .store
+                    .diff(view.id)
+                    .map(diff::lines)
+                    .unwrap_or_default();
+                let (kind, forward) = match action {
+                    Action::NextFile => (LineKind::File, true),
+                    Action::PreviousFile => (LineKind::File, false),
+                    Action::NextHunk => (LineKind::Hunk, true),
+                    _ => (LineKind::Hunk, false),
+                };
+                if let Some(Screen::Change(view)) = self.screens.last_mut() {
+                    view.scroll = diff::jump(&lines, view.scroll, kind, forward);
+                    view.focus = ChangeFocus::Diff;
+                }
+            }
+            Action::WideDiff => {
+                if let Some(Screen::Change(view)) = self.screens.last_mut() {
+                    view.wide = !view.wide;
+                    view.focus = ChangeFocus::Diff;
+                }
+            }
+            Action::CopyCheckout => {
+                let Some(Screen::Change(view)) = self.screen_change() else {
+                    return Vec::new();
+                };
+                let Some(change) = self.change(view) else {
+                    self.say("the change is still loading", true);
+                    return Vec::new();
+                };
+                let text = format!(
+                    "git fetch origin {} && git checkout --detach {}",
+                    change.branch, change.result_sha
+                );
+                self.say("copied the checkout commands", false);
+                return vec![Effect::Copy(text)];
             }
             Action::Tag | Action::Untag => {
                 if let Some(task_id) = self.selected_task() {
@@ -591,12 +1217,16 @@ impl App {
                     return vec![Effect::Follow];
                 }
             }
-            Action::Input(_) | Action::Erase | Action::Submit => {}
+            Action::Input(_) | Action::Erase | Action::Submit | Action::Complete => {}
         }
         Vec::new()
     }
 
     fn prompted(&mut self, action: Action) -> Vec<Effect> {
+        if action == Action::Complete {
+            self.complete_command();
+            return Vec::new();
+        }
         let Some(prompt) = self.prompt.as_mut() else {
             return Vec::new();
         };
@@ -610,6 +1240,17 @@ impl App {
             {
                 return self.confirmed();
             }
+            // Waiting is the release dialog's other answer.
+            (
+                Prompt::Confirm {
+                    operation: Operation::ReleaseTask { .. },
+                    ..
+                },
+                Action::Input('w'),
+            ) => {
+                self.prompt = None;
+                self.wait();
+            }
             (
                 Prompt::Confirm { typed, .. } | Prompt::Input { text: typed, .. },
                 Action::Input(c),
@@ -622,7 +1263,9 @@ impl App {
                 },
                 Action::Submit,
             ) => {
-                if operation.spec().danger != Danger::Destructive || typed == DESTRUCTIVE_WORD {
+                if operation.spec().danger != Danger::Destructive
+                    || typed == confirm_word(operation)
+                {
                     return self.confirmed();
                 }
             }
@@ -634,6 +1277,53 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Completes the command line as far as the names it could be agree,
+    /// and lists them when they disagree.
+    fn complete_command(&mut self) {
+        let Some(Prompt::Input {
+            purpose: Purpose::Command,
+            text,
+        }) = &self.prompt
+        else {
+            return;
+        };
+        let views: Vec<String> = View::ALL
+            .iter()
+            .map(|view| view.name().to_lowercase())
+            .collect();
+        let projects: Vec<&str> = self
+            .store
+            .projects()
+            .iter()
+            .map(|project| project.name.as_str())
+            .collect();
+        let repositories: Vec<&str> = self
+            .store
+            .repositories()
+            .iter()
+            .filter(|repository| {
+                self.scope
+                    .project
+                    .is_none_or(|project| repository.project_id == project)
+            })
+            .map(|repository| repository.name.as_str())
+            .collect();
+        let (completed, open) = palette::complete(
+            text,
+            palette::COMMANDS
+                .into_iter()
+                .chain(views.iter().map(String::as_str)),
+            &projects,
+            &repositories,
+        );
+        if !open.is_empty() {
+            self.say(&open.join(" · "), false);
+        }
+        if let Some(Prompt::Input { text, .. }) = &mut self.prompt {
+            *text = completed;
+        }
     }
 
     fn confirmed(&mut self) -> Vec<Effect> {
@@ -687,6 +1377,45 @@ impl App {
                 Err(error) => self.say(&format!("not a tag key: {error}"), true),
             },
             Purpose::Command => return self.command(text),
+            Purpose::NewTask(repository_id) => {
+                let title = text.trim();
+                if title.is_empty() {
+                    self.say("a task needs a title", true);
+                    return Vec::new();
+                }
+                match self.store.head(repository_id) {
+                    Some(head) => {
+                        let base_sha = head.sha.clone();
+                        self.ask(Operation::CreateTask {
+                            repository_id,
+                            title: title.to_owned(),
+                            base_sha,
+                            issue: None,
+                        });
+                    }
+                    None => match self.store.error(&Query::Head(repository_id)) {
+                        Some(error) => {
+                            let error = format!("cannot read where the repository stands: {error}");
+                            self.say(&error, true);
+                        }
+                        None => {
+                            self.say("still reading where the repository stands", true);
+                            self.prompt = Some(Prompt::Input {
+                                purpose,
+                                text: text.to_owned(),
+                            });
+                        }
+                    },
+                }
+            }
+            Purpose::Approve(change_id) | Purpose::Reject(change_id) => {
+                let note = (!text.is_empty()).then(|| text.to_owned());
+                self.ask(if matches!(purpose, Purpose::Approve(_)) {
+                    Operation::ApproveChange { change_id, note }
+                } else {
+                    Operation::RejectChange { change_id, note }
+                });
+            }
         }
         Vec::new()
     }
@@ -702,6 +1431,14 @@ impl App {
             "refresh" => Action::Refresh,
             "release" => Action::Release,
             "delete" => Action::Delete,
+            "wait" => Action::Wait,
+            "disable" => Action::DisableAgent,
+            "approve" => Action::Approve,
+            "requeue" => Action::Requeue,
+            "new" => Action::NewTask,
+            "import" => Action::Import,
+            "reject" => Action::Reject,
+            "log" if argument == "task" => Action::FullLog,
             "retry" => Action::Retry,
             "reconnect" => Action::Reconnect,
             "filter" => {
@@ -732,28 +1469,46 @@ impl App {
                 return Vec::new();
             }
             "task" | "open" => {
-                let mut matches: Vec<TaskId> = self
-                    .loaded_tasks()
-                    .map(|pages| pages.tasks.as_slice())
-                    .unwrap_or_default()
-                    .iter()
-                    .chain(self.store.attention(self.scope))
-                    .map(|item| item.task.id)
-                    .filter(|id| !argument.is_empty() && id.0.to_string().starts_with(argument))
-                    .collect();
-                matches.sort_by_key(|id| id.0);
-                matches.dedup();
-                match matches.as_slice() {
-                    [id] => self.open(*id),
-                    [] => self.say(&format!("no task starts with {argument:?}"), true),
-                    _ => self.say(&format!("several tasks start with {argument:?}"), true),
+                if let Some(id) = self.task_by_prefix(argument) {
+                    self.open(id);
                 }
                 return Vec::new();
             }
-            other => {
-                self.say(&format!("unknown command {other:?}; see ? for help"), true);
-                return Vec::new();
+            "depend" | "undepend" => {
+                let Some(task_id) = self.selected_task() else {
+                    self.say("select the task that waits first", true);
+                    return Vec::new();
+                };
+                let Some(depends_on) = self.task_by_prefix(argument) else {
+                    return Vec::new();
+                };
+                let operation = if name == "depend" {
+                    Operation::AddDependency {
+                        task_id,
+                        depends_on,
+                    }
+                } else {
+                    Operation::RemoveDependency {
+                        task_id,
+                        depends_on,
+                    }
+                };
+                if !self.offered(operation.spec().capability) {
+                    return Vec::new();
+                }
+                let key = operation.new_key(SURFACE);
+                return vec![self.run(operation, key)];
             }
+            other => match View::ALL
+                .into_iter()
+                .find(|view| view.name().eq_ignore_ascii_case(other))
+            {
+                Some(view) => Action::Show(view),
+                None => {
+                    self.say(&format!("unknown command {other:?}; see ? for help"), true);
+                    return Vec::new();
+                }
+            },
         };
         self.act(action)
     }
@@ -761,16 +1516,61 @@ impl App {
     /// The screen `Open` leads to from the current one.
     fn opened(&self) -> Option<Screen> {
         match self.screen() {
-            Screen::Home(_) => self
-                .selected_task()
-                .map(|id| Screen::Task(TaskView::new(id))),
+            Screen::Home(home) => match home.pane {
+                Pane::NeedsYou => {
+                    let item = self.selected_need(home)?;
+                    Some(match item.kind {
+                        Kind::StuckLease { .. } | Kind::Silent { .. } => {
+                            Screen::Lease(LeaseView::new(item.task_id))
+                        }
+                        Kind::OpenChange { change_id, .. } => {
+                            Screen::Change(ChangeView::new(change_id, item.task_id))
+                        }
+                        Kind::Failed | Kind::Blocked => Screen::Task(TaskView::new(item.task_id)),
+                    })
+                }
+                Pane::Agents => self
+                    .selected_task()
+                    .map(|id| Screen::Lease(LeaseView::new(id))),
+                Pane::Changes | Pane::Queues => {
+                    let change = self.selected_change(home)?;
+                    Some(Screen::Change(ChangeView::new(change.id, change.task_id)))
+                }
+                Pane::Log => {
+                    // An entry is filed under its task, among other resources.
+                    let entry = self.selected_entry(home)?;
+                    entry
+                        .resources
+                        .iter()
+                        .map(|id| TaskId(*id))
+                        .find(|id| self.listed_task(*id).is_some())
+                        .map(|id| Screen::Task(TaskView::new(id)))
+                }
+                Pane::Tasks | Pane::Graph => self
+                    .selected_task()
+                    .map(|id| Screen::Task(TaskView::new(id))),
+                // A dead letter about a change opens the change, if known.
+                Pane::DeadLetters => {
+                    let dead = self.selected_dead_letter_row(home)?;
+                    let change = ChangeId(dead.aggregate_id);
+                    if dead.aggregate_type != "change" {
+                        return None;
+                    }
+                    let task = self.change_task(change)?;
+                    Some(Screen::Change(ChangeView::new(change, task)))
+                }
+            },
             Screen::Task(view) if view.tab == Tab::Changes => {
                 let changes = self.store.changes(view.id);
                 let change =
                     changes.get(view.changes.index(changes.iter().map(|change| change.id)))?;
                 Some(Screen::Change(ChangeView::new(change.id, view.id)))
             }
-            Screen::Task(_) | Screen::Change(_) | Screen::Help => None,
+            Screen::Task(_)
+            | Screen::Change(_)
+            | Screen::Lease(_)
+            | Screen::Import(_)
+            | Screen::Help => None,
         }
     }
 
@@ -778,7 +1578,7 @@ impl App {
     /// selected task's, or the change's on a change screen.
     fn copyable(&self, commit: bool) -> Option<String> {
         match self.screen() {
-            Screen::Home(_) | Screen::Task(_) => {
+            Screen::Home(_) | Screen::Task(_) | Screen::Lease(_) => {
                 let id = self.selected_task()?;
                 if !commit {
                     return Some(id.0.to_string());
@@ -796,6 +1596,9 @@ impl App {
                     Some(view.id.0.to_string())
                 }
             }
+            Screen::Import(view) => self
+                .selected_issue(view)
+                .map(|issue| issue.external_id.clone()),
             Screen::Help => None,
         }
     }
@@ -895,6 +1698,33 @@ impl App {
         }
     }
 
+    /// Leaves the selected silent lease to lapse: it stops needing the
+    /// operator until it does, and then needs them again if nobody claimed
+    /// the task.
+    fn wait(&mut self) {
+        let Some(task) = self.selected_task() else {
+            return;
+        };
+        let lease = self
+            .lease_of(task)
+            .filter(|lease| lease.expires_at > self.now)
+            .map(|lease| (lease.epoch, lease.expires_at));
+        let Some((epoch, lapses_at)) = lease else {
+            return self.say("this task holds no live lease to wait for", true);
+        };
+        if !self.waiting.contains(&(task, epoch)) {
+            self.waiting.push((task, epoch));
+        }
+        if matches!(self.screen(), Screen::Lease(_)) {
+            self.screens.pop();
+        }
+        let at = lapses_at.with_timezone(&chrono::Local).format("%H:%M:%S");
+        self.say(
+            &format!("waiting: the lease lapses at {at}, then any agent may claim it"),
+            false,
+        );
+    }
+
     /// Asks the operator to confirm `operation`, if the API offers it.
     fn ask(&mut self, operation: Operation) {
         if !self.offered(operation.spec().capability) {
@@ -934,6 +1764,20 @@ impl App {
                 Some(*task_id)
             }
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
+            Operation::DisableAgent { .. } => None,
+            Operation::RequeueTask { task_id, .. } => Some(*task_id),
+            Operation::RetryDeadLetter { .. } | Operation::CreateTask { .. } => None,
+            Operation::AddDependency { task_id, .. }
+            | Operation::RemoveDependency { task_id, .. } => {
+                self.store
+                    .invalidate_where(|query| matches!(query, Query::Dependencies(_)));
+                Some(*task_id)
+            }
+            Operation::ApproveChange { change_id, .. }
+            | Operation::RejectChange { change_id, .. } => {
+                self.store.invalidate([Query::Integration(*change_id)]);
+                self.change_task(*change_id)
+            }
         };
         match result {
             Ok(_) => {
@@ -942,7 +1786,8 @@ impl App {
                     self.screens.retain(|screen| match screen {
                         Screen::Task(view) => view.id != task_id,
                         Screen::Change(view) => view.task != task_id,
-                        Screen::Home(_) | Screen::Help => true,
+                        Screen::Lease(view) => view.task != task_id,
+                        Screen::Home(_) | Screen::Import(_) | Screen::Help => true,
                     });
                 }
             }
@@ -961,7 +1806,15 @@ impl App {
         self.store.invalidate_where(|query| {
             matches!(
                 query,
-                Query::Tasks(_) | Query::Attention(_) | Query::OpenChanges(_)
+                Query::Tasks(_)
+                    | Query::Attention(_)
+                    | Query::OpenChanges(_)
+                    | Query::Queues(_)
+                    | Query::Dependencies(_)
+                    | Query::Agents(_)
+                    | Query::AgentTokens(_)
+                    | Query::Report
+                    | Query::DeadLetters
             )
         });
         if let Some(task) = task {
@@ -1006,14 +1859,21 @@ impl App {
     }
 
     fn move_by(&mut self, delta: isize) {
-        let (needs, tasks) = self.home_keys();
+        let keys = self.home_keys();
+        let (needs, tasks) = (&keys.needs, &keys.tasks);
         let store = &self.store;
         let more = self.loaded_tasks().is_some_and(|pages| pages.more);
         match self.screens.last_mut() {
             Some(Screen::Home(home)) => match home.pane {
-                Pane::NeedsYou => home.needs.move_by(delta, &needs),
+                Pane::NeedsYou => home.needs.move_by(delta, needs),
+                Pane::Agents => home.agents.move_by(delta, &keys.agents),
+                Pane::Changes => home.changes.move_by(delta, &keys.changes),
+                Pane::Queues => home.queues.move_by(delta, &keys.queues),
+                Pane::Graph => home.graph.move_by(delta, &keys.graph),
+                Pane::Log => home.log.move_by(delta, &keys.log),
+                Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
                 Pane::Tasks => {
-                    home.tasks.move_by(delta, &tasks);
+                    home.tasks.move_by(delta, tasks);
                     // Reaching the end of the loaded tasks loads the next page.
                     let at_end = home.tasks.index(tasks.iter().copied()) + 1 >= tasks.len();
                     if delta > 0 && at_end && more && 1 + home.more_pages < MAX_TASK_PAGES {
@@ -1025,10 +1885,24 @@ impl App {
                 Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
                 Tab::History => view.history.move_by(delta, &history_keys(store, view.id)),
             },
-            Some(Screen::Change(view)) => {
-                let keys = change_history_keys(store, view);
-                view.history.move_by(delta, &keys);
+            Some(Screen::Change(view)) => match view.focus {
+                ChangeFocus::Diff => {
+                    let last = store
+                        .diff(view.id)
+                        .map_or(0, |diff| diff::lines(diff).len().saturating_sub(1));
+                    view.scroll = view.scroll.saturating_add_signed(delta).min(last);
+                }
+                ChangeFocus::History => {
+                    let keys = change_history_keys(store, view);
+                    view.history.move_by(delta, &keys);
+                }
+            },
+            Some(Screen::Lease(view)) => {
+                view.history.move_by(delta, &history_keys(store, view.task))
             }
+            Some(Screen::Import(view)) => view
+                .issues
+                .move_by(delta, &issue_keys(store, view.repository)),
             Some(Screen::Help) | None => {}
         }
     }
@@ -1044,13 +1918,19 @@ impl App {
 
     /// Keeps every selection on its item after the lists changed.
     fn settle(&mut self) {
-        let (needs, tasks) = self.home_keys();
+        let keys = self.home_keys();
         let store = &self.store;
         for screen in &mut self.screens {
             match screen {
                 Screen::Home(home) => {
-                    home.needs.settle(&needs);
-                    home.tasks.settle(&tasks);
+                    home.needs.settle(&keys.needs);
+                    home.tasks.settle(&keys.tasks);
+                    home.agents.settle(&keys.agents);
+                    home.changes.settle(&keys.changes);
+                    home.queues.settle(&keys.queues);
+                    home.graph.settle(&keys.graph);
+                    home.log.settle(&keys.log);
+                    home.dead_letters.settle(&keys.dead_letters);
                 }
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
@@ -1060,20 +1940,43 @@ impl App {
                     let keys = change_history_keys(store, view);
                     view.history.settle(&keys);
                 }
+                Screen::Lease(view) => view.history.settle(&history_keys(store, view.task)),
+                Screen::Import(view) => view.issues.settle(&issue_keys(store, view.repository)),
                 Screen::Help => {}
             }
         }
     }
 
-    /// The rows of the home lists, as shown.
-    fn home_keys(&self) -> (Vec<ItemKey>, Vec<TaskId>) {
-        let needs = self.needs().iter().map(Item::key).collect();
-        let tasks = self
-            .visible_tasks()
-            .iter()
-            .map(|item| item.task.id)
-            .collect();
-        (needs, tasks)
+    /// The rows of the top-level lists, as shown.
+    fn home_keys(&self) -> HomeKeys {
+        HomeKeys {
+            needs: self.needs().iter().map(Item::key).collect(),
+            tasks: self
+                .visible_tasks()
+                .iter()
+                .map(|item| item.task.id)
+                .collect(),
+            agents: self.agents().iter().map(|agent| agent.id).collect(),
+            changes: self
+                .store
+                .open_changes(self.scope)
+                .iter()
+                .map(|change| change.id)
+                .collect(),
+            queues: self
+                .queued_changes()
+                .iter()
+                .map(|change| change.id)
+                .collect(),
+            graph: self.graph_ids(),
+            log: self.store.log().iter().map(|entry| entry.id).collect(),
+            dead_letters: self
+                .store
+                .dead_letters()
+                .iter()
+                .map(|dead| dead.id)
+                .collect(),
+        }
     }
 
     fn say(&mut self, text: &str, error: bool) {
@@ -1082,6 +1985,26 @@ impl App {
             error,
             until: self.now + Duration::seconds(TOAST_SECONDS),
         });
+    }
+}
+
+/// The rows of each top-level list, by key.
+struct HomeKeys {
+    needs: Vec<ItemKey>,
+    tasks: Vec<TaskId>,
+    agents: Vec<AgentId>,
+    changes: Vec<ChangeId>,
+    queues: Vec<ChangeId>,
+    graph: Vec<TaskId>,
+    log: Vec<ChangeLogEntryId>,
+    dead_letters: Vec<Uuid>,
+}
+
+/// What the operator types to confirm a destructive `operation`.
+pub fn confirm_word(operation: &Operation) -> &'static str {
+    match operation {
+        Operation::DisableAgent { .. } => DISABLE_WORD,
+        _ => DESTRUCTIVE_WORD,
     }
 }
 
@@ -1108,6 +2031,19 @@ fn find<'a, T>(
         (None, _) => Err("no such"),
         (Some(_), Some(_)) => Err("more than one"),
     }
+}
+
+fn issue_keys(store: &Store, repository: RepositoryId) -> Vec<String> {
+    store
+        .issues(repository)
+        .map(|issues| {
+            issues
+                .issues
+                .iter()
+                .map(|issue| issue.external_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn change_keys(store: &Store, task: TaskId) -> Vec<ChangeId> {
@@ -1139,13 +2075,28 @@ mod tests {
     use magentos_client::ApiError;
     use magentos_contracts::{ChangeKind, MeResponse, Principal, TaskListItem, capability};
     use magentos_ops::Operation;
+    use uuid::Uuid;
 
-    use super::{App, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent, StreamStatus};
-    use crate::core::{
-        action::Action,
-        fixtures::{change, entry, project, repository, task},
-        query::{Answer, Query, Scope, TaskList, TaskPages},
+    use super::{
+        App, ChangeFocus, ChangeView, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent,
+        StreamStatus,
     };
+    use crate::core::{
+        action::{Action, View},
+        fixtures::{
+            change, dead_letter, diff, entry, head, integration, issue, project, repository, task,
+        },
+        query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList, TaskPages},
+    };
+
+    /// `app` with one repository, which new tasks go to.
+    fn with_repository(app: &mut App) -> magentos_contracts::RepositoryId {
+        let repository = repository(project("acme").id, "app");
+        let id = repository.id;
+        app.store
+            .seed(Query::Repositories, Answer::Repositories(vec![repository]));
+        id
+    }
 
     fn app(capabilities: &[&str], tasks: Vec<TaskListItem>) -> App {
         let now = Utc.with_ymd_and_hms(2026, 11, 10, 14, 0, 0).unwrap();
@@ -1592,6 +2543,378 @@ mod tests {
         assert_eq!(app.task_list(), list);
     }
 
+    /// A task whose holder renewed four minutes into a five-minute lease ago:
+    /// past its renewal time, one minute from lapsing.
+    fn silent_task() -> TaskListItem {
+        let mut silent = task("silent", "claimed", Some(60));
+        let lease = silent.lease.as_mut().unwrap();
+        lease.renewed_at = Some(lease.expires_at - Duration::seconds(300));
+        silent
+    }
+
+    fn agent(id: magentos_contracts::AgentId, name: &str) -> magentos_contracts::AgentResponse {
+        magentos_contracts::AgentResponse {
+            id,
+            project_id: magentos_contracts::ProjectId(uuid::Uuid::new_v4()),
+            name: name.to_owned(),
+            harness: Some("cursor".to_owned()),
+            model: None,
+            created_at: Utc.with_ymd_and_hms(2026, 11, 10, 9, 0, 0).unwrap(),
+            disabled_at: None,
+        }
+    }
+
+    #[test]
+    fn a_silent_lease_opens_its_lease_screen_and_waiting_lets_it_lapse() {
+        let silent = silent_task();
+        let id = silent.task.id;
+        let mut app = app(&[capability::TASK_RELEASE_ANY], vec![silent]);
+        assert_eq!(app.needs()[0].kind.label(), "silent");
+
+        let effects = press(&mut app, &[Action::Open]);
+        assert_eq!(app.screen(), &Screen::Lease(super::LeaseView::new(id)));
+        let fetched = fetched(&effects);
+        assert!(fetched.contains(&Query::History(id)), "{fetched:?}");
+
+        press(&mut app, &[Action::Wait]);
+
+        assert!(matches!(app.screen(), Screen::Home(_)), "back home");
+        assert!(app.needs().is_empty(), "not listed until it lapses");
+        assert!(app.toast.as_ref().unwrap().text.starts_with("waiting"));
+
+        // Once it lapses, it is stuck and needs the operator again.
+        app.update(Msg::Tick(app.now + Duration::seconds(61)));
+        assert_eq!(app.needs()[0].kind.label(), "stuck");
+    }
+
+    #[test]
+    fn the_release_dialog_can_wait_instead() {
+        let mut app = app(&[capability::TASK_RELEASE_ANY], vec![silent_task()]);
+
+        let effects = press(&mut app, &[Action::Release, Action::Input('w')]);
+
+        assert!(runs(&effects).is_empty());
+        assert!(app.prompt.is_none());
+        assert!(app.needs().is_empty());
+    }
+
+    #[test]
+    fn disabling_the_silent_holder_needs_the_word_typed_out() {
+        let silent = silent_task();
+        let holder = silent.lease.as_ref().unwrap().holder_id;
+        let mut app = app(&[capability::AGENT_MANAGE], vec![silent]);
+        app.store.seed(
+            Query::Agents(Scope::default()),
+            Answer::Agents(vec![agent(holder, "cursor-1")]),
+        );
+        assert_eq!(app.selected_agent(), Some(holder));
+
+        press(&mut app, &[Action::DisableAgent, Action::Input('y')]);
+        assert!(app.prompt.is_some(), "y alone does not disable");
+
+        let mut actions = vec![Action::Erase];
+        actions.extend(super::DISABLE_WORD.chars().map(Action::Input));
+        actions.push(Action::Submit);
+        let effects = press(&mut app, &actions);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::DisableAgent { agent_id: holder }]
+        );
+    }
+
+    #[test]
+    fn a_failed_task_is_requeued_with_one_more_attempt_after_confirming() {
+        let failed = task("flaky", "failed", None);
+        let id = failed.task.id;
+        let mut app = app(&[capability::TASK_REQUEUE], vec![failed]);
+
+        press(&mut app, &[Action::Requeue]);
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::RequeueTask {
+                task_id: id,
+                extra_attempts: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn only_a_stopped_task_is_offered_a_requeue() {
+        let mut app = app(
+            &[capability::TASK_REQUEUE],
+            vec![task("busy", "claimed", Some(300))],
+        );
+        press(&mut app, &[Action::NextPane]);
+
+        press(&mut app, &[Action::Requeue]);
+
+        assert!(app.prompt.is_none());
+        assert!(app.toast.as_ref().unwrap().error);
+    }
+
+    #[test]
+    fn the_report_reads_its_figures_and_retries_a_dead_letter() {
+        let mut app = app(&[capability::DELIVERY_MANAGE], Vec::new());
+        let effects = press(&mut app, &[Action::Show(View::Report)]);
+        assert_eq!(app.home().pane, super::Pane::DeadLetters);
+        assert!(fetched(&effects).contains(&Query::Report));
+        assert!(fetched(&effects).contains(&Query::DeadLetters));
+
+        let dead = dead_letter("io.magentos.change.proposed.v1", ("change", Uuid::new_v4()));
+        let delivery_id = dead.id;
+        app.store
+            .seed(Query::DeadLetters, Answer::DeadLetters(vec![dead]));
+        press(&mut app, &[Action::Requeue]);
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::RetryDeadLetter { delivery_id }]
+        );
+    }
+
+    #[test]
+    fn a_new_task_starts_from_the_head_read_when_it_was_asked_for() {
+        let mut app = app(&[capability::TASK_CREATE], Vec::new());
+        let repository = with_repository(&mut app);
+
+        let effects = press(&mut app, &[Action::NewTask]);
+        assert!(fetched(&effects).contains(&Query::Head(repository)));
+        let mut typing: Vec<Action> = "Fix the login".chars().map(Action::Input).collect();
+        typing.push(Action::Submit);
+        press(&mut app, &typing);
+        assert!(
+            matches!(app.prompt, Some(Prompt::Input { .. })),
+            "the title waits for the head"
+        );
+
+        app.store.seed(
+            Query::Head(repository),
+            Answer::Head(Box::new(head(repository))),
+        );
+        press(&mut app, &[Action::Submit]);
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::CreateTask {
+                repository_id: repository,
+                title: "Fix the login".to_owned(),
+                base_sha: "c".repeat(40),
+                issue: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_new_task_needs_one_repository_in_scope() {
+        let mut app = app(&[capability::TASK_CREATE], Vec::new());
+        let acme = project("acme").id;
+        app.store.seed(
+            Query::Repositories,
+            Answer::Repositories(vec![repository(acme, "app"), repository(acme, "api")]),
+        );
+
+        press(&mut app, &[Action::NewTask]);
+
+        assert!(app.prompt.is_none());
+        assert!(app.toast.as_ref().unwrap().text.contains(":repo"));
+    }
+
+    #[test]
+    fn an_issue_becomes_a_task_that_mirrors_it() {
+        let mut app = app(&[capability::TASK_CREATE], Vec::new());
+        let repository = with_repository(&mut app);
+
+        let effects = press(&mut app, &[Action::Import]);
+        assert!(matches!(app.screen(), Screen::Import(_)));
+        assert!(fetched(&effects).contains(&Query::Issues(repository)));
+        app.store.seed(
+            Query::Issues(repository),
+            Answer::Issues(Box::new(RepositoryIssues {
+                head: head(repository),
+                issues: vec![issue(42, "Login loops"), issue(41, "Typo")],
+                more: false,
+            })),
+        );
+        press(&mut app, &[Action::Down, Action::Open]);
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        let [Operation::CreateTask { title, issue, .. }] = &runs(&effects)[..] else {
+            panic!("expected one task created: {effects:?}");
+        };
+        assert_eq!(title, "Typo");
+        assert_eq!(issue.as_ref().unwrap().external_id, "acme/app#41");
+        assert!(matches!(app.screen(), Screen::Import(_)), "more may follow");
+    }
+
+    #[test]
+    fn the_queues_read_each_change_and_review_the_selected_one() {
+        let mut app = app(&[capability::CHANGE_REVIEW], Vec::new());
+        let effects = press(&mut app, &[Action::Show(View::Queues)]);
+        assert_eq!(app.home().pane, super::Pane::Queues);
+        assert!(fetched(&effects).contains(&Query::Queues(Scope::default())));
+
+        let acme = project("acme").id;
+        let first = change(magentos_contracts::TaskId(Uuid::new_v4()), "validating");
+        let second = change(magentos_contracts::TaskId(Uuid::new_v4()), "validated");
+        let second_id = second.id;
+        app.store.seed(
+            Query::Queues(Scope::default()),
+            Answer::Queues(vec![
+                RepositoryQueue {
+                    repository: repository(acme, "app"),
+                    changes: vec![first],
+                },
+                RepositoryQueue {
+                    repository: repository(acme, "api"),
+                    changes: vec![second],
+                },
+            ]),
+        );
+        app.store.seed(
+            Query::Integration(second_id),
+            Answer::Integration(Box::new(integration(second_id, "validated", 0))),
+        );
+        assert!(
+            app.wanted().contains(&Query::Integration(second_id)),
+            "each queued change shows its standing"
+        );
+
+        press(&mut app, &[Action::Down, Action::Approve]);
+        let effects = press(&mut app, &[Action::Submit, Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::ApproveChange {
+                change_id: second_id,
+                note: None
+            }]
+        );
+    }
+
+    #[test]
+    fn tab_completes_the_command_line() {
+        let mut app = app(&[], Vec::new());
+        app.store.seed(
+            Query::Projects,
+            Answer::Projects(vec![project("acme"), project("globex")]),
+        );
+        let mut keys = vec![Action::Palette];
+        keys.extend("pro".chars().map(Action::Input));
+        keys.extend([Action::Complete, Action::Input('g'), Action::Complete]);
+
+        press(&mut app, &keys);
+
+        assert!(matches!(
+            &app.prompt,
+            Some(Prompt::Input { text, .. }) if text == "project globex"
+        ));
+    }
+
+    /// `api` waits on `schema`; `docs` waits on nothing yet.
+    fn dependency_graph() -> (
+        magentos_contracts::ListDependenciesResponse,
+        [magentos_contracts::TaskResponse; 3],
+    ) {
+        let [schema, api, docs] =
+            ["schema", "api", "docs"].map(|title| task(title, "ready", None).task);
+        let graph = magentos_contracts::ListDependenciesResponse {
+            dependencies: vec![magentos_contracts::TaskDependencyResponse {
+                task_id: api.id,
+                depends_on_task_id: schema.id,
+            }],
+            tasks: vec![schema.clone(), api.clone(), docs.clone()],
+        };
+        (graph, [schema, api, docs])
+    }
+
+    #[test]
+    fn the_graph_makes_the_selected_task_wait_on_another_by_prefix() {
+        let mut app = app(&[capability::TASK_CREATE], Vec::new());
+        let effects = press(&mut app, &[Action::Show(View::Graph)]);
+        assert_eq!(app.home().pane, super::Pane::Graph);
+        assert!(fetched(&effects).contains(&Query::Dependencies(Scope::default())));
+        let (graph, [schema, _, docs]) = dependency_graph();
+        app.store.seed(
+            Query::Dependencies(Scope::default()),
+            Answer::Dependencies(Box::new(graph)),
+        );
+
+        // Depth 0 holds schema and docs, oldest first; api sits below.
+        let order = app.graph_ids();
+        let docs_row = order.iter().position(|id| *id == docs.id).unwrap();
+        press(&mut app, &vec![Action::Down; docs_row]);
+        let mut keys = vec![Action::Palette];
+        let prefix = &schema.id.0.to_string()[..8];
+        keys.extend(format!("depend {prefix}").chars().map(Action::Input));
+        keys.push(Action::Submit);
+        let effects = press(&mut app, &keys);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::AddDependency {
+                task_id: docs.id,
+                depends_on: schema.id
+            }]
+        );
+    }
+
+    #[test]
+    fn digits_switch_views_and_tab_cycles_the_home_panes() {
+        let mut app = app(&[], vec![task("one", "ready", None)]);
+
+        press(&mut app, &[Action::NextPane, Action::NextPane]);
+        assert_eq!(app.home().pane, super::Pane::Agents);
+        press(&mut app, &[Action::NextPane]);
+        assert_eq!(app.home().pane, super::Pane::NeedsYou);
+
+        let effects = press(&mut app, &[Action::Show(View::Log)]);
+        assert_eq!(app.home().view, View::Log);
+        assert_eq!(app.home().pane, super::Pane::Log);
+        assert!(fetched(&effects).contains(&Query::Log));
+
+        // A view key closes deeper screens.
+        app.screens.push(Screen::Help);
+        press(&mut app, &[Action::Show(View::Home)]);
+        assert!(matches!(app.screen(), Screen::Home(_)));
+        assert_eq!(app.home().pane, super::Pane::NeedsYou);
+    }
+
+    #[test]
+    fn an_agent_is_working_silent_waiting_or_idle() {
+        let working = task("working", "running", Some(240));
+        let silent = silent_task();
+        let proposed = task("proposed", "change_proposed", None);
+        let ids = [
+            working.lease.as_ref().unwrap().holder_id,
+            silent.lease.as_ref().unwrap().holder_id,
+            magentos_contracts::AgentId(uuid::Uuid::new_v4()),
+            magentos_contracts::AgentId(uuid::Uuid::new_v4()),
+        ];
+        let mut open = change(proposed.task.id, "validated");
+        open.proposed_by = ids[2];
+        let mut app = app(&[], vec![working, silent, proposed]);
+        app.store.seed(
+            Query::OpenChanges(Scope::default()),
+            Answer::OpenChanges(vec![open]),
+        );
+        let agents: Vec<_> = ids.iter().map(|id| agent(*id, "a")).collect();
+
+        let activities: Vec<_> = agents.iter().map(|agent| app.activity(agent)).collect();
+
+        assert!(matches!(activities[0], super::Activity::Working(_)));
+        assert!(matches!(activities[1], super::Activity::Silent(_)));
+        assert!(
+            matches!(activities[2], super::Activity::Waiting(change) if change.status == "validated")
+        );
+        assert!(matches!(activities[3], super::Activity::Idle));
+    }
+
     #[test]
     fn toasts_expire_with_the_clock() {
         let mut app = app(&[], Vec::new());
@@ -1601,5 +2924,137 @@ mod tests {
         app.update(Msg::Tick(app.now + Duration::seconds(60)));
 
         assert!(app.toast.is_none());
+    }
+
+    /// A console with `capabilities` showing a change of a listed task, with
+    /// its integration in `status` and its diff.
+    fn reviewing(capabilities: &[&str], status: &str) -> (App, magentos_contracts::ChangeId) {
+        let listed = task("login", "change_proposed", None);
+        let id = listed.task.id;
+        let mut app = app(capabilities, vec![listed]);
+        let change = change(id, status);
+        let change_id = change.id;
+        app.store
+            .seed(Query::Changes(id), Answer::Changes(vec![change]));
+        app.store.seed(
+            Query::Integration(change_id),
+            Answer::Integration(Box::new(integration(change_id, status, 0))),
+        );
+        app.store
+            .seed(Query::Diff(change_id), Answer::Diff(Box::new(diff())));
+        app.screens
+            .push(Screen::Change(ChangeView::new(change_id, id)));
+        (app, change_id)
+    }
+
+    fn view(app: &App) -> ChangeView {
+        match app.screen() {
+            Screen::Change(view) => view.clone(),
+            other => panic!("expected the change screen, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_change_screen_reads_its_integration_and_diff() {
+        let (app, change_id) = reviewing(&[], "validating");
+
+        let wanted = app.wanted();
+
+        assert!(wanted.contains(&Query::Integration(change_id)));
+        assert!(wanted.contains(&Query::Diff(change_id)));
+    }
+
+    #[test]
+    fn approving_takes_a_note_then_a_confirmation() {
+        let (mut app, change_id) = reviewing(&[capability::CHANGE_REVIEW], "validated");
+
+        press(&mut app, &[Action::Approve]);
+        assert!(matches!(app.prompt, Some(Prompt::Input { .. })));
+        // A note may contain the confirming key without confirming.
+        let typed: Vec<Action> = "lgtm, yes".chars().map(Action::Input).collect();
+        assert!(runs(&press(&mut app, &typed)).is_empty());
+        press(&mut app, &[Action::Submit]);
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::ApproveChange {
+                change_id,
+                note: Some("lgtm, yes".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn rejecting_without_a_note_sends_none() {
+        let (mut app, change_id) = reviewing(&[capability::CHANGE_REVIEW], "validating");
+
+        let effects = press(
+            &mut app,
+            &[Action::Reject, Action::Submit, Action::Input('y')],
+        );
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::RejectChange {
+                change_id,
+                note: None
+            }]
+        );
+    }
+
+    #[test]
+    fn reviewing_needs_the_capability_and_an_open_change() {
+        let (mut app, _) = reviewing(&[], "validated");
+        press(&mut app, &[Action::Approve]);
+        assert!(app.prompt.is_none());
+        assert!(app.toast.as_ref().is_some_and(|toast| toast.error));
+
+        let (mut app, _) = reviewing(&[capability::CHANGE_REVIEW], "integrated");
+        press(&mut app, &[Action::Approve]);
+        assert!(app.prompt.is_none());
+        assert_eq!(
+            app.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("select an open change first")
+        );
+    }
+
+    #[test]
+    fn diff_keys_jump_between_files_and_hunks_and_scroll_within_bounds() {
+        let (mut app, _) = reviewing(&[], "validating");
+
+        press(&mut app, &[Action::NextHunk]);
+        assert_eq!(view(&app).scroll, 1, "the first hunk");
+        press(&mut app, &[Action::NextHunk]);
+        assert_eq!(view(&app).scroll, 4, "the second hunk");
+        press(&mut app, &[Action::NextFile]);
+        assert_eq!(view(&app).scroll, 7, "logo.png");
+        press(&mut app, &[Action::PreviousFile]);
+        assert_eq!(view(&app).scroll, 0);
+        press(&mut app, &[Action::Bottom]);
+        assert_eq!(view(&app).scroll, 8, "the last line");
+        press(&mut app, &[Action::Down, Action::Top]);
+        assert_eq!(view(&app).scroll, 0);
+
+        press(&mut app, &[Action::NextPane, Action::Down]);
+        assert_eq!(view(&app).focus, ChangeFocus::History);
+        assert_eq!(view(&app).scroll, 0, "the history moves, not the diff");
+    }
+
+    #[test]
+    fn c_copies_the_commands_that_check_the_result_out() {
+        let (mut app, _) = reviewing(&[], "validating");
+
+        let effects = press(&mut app, &[Action::CopyCheckout]);
+
+        assert_eq!(
+            copied(&effects),
+            Some(format!(
+                "git fetch origin magentos/fix-login && git checkout --detach {}",
+                "b".repeat(40)
+            ))
+            .as_deref()
+        );
     }
 }

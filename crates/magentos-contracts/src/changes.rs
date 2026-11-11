@@ -7,12 +7,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AgentId, ChangeId, ProjectId, RepositoryId, TaskId, ValidationError, validate_git_sha,
+    AgentId, ChangeId, ProjectId, RepositoryId, TaskId, UserId, ValidationError, validate_git_sha,
     validate_lease_epoch,
 };
 
 /// Longest accepted branch name, in bytes.
 pub const MAX_BRANCH_LENGTH: usize = 255;
+/// Longest review note, in characters.
+pub const MAX_REVIEW_NOTE_LENGTH: usize = 2000;
 
 /// Request for publishing the result of a leased task as a change.
 ///
@@ -62,6 +64,145 @@ pub struct ChangeResponse {
     pub version: i64,
     /// When the change was proposed.
     pub created_at: DateTime<Utc>,
+}
+
+/// Request for approving or rejecting a change.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewChangeRequest {
+    /// Why, for the record: what the operator checked, or what is wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Verifies a review request.
+pub fn validate_review_change(request: &ReviewChangeRequest) -> Result<(), ValidationError> {
+    if request
+        .note
+        .as_ref()
+        .is_some_and(|note| note.chars().count() > MAX_REVIEW_NOTE_LENGTH)
+    {
+        return Err(ValidationError::InvalidReviewNote);
+    }
+    Ok(())
+}
+
+/// The pull request that carries a change.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct PullRequestResponse {
+    /// Number the Git host assigned.
+    pub number: u64,
+    /// Address of the pull request for people.
+    pub url: String,
+    /// Short name of the branch the change lands on.
+    pub target_branch: String,
+}
+
+/// The latest run of one check on a change's result commit.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangeCheckResponse {
+    /// Name of the check, such as `test`.
+    pub name: String,
+    /// Commit the check ran on.
+    pub commit_sha: String,
+    /// Application that reported the run, when the host says.
+    pub app_slug: Option<String>,
+    /// `queued`, `in_progress`, or `completed`.
+    pub status: String,
+    /// Once completed: `success`, `failure`, `neutral`, `cancelled`,
+    /// `skipped`, `timed_out`, `action_required`, `stale`, or `unknown`.
+    pub conclusion: Option<String>,
+    /// When the run finished.
+    pub completed_at: Option<DateTime<Utc>>,
+    /// When the worker last read it.
+    pub observed_at: DateTime<Utc>,
+}
+
+/// An operator's verdict on a change.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangeReviewResponse {
+    /// `approved` or `rejected`.
+    pub verdict: String,
+    /// The user the operator acted as, when it named one.
+    pub user_id: Option<UserId>,
+    /// Why, as the operator wrote it.
+    pub note: Option<String>,
+    /// When the verdict was given.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Where a change's integration stands: its pull request, the evidence on
+/// its result commit, the verdicts, and the policy they are weighed against.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangeIntegrationResponse {
+    /// The change.
+    pub change_id: ChangeId,
+    /// Its lifecycle state, as in [`ChangeResponse::status`].
+    pub status: String,
+    /// The pull request, once the worker opened it.
+    pub pull_request: Option<PullRequestResponse>,
+    /// Latest run of each check on the result commit, by name.
+    pub checks: Vec<ChangeCheckResponse>,
+    /// Verdicts, oldest first.
+    pub reviews: Vec<ChangeReviewResponse>,
+    /// Approvals the repository requires before the worker merges.
+    pub required_approvals: u32,
+    /// How the worker merges: `merge`, `squash`, or `rebase`.
+    pub merge_method: String,
+    /// Commit the merge produced on the target branch, once integrated.
+    pub merge_sha: Option<String>,
+    /// Why the change left the path early, such as which check failed.
+    pub outcome: Option<String>,
+}
+
+/// One file a change touches, as the Git host compares the base and result.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangedFileResponse {
+    /// Path in the result commit.
+    pub path: String,
+    /// `added`, `modified`, `removed`, `renamed`, or another host word.
+    pub status: String,
+    /// Lines added.
+    pub additions: u64,
+    /// Lines removed.
+    pub deletions: u64,
+    /// The unified diff of the file; absent when the host left it out, as
+    /// for a binary or very large file.
+    pub patch: Option<String>,
+}
+
+/// One commit of a change, from its base to its result.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangeCommitResponse {
+    /// The commit, in lower case.
+    pub sha: String,
+    /// First line of its message.
+    pub summary: String,
+    /// Name of its author, when the host says.
+    pub author: Option<String>,
+}
+
+/// What a change does to its base, file by file.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ChangeDiffResponse {
+    /// The task's base commit.
+    pub base_sha: String,
+    /// The change's result commit.
+    pub result_sha: String,
+    /// Commits from the base to the result, oldest first.
+    pub commits: Vec<ChangeCommitResponse>,
+    /// Files touched, in the host's order.
+    pub files: Vec<ChangedFileResponse>,
+    /// Whether the host left files out because the change is too large.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Filters for listing changes: one task's, or across tasks.

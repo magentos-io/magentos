@@ -8,11 +8,14 @@ use std::collections::{HashMap, HashSet};
 
 use magentos_client::ApiError;
 use magentos_contracts::{
-    ChangeLogEntry, ChangeResponse, MeResponse, ProjectResponse, RepositoryResponse, TagResponse,
-    TaskDetailResponse, TaskId, TaskListItem,
+    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogEntry, ChangeResponse, DeadLetterResponse,
+    InterventionReportResponse, ListDependenciesResponse, MeResponse, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, TagResponse, TaskDetailResponse,
+    TaskId, TaskListItem,
 };
 
-use super::query::{Answer, Query, Scope, TaskList, TaskPages};
+use super::query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList, TaskPages};
 
 /// How far one query got.
 #[derive(Debug)]
@@ -224,6 +227,95 @@ impl Store {
     pub fn tags(&self, id: TaskId) -> &[TagResponse] {
         match self.answer_of(&Query::Tags(id)) {
             Some(Answer::Tags(tags)) => tags,
+            _ => &[],
+        }
+    }
+
+    /// The agents of the projects in `scope`, once read.
+    pub fn agents(&self, scope: Scope) -> &[AgentResponse] {
+        match self.answer_of(&Query::Agents(scope)) {
+            Some(Answer::Agents(agents)) => agents,
+            _ => &[],
+        }
+    }
+
+    /// One agent's tokens, once read.
+    pub fn agent_tokens(&self, id: AgentId) -> &[AgentTokenResponse] {
+        match self.answer_of(&Query::AgentTokens(id)) {
+            Some(Answer::AgentTokens(tokens)) => tokens,
+            _ => &[],
+        }
+    }
+
+    /// The latest change log entries, newest first.
+    pub fn log(&self) -> &[ChangeLogEntry] {
+        match self.answer_of(&Query::Log) {
+            Some(Answer::Log(entries)) => entries,
+            _ => &[],
+        }
+    }
+
+    /// Where one change's integration stands, once read.
+    pub fn integration(&self, id: ChangeId) -> Option<&ChangeIntegrationResponse> {
+        match self.answer_of(&Query::Integration(id))? {
+            Answer::Integration(integration) => Some(integration),
+            _ => None,
+        }
+    }
+
+    /// One change's diff, once its Git host answered.
+    pub fn diff(&self, id: ChangeId) -> Option<&ChangeDiffResponse> {
+        match self.answer_of(&Query::Diff(id))? {
+            Answer::Diff(diff) => Some(diff),
+            _ => None,
+        }
+    }
+
+    /// Where a repository's default ref pointed when last read, by itself
+    /// or with its issues.
+    pub fn head(&self, repository: RepositoryId) -> Option<&RepositoryHeadResponse> {
+        match self.answer_of(&Query::Head(repository)) {
+            Some(Answer::Head(head)) => Some(head),
+            _ => self.issues(repository).map(|issues| &issues.head),
+        }
+    }
+
+    /// The open issues of a repository's tracker, once read.
+    pub fn issues(&self, repository: RepositoryId) -> Option<&RepositoryIssues> {
+        match self.answer_of(&Query::Issues(repository))? {
+            Answer::Issues(issues) => Some(issues),
+            _ => None,
+        }
+    }
+
+    /// Which tasks in `scope` wait on which, once read.
+    pub fn dependencies(&self, scope: Scope) -> Option<&ListDependenciesResponse> {
+        match self.answer_of(&Query::Dependencies(scope))? {
+            Answer::Dependencies(graph) => Some(graph),
+            _ => None,
+        }
+    }
+
+    /// The open changes of each repository in `scope`.
+    pub fn queues(&self, scope: Scope) -> &[RepositoryQueue] {
+        match self.answer_of(&Query::Queues(scope)) {
+            Some(Answer::Queues(queues)) => queues,
+            _ => &[],
+        }
+    }
+
+    /// The interventions report, once read.
+    pub fn report(&self) -> Option<&InterventionReportResponse> {
+        match self.answer_of(&Query::Report)? {
+            Answer::Report(report) => Some(report),
+            _ => None,
+        }
+    }
+
+    /// The deliveries the worker gave up on, newest first.
+    pub fn dead_letters(&self) -> &[DeadLetterResponse] {
+        match self.answer_of(&Query::DeadLetters) {
+            Some(Answer::DeadLetters(dead_letters)) => dead_letters,
             _ => &[],
         }
     }

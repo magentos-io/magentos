@@ -32,6 +32,27 @@ pub fn lease(now: DateTime<Utc>, expires_at: DateTime<Utc>) -> (String, bool) {
     }
 }
 
+/// A wall-clock time in the operator's zone, such as `14:04:27`.
+pub fn clock(at: DateTime<Utc>) -> String {
+    at.with_timezone(&chrono::Local)
+        .format("%H:%M:%S")
+        .to_string()
+}
+
+/// A countdown such as `01:05`, or `1:02:05` past an hour.
+pub fn countdown(left: Duration) -> String {
+    let seconds = left.num_seconds().max(0);
+    match seconds {
+        0..3600 => format!("{:02}:{:02}", seconds / 60, seconds % 60),
+        _ => format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds % 3600 / 60,
+            seconds % 60
+        ),
+    }
+}
+
 /// The harness and model an agent declared, such as `opencode/qwen3-coder-30b`,
 /// or `None` when it declared neither.
 pub fn profile(harness: Option<&str>, model: Option<&str>) -> Option<String> {
@@ -43,6 +64,29 @@ pub fn profile(harness: Option<&str>, model: Option<&str>) -> Option<String> {
 }
 
 /// The first eight characters of a Git object ID or UUID.
+/// `text` broken at spaces into rows of at most `width` characters; a word
+/// longer than a row is cut.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    for word in text.split(' ') {
+        let mut word: Vec<char> = word.chars().collect();
+        let used = row.chars().count();
+        if used > 0 && used + 1 + word.len() <= width {
+            row.push(' ');
+        } else if used > 0 {
+            rows.push(std::mem::take(&mut row));
+        }
+        while word.len() > width {
+            rows.push(word.drain(..width).collect());
+        }
+        row.extend(word);
+    }
+    rows.push(row);
+    rows
+}
+
 pub fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
@@ -78,7 +122,7 @@ mod tests {
     use magentos_contracts::ChangeKind;
     use serde_json::json;
 
-    use super::{delta, lease, profile, short, span};
+    use super::{delta, lease, profile, short, span, wrap};
     use crate::core::fixtures::entry;
 
     #[test]
@@ -141,5 +185,12 @@ mod tests {
             lease(now, now - Duration::seconds(30)),
             ("expired 30s ago".to_owned(), false)
         );
+    }
+
+    #[test]
+    fn wrapping_breaks_at_spaces_and_cuts_only_overlong_words() {
+        assert_eq!(wrap("a bb ccc", 4), ["a bb", "ccc"]);
+        assert_eq!(wrap("abcdefghij x", 4), ["abcd", "efgh", "ij x"]);
+        assert_eq!(wrap("", 4), [""]);
     }
 }

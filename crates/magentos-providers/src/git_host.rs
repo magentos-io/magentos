@@ -30,6 +30,14 @@ pub trait GitHostAdapter: Send + Sync {
     /// as `acme/app` for `https://github.com/acme/app.git`.
     fn repository_target(&self, remote: &Url) -> Result<String, ProviderError>;
 
+    /// Reads the commit `branch` points to, lower-cased.
+    async fn branch_head(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        branch: &str,
+    ) -> Result<String, ProviderError>;
+
     /// Reads where `branch` points and how it relates to `base_sha`.
     ///
     /// The relation is computed against the commit the branch pointed to when
@@ -77,6 +85,16 @@ pub trait GitHostAdapter: Send + Sync {
         target: &str,
         commit_sha: &str,
     ) -> Result<Vec<CheckRun>, ProviderError>;
+
+    /// Lists the commits on `head_sha` that `base_sha` lacks, and the files
+    /// they change, as the host reports them.
+    async fn compare(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<Comparison, ProviderError>;
 
     /// Merges a pull request only if its head is still `expected_head_sha`.
     ///
@@ -197,6 +215,45 @@ pub struct PullRequest {
     /// Whether the host can merge it. `None` while the host is still computing
     /// it, and always `None` in listings.
     pub mergeable: Option<bool>,
+    /// Once merged, the commit the merge produced on the base branch.
+    pub merge_commit_sha: Option<String>,
+}
+
+/// What a head commit adds to a base commit.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Comparison {
+    /// Commits on the head that the base lacks, oldest first.
+    pub commits: Vec<ComparedCommit>,
+    /// Files those commits change.
+    pub files: Vec<ChangedFile>,
+    /// Whether the host left files out because the comparison is too large.
+    pub truncated: bool,
+}
+
+/// One commit of a comparison.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ComparedCommit {
+    /// The commit, in lower case.
+    pub sha: String,
+    /// First line of its message.
+    pub summary: String,
+    /// Name of its author, when the host says.
+    pub author: Option<String>,
+}
+
+/// One file a comparison changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangedFile {
+    /// Path in the head commit.
+    pub path: String,
+    /// `added`, `removed`, `modified`, `renamed`, or another host word.
+    pub status: String,
+    /// Lines added.
+    pub additions: u64,
+    /// Lines removed.
+    pub deletions: u64,
+    /// Unified diff of the file, absent for binary or very large files.
+    pub patch: Option<String>,
 }
 
 /// Progress of one check run.

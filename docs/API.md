@@ -107,6 +107,42 @@ magentos repositories set-connection --repository-id "$REPOSITORY_ID" \
 magentos repositories set-connection --repository-id "$REPOSITORY_ID" --detach
 ```
 
+### A repository's integration policy
+
+`PATCH /v1/repositories/{repository_id}` sets how the worker integrates the
+repository's changes. It requires an `Idempotency-Key`; omitted fields keep
+their value.
+
+```json
+{ "required_approvals": 2, "merge_method": "squash" }
+```
+
+`required_approvals` (0 to 10, default `1`) is how many operator approvals a
+change needs before the worker merges it. With `0`, a change merges as soon as
+its checks pass, so nothing a person read stands between an agent and the
+target branch. `merge_method` is `merge` (default), `squash`, or `rebase`.
+Repository responses carry both fields. An out-of-range value or another
+method is `400 VALIDATION_FAILED`. The event
+`io.magentos.repository.updated.v1` carries the updated repository. This is an
+operator action: agent tokens get `403 FORBIDDEN`.
+
+### Where a repository stands
+
+`GET /v1/repositories/{repository_id}/head` asks the repository's Git host
+where its default ref points now, the base a new task usually starts from:
+
+```json
+{
+  "repository_id": "...", "ref": "refs/heads/main",
+  "sha": "c0ffee...", "connection_id": "...", "target": "acme/app"
+}
+```
+
+Nothing is stored. `target` is the host's name for the repository: pass it
+with `connection_id` to [`GET /v1/connections/{connection_id}/issues`](#reading-from-trackers)
+to list the issues a task may mirror. A repository without a connection is
+`422 UNSUPPORTED_OPERATION`. Operators only.
+
 ## Groups
 
 A group belongs to one organization and may nest under a parent in the same organization. The parent is set at creation and cannot change, so the hierarchy cannot contain a cycle. Names are unique among siblings; a duplicate returns `409 CONFLICT`.
@@ -205,7 +241,7 @@ the operations it would be allowed, instead of finding out from a `403`:
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
 | `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
-| `io.magentos.task.release_any` | yes | no |
+| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage` | yes | no |
 
 The list is advice for user interfaces; every route still checks the token
 itself. A capability a client does not know should be ignored.
@@ -520,6 +556,7 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
 ```json
 {
   "id": "...", "status": "claimed", "base_sha": "...", "version": 2,
+  "attempts": 1, "max_attempts": 3,
   "project_id": "...",
   "owner": {"owner_type": "organization", "owner_id": "..."},
   "repository": {
@@ -528,7 +565,8 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
   },
   "lease": {
     "holder_id": "...", "epoch": 1, "expires_at": "...",
-    "holder_harness": "opencode", "holder_model": "qwen3-coder-30b"
+    "holder_harness": "opencode", "holder_model": "qwen3-coder-30b",
+    "renewed_at": "..."
   },
   "external_link": null
 }
@@ -537,7 +575,12 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
 Credential material is never returned. `lease` is `null` until the first claim;
 after a release or expiry it still shows the last holder, with a past
 `expires_at`. `holder_harness` and `holder_model` are the holder's
-[profile](#agent-profile) as it was at the claim, or `null`.
+[profile](#agent-profile) as it was at the claim, or `null`. `renewed_at` is
+when the holder last claimed or renewed the lease, `null` for leases older than
+the field: the holder should have renewed once the last third of the time
+between `renewed_at` and `expires_at` began, so a holder past it may have
+stopped. `attempts` counts the claims made so far, out of `max_attempts`
+(see [retry budget](#task-leases)). Task lists carry the same fields.
 
 `POST /v1/tasks` fails with `404 NOT_FOUND` when the repository does not exist.
 It accepts an optional tracker link:
@@ -595,6 +638,7 @@ issued, and the server rejects any other epoch.
 - **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
+- **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.
 
 ```bash
@@ -616,6 +660,33 @@ The equivalent CLI commands are `tasks create|get|list|claim|renew|release`;
 Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
 `io.magentos.task.released.v1`.
+
+## Task dependencies
+
+A task may wait on other tasks of its project: agents cannot claim it until
+every task it depends on is `completed`. The operator arranges them:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `PUT` | `/v1/tasks/{task_id}/dependencies/{depends_on_task_id}` | Make the task wait on another |
+| `DELETE` | `/v1/tasks/{task_id}/dependencies/{depends_on_task_id}` | Stop it waiting |
+| `GET` | `/v1/dependencies?project_id=&repository_id=` | The dependencies in scope, with every task they name |
+
+Both mutations require an `Idempotency-Key` and answer with the dependency,
+`{"task_id": "...", "depends_on_task_id": "..."}`. Adding one that exists
+changes nothing. A dependency that would make tasks wait on each other,
+directly or through others, and one between two projects are
+`409 CONFLICT`; removing one that does not exist is `404 NOT_FOUND`. They
+emit `io.magentos.task.dependency_added.v1` and `.dependency_removed.v1` on
+the waiting task. The listing returns up to 1000 dependencies as
+`{"dependencies": [...], "tasks": [...]}`, the tasks in the task format. All
+three need the operator token (`io.magentos.task.create`).
+
+```bash
+magentos tasks depend --task-id "$api" --on "$schema"
+magentos tasks dependencies --project-id "$project_id"
+magentos tasks undepend --task-id "$api" --on "$schema"
+```
 
 ## Proposing a change
 
@@ -704,9 +775,156 @@ the proposal only.
 
 Each proposal emits `io.magentos.change.proposed.v1` on the change and
 `io.magentos.task.change_proposed.v1` on the task. The change event is also
-queued for `io.magentos.integration`, where the worker will integrate it. `DELETE` of a task, repository,
-project, organization, or user that has changes requires `force`, which removes
-them.
+queued for `io.magentos.integration`, where the worker integrates it (see
+below). `DELETE` of a task, repository, project, organization, or user that has
+changes requires `force`, which removes them.
+
+## Integrating a change
+
+The worker takes each proposed change through the repository's Git host. It
+never pushes to the target branch itself: it opens a pull request, reads the
+checks the host ran on the result, and merges only the result commit it read.
+
+1. **Pull request.** The worker opens a pull request from the change's branch
+   into the repository's `default_ref`, or adopts the open one for that branch.
+   The change moves from `proposed` to `validating`.
+2. **Evidence.** It records the latest run of each check on `result_sha`. One
+   check that finishes without passing (`failure`, `timed_out`, `cancelled`,
+   `action_required`, `stale`) rejects the change. While checks run, the
+   worker looks again every 30 seconds; waiting does not use up the
+   delivery's attempts. A result with no check at all passes once two minutes
+   have gone by since the proposal. When every check passes (`success`,
+   `neutral`, `skipped`), the change moves to `validated`.
+3. **Approvals.** A validated change merges once it has the repository's
+   `required_approvals`. An approval given during validation counts: the
+   worker merges as soon as the evidence passes.
+4. **Merge.** The worker merges with the repository's `merge_method`, pinned
+   to `result_sha`: a branch that moved since is not merged. The change becomes
+   `integrated` and its task `completed`.
+
+A change ends early as `stale` when its branch moves, the host reports
+conflicts, the host declines the merge (for example a protection rule that
+wants the branch up to date), or the repository loses its connection. It ends
+as `rejected` when a check fails, its pull request is closed, or an operator
+rejects it. A pull request merged by hand on the host is recorded as
+`integrated` when its checks passed and as `stale` otherwise. Either way, the
+reason is kept as the change's `outcome`, the task's lease ends, and the task
+goes back to `ready` while it has attempts left, or to `failed`.
+
+Each step emits an event on the change: `io.magentos.change.validating.v1`,
+`.validated.v1`, `.integrated.v1`, `.stale.v1`, or `.rejected.v1`. The task
+emits `io.magentos.task.completed.v1`, `.requeued.v1`, or `.failed.v1`.
+
+### Reading the integration
+
+`GET /v1/changes/{change_id}/integration` returns where the change stands:
+
+```json
+{
+  "change_id": "...", "status": "validated",
+  "pull_request": {"number": 7, "url": "https://github.com/acme/app/pull/7", "target_branch": "main"},
+  "checks": [{"name": "test", "commit_sha": "b2...", "app_slug": "github-actions",
+              "status": "completed", "conclusion": "success", "completed_at": "...", "observed_at": "..."}],
+  "reviews": [{"verdict": "approved", "user_id": null, "note": "read the diff", "created_at": "..."}],
+  "required_approvals": 1, "merge_method": "merge", "merge_sha": null, "outcome": null
+}
+```
+
+`GET /v1/changes/{change_id}/diff` asks the Git host to compare `base_sha` with
+`result_sha` and returns the commits, oldest first, and the files they touch,
+each with its unified `patch` when the host includes one. Nothing is stored,
+and `truncated` is `true` when the host left files out. Agents may read both
+for their own project's changes; another project's change is `404 NOT_FOUND`.
+
+### Approving and rejecting
+
+`POST /v1/changes/{change_id}/approve` and `POST /v1/changes/{change_id}/reject`
+record an operator's verdict. Both require an `Idempotency-Key` and take an
+optional note of up to 2000 characters:
+
+```json
+{ "note": "checked the migration on a copy of production" }
+```
+
+```bash
+magentos changes approve --change-id "$change_id" --note "read the diff"
+magentos changes reject --change-id "$change_id" --note "it deletes the tests"
+```
+
+An approval that completes the policy of an already validated change queues
+`io.magentos.change.approved.v1` for the worker, which merges it. A rejection
+ends the change at once. The `X-Magentos-User` user is recorded on the
+verdict. A change that already ended is `409 CONFLICT`. Both are operator
+actions (`io.magentos.change.review`): agent tokens get `403 FORBIDDEN`.
+
+## Stepping in
+
+These routes are for operators; agent tokens get `403 FORBIDDEN`.
+
+### Requeuing a task
+
+A task ends `failed` once it used its attempts, and some tasks are `blocked`.
+`POST /v1/tasks/{task_id}/requeue` sends one back to `ready` with more
+attempts. It requires an `Idempotency-Key`:
+
+```json
+{ "extra_attempts": 1 }
+```
+
+```bash
+magentos tasks requeue --task-id "$task_id" --extra-attempts 2
+```
+
+`extra_attempts` is 1 to 10. The task's `max_attempts` becomes the attempts it
+already used plus `extra_attempts`, a lease left from its last attempt ends,
+and the next claim starts a new epoch. Its branch and earlier changes are kept.
+It answers with the task and emits `io.magentos.task.requeued.v1`. A task that
+is not `failed` or `blocked` is `409 CONFLICT` (`io.magentos.task.requeue`).
+
+### Interventions
+
+An *intervention* is an operator stepping in where the agents and the worker
+should have got on alone: releasing a lease, requeuing a task, or approving or
+rejecting a change. `GET /v1/reports/interventions?days=14` counts them per
+day in UTC, today included, against the changes merged, from the change log:
+
+```json
+{
+  "days": [{"date": "2026-11-10", "interventions": 2, "integrated": 3}],
+  "interventions": 9, "integrated": 12, "per_integrated": 0.75,
+  "operations": [{"operation": "changes.approve", "count": 6}]
+}
+```
+
+`days` is 1 to 90 and defaults to 14. One intervention is one transaction made
+with an operator token, so the same request replayed counts once.
+`per_integrated` is `null` while nothing was merged. `magentos report --days 30`
+prints the same figures.
+
+### Dead letters
+
+The worker gives up on a delivery after its last attempt.
+`GET /v1/dead-letters` lists them, newest first, up to 200:
+
+```json
+{"dead_letters": [{
+  "id": "...", "mrn": "mrn:io.magentos:delivery:...",
+  "destination": "io.magentos.integration",
+  "event_type": "io.magentos.change.proposed.v1",
+  "aggregate_type": "change", "aggregate_id": "...",
+  "attempts": 8, "last_error": "git host unreachable", "dead_lettered_at": "..."
+}]}
+```
+
+Once the cause is fixed, `POST /v1/dead-letters/{delivery_id}/retry` sends one
+back to the worker with fresh attempts, due at once. It requires an
+`Idempotency-Key` and answers with the delivery as it was. A delivery that is
+not dead is `404 NOT_FOUND` (`io.magentos.delivery.manage`).
+
+```bash
+magentos dead-letters list
+magentos dead-letters retry --delivery-id "$delivery_id"
+```
 
 ## Error envelope
 

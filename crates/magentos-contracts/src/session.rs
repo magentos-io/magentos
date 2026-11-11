@@ -25,12 +25,18 @@ pub mod capability {
     pub const CHANGE_READ: &str = "io.magentos.change.read";
     /// Propose a change for a leased task.
     pub const CHANGE_PROPOSE: &str = "io.magentos.change.propose";
+    /// Approve or reject a change, and set a repository's integration policy.
+    pub const CHANGE_REVIEW: &str = "io.magentos.change.review";
     /// Set and remove tags.
     pub const TAG_WRITE: &str = "io.magentos.tag.write";
     /// Register and disable agents, and issue and revoke their tokens.
     pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
-    /// Read the change log and follow its stream.
+    /// Read the change log and follow its stream, and the reports made from it.
     pub const LOG_READ: &str = "io.magentos.log.read";
+    /// Send a failed or blocked task back to the queue with more attempts.
+    pub const TASK_REQUEUE: &str = "io.magentos.task.requeue";
+    /// List the deliveries the worker gave up on, and send them back.
+    pub const DELIVERY_MANAGE: &str = "io.magentos.delivery.manage";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

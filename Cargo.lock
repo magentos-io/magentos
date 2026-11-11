@@ -1793,9 +1793,11 @@ name = "magentos-worker"
 version = "1.12.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "clap",
  "magentos-contracts",
  "magentos-domain",
+ "magentos-providers",
  "magentos-storage",
  "sqlx",
  "thiserror 2.0.21",

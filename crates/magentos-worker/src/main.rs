@@ -1,8 +1,12 @@
 use std::{env, error::Error, process::ExitCode};
 
 use clap::Parser;
+use magentos_domain::BaseUrlPolicy;
+use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
-use magentos_worker::{Worker, WorkerSettings, init_logging, shutdown_on_signal};
+use magentos_worker::{
+    Worker, WorkerSettings, init_logging, integration_handlers, shutdown_on_signal,
+};
 use sqlx::postgres::PgPoolOptions;
 
 /// Drains the Magentos outbox: the work Magentos does after a request commits.
@@ -49,7 +53,15 @@ async fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
     // concurrent runs with an advisory lock.
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
-    let worker = Worker::new(Store::with_secret_cipher(pool, secret_cipher), settings);
+    // The same switch as the API's, for a Git host on a private network.
+    let policy = BaseUrlPolicy {
+        allow_private_hosts: env::var("MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS")
+            .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true")),
+    };
+    let store = Store::with_secret_cipher(pool, secret_cipher);
+    let worker = integration_handlers(store.clone(), GitHostRegistry::with_builtin(policy))
+        .into_iter()
+        .fold(Worker::new(store, settings), Worker::with_handler);
     if arguments.once {
         let report = worker.drain().await?;
         tracing::info!(?report, "outbox drained");

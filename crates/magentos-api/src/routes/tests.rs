@@ -1334,3 +1334,73 @@ async fn repository_connection_requests_are_validated_before_storage() {
         assert_eq!(error["code"], "VALIDATION_FAILED", "{body}");
     }
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_waits_on_its_dependencies_before_an_agent_may_claim_it(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (project_id, _, repository_id) = seed_repository(&app).await;
+    let mut ids = Vec::new();
+    for title in ["schema", "api"] {
+        let (_, task) = post(
+            &app,
+            "/v1/tasks",
+            Some(title),
+            json!({"repository_id": repository_id, "title": title, "base_sha": "a".repeat(40)}),
+        )
+        .await;
+        ids.push(task["id"].as_str().unwrap().to_owned());
+    }
+    let (schema, api) = (&ids[0], &ids[1]);
+    let edge = format!("/v1/tasks/{api}/dependencies/{schema}");
+    let (status, added) = send(&app, Method::PUT, &edge, None, Some("depend"), None).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/v1/tasks/{schema}/dependencies/{api}"),
+        None,
+        Some("cycle"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "a cycle is refused");
+
+    let (_, listed) = get(&app, &format!("/v1/dependencies?project_id={project_id}")).await;
+    assert_eq!(
+        listed["dependencies"][0]["depends_on_task_id"],
+        schema.as_str()
+    );
+    assert_eq!(listed["tasks"].as_array().unwrap().len(), 2);
+
+    let (_, token) = agent_token(&app, &project_id, "builder").await;
+    let (status, error) = post_as(
+        &app,
+        &token,
+        &format!("/v1/tasks/{api}/claim"),
+        "claim",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("waits on dependencies"),
+        "{error}"
+    );
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/v1/dependencies",
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = send(&app, Method::DELETE, &edge, None, Some("undepend"), None).await;
+    assert_eq!(status, StatusCode::OK);
+}

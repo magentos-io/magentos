@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::core::action::{Action, Mode};
+use crate::core::action::{Action, Mode, View};
 
 /// Where a binding applies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,8 +11,11 @@ pub enum Scope {
     Home,
     Task,
     Change,
-    /// Wherever a task is selected: the home and task screens.
+    Lease,
+    /// Wherever a task is selected: the home, task, and lease screens.
     Tasks,
+    /// Wherever a change is selected: the home and change screens.
+    Changes,
 }
 
 impl Scope {
@@ -20,7 +23,8 @@ impl Scope {
     pub fn covers(self, place: Scope) -> bool {
         self == Scope::Everywhere
             || self == place
-            || (self == Scope::Tasks && matches!(place, Scope::Home | Scope::Task))
+            || (self == Scope::Tasks && matches!(place, Scope::Home | Scope::Task | Scope::Lease))
+            || (self == Scope::Changes && matches!(place, Scope::Home | Scope::Change))
     }
 }
 
@@ -67,7 +71,7 @@ const fn ctrl(c: char, action: Action, keys: &'static str, help: &'static str) -
 }
 
 use KeyCode::Char;
-use Scope::{Everywhere, Home, Tasks};
+use Scope::{Change, Changes, Everywhere, Home, Lease, Tasks};
 
 /// Bindings outside a prompt.
 pub const NORMAL: &[Binding] = &[
@@ -92,8 +96,120 @@ pub const NORMAL: &[Binding] = &[
         Everywhere,
     ),
     key(KeyCode::Esc, Action::Back, "esc", "back", Everywhere),
-    key(Char('r'), Action::Release, "r", "release the lease", Tasks),
-    key(Char('d'), Action::Delete, "d", "delete the task", Tasks),
+    key(Char('1'), Action::Show(View::Home), "1", "home", Everywhere),
+    key(
+        Char('2'),
+        Action::Show(View::Tasks),
+        "2",
+        "tasks",
+        Everywhere,
+    ),
+    key(
+        Char('3'),
+        Action::Show(View::Changes),
+        "3",
+        "changes",
+        Everywhere,
+    ),
+    key(
+        Char('4'),
+        Action::Show(View::Agents),
+        "4",
+        "agents",
+        Everywhere,
+    ),
+    key(Char('5'), Action::Show(View::Log), "5", "log", Everywhere),
+    key(
+        Char('6'),
+        Action::Show(View::Report),
+        "6",
+        "interventions and dead letters",
+        Everywhere,
+    ),
+    key(
+        Char('7'),
+        Action::Show(View::Queues),
+        "7",
+        "integration queues",
+        Everywhere,
+    ),
+    key(
+        Char('8'),
+        Action::Show(View::Graph),
+        "8",
+        "which tasks wait on which",
+        Everywhere,
+    ),
+    key(Char('R'), Action::Release, "R", "release the lease", Tasks),
+    key(
+        Char('w'),
+        Action::Wait,
+        "w",
+        "wait for the lease to lapse",
+        Tasks,
+    ),
+    key(
+        Char('D'),
+        Action::DisableAgent,
+        "D",
+        "disable the agent",
+        Tasks,
+    ),
+    key(
+        Char('L'),
+        Action::FullLog,
+        "L",
+        "the task's full log",
+        Lease,
+    ),
+    key(Char('X'), Action::Delete, "X", "delete the task", Tasks),
+    key(Char('n'), Action::NewTask, "n", "new task", Home),
+    key(
+        Char('i'),
+        Action::Import,
+        "i",
+        "make tasks of tracker issues",
+        Home,
+    ),
+    key(
+        Char('e'),
+        Action::Requeue,
+        "e",
+        "requeue the task or dead letter",
+        Tasks,
+    ),
+    key(
+        Char('a'),
+        Action::Approve,
+        "a",
+        "approve the change",
+        Changes,
+    ),
+    key(Char('x'), Action::Reject, "x", "reject the change", Changes),
+    key(
+        Char(']'),
+        Action::NextFile,
+        "] [",
+        "next or previous file",
+        Change,
+    ),
+    key(Char('['), Action::PreviousFile, "", "", Change),
+    key(
+        Char('}'),
+        Action::NextHunk,
+        "} {",
+        "next or previous hunk",
+        Change,
+    ),
+    key(Char('{'), Action::PreviousHunk, "", "", Change),
+    key(Char('d'), Action::WideDiff, "d", "widen the diff", Change),
+    key(
+        Char('c'),
+        Action::CopyCheckout,
+        "c",
+        "copy the checkout commands",
+        Change,
+    ),
     key(Char('t'), Action::Tag, "t", "set a tag", Tasks),
     key(Char('T'), Action::Untag, "T", "remove a tag", Tasks),
     key(Char('y'), Action::Copy, "y", "copy the id", Everywhere),
@@ -105,9 +221,9 @@ pub const NORMAL: &[Binding] = &[
         Everywhere,
     ),
     key(
-        Char('R'),
+        Char('r'),
         Action::Retry,
-        "R",
+        "r",
         "retry the failed operation",
         Everywhere,
     ),
@@ -121,6 +237,20 @@ pub const NORMAL: &[Binding] = &[
     key(Char('h'), Action::Back, "", "", Everywhere),
 ];
 
+/// Whether running `action` counts as an intervention, as the key bar marks
+/// it with `◆`.
+pub fn intervenes(action: Action) -> bool {
+    match action {
+        Action::Release => magentos_ops::RELEASE_TASK.intervention,
+        Action::Delete => magentos_ops::DELETE_TASK.intervention,
+        Action::DisableAgent => magentos_ops::DISABLE_AGENT.intervention,
+        Action::Approve => magentos_ops::APPROVE_CHANGE.intervention,
+        Action::Reject => magentos_ops::REJECT_CHANGE.intervention,
+        Action::Requeue => magentos_ops::REQUEUE_TASK.intervention,
+        _ => false,
+    }
+}
+
 /// The action `event` triggers in `mode`, if any.
 pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
     if event.kind == KeyEventKind::Release {
@@ -132,6 +262,7 @@ pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
             Char('c') if control => Some(Action::Cancel),
             KeyCode::Esc => Some(Action::Cancel),
             KeyCode::Enter => Some(Action::Submit),
+            KeyCode::Tab => Some(Action::Complete),
             KeyCode::Backspace => Some(Action::Erase),
             Char(c) if !control => Some(Action::Input(c)),
             _ => None,
@@ -151,7 +282,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::{NORMAL, action};
-    use crate::core::action::{Action, Mode};
+    use crate::core::action::{Action, Mode, View};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
@@ -173,6 +304,14 @@ mod tests {
                 press(KeyCode::Char('r'), KeyModifiers::CONTROL)
             ),
             Some(Action::Reconnect)
+        );
+        assert_eq!(
+            action(Mode::Normal, press(KeyCode::Char('r'), KeyModifiers::NONE)),
+            Some(Action::Retry)
+        );
+        assert_eq!(
+            action(Mode::Normal, press(KeyCode::Char('3'), KeyModifiers::NONE)),
+            Some(Action::Show(View::Changes))
         );
         assert_eq!(
             action(

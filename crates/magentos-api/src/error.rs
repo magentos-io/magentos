@@ -103,7 +103,9 @@ impl IntoResponse for ApiError {
                 | StorageError::ChangeLogEntryNotFound
                 | StorageError::ChangeNotFound
                 | StorageError::AgentNotFound
-                | StorageError::AgentTokenNotFound,
+                | StorageError::AgentTokenNotFound
+                | StorageError::DeliveryNotFound
+                | StorageError::DependencyNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -120,6 +122,11 @@ impl IntoResponse for ApiError {
                 | StorageError::TaskNotProposable
                 | StorageError::ChangeAlreadyProposed
                 | StorageError::TaskHasOpenChange
+                | StorageError::ChangeNotOpen
+                | StorageError::TaskNotRequeueable
+                | StorageError::TaskWaitsOnDependencies
+                | StorageError::DependencyCycle
+                | StorageError::DependencyAcrossProjects
                 | StorageError::AgentNameTaken
                 | StorageError::AgentDisabled,
             ) => (StatusCode::CONFLICT, "CONFLICT"),

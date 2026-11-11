@@ -37,7 +37,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         )
         .json(&RenewTaskRequest {
             lease_epoch: args.lease_epoch,
-            requested_lease_seconds: args.lease_seconds,
+            requested_lease_seconds: Some(args.lease_seconds),
         })
         .send()
         .await?;

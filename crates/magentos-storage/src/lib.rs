@@ -25,7 +25,8 @@ use magentos_contracts::{
     RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
     SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
     TagSelector, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
-    TaskRepositoryResponse, TaskResponse, UserId, UserResponse,
+    TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
+    validate_max_lease_seconds,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -42,6 +43,7 @@ const CONNECTION_CREATE_SCOPE: &str = "connections.create";
 const OAUTH_START_SCOPE: &str = "connections.oauth.start";
 const OAUTH_CONSUME_SCOPE: &str = "connections.oauth.consume";
 const PROJECT_CREATE_SCOPE: &str = "projects.create";
+const PROJECT_UPDATE_SCOPE: &str = "projects.update";
 const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
 const REPOSITORY_SET_CONNECTION_SCOPE: &str = "repositories.set_connection";
 const TASK_CREATE_SCOPE: &str = "tasks.create";
@@ -58,7 +60,6 @@ const DEFAULT_TASK_LIST_LIMIT: u32 = 50;
 const MAX_TASK_LIST_LIMIT: u32 = 200;
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const MAX_LIST_LIMIT: u32 = 200;
-const MAX_LEASE_DURATION_SECONDS: u32 = 300;
 const OAUTH_AUTHORIZATION_TTL_MINUTES: i64 = 10;
 
 /// OAuth client configuration resolved from the database or deployment environment.
@@ -966,7 +967,7 @@ impl Store {
                 let row = sqlx::query_as::<_, ProjectRow>(
                     "INSERT INTO projects (id, name, organization_id, user_id)
                      VALUES ($1, $2, $3, $4)
-                     RETURNING id, name, organization_id, user_id, created_at",
+                     RETURNING id, name, organization_id, user_id, max_lease_seconds, created_at",
                 )
                 .bind(Uuid::new_v4())
                 .bind(request.name)
@@ -996,13 +997,60 @@ impl Store {
         project_id: ProjectId,
     ) -> Result<ProjectResponse, StorageError> {
         let row = sqlx::query_as::<_, ProjectRow>(
-            "SELECT id, name, organization_id, user_id, created_at FROM projects WHERE id = $1",
+            "SELECT id, name, organization_id, user_id, max_lease_seconds, created_at
+             FROM projects WHERE id = $1",
         )
         .bind(project_id.0)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(StorageError::ProjectNotFound)?;
         row.try_into()
+    }
+
+    /// Sets how long a lease on the project's tasks may last.
+    ///
+    /// A lease already granted keeps its expiry; the new cap applies to the next
+    /// claim or renewal. Repeating the same key and input returns the original
+    /// project.
+    pub async fn update_project(
+        &self,
+        project_id: ProjectId,
+        request: UpdateProjectRequest,
+        actor: Option<UserId>,
+        idempotency_key: &str,
+    ) -> Result<ProjectResponse, StorageError> {
+        validate_max_lease_seconds(request.max_lease_seconds)
+            .map_err(StorageError::InvalidRequest)?;
+        let hash = request_hash(PROJECT_UPDATE_SCOPE, &(project_id, &request))?;
+        self.run_command(
+            PROJECT_UPDATE_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let row = sqlx::query_as::<_, ProjectRow>(
+                    "UPDATE projects SET max_lease_seconds = $2 WHERE id = $1
+                     RETURNING id, name, organization_id, user_id, max_lease_seconds, created_at",
+                )
+                .bind(project_id.0)
+                .bind(i32::try_from(request.max_lease_seconds).unwrap_or(i32::MAX))
+                .fetch_optional(&mut **transaction)
+                .await?
+                .ok_or(StorageError::ProjectNotFound)?;
+                let response = ProjectResponse::try_from(row)?;
+                let event = NewEvent::new(
+                    "project",
+                    response.id.0,
+                    "io.magentos.project.updated.v1",
+                    &Audited::new(actor, &response),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
     }
 
     /// Lists projects oldest first, optionally filtered by direct owner or tag.
@@ -1014,7 +1062,7 @@ impl Store {
         limit: Option<u32>,
     ) -> Result<Vec<ProjectResponse>, StorageError> {
         let rows = sqlx::query_as::<_, ProjectRow>(
-            "SELECT id, name, organization_id, user_id, created_at
+            "SELECT id, name, organization_id, user_id, max_lease_seconds, created_at
              FROM projects
              WHERE ($1::uuid IS NULL OR organization_id = $1)
                AND ($2::uuid IS NULL OR user_id = $2)
@@ -1310,13 +1358,10 @@ impl Store {
         request: ClaimTaskRequest,
         idempotency_key: &str,
     ) -> Result<ClaimTaskResponse, StorageError> {
-        if request.requested_lease_seconds == 0 {
+        if request.requested_lease_seconds == Some(0) {
             return Err(StorageError::InvalidLeaseDuration);
         }
 
-        let lease_seconds = request
-            .requested_lease_seconds
-            .min(MAX_LEASE_DURATION_SECONDS);
         let hash = request_hash(TASK_CLAIM_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             TASK_CLAIM_SCOPE,
@@ -1346,6 +1391,9 @@ impl Store {
                 }
 
                 let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
+                let max_lease_seconds = project_lease_cap(transaction, agent.project_id).await?;
+                let lease_seconds =
+                    granted_lease_seconds(request.requested_lease_seconds, max_lease_seconds);
                 let expires_at = now + Duration::seconds(i64::from(lease_seconds));
 
                 // The holder's profile is copied now: a later profile update
@@ -1389,6 +1437,8 @@ impl Store {
                     status: TaskStatus::Claimed.as_str().to_owned(),
                     lease_epoch: epoch,
                     expires_at,
+                    max_lease_seconds,
+                    renew_before: Some(renew_before(expires_at, lease_seconds)),
                 };
                 let event = NewEvent::new(
                     "task",
@@ -1425,13 +1475,10 @@ impl Store {
         request: RenewTaskRequest,
         idempotency_key: &str,
     ) -> Result<ClaimTaskResponse, StorageError> {
-        if request.requested_lease_seconds == 0 {
+        if request.requested_lease_seconds == Some(0) {
             return Err(StorageError::InvalidLeaseDuration);
         }
 
-        let lease_seconds = request
-            .requested_lease_seconds
-            .min(MAX_LEASE_DURATION_SECONDS);
         let hash = request_hash(TASK_RENEW_SCOPE, &(task_id, agent.agent_id, &request))?;
         self.run_command(
             TASK_RENEW_SCOPE,
@@ -1452,6 +1499,9 @@ impl Store {
                     return Err(StorageError::LeaseExpired);
                 }
 
+                let max_lease_seconds = project_lease_cap(transaction, agent.project_id).await?;
+                let lease_seconds =
+                    granted_lease_seconds(request.requested_lease_seconds, max_lease_seconds);
                 let expires_at = now + Duration::seconds(i64::from(lease_seconds));
                 sqlx::query(
                     "UPDATE leases SET expires_at = $3
@@ -1468,6 +1518,8 @@ impl Store {
                     status: task.status.as_str().to_owned(),
                     lease_epoch: lease.epoch,
                     expires_at,
+                    max_lease_seconds,
+                    renew_before: Some(renew_before(expires_at, lease_seconds)),
                 };
                 let event = NewEvent::new(
                     "task",
@@ -2307,6 +2359,26 @@ async fn current_lease(
     .await?)
 }
 
+/// The project's lease cap, read inside the claim or renewal that applies it,
+/// so a cap changed meanwhile is seen by the next call and never half applied.
+async fn project_lease_cap(
+    transaction: &mut Transaction<'_, Postgres>,
+    project_id: ProjectId,
+) -> Result<u32, StorageError> {
+    let cap: i32 = sqlx::query_scalar("SELECT max_lease_seconds FROM projects WHERE id = $1")
+        .bind(project_id.0)
+        .fetch_optional(&mut **transaction)
+        .await?
+        .ok_or(StorageError::ProjectNotFound)?;
+    u32::try_from(cap).map_err(|_| StorageError::InvalidProjectLeaseCap)
+}
+
+/// The duration a lease is granted for: what was asked, never above the cap,
+/// and the cap itself when nothing was asked.
+fn granted_lease_seconds(requested: Option<u32>, cap: u32) -> u32 {
+    requested.map_or(cap, |seconds| seconds.min(cap))
+}
+
 fn connection_provider_name(provider: &ConnectionProvider) -> &str {
     provider.as_str()
 }
@@ -2448,6 +2520,9 @@ pub enum StorageError {
     /// A persisted project has no owner or more than one owner.
     #[error("stored project has an invalid owner")]
     InvalidProjectOwner,
+    /// A persisted project has a negative lease cap, which the schema forbids.
+    #[error("stored project has an invalid lease cap")]
+    InvalidProjectLeaseCap,
     /// Deployment did not supply a valid base64-encoded 32-byte secret root key.
     #[error("secret root key must be a base64-encoded 32-byte value")]
     InvalidSecretKey,
@@ -2493,6 +2568,7 @@ struct ProjectRow {
     name: String,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
+    max_lease_seconds: i32,
     created_at: DateTime<Utc>,
 }
 
@@ -2511,6 +2587,8 @@ impl TryFrom<ProjectRow> for ProjectResponse {
             mrn: magentos_contracts::Mrn::new("project", row.id),
             name: row.name,
             owner,
+            max_lease_seconds: u32::try_from(row.max_lease_seconds)
+                .map_err(|_| StorageError::InvalidProjectLeaseCap)?,
             created_at: row.created_at,
         })
     }
@@ -2837,7 +2915,7 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use super::{ProjectResponse, ProjectRow, SecretCipher};
+    use super::{ProjectResponse, ProjectRow, SecretCipher, granted_lease_seconds};
 
     #[test]
     fn encrypts_credentials_with_distinct_ciphertext_and_round_trips() {
@@ -2864,11 +2942,22 @@ mod tests {
             name: "legacy".to_owned(),
             organization_id: None,
             user_id: None,
+            max_lease_seconds: 300,
             created_at: Utc::now(),
         })
         .expect("legacy project must be representable");
 
         assert!(project.owner.is_none());
+        assert_eq!(project.max_lease_seconds, 300);
+    }
+
+    #[test]
+    fn a_lease_is_never_longer_than_the_cap_and_defaults_to_it() {
+        assert_eq!(granted_lease_seconds(None, 900), 900);
+        assert_eq!(granted_lease_seconds(Some(120), 900), 120);
+        assert_eq!(granted_lease_seconds(Some(900), 900), 900);
+        assert_eq!(granted_lease_seconds(Some(5000), 900), 900);
+        assert_eq!(granted_lease_seconds(Some(u32::MAX), 60), 60);
     }
 
     #[test]

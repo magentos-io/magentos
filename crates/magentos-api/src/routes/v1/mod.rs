@@ -89,7 +89,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/projects/{project_id}",
-            get(projects::get::handler).delete(delete::project),
+            get(projects::get::handler)
+                .patch(projects::update::handler)
+                .delete(delete::project),
         )
         .route(
             "/repositories",

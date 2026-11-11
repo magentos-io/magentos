@@ -141,7 +141,7 @@ fn set_profile(harness: Option<Option<&str>>, model: Option<Option<&str>>) -> Up
 
 fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        requested_lease_seconds: 60,
+        requested_lease_seconds: Some(60),
     }
 }
 

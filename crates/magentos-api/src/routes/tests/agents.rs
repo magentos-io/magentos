@@ -31,6 +31,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, "/v1/projects".to_owned()),
         (Method::POST, "/v1/projects".to_owned()),
         (Method::GET, format!("/v1/projects/{id}")),
+        (Method::PATCH, format!("/v1/projects/{id}")),
         (Method::GET, format!("/v1/projects/{id}/agents")),
         (Method::POST, format!("/v1/projects/{id}/agents")),
         (Method::PATCH, format!("/v1/agents/{id}")),
@@ -794,4 +795,120 @@ break"}),
         StatusCode::BAD_REQUEST,
         "an update needs a key: {error}"
     );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_operator_sets_a_project_lease_cap_that_claims_and_renewals_follow(pool: PgPool) {
+    let world = world(pool).await;
+    let path = format!("/v1/projects/{}", world.project_id);
+    let lease_path = |verb: &str| format!("/v1/tasks/{}/{verb}", world.task_id);
+
+    let (_, project) = get(&world.app, &path).await;
+    assert_eq!(
+        project["max_lease_seconds"], 300,
+        "the default is unchanged"
+    );
+
+    // An agent cannot raise its own cap.
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &path,
+        Some(&world.token),
+        Some("self"),
+        Some(json!({"max_lease_seconds": 1800})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+
+    for body in [
+        json!({}),
+        json!({"max_lease_seconds": 0}),
+        json!({"max_lease_seconds": 59}),
+        json!({"max_lease_seconds": 1801}),
+        json!({"max_lease_seconds": -1}),
+        json!({"max_lease_seconds": "900"}),
+        json!({"max_lease_seconds": 900, "name": "renamed"}),
+    ] {
+        let (status, error) = send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some("bad"),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {error}");
+        assert_eq!(error["code"], "VALIDATION_FAILED", "{body}");
+    }
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &format!("/v1/projects/{}", Uuid::new_v4()),
+        None,
+        Some("missing"),
+        Some(json!({"max_lease_seconds": 900})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+
+    let patch = |key: &'static str, seconds: u32| {
+        send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some(key),
+            Some(json!({"max_lease_seconds": seconds})),
+        )
+    };
+    let (status, first) = patch("cap", 900).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["max_lease_seconds"], 900);
+    let (status, replayed) = patch("cap", 900).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed, first);
+    let (status, error) = patch("cap", 600).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let (_, project) = get(&world.app, &path).await;
+    assert_eq!(project["max_lease_seconds"], 900);
+
+    // A claim that names no duration gets the cap, and says when to renew.
+    let (status, claimed) = post_as(
+        &world.app,
+        &world.token,
+        &lease_path("claim"),
+        "claim",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    assert_eq!(claimed["max_lease_seconds"], 900);
+    let expires_at: chrono::DateTime<chrono::Utc> =
+        claimed["expires_at"].as_str().unwrap().parse().unwrap();
+    let renew_before: chrono::DateTime<chrono::Utc> =
+        claimed["renew_before"].as_str().unwrap().parse().unwrap();
+    assert_eq!((expires_at - renew_before).num_seconds(), 300);
+
+    // A request above the cap is clamped, not refused; zero still is.
+    let (status, renewed) = post_as(
+        &world.app,
+        &world.token,
+        &lease_path("renew"),
+        "renew",
+        json!({"lease_epoch": 1, "requested_lease_seconds": 100_000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    assert_eq!(renewed["max_lease_seconds"], 900);
+    let (status, error) = post_as(
+        &world.app,
+        &world.token,
+        &lease_path("renew"),
+        "renew-zero",
+        json!({"lease_epoch": 1, "requested_lease_seconds": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 }

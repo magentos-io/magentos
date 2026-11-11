@@ -413,6 +413,17 @@ pub struct CreateProjectRequest {
     pub owner: ProjectOwner,
 }
 
+/// Lease cap of a project that never set one, in seconds.
+pub const DEFAULT_MAX_LEASE_SECONDS: u32 = 300;
+/// Shortest lease cap a project may set, in seconds.
+pub const MIN_MAX_LEASE_SECONDS: u32 = 60;
+/// Longest lease cap a project may set, in seconds.
+pub const MAX_MAX_LEASE_SECONDS: u32 = 1800;
+
+fn default_max_lease_seconds() -> u32 {
+    DEFAULT_MAX_LEASE_SECONDS
+}
+
 /// Persisted project returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ProjectResponse {
@@ -425,8 +436,31 @@ pub struct ProjectResponse {
     /// Principal that owns the project. Projects created before ownership was
     /// introduced have no recorded owner.
     pub owner: Option<ProjectOwner>,
+    /// Longest lease, in seconds, an agent of the project may hold at once.
+    #[serde(default = "default_max_lease_seconds")]
+    pub max_lease_seconds: u32,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
+}
+
+/// Request for changing a project's settings.
+///
+/// Only the operator may send it. A lease already granted keeps its expiry;
+/// the new cap applies to the next claim or renewal.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProjectRequest {
+    /// New lease cap in seconds, from 60 to 1800.
+    pub max_lease_seconds: u32,
+}
+
+/// Verifies that a lease cap is within the range a project may set.
+pub fn validate_max_lease_seconds(seconds: u32) -> Result<(), ValidationError> {
+    if !(MIN_MAX_LEASE_SECONDS..=MAX_MAX_LEASE_SECONDS).contains(&seconds) {
+        return Err(ValidationError::InvalidMaxLeaseSeconds);
+    }
+
+    Ok(())
 }
 
 /// Filters for listing projects.
@@ -596,11 +630,14 @@ pub struct TaskResponse {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimTaskRequest {
-    /// Requested lease duration, capped by server policy.
-    pub requested_lease_seconds: u32,
+    /// Requested lease duration, clamped to the project's cap. Omitted, it
+    /// asks for the cap itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_lease_seconds: Option<u32>,
 }
 
-/// Lease result returned after a successful or idempotently replayed claim.
+/// Lease result returned after a successful or idempotently replayed claim or
+/// renewal.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ClaimTaskResponse {
@@ -612,6 +649,21 @@ pub struct ClaimTaskResponse {
     pub lease_epoch: i64,
     /// Database-authoritative expiry time.
     pub expires_at: DateTime<Utc>,
+    /// Longest lease the project allows, in seconds, when this one was granted.
+    #[serde(default = "default_max_lease_seconds")]
+    pub max_lease_seconds: u32,
+    /// When to renew: the last third of the granted duration begins here. Absent
+    /// from outcomes stored before the field existed.
+    #[serde(default)]
+    pub renew_before: Option<DateTime<Utc>>,
+}
+
+/// The instant at which a lease that expires at `expires_at`, granted for
+/// `granted_seconds`, should be renewed: one third of the duration before expiry.
+///
+/// It is the instruction a slow model can follow without doing arithmetic.
+pub fn renew_before(expires_at: DateTime<Utc>, granted_seconds: u32) -> DateTime<Utc> {
+    expires_at - chrono::Duration::seconds(i64::from(granted_seconds / 3))
 }
 
 /// Repository facts a runner or client needs to reach a task's source.
@@ -711,8 +763,10 @@ pub struct TaskListItem {
 pub struct RenewTaskRequest {
     /// Fencing epoch returned by the claim; stale epochs are rejected.
     pub lease_epoch: i64,
-    /// Requested lease duration from now, capped by server policy.
-    pub requested_lease_seconds: u32,
+    /// Requested lease duration from now, clamped to the project's cap. Omitted,
+    /// it asks for the cap itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_lease_seconds: Option<u32>,
 }
 
 /// Request for giving a claimed task back so another agent can claim it.
@@ -771,6 +825,9 @@ pub enum ValidationError {
     /// An agent's harness or model was blank, too long, or held control characters.
     #[error("{0} must be 1 to 100 printable characters")]
     InvalidAgentProfile(&'static str),
+    /// A project's lease cap was outside the allowed range.
+    #[error("max_lease_seconds must be between 60 and 1800")]
+    InvalidMaxLeaseSeconds,
     /// A source baseline was not a supported Git object ID.
     #[error("base_sha must be a 40- or 64-character hexadecimal Git object ID")]
     InvalidGitSha,
@@ -833,10 +890,58 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, Mrn,
-        SetRepositoryConnectionRequest, ValidationError, validate_connection_credential,
-        validate_git_sha, validate_lease_epoch, validate_list_limit,
+        ClaimTaskRequest, ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, Mrn,
+        RenewTaskRequest, SetRepositoryConnectionRequest, UpdateProjectRequest, ValidationError,
+        renew_before, validate_connection_credential, validate_git_sha, validate_lease_epoch,
+        validate_list_limit, validate_max_lease_seconds,
     };
+
+    #[test]
+    fn a_project_lease_cap_stays_within_one_minute_and_half_an_hour() {
+        for valid in [60, 300, 1800] {
+            assert_eq!(validate_max_lease_seconds(valid), Ok(()), "{valid}");
+        }
+        for invalid in [0, 59, 1801, u32::MAX] {
+            assert_eq!(
+                validate_max_lease_seconds(invalid),
+                Err(ValidationError::InvalidMaxLeaseSeconds),
+                "{invalid}"
+            );
+        }
+        assert!(
+            serde_json::from_str::<UpdateProjectRequest>(r#"{"max_lease_seconds":60,"x":1}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn renewal_is_due_one_third_of_the_grant_before_expiry() {
+        let at = |text: &str| text.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let expires_at = at("2026-11-11T12:05:00Z");
+
+        assert_eq!(renew_before(expires_at, 300), at("2026-11-11T12:03:20Z"));
+        assert_eq!(renew_before(expires_at, 1800), at("2026-11-11T11:55:00Z"));
+    }
+
+    #[test]
+    fn an_omitted_lease_duration_is_not_serialized() {
+        assert_eq!(
+            serde_json::to_string(&ClaimTaskRequest {
+                requested_lease_seconds: None
+            })
+            .unwrap(),
+            "{}"
+        );
+        let renew: RenewTaskRequest = serde_json::from_str(r#"{"lease_epoch":1}"#).unwrap();
+        assert_eq!(renew.requested_lease_seconds, None);
+        assert_eq!(
+            serde_json::to_string(&ClaimTaskRequest {
+                requested_lease_seconds: Some(120)
+            })
+            .unwrap(),
+            r#"{"requested_lease_seconds":120}"#
+        );
+    }
 
     #[test]
     fn resource_names_use_the_io_magentos_namespace() {

@@ -35,7 +35,7 @@ async fn ensure_project_owner(pool: &PgPool) {
 
 fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        requested_lease_seconds: 60,
+        requested_lease_seconds: Some(60),
     }
 }
 
@@ -463,7 +463,7 @@ fn link(connection_id: ConnectionId, external_id: &str) -> TaskExternalLinkReque
 fn renew(lease_epoch: i64) -> RenewTaskRequest {
     RenewTaskRequest {
         lease_epoch,
-        requested_lease_seconds: 60,
+        requested_lease_seconds: Some(60),
     }
 }
 

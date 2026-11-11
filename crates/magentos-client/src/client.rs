@@ -6,9 +6,9 @@ use magentos_contracts::{
     ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeId, ChangeLogPage,
     ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
     DeleteResourceResponse, ListChangesQuery, ListChangesResponse, ListTagsResponse,
-    ListTasksResponse, MeResponse, ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse, TaskId,
-    TaskResponse, UpdateAgentRequest,
+    ListTasksResponse, MeResponse, ProjectId, ProjectResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, ResourceKind, SetTagRequest, TagResponse,
+    TaskDetailResponse, TaskId, TaskResponse, UpdateAgentRequest, UpdateProjectRequest,
 };
 use reqwest::{
     RequestBuilder,
@@ -313,6 +313,21 @@ impl ApiClient {
         let request = self
             .http
             .patch(self.route(&format!("agents/{}", agent_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `PATCH /v1/projects/{project_id}`: sets the project's lease cap. Operator
+    /// only.
+    pub async fn update_project(
+        &self,
+        project_id: ProjectId,
+        request: &UpdateProjectRequest,
+        key: &str,
+    ) -> Result<ProjectResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("projects/{}", project_id.0)))
             .json(request);
         self.keyed(request, key).await
     }

@@ -130,7 +130,13 @@ There is no shell, SQL, credential, URL, or ref tool. Input and output schemas
 are generated from the contract types in `magentos-contracts`, and every tool
 refuses arguments its schema does not list.
 
-`requested_lease_seconds` defaults to 300, which is also the server's cap.
+`requested_lease_seconds` is optional. Left out, it asks for the longest lease the
+project allows (300 seconds unless the operator raised it, up to 1800, with
+`magentos projects update --max-lease-seconds`); a larger value is clamped to
+that cap. Every `task_claim` and `task_renew` result carries `max_lease_seconds`
+and `renew_before`: call `task_renew` before that instant. A model that spends
+minutes on one generation can only call a tool between turns, so a project that
+runs local models should raise the cap instead of renewing more often.
 
 The server's MCP instructions tell the agent the working loop:
 

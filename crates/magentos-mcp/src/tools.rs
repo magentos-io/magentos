@@ -25,14 +25,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use magentos_client::{ApiClient, ApiError, TaskFilter, idempotency_key};
 
-/// Lease length a claim or renewal asks for when the agent names none. The
-/// server caps every lease at this value.
-pub const DEFAULT_LEASE_SECONDS: u32 = 300;
-
 const INSTRUCTIONS: &str = "\
 Magentos coordinates coding tasks between agents. Work on a task only while you hold its lease:
 1. task_list or task_get to find a ready task; task_claim it and keep the returned lease_epoch.
-2. Call task_renew before the lease expires (expires_at) while you work.
+2. Call task_renew before the lease expires (expires_at) while you work; renew_before says when.
 3. Push your result commit to a branch, then change_propose it with the same lease_epoch.
    Or task_release the task if you give up.
 Every mutation returns an idempotency_key. If a call fails with retryable: true or its outcome \
@@ -82,7 +78,7 @@ pub struct TaskGetArgs {
 pub struct TaskClaimArgs {
     /// Task to claim. It must be `ready`.
     pub task_id: TaskId,
-    /// Lease length in seconds, at most 300; defaults to 300.
+    /// Lease length in seconds; omit it for the longest the project allows.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
     /// Key of an earlier attempt to retry; omit it on a first attempt.
@@ -98,7 +94,8 @@ pub struct TaskRenewArgs {
     pub task_id: TaskId,
     /// `lease_epoch` returned by the claim.
     pub lease_epoch: i64,
-    /// New lease length from now, in seconds, at most 300; defaults to 300.
+    /// New lease length from now, in seconds; omit it for the longest the
+    /// project allows.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
     /// Key of an earlier attempt to retry; omit it on a first attempt.
@@ -223,9 +220,7 @@ impl MagentosTools {
         let args: TaskClaimArgs = decode(raw)?;
         let key = key_for("task_claim", args.idempotency_key);
         let request = ClaimTaskRequest {
-            requested_lease_seconds: args
-                .requested_lease_seconds
-                .unwrap_or(DEFAULT_LEASE_SECONDS),
+            requested_lease_seconds: args.requested_lease_seconds,
         };
         mutation(
             key.clone(),
@@ -247,9 +242,7 @@ impl MagentosTools {
         let key = key_for("task_renew", args.idempotency_key);
         let request = RenewTaskRequest {
             lease_epoch: args.lease_epoch,
-            requested_lease_seconds: args
-                .requested_lease_seconds
-                .unwrap_or(DEFAULT_LEASE_SECONDS),
+            requested_lease_seconds: args.requested_lease_seconds,
         };
         mutation(
             key.clone(),

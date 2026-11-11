@@ -31,7 +31,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         .post(client.versioned_endpoint(&format!("tasks/{}/claim", args.task_id))?)
         .header("Idempotency-Key", idempotency_key)
         .json(&ClaimTaskRequest {
-            requested_lease_seconds: args.lease_seconds,
+            requested_lease_seconds: Some(args.lease_seconds),
         })
         .send()
         .await?;

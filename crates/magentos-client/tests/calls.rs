@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
-use magentos_contracts::{ACTOR_HEADER, ClaimTaskRequest, ResourceKind, TaskId};
+use magentos_contracts::{
+    ACTOR_HEADER, ClaimTaskRequest, ProjectId, ResourceKind, TaskId, UpdateProjectRequest,
+};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -24,7 +26,7 @@ fn client(url: &str) -> ApiClient {
 
 fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        requested_lease_seconds: 300,
+        requested_lease_seconds: Some(300),
     }
 }
 
@@ -99,6 +101,101 @@ async fn a_mutation_sends_the_token_and_key_and_reports_the_key_on_failure() {
     assert_eq!(error.code, "PROVIDER_RATE_LIMITED");
     assert_eq!(error.retry_after_seconds, Some(7));
     assert_eq!(error.idempotency_key.as_deref(), Some("claim-1"));
+}
+
+#[tokio::test]
+async fn a_claim_that_names_no_duration_sends_none_and_asks_for_the_project_cap() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{}/claim", task.0)))
+        .and(body_json(json!({})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "task_id": task.0,
+            "status": "claimed",
+            "lease_epoch": 1,
+            "expires_at": "2026-11-11T12:15:00Z",
+            "max_lease_seconds": 900,
+            "renew_before": "2026-11-11T12:10:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let lease = client(&server.uri())
+        .claim_task(
+            task,
+            &ClaimTaskRequest {
+                requested_lease_seconds: None,
+            },
+            "claim-cap",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(lease.max_lease_seconds, 900);
+    assert_eq!(
+        lease.renew_before.unwrap().to_rfc3339(),
+        "2026-11-11T12:10:00+00:00"
+    );
+}
+
+#[tokio::test]
+async fn a_lease_stored_before_the_cap_existed_still_reads_with_the_default() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{}/claim", task.0)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "task_id": task.0,
+            "status": "claimed",
+            "lease_epoch": 1,
+            "expires_at": "2026-11-11T12:05:00Z",
+        })))
+        .mount(&server)
+        .await;
+
+    let lease = client(&server.uri())
+        .claim_task(task, &claim(), "replayed")
+        .await
+        .unwrap();
+
+    assert_eq!(lease.max_lease_seconds, 300);
+    assert_eq!(lease.renew_before, None);
+}
+
+#[tokio::test]
+async fn updating_a_project_patches_its_lease_cap_under_a_key() {
+    let server = MockServer::start().await;
+    let project = ProjectId(Uuid::new_v4());
+    Mock::given(method("PATCH"))
+        .and(path(format!("/v1/projects/{}", project.0)))
+        .and(header("idempotency-key", "cap-1"))
+        .and(body_json(json!({"max_lease_seconds": 900})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": project.0,
+            "mrn": format!("mrn:io.magentos:project:{}", project.0),
+            "name": "demo",
+            "owner": null,
+            "max_lease_seconds": 900,
+            "created_at": "2026-11-11T12:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let updated = client(&server.uri())
+        .update_project(
+            project,
+            &UpdateProjectRequest {
+                max_lease_seconds: 900,
+            },
+            "cap-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(updated.max_lease_seconds, 900);
 }
 
 #[tokio::test]

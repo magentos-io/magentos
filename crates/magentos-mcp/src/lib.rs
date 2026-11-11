@@ -6,6 +6,8 @@
 //! output carries only MCP messages; logs go to standard error.
 
 pub mod config;
+pub mod guidance;
+pub mod schema;
 pub mod tools;
 
 use rmcp::ServiceExt;

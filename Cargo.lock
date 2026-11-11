@@ -1696,6 +1696,7 @@ name = "magentos-mcp"
 version = "1.11.0"
 dependencies = [
  "axum",
+ "chrono",
  "magentos-api",
  "magentos-client",
  "magentos-contracts",

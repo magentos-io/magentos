@@ -31,6 +31,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/organizations` | Create an organization principal |
 | `POST` | `/v1/users` | Create a user principal |
 | `POST` | `/v1/projects` | Create a project |
+| `PATCH` | `/v1/projects/{project_id}` | Set the project's lease cap (operator only, see [Task leases](#task-leases)) |
 | `POST` | `/v1/repositories` | Register a Git repository |
 | `PUT` | `/v1/repositories/{repository_id}/connection` | Point a repository at another connection, or detach it |
 | `POST` | `/v1/connections` | Register a provider or generic Git connection |
@@ -590,7 +591,9 @@ issued, and the server rejects any other epoch.
 - **Renew.** Extends the lease to now plus the requested duration. The epoch does not change. A stale epoch fails with `409 STALE_LEASE`; an expired lease fails with `409 CONFLICT` and cannot be revived. A caller that does not hold the lease also receives `409 CONFLICT`.
 - **Release.** Returns the task to `ready` and expires the lease immediately. The epoch is kept, so the next claim continues the sequence. A holder whose lease lapsed but was not taken over may still release.
 - **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
-- **Duration.** Requested durations are capped at 300 seconds, and zero is rejected with `400 VALIDATION_FAILED`.
+- **Duration.** A project's `max_lease_seconds` caps every lease, claim and renewal alike: 300 unless the operator changed it, from 60 to 1800. A requested duration above it is clamped to it, not refused. `requested_lease_seconds` may be left out, which asks for the cap itself. Zero is rejected with `400 VALIDATION_FAILED`.
+- **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
+- **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.
 

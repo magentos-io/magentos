@@ -47,6 +47,7 @@ pub fn project(name: &str) -> ProjectResponse {
         mrn: Mrn::new("project", id),
         name: name.to_owned(),
         owner: None,
+        max_lease_seconds: 300,
         created_at: now(),
     }
 }

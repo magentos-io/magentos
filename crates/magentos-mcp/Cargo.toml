@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts", features = ["schemars"] }
 rmcp.workspace = true

@@ -21,7 +21,7 @@ fn sha(index: u32) -> String {
 
 fn claim() -> ClaimTaskRequest {
     ClaimTaskRequest {
-        requested_lease_seconds: 60,
+        requested_lease_seconds: Some(60),
     }
 }
 

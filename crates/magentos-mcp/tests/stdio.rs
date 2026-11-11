@@ -32,6 +32,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The API on a random local port, one project with a repository on a mock
 /// GitHub, one ready task, and two agents of that project.
 struct World {
+    pool: PgPool,
     api: String,
     http: reqwest::Client,
     git_host: MockServer,
@@ -51,12 +52,13 @@ impl World {
         let policy = BaseUrlPolicy {
             allow_private_hosts: true,
         };
-        let app = magentos_api::app(pool, cipher, policy, OPERATOR_TOKEN);
+        let app = magentos_api::app(pool.clone(), cipher, policy, OPERATOR_TOKEN);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let mut world = Self {
+            pool,
             api,
             http: reqwest::Client::new(),
             git_host: MockServer::start().await,
@@ -191,6 +193,8 @@ impl Outcome {
 
 /// One `magentos-mcp` process and the JSON-RPC session over its stdio.
 struct Agent {
+    /// What the server said about itself when the session opened.
+    instructions: String,
     _child: Child,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
@@ -222,6 +226,7 @@ impl Agent {
             sink.lock().await.push_str(&buffer);
         });
         let mut agent = Self {
+            instructions: String::new(),
             stdin: child.stdin.take().unwrap(),
             stdout: BufReader::new(child.stdout.take().unwrap()).lines(),
             _child: child,
@@ -239,6 +244,10 @@ impl Agent {
             )
             .await;
         assert_eq!(init["result"]["serverInfo"]["name"], "magentos", "{init}");
+        agent.instructions = init["result"]["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         agent
             .send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             .await;
@@ -559,4 +568,385 @@ async fn the_server_refuses_to_start_with_the_operator_token() {
     assert!(output.stdout.is_empty(), "nothing but protocol on stdout");
     assert!(stderr.contains("agent token"), "{stderr}");
     assert!(!stderr.contains(OPERATOR_TOKEN), "{stderr}");
+}
+
+// Conformance transcripts: the mistakes a weaker tool-caller is expected to
+// make, scripted as MCP sessions. Each must end in a structured error that says
+// which argument to fix or which tool to call, and none may change the task.
+
+/// The task as `task_get` reports it: its status and its lease epoch.
+async fn task_state(agent: &mut Agent, task: &str) -> (String, Option<i64>) {
+    let detail = agent.call("task_get", json!({"task_id": task})).await.ok();
+    (
+        detail["status"].as_str().unwrap().to_owned(),
+        detail["lease"]["epoch"].as_i64(),
+    )
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_epoch_sent_as_a_string_is_refused_naming_the_argument(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+    agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+
+    let refused = agent
+        .call("task_renew", json!({"task_id": task, "lease_epoch": "1"}))
+        .await;
+
+    assert_eq!(refused.code(), "VALIDATION_FAILED", "{refused:?}");
+    assert_eq!(refused.value["field"], "lease_epoch");
+    assert_eq!(refused.value["received"], "string \"1\"");
+    let expected = refused.value["expected"].as_str().unwrap();
+    assert!(expected.starts_with("an integer."), "{expected}");
+    assert!(expected.contains("task_claim"), "{expected}");
+    assert_eq!(refused.value["http_status"], Value::Null);
+    assert!(
+        refused.value["message"]
+            .as_str()
+            .unwrap()
+            .contains("lease_epoch")
+    );
+    // Nothing was coerced and nothing changed: the integer still works.
+    agent
+        .call("task_renew", json!({"task_id": task, "lease_epoch": 1}))
+        .await
+        .ok();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_missing_epoch_is_reported_as_missing_and_the_lease_is_kept(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+    agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+
+    let refused = agent.call("task_release", json!({"task_id": task})).await;
+
+    assert_eq!(refused.code(), "VALIDATION_FAILED", "{refused:?}");
+    assert_eq!(refused.value["field"], "lease_epoch");
+    assert_eq!(refused.value["received"], "missing");
+    assert!(
+        refused.value["expected"]
+            .as_str()
+            .unwrap()
+            .starts_with("an integer")
+    );
+    assert_eq!(
+        task_state(&mut agent, task).await,
+        ("claimed".to_owned(), Some(1))
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_smuggled_argument_is_named_and_its_value_never_echoed(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+
+    let refused = agent
+        .call(
+            "task_claim",
+            json!({"task_id": world.task_id, "token": world.token_b}),
+        )
+        .await;
+
+    assert_eq!(refused.code(), "VALIDATION_FAILED");
+    assert_eq!(refused.value["field"], "token");
+    assert!(
+        refused.value["expected"]
+            .as_str()
+            .unwrap()
+            .starts_with("one of: task_id")
+    );
+    assert!(!refused.value.to_string().contains(&world.token_b));
+    assert_eq!(
+        task_state(&mut agent, &world.task_id).await,
+        ("ready".to_owned(), None)
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_id_that_is_not_a_uuid_is_named_with_what_it_should_be(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+
+    let refused = agent
+        .call("task_claim", json!({"task_id": "the first task"}))
+        .await;
+
+    assert_eq!(refused.code(), "VALIDATION_FAILED");
+    assert_eq!(refused.value["field"], "task_id");
+    assert!(
+        refused.value["expected"]
+            .as_str()
+            .unwrap()
+            .starts_with("a UUID string")
+    );
+    assert_eq!(refused.value["received"], "string \"the first task\"");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_proposal_before_a_claim_says_to_claim_first(pool: PgPool) {
+    let world = World::new(pool).await;
+    world.host_reports_the_result().await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+
+    let refused = agent
+        .call(
+            "change_propose",
+            json!({"task_id": task, "lease_epoch": 1, "result_sha": RESULT_SHA, "branch": BRANCH}),
+        )
+        .await;
+
+    assert!(refused.is_error, "{refused:?}");
+    assert_eq!(refused.value["retryable"], false);
+    assert!(refused.value["idempotency_key"].is_string());
+    let hint = refused.value["hint"].as_str().unwrap();
+    assert!(hint.contains("task_claim"), "{hint}");
+    assert!(hint.contains("change_list"), "{hint}");
+    let listed = agent
+        .call("change_list", json!({"task_id": task}))
+        .await
+        .ok();
+    assert_eq!(listed["changes"].as_array().unwrap().len(), 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_new_key_after_an_uncertain_proposal_points_at_change_list(pool: PgPool) {
+    let world = World::new(pool).await;
+    world.host_reports_the_result().await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+    agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+    let proposal = |key: &str| {
+        json!({
+            "task_id": task, "lease_epoch": 1, "result_sha": RESULT_SHA,
+            "branch": BRANCH, "idempotency_key": key,
+        })
+    };
+    let first = agent
+        .call("change_propose", proposal("attempt-1"))
+        .await
+        .ok();
+
+    // The answer was lost, and the model asks again under a key of its own.
+    let again = agent.call("change_propose", proposal("attempt-2")).await;
+
+    assert_eq!(again.code(), "CONFLICT", "{again:?}");
+    assert_eq!(again.value["retryable"], false);
+    assert_eq!(again.value["idempotency_key"], "attempt-2");
+    let hint = again.value["hint"].as_str().unwrap();
+    assert!(hint.contains("change_list"), "{hint}");
+    assert!(
+        hint.contains("never retry with a new idempotency_key"),
+        "{hint}"
+    );
+
+    // Retrying the first attempt under its own key replays the first answer.
+    let replay = agent
+        .call("change_propose", proposal("attempt-1"))
+        .await
+        .ok();
+    assert_eq!(replay, first);
+    let listed = agent
+        .call("change_list", json!({"task_id": task}))
+        .await
+        .ok();
+    assert_eq!(listed["changes"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_renewal_after_expiry_says_to_claim_again_and_the_next_step_works(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+    agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+    sqlx::query("UPDATE leases SET expires_at = now() - interval '1 second'")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+
+    let refused = agent
+        .call("task_renew", json!({"task_id": task, "lease_epoch": 1}))
+        .await;
+
+    assert_eq!(refused.code(), "CONFLICT", "{refused:?}");
+    assert_eq!(refused.value["retryable"], false);
+    let hint = refused.value["hint"].as_str().unwrap();
+    assert!(hint.contains("task_get"), "{hint}");
+    assert!(hint.contains("task_claim"), "{hint}");
+
+    // The lease was not revived; a fresh claim gets the next epoch, and the
+    // `next` it returns is a call that works as it stands.
+    let claimed = agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+    assert_eq!(claimed["lease_epoch"], 2);
+    let next = &claimed["next"];
+    assert_eq!(next["tool"], "task_renew");
+    let renewed = agent
+        .call("task_renew", next["arguments"].clone())
+        .await
+        .ok();
+    assert_eq!(renewed["lease_epoch"], 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stale_epoch_says_to_stop_and_look_for_other_work(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut a = world.agent(&world.token_a).await;
+    let mut b = world.agent(&world.token_b).await;
+    let task = world.task_id.as_str();
+    a.call("task_claim", json!({"task_id": task})).await.ok();
+    a.call("task_release", json!({"task_id": task, "lease_epoch": 1}))
+        .await
+        .ok();
+    b.call("task_claim", json!({"task_id": task})).await.ok();
+
+    let stale = a
+        .call("task_renew", json!({"task_id": task, "lease_epoch": 1}))
+        .await;
+
+    assert_eq!(stale.code(), "STALE_LEASE");
+    let hint = stale.value["hint"].as_str().unwrap();
+    assert!(hint.contains("Stop working"), "{hint}");
+    assert!(hint.contains("task_list"), "{hint}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn every_mutation_says_what_to_call_next(pool: PgPool) {
+    let world = World::new(pool).await;
+    world.host_reports_the_result().await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+
+    let claimed = agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+    assert_eq!(claimed["next"]["tool"], "task_renew");
+    assert_eq!(
+        claimed["next"]["arguments"],
+        json!({"task_id": task, "lease_epoch": 1})
+    );
+    assert_eq!(claimed["next"]["before"], claimed["renew_before"]);
+    assert_eq!(claimed["next"]["then"], "change_propose");
+    assert!(claimed["max_lease_seconds"].as_u64().unwrap() >= 60);
+
+    let renewed = agent
+        .call("task_renew", claimed["next"]["arguments"].clone())
+        .await
+        .ok();
+    assert_eq!(renewed["next"]["tool"], "task_renew");
+    assert_eq!(renewed["next"]["before"], renewed["renew_before"]);
+
+    let change = agent
+        .call(
+            "change_propose",
+            json!({"task_id": task, "lease_epoch": 1, "result_sha": RESULT_SHA, "branch": BRANCH}),
+        )
+        .await
+        .ok();
+    assert_eq!(change["next"]["tool"], "change_get");
+    assert_eq!(change["next"]["arguments"]["change_id"], change["id"]);
+    let read = agent
+        .call("change_get", change["next"]["arguments"].clone())
+        .await
+        .ok();
+    assert_eq!(read["id"], change["id"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_release_points_at_the_ready_tasks(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+    let task = world.task_id.as_str();
+    agent
+        .call("task_claim", json!({"task_id": task}))
+        .await
+        .ok();
+
+    let released = agent
+        .call("task_release", json!({"task_id": task, "lease_epoch": 1}))
+        .await
+        .ok();
+
+    assert_eq!(released["next"]["tool"], "task_list");
+    let listed = agent
+        .call("task_list", released["next"]["arguments"].clone())
+        .await
+        .ok();
+    assert_eq!(listed["tasks"][0]["id"], task);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_working_loop_is_served_as_instructions_and_as_a_prompt(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+
+    let listed = agent.request("prompts/list", json!({})).await;
+    let prompts = listed["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 1, "{listed}");
+    assert_eq!(prompts[0]["name"], "magentos_workflow");
+
+    let prompt = agent
+        .request("prompts/get", json!({"name": "magentos_workflow"}))
+        .await;
+    let text = prompt["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        text, agent.instructions,
+        "a harness that serves either one gives the model the same words"
+    );
+    for word in [
+        "task_claim",
+        "task_renew",
+        "renew_before",
+        "change_propose",
+        "next",
+    ] {
+        assert!(text.contains(word), "{word}");
+    }
+
+    let unknown = agent
+        .request("prompts/get", json!({"name": "something_else"}))
+        .await;
+    assert!(unknown["error"].is_object(), "{unknown}");
+    assert!(
+        unknown["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("magentos_workflow")
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_tool_list_over_the_wire_fits_the_budget_and_has_no_output_schemas(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+
+    let listed = agent.request("tools/list", json!({})).await;
+
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let size = serde_json::to_string(tools).unwrap().len();
+    assert!(size.div_ceil(3) <= 2_500, "{size} bytes");
+    for tool in tools {
+        assert!(tool.get("outputSchema").is_none(), "{}", tool["name"]);
+        assert!(tool["description"].as_str().unwrap().contains("Call this"));
+    }
 }

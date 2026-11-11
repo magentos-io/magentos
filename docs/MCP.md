@@ -126,19 +126,75 @@ with a git-ignored dotenv file instead.
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |
 | `change_list` | `GET /v1/changes?task_id=` | **`task_id`** |
 
-There is no shell, SQL, credential, URL, or ref tool. Input and output schemas
-are generated from the contract types in `magentos-contracts`, and every tool
-refuses arguments its schema does not list.
+There is no shell, SQL, credential, URL, or ref tool. Input schemas are
+generated from the argument types, and every tool refuses arguments its schema
+does not list.
 
-`requested_lease_seconds` defaults to 300, which is also the server's cap.
+### A list a small model can afford
+
+A model reads `tools/list` at the start of every session, so it has a budget:
+about 2,500 tokens, counted pessimistically at one token per three bytes. It is
+about 1,700 today, and a unit test and a wire test fail if it grows past the
+budget. To stay inside it:
+
+- Each description says what the tool is for and **when to call it** ("Call
+  this to find a task with status `ready` to claim"), and no more.
+- Input schemas are compacted: no `$schema`, `$defs`, `$ref`, or `default: null`,
+  and a UUID argument is `{"type": "string", "format": "uuid"}`. They stay
+  strict (`additionalProperties: false`).
+- The list has **no output schemas**. A generated output schema was several
+  times the size of everything else. Results are plain structured content;
+  their fields are the API's (see [API](API.md)) plus `idempotency_key` and
+  `next` on mutations.
+
+`requested_lease_seconds` is optional. Left out, it asks for the longest lease the
+project allows (300 seconds unless the operator raised it, up to 1800, with
+`magentos projects update --max-lease-seconds`); a larger value is clamped to
+that cap. Every `task_claim` and `task_renew` result carries `max_lease_seconds`
+and `renew_before`: call `task_renew` before that instant. A model that spends
+minutes on one generation can only call a tool between turns, so a project that
+runs local models should raise the cap instead of renewing more often.
 
 The server's MCP instructions tell the agent the working loop:
 
 1. Find a ready task (`task_list` or `task_get`) and `task_claim` it. Keep the
    returned `lease_epoch`.
-2. `task_renew` before `expires_at` while working.
+2. `task_renew` before `renew_before` while working.
 3. Push the result commit to a branch, then `change_propose` it with the same
    `lease_epoch`. Or `task_release` the task to give up.
+
+The same text is served as the MCP prompt `magentos_workflow`
+(`prompts/list`, `prompts/get`) for harnesses that support prompts and do not
+show server instructions. The two are one string in the code, so they cannot
+differ.
+
+### What to call next
+
+A mutation's result carries `next`, the call to make after it, with arguments a
+model can send as they are:
+
+```json
+{
+  "lease_epoch": 1,
+  "expires_at": "2026-11-11T12:05:00Z",
+  "renew_before": "2026-11-11T12:03:20Z",
+  "idempotency_key": "mcp-task_claim-...",
+  "next": {
+    "tool": "task_renew",
+    "arguments": {"task_id": "...", "lease_epoch": 1},
+    "before": "2026-11-11T12:03:20Z",
+    "then": "change_propose"
+  }
+}
+```
+
+| After | `next.tool` | Fields |
+|---|---|---|
+| `task_claim`, `task_renew` | `task_renew` | `arguments` carry the `lease_epoch`; `before` is `renew_before`; `then` is `change_propose` |
+| `task_release` | `task_list` | `arguments` select `ready` tasks |
+| `change_propose` | `change_get` | `arguments` carry the `change_id` |
+
+`next` is a suggestion for the model, never a rule: the API enforces everything.
 
 ## Idempotency and retries
 
@@ -170,13 +226,44 @@ A failed tool call returns `isError: true` with structured content:
 When the API answered, `code`, `message`, and `retryable` are the API's own
 ([error envelope](API.md#error-envelope)), so the same failure gives the same
 code through MCP and through the CLI. `retry_after_seconds` appears when the
-API sent `Retry-After`. The server adds three codes of its own:
+API sent `Retry-After`. The server adds three codes of its own, and two fields
+that tell a model what to do:
+
+- **`hint`** (any error with a known remedy): one sentence naming the tool to
+  call. A `STALE_LEASE` says to stop and call `task_list`; a `CONFLICT` on
+  `task_renew` says the lease expired or was released, so call `task_get` and, if
+  the task is `ready`, `task_claim` again; a `CONFLICT` on `change_propose` says
+  to call `change_list` and never to retry under a new key.
+- **`field`, `expected`, `received`** (`VALIDATION_FAILED` from the server's own
+  argument check): the first argument that does not fit, what it should be
+  (with the schema's description of it), and what it was.
 
 | Code | `http_status` | Meaning |
 |---|---|---|
-| `VALIDATION_FAILED` | absent | The arguments do not match the tool's schema: a malformed UUID, a missing field, or an unknown one. Nothing was sent to the API |
+| `VALIDATION_FAILED` | absent | The arguments do not match the tool's schema: a malformed UUID, a missing field, or an unknown one. Nothing was sent to the API. `field`, `expected`, and `received` say which argument and how |
 | `API_UNREACHABLE` | absent | The API could not be reached or did not answer within 30 seconds. The outcome is unknown; `retryable` is `true` |
 | `INTERNAL_ERROR` | the API's | The API answered with a body the server cannot decode |
+
+A wrong type is refused, never coerced:
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "invalid argument `lease_epoch`. Expected: an integer. The `lease_epoch` that `task_claim` returned. Received: string \"1\".",
+  "retryable": false,
+  "field": "lease_epoch",
+  "expected": "an integer. The `lease_epoch` that `task_claim` returned.",
+  "received": "string \"1\""
+}
+```
+
+`received` is `missing` for an absent required argument. For an argument the
+tool does not take (a smuggled `token`, say), `expected` lists the arguments it
+does take, required first, and the value is **never** echoed back.
+
+The API's own `VALIDATION_FAILED` (a well-formed request it still refuses, such
+as `result_sha` that is not a commit ID) keeps the API's message and carries no
+`field`.
 
 An unknown tool name is a JSON-RPC error (`-32602`), not a tool result.
 
@@ -192,14 +279,20 @@ defaults:
 - The router is stored once and passed to `#[tool_handler]` explicitly.
 - Tool return types are written out (`Result<Json<T>, CallToolResult>`). The
   `#[tool]` macro reads the output schema from the signature and does not see
-  through a type alias.
+  through a type alias. The server then drops those output schemas from the
+  router, to keep `tools/list` inside its budget.
 
 ## Tests
 
-- `cargo test -p magentos-mcp --lib`: the tool list and its schemas.
+- `cargo test -p magentos-mcp --lib`: the tool list, its token budget, the
+  schema compaction, the argument check, and the hints.
 - `cargo test -p magentos-client`: error and request mapping of the shared
   API client the tools call, against a mock API.
 - `cargo test -p magentos-mcp --test stdio`: the real API in-process and two
-  server processes driven over stdio. Needs `DATABASE_URL` (see
-  [local development](LOCAL_DEVELOPMENT.md)).
+  server processes driven over stdio, including the conformance transcripts of
+  the mistakes a weaker tool-caller makes (an epoch sent as a string, a missing
+  epoch, a smuggled argument, a proposal before a claim, a new key after an
+  uncertain proposal, a renewal after expiry, a stale epoch). Each must end in a
+  structured error naming the argument or the tool to call, and none may change
+  the task. Needs `DATABASE_URL` (see [local development](LOCAL_DEVELOPMENT.md)).
 - `scripts/e2e.sh`: the real binaries, including MCP and CLI error parity.

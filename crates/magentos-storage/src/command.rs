@@ -226,7 +226,7 @@ impl Store {
 ///
 /// Callers hold a lock on the aggregate (or create it), so per-aggregate
 /// sequence numbers cannot race.
-async fn append_event(
+pub(crate) async fn append_event(
     transaction: &mut Transaction<'_, Postgres>,
     event: &NewEvent,
 ) -> Result<(), StorageError> {

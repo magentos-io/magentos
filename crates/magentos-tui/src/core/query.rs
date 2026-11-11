@@ -2,9 +2,12 @@
 
 use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
-    ChangeLogEntry, ChangeResponse, ListChangesQuery, MeResponse, ProjectId, ProjectResponse,
-    RepositoryId, RepositoryResponse, ResourceKind, TagResponse, TaskDetailResponse, TaskId,
-    TaskListItem,
+    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse, DeadLetterResponse,
+    InterventionReportQuery, InterventionReportResponse, ListChangesQuery, ListDependenciesQuery,
+    ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse, ProjectId, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, TagResponse,
+    TaskDetailResponse, TaskId, TaskListItem, TrackerIssue, TrackerState,
 };
 
 /// Tasks per request; the API caps a page at 200.
@@ -15,6 +18,10 @@ pub const MAX_TASK_PAGES: u8 = 10;
 const ATTENTION_PAGES: u8 = 10;
 /// History entries shown for one task.
 const HISTORY_PAGE: u32 = 50;
+/// Entries the log view shows.
+const LOG_PAGE: u32 = 200;
+/// Open issues read to import from; trackers cap a page at 100.
+const ISSUE_PAGE: u32 = 100;
 /// Change states that still wait on someone.
 const OPEN_CHANGE_STATES: [&str; 3] = ["proposed", "validating", "validated"];
 /// Task states in which a task may need the operator: leased ones whose
@@ -64,6 +71,28 @@ pub enum Query {
     History(TaskId),
     /// One task's tags, by key.
     Tags(TaskId),
+    /// The agents of the projects in scope, oldest first.
+    Agents(Scope),
+    /// One agent's tokens, without their secrets.
+    AgentTokens(AgentId),
+    /// The latest change log entries, newest first.
+    Log,
+    /// Where one change's integration stands.
+    Integration(ChangeId),
+    /// What one change does to its base, as its Git host compares them.
+    Diff(ChangeId),
+    /// How often the operator stepped in over the last two weeks.
+    Report,
+    /// The deliveries the worker gave up on.
+    DeadLetters,
+    /// Where a repository's default ref points on its Git host now.
+    Head(RepositoryId),
+    /// A repository's head and the open issues of its tracker.
+    Issues(RepositoryId),
+    /// The open changes of each repository in scope.
+    Queues(Scope),
+    /// Which tasks in scope wait on which.
+    Dependencies(Scope),
 }
 
 /// What a [`Query`] returned.
@@ -79,6 +108,35 @@ pub enum Answer {
     Changes(Vec<ChangeResponse>),
     History(Vec<ChangeLogEntry>),
     Tags(Vec<TagResponse>),
+    Agents(Vec<AgentResponse>),
+    AgentTokens(Vec<AgentTokenResponse>),
+    Log(Vec<ChangeLogEntry>),
+    Integration(Box<ChangeIntegrationResponse>),
+    Diff(Box<ChangeDiffResponse>),
+    Report(Box<InterventionReportResponse>),
+    DeadLetters(Vec<DeadLetterResponse>),
+    Head(Box<RepositoryHeadResponse>),
+    Issues(Box<RepositoryIssues>),
+    Queues(Vec<RepositoryQueue>),
+    Dependencies(Box<ListDependenciesResponse>),
+}
+
+/// One repository and its open changes, oldest first.
+#[derive(Debug)]
+pub struct RepositoryQueue {
+    pub repository: RepositoryResponse,
+    pub changes: Vec<ChangeResponse>,
+}
+
+/// The open issues of a repository's tracker, with the head a task made of
+/// one starts from.
+#[derive(Debug)]
+pub struct RepositoryIssues {
+    pub head: RepositoryHeadResponse,
+    /// Newest first, as the tracker lists them.
+    pub issues: Vec<TrackerIssue>,
+    /// Whether the tracker has more open issues than were read.
+    pub more: bool,
 }
 
 /// The loaded pages of the task list.
@@ -110,7 +168,18 @@ impl Query {
             | Self::Repositories
             | Self::Tasks(_)
             | Self::Attention(_)
-            | Self::OpenChanges(_) => None,
+            | Self::OpenChanges(_)
+            | Self::Agents(_)
+            | Self::AgentTokens(_)
+            | Self::Log
+            | Self::Integration(_)
+            | Self::Diff(_)
+            | Self::Report
+            | Self::DeadLetters
+            | Self::Head(_)
+            | Self::Issues(_)
+            | Self::Queues(_)
+            | Self::Dependencies(_) => None,
         }
     }
 
@@ -143,19 +212,30 @@ impl Query {
                 Answer::Attention(tasks)
             }
             Self::OpenChanges(scope) => {
-                let mut open = Vec::new();
-                for status in OPEN_CHANGE_STATES {
-                    let query = ListChangesQuery {
-                        project_id: scope.project,
-                        repository_id: scope.repository,
-                        status: Some(status.to_owned()),
-                        limit: Some(PAGE),
-                        ..ListChangesQuery::default()
-                    };
-                    open.extend(api.find_changes(&query).await?.changes);
+                Answer::OpenChanges(open_changes(api, scope.project, scope.repository).await?)
+            }
+            Self::Queues(scope) => {
+                let mut queues = Vec::new();
+                for repository in api.list_repositories(PAGE).await?.repositories {
+                    let wanted = scope.repository.is_none_or(|id| id == repository.id)
+                        && scope.project.is_none_or(|id| id == repository.project_id);
+                    if !wanted {
+                        continue;
+                    }
+                    let changes = open_changes(api, None, Some(repository.id)).await?;
+                    queues.push(RepositoryQueue {
+                        repository,
+                        changes,
+                    });
                 }
-                open.sort_by_key(|change| change.created_at);
-                Answer::OpenChanges(open)
+                Answer::Queues(queues)
+            }
+            Self::Dependencies(scope) => {
+                let query = ListDependenciesQuery {
+                    project_id: scope.project,
+                    repository_id: scope.repository,
+                };
+                Answer::Dependencies(Box::new(api.list_dependencies(&query).await?))
             }
             Self::Task(id) => Answer::Task(Box::new(api.get_task(*id).await?)),
             Self::Changes(id) => Answer::Changes(api.list_changes(*id).await?.changes),
@@ -165,8 +245,80 @@ impl Query {
                     .entries,
             ),
             Self::Tags(id) => Answer::Tags(api.list_tags(ResourceKind::Task, id.0).await?.tags),
+            Self::Agents(scope) => {
+                // Agents belong to projects; without one, read every project's.
+                let projects = match scope.project {
+                    Some(project) => vec![project],
+                    None => api
+                        .list_projects(PAGE)
+                        .await?
+                        .projects
+                        .into_iter()
+                        .map(|project| project.id)
+                        .collect(),
+                };
+                let mut agents = Vec::new();
+                for project in projects {
+                    agents.extend(api.list_agents(project).await?.agents);
+                }
+                Answer::Agents(agents)
+            }
+            Self::AgentTokens(id) => Answer::AgentTokens(api.list_agent_tokens(*id).await?.tokens),
+            Self::Log => {
+                let query = ChangeLogQuery {
+                    limit: Some(LOG_PAGE),
+                    ..ChangeLogQuery::default()
+                };
+                Answer::Log(api.list_logs(&query).await?.entries)
+            }
+            Self::Integration(id) => {
+                Answer::Integration(Box::new(api.get_change_integration(*id).await?))
+            }
+            Self::Diff(id) => Answer::Diff(Box::new(api.get_change_diff(*id).await?)),
+            Self::Report => Answer::Report(Box::new(
+                api.intervention_report(&InterventionReportQuery::default())
+                    .await?,
+            )),
+            Self::DeadLetters => Answer::DeadLetters(api.list_dead_letters().await?.dead_letters),
+            Self::Head(id) => Answer::Head(Box::new(api.repository_head(*id).await?)),
+            Self::Issues(id) => {
+                let head = api.repository_head(*id).await?;
+                let query = ListTrackerIssuesQuery {
+                    target: head.target.clone(),
+                    state: Some(TrackerState::Open),
+                    limit: Some(ISSUE_PAGE),
+                    cursor: None,
+                };
+                let page = api.list_issues(head.connection_id, &query).await?;
+                Answer::Issues(Box::new(RepositoryIssues {
+                    head,
+                    issues: page.items,
+                    more: page.next_cursor.is_some(),
+                }))
+            }
         })
     }
+}
+
+/// The changes still open in a project or repository, oldest first.
+async fn open_changes(
+    api: &ApiClient,
+    project_id: Option<ProjectId>,
+    repository_id: Option<RepositoryId>,
+) -> Result<Vec<ChangeResponse>, ApiError> {
+    let mut open = Vec::new();
+    for status in OPEN_CHANGE_STATES {
+        let query = ListChangesQuery {
+            project_id,
+            repository_id,
+            status: Some(status.to_owned()),
+            limit: Some(PAGE),
+            ..ListChangesQuery::default()
+        };
+        open.extend(api.find_changes(&query).await?.changes);
+    }
+    open.sort_by_key(|change| change.created_at);
+    Ok(open)
 }
 
 /// Reads up to `pages` pages of tasks, and whether more follow.

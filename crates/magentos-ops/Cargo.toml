@@ -10,9 +10,9 @@ magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts" }
 serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
-url.workspace = true
 wiremock.workspace = true

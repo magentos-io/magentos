@@ -218,9 +218,16 @@ settle it. The worker's writes appear in the change log with
 `actor_kind = 'worker'` and a request id of
 `mrn:io.magentos:delivery:<uuid>:<attempt>`.
 
-No handler is registered yet: pull-request integration will add the first one.
-Until then the worker claims nothing, and `io.magentos.integration` rows wait
-untouched.
+The worker integrates proposed changes: it handles
+`io.magentos.change.proposed.v1` and `io.magentos.change.approved.v1` by
+opening a pull request, recording the host's checks as evidence, and merging
+once the repository's policy is met (see
+[Integrating a change](API.md#integrating-a-change)). It calls the Git host
+with the repository connection's credential, so the connection's token needs
+to read and write pull requests and read checks. For a Git host on a private
+network, set `MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS=1` for the worker as for the
+API. While checks run, a delivery is postponed rather than retried: it does
+not move toward the dead letters.
 
 Run it with Docker Compose (the `worker` service), or on its own:
 

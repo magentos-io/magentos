@@ -1,5 +1,7 @@
 //! The work done for one kind of event.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use magentos_storage::OutboxDelivery;
 use thiserror::Error;
@@ -38,4 +40,9 @@ pub enum HandlerError {
     /// decode. The delivery is dead-lettered at once.
     #[error("{0}")]
     Permanent(String),
+    /// Nothing failed, but what the delivery waits for outside has not
+    /// happened yet, such as checks still running. The delivery is handled
+    /// again after the delay, and waiting does not use up its attempts.
+    #[error("waiting: {reason}")]
+    NotYet { after: Duration, reason: String },
 }

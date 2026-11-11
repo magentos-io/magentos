@@ -21,6 +21,7 @@ use crate::{StorageError, Store};
 const OUTBOX_CLAIM_OPERATION: &str = "outbox.claim";
 const OUTBOX_COMPLETE_OPERATION: &str = "outbox.complete";
 const OUTBOX_RETRY_OPERATION: &str = "outbox.retry";
+const OUTBOX_POSTPONE_OPERATION: &str = "outbox.postpone";
 const OUTBOX_DEAD_LETTER_OPERATION: &str = "outbox.dead_letter";
 /// Longest error message kept in `outbox.last_error`, in characters.
 const MAX_ERROR_LENGTH: usize = 2048;
@@ -228,6 +229,35 @@ impl Store {
                  WHERE {LIVE_CLAIM}"
             ),
             Some(error),
+            Some(delay),
+        )
+        .await
+    }
+
+    /// Releases a claimed row for another look after `delay`, because what it
+    /// waits for outside has not happened yet, such as checks still running.
+    ///
+    /// Unlike [`retry_outbox`](Self::retry_outbox), the claim is given back:
+    /// waiting never brings a row closer to the dead letters.
+    ///
+    /// Fails like [`complete_outbox`](Self::complete_outbox) when the claim is lost.
+    pub async fn postpone_outbox(
+        &self,
+        delivery: &OutboxDelivery,
+        delay: Duration,
+    ) -> Result<(), StorageError> {
+        self.settle_outbox(
+            OUTBOX_POSTPONE_OPERATION,
+            delivery,
+            &format!(
+                "UPDATE outbox
+                 SET next_attempt_at = now() + make_interval(secs => $3::double precision),
+                     attempts = attempts - 1,
+                     claimed_until = NULL,
+                     last_error = NULL
+                 WHERE {LIVE_CLAIM}"
+            ),
+            None,
             Some(delay),
         )
         .await

@@ -3,13 +3,18 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeId, ChangeLogPage,
-    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
-    DeleteResourceResponse, ListChangesQuery, ListChangesResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, MeResponse, ProjectId,
-    ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    ResourceKind, SetTagRequest, TagResponse, TaskDetailResponse, TaskId, TaskResponse,
-    UpdateAgentRequest, UpdateProjectRequest,
+    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ClaimTaskRequest, ClaimTaskResponse, ConnectionId, CreateTaskRequest, DeadLetterResponse,
+    DeleteResourceResponse, InterventionReportQuery, InterventionReportResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListDeadLettersResponse, ListDependenciesQuery, ListDependenciesResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
+    MeResponse, ProjectId, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest,
+    ResourceKind, ReviewChangeRequest, SetTagRequest, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TrackerIssue, TrackerPage, UpdateAgentRequest,
+    UpdateProjectRequest, UpdateRepositoryRequest,
 };
 use reqwest::{
     RequestBuilder,
@@ -298,6 +303,185 @@ impl ApiClient {
         .await
     }
 
+    /// `POST /v1/tasks`: a task on a repository's base commit. Operator only.
+    pub async fn create_task(
+        &self,
+        request: &CreateTaskRequest,
+        key: &str,
+    ) -> Result<TaskResponse, ApiError> {
+        self.mutate("tasks", request, key).await
+    }
+
+    /// `GET /v1/dependencies`: which tasks wait on which, with every task
+    /// named. Operator only.
+    pub async fn list_dependencies(
+        &self,
+        query: &ListDependenciesQuery,
+    ) -> Result<ListDependenciesResponse, ApiError> {
+        self.send(self.http.get(self.route("dependencies")).query(query))
+            .await
+    }
+
+    /// `PUT /v1/tasks/{task_id}/dependencies/{depends_on}`: the task waits
+    /// on another of its project. Operator only.
+    pub async fn add_dependency(
+        &self,
+        task_id: TaskId,
+        depends_on: TaskId,
+        key: &str,
+    ) -> Result<TaskDependencyResponse, ApiError> {
+        let path = format!("tasks/{}/dependencies/{}", task_id.0, depends_on.0);
+        self.keyed(self.http.put(self.route(&path)), key).await
+    }
+
+    /// `DELETE /v1/tasks/{task_id}/dependencies/{depends_on}`: the task no
+    /// longer waits on it. Operator only.
+    pub async fn remove_dependency(
+        &self,
+        task_id: TaskId,
+        depends_on: TaskId,
+        key: &str,
+    ) -> Result<TaskDependencyResponse, ApiError> {
+        let path = format!("tasks/{}/dependencies/{}", task_id.0, depends_on.0);
+        self.keyed(self.http.delete(self.route(&path)), key).await
+    }
+
+    /// `GET /v1/repositories/{repository_id}/head`: where the repository's
+    /// default ref points on its Git host now. Operator only.
+    pub async fn repository_head(
+        &self,
+        repository_id: RepositoryId,
+    ) -> Result<RepositoryHeadResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("repositories/{}/head", repository_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/connections/{connection_id}/issues`: one page of a tracker's
+    /// issues. Operator only.
+    pub async fn list_issues(
+        &self,
+        connection_id: ConnectionId,
+        query: &ListTrackerIssuesQuery,
+    ) -> Result<TrackerPage<TrackerIssue>, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("connections/{}/issues", connection_id.0)))
+                .query(query),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/requeue`: a failed or blocked task back to
+    /// the queue with more attempts. Operator only.
+    pub async fn requeue_task(
+        &self,
+        task_id: TaskId,
+        request: &RequeueTaskRequest,
+        key: &str,
+    ) -> Result<TaskResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/requeue", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/reports/interventions`: how often the operator stepped in
+    /// for each change that landed. Operator only.
+    pub async fn intervention_report(
+        &self,
+        query: &InterventionReportQuery,
+    ) -> Result<InterventionReportResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route("reports/interventions"))
+                .query(query),
+        )
+        .await
+    }
+
+    /// `GET /v1/dead-letters`: the deliveries the worker gave up on, newest
+    /// first. Operator only.
+    pub async fn list_dead_letters(&self) -> Result<ListDeadLettersResponse, ApiError> {
+        self.send(self.http.get(self.route("dead-letters"))).await
+    }
+
+    /// `POST /v1/dead-letters/{delivery_id}/retry`: sends a dead letter back
+    /// to the worker. Operator only.
+    pub async fn retry_dead_letter(
+        &self,
+        delivery_id: Uuid,
+        key: &str,
+    ) -> Result<DeadLetterResponse, ApiError> {
+        let request = self
+            .http
+            .post(self.route(&format!("dead-letters/{delivery_id}/retry")));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/changes/{change_id}/integration`: the pull request, checks,
+    /// verdicts, and policy of a change.
+    pub async fn get_change_integration(
+        &self,
+        change_id: ChangeId,
+    ) -> Result<ChangeIntegrationResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("changes/{}/integration", change_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/changes/{change_id}/diff`: what a change does to its base, as
+    /// the Git host compares them.
+    pub async fn get_change_diff(
+        &self,
+        change_id: ChangeId,
+    ) -> Result<ChangeDiffResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("changes/{}/diff", change_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/changes/{change_id}/approve`. Operator only.
+    pub async fn approve_change(
+        &self,
+        change_id: ChangeId,
+        request: &ReviewChangeRequest,
+        key: &str,
+    ) -> Result<ChangeIntegrationResponse, ApiError> {
+        self.mutate(&format!("changes/{}/approve", change_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/changes/{change_id}/reject`. Operator only.
+    pub async fn reject_change(
+        &self,
+        change_id: ChangeId,
+        request: &ReviewChangeRequest,
+        key: &str,
+    ) -> Result<ChangeIntegrationResponse, ApiError> {
+        self.mutate(&format!("changes/{}/reject", change_id.0), request, key)
+            .await
+    }
+
+    /// `PATCH /v1/repositories/{repository_id}`: its integration policy.
+    /// Operator only.
+    pub async fn update_repository(
+        &self,
+        repository_id: RepositoryId,
+        request: &UpdateRepositoryRequest,
+        key: &str,
+    ) -> Result<RepositoryResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("repositories/{}", repository_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
     /// `GET /v1/logs/stream`: follows the change log from the point `query`
     /// names. Nothing is sent until the first [`ChangeLogStream::next`].
     pub fn change_log_stream(&self, query: ChangeLogStreamQuery) -> ChangeLogStream {
@@ -310,6 +494,12 @@ impl ApiClient {
         query: &ListChangesQuery,
     ) -> Result<ListChangesResponse, ApiError> {
         self.send(self.http.get(self.route("changes")).query(query))
+            .await
+    }
+
+    /// `GET /v1/logs`: change log entries matching `query`, newest first.
+    pub async fn list_logs(&self, query: &ChangeLogQuery) -> Result<ChangeLogPage, ApiError> {
+        self.send(self.http.get(self.route("logs")).query(query))
             .await
     }
 
@@ -342,6 +532,42 @@ impl ApiClient {
             .patch(self.route(&format!("agents/{}", agent_id.0)))
             .json(request);
         self.keyed(request, key).await
+    }
+
+    /// `GET /v1/projects/{project_id}/agents`: a project's agents, oldest
+    /// first. Operator only.
+    pub async fn list_agents(&self, project_id: ProjectId) -> Result<ListAgentsResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("projects/{}/agents", project_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/agents/{agent_id}/disable`: stops every token of an agent.
+    /// Operator only.
+    pub async fn disable_agent(
+        &self,
+        agent_id: AgentId,
+        key: &str,
+    ) -> Result<AgentResponse, ApiError> {
+        let request = self
+            .http
+            .post(self.route(&format!("agents/{}/disable", agent_id.0)));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/agents/{agent_id}/tokens`: an agent's tokens, oldest first,
+    /// without their secrets. Operator only.
+    pub async fn list_agent_tokens(
+        &self,
+        agent_id: AgentId,
+    ) -> Result<ListAgentTokensResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("agents/{}/tokens", agent_id.0))),
+        )
+        .await
     }
 
     /// `PATCH /v1/projects/{project_id}`: sets the project's lease cap. Operator

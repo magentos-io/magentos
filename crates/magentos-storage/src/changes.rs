@@ -25,7 +25,7 @@ const RESULT_UNIQUE_CONSTRAINT: &str = "changes_task_id_result_sha_key";
 const ONE_OPEN_CONSTRAINT: &str = "changes_one_open_per_task_idx";
 const DEFAULT_CHANGE_LIST_LIMIT: u32 = 50;
 const MAX_CHANGE_LIST_LIMIT: u32 = 200;
-const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, agent_harness, \
+pub(crate) const CHANGE_COLUMNS: &str = "id, task_id, proposed_by, lease_epoch, agent_harness, \
                               agent_model, base_sha, result_sha, branch, status, version, \
                               created_at";
 
@@ -405,7 +405,7 @@ struct ProposalRow {
 }
 
 #[derive(FromRow)]
-struct ChangeRow {
+pub(crate) struct ChangeRow {
     id: Uuid,
     task_id: Uuid,
     proposed_by: Uuid,

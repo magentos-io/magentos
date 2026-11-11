@@ -308,3 +308,43 @@ async fn the_schema_refuses_a_cap_outside_the_range(pool: PgPool) {
         assert!(result.is_err(), "{invalid}");
     }
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_lease_shows_when_it_was_last_renewed_and_the_task_its_attempts(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "p1").await;
+    let holder = agent(&store, project_id, "a").await;
+    let task_id = task(&store, project_id, "1").await;
+
+    let fresh = store.get_task(task_id, None).await.unwrap();
+    assert_eq!((fresh.task.attempts, fresh.task.max_attempts), (0, 3));
+
+    let claimed = store
+        .claim_task(task_id, holder, claim(Some(120)), "claim")
+        .await
+        .unwrap();
+    let detail = store.get_task(task_id, None).await.unwrap();
+    let lease = detail.lease.unwrap();
+    assert_eq!(detail.task.attempts, 1, "a claim uses an attempt");
+    let renewed_at = lease.renewed_at.expect("a claim records its time");
+    assert_eq!((lease.expires_at - renewed_at).num_seconds(), 120);
+    assert_eq!(lease.renew_before(), claimed.renew_before);
+
+    let renewed = store
+        .renew_task(task_id, holder, renew(1, Some(90)), "renew")
+        .await
+        .unwrap();
+    let listed = store
+        .list_tasks(Some(project_id), &Default::default())
+        .await
+        .unwrap();
+    let item = listed
+        .tasks
+        .iter()
+        .find(|item| item.task.id == task_id)
+        .unwrap();
+    let lease = item.lease.as_ref().unwrap();
+    assert!(lease.renewed_at.unwrap() >= renewed_at);
+    assert_eq!(lease.renew_before(), renewed.renew_before);
+    assert_eq!(item.task.attempts, 1, "a renewal uses none");
+}

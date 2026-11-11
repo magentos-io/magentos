@@ -1,7 +1,7 @@
 //! What waits on the operator, worked out from the cached reads.
 
 use chrono::{DateTime, Duration, Utc};
-use magentos_contracts::{ChangeId, ChangeResponse, LeaseResponse, TaskId, TaskListItem};
+use magentos_contracts::{AgentId, ChangeId, ChangeResponse, LeaseResponse, TaskId, TaskListItem};
 
 /// Task states in which a live lease is expected.
 const LEASED_STATES: [&str; 2] = ["claimed", "running"];
@@ -26,7 +26,9 @@ impl Item {
     pub fn key(&self) -> ItemKey {
         match &self.kind {
             Kind::OpenChange { change_id, .. } => (self.task_id, Some(*change_id)),
-            Kind::StuckLease { .. } | Kind::Failed | Kind::Blocked => (self.task_id, None),
+            Kind::StuckLease { .. } | Kind::Silent { .. } | Kind::Failed | Kind::Blocked => {
+                (self.task_id, None)
+            }
         }
     }
 }
@@ -36,7 +38,14 @@ impl Item {
 pub enum Kind {
     /// The holder's lease ran out while the task still counts as leased: the
     /// agent likely stopped. Releasing it lets another agent claim it.
-    StuckLease { lease_epoch: i64, holder: String },
+    StuckLease { lease_epoch: i64, holder: AgentId },
+    /// The lease still holds, but its holder let the time to renew pass: it
+    /// may have stopped. The lease lapses on its own at `lapses_at`.
+    Silent {
+        lease_epoch: i64,
+        holder: AgentId,
+        lapses_at: DateTime<Utc>,
+    },
     /// The task failed after using up its attempts.
     Failed,
     /// The task waits on something outside the agents' reach.
@@ -49,18 +58,28 @@ impl Kind {
     fn rank(&self) -> u8 {
         match self {
             Self::StuckLease { .. } => 0,
-            Self::Failed => 1,
-            Self::Blocked => 2,
-            Self::OpenChange { .. } => 3,
+            Self::Silent { .. } => 1,
+            // Checks passed: only the operator stands between it and merging.
+            Self::OpenChange { status, .. } if status == "validated" => 2,
+            Self::Failed => 3,
+            Self::Blocked => 4,
+            Self::OpenChange { .. } => 5,
         }
+    }
+
+    /// Whether it is about a lease whose holder may have stopped.
+    pub fn is_lease(&self) -> bool {
+        matches!(self, Self::StuckLease { .. } | Self::Silent { .. })
     }
 
     /// Short label for lists.
     pub fn label(&self) -> &'static str {
         match self {
             Self::StuckLease { .. } => "stuck",
+            Self::Silent { .. } => "silent",
             Self::Failed => "failed",
             Self::Blocked => "blocked",
+            Self::OpenChange { status, .. } if status == "validated" => "approve",
             Self::OpenChange { .. } => "review",
         }
     }
@@ -103,19 +122,27 @@ fn task_item(item: &TaskListItem, now: DateTime<Utc>) -> Option<Item> {
         "failed" => Kind::Failed,
         "blocked" => Kind::Blocked,
         status if LEASED_STATES.contains(&status) => {
-            let lease = item
-                .lease
-                .as_ref()
-                .filter(|lease| lease.expires_at <= now)?;
-            Kind::StuckLease {
-                lease_epoch: lease.epoch,
-                holder: short_id(lease.holder_id.0),
+            let lease = item.lease.as_ref()?;
+            if lease.expires_at <= now {
+                Kind::StuckLease {
+                    lease_epoch: lease.epoch,
+                    holder: lease.holder_id,
+                }
+            } else if lease.renew_before().is_some_and(|due| due <= now) {
+                Kind::Silent {
+                    lease_epoch: lease.epoch,
+                    holder: lease.holder_id,
+                    lapses_at: lease.expires_at,
+                }
+            } else {
+                return None;
             }
         }
         _ => return None,
     };
-    let since = match &item.lease {
-        Some(lease) if matches!(kind, Kind::StuckLease { .. }) => lease.expires_at,
+    let since = match (&item.lease, &kind) {
+        (Some(lease), Kind::StuckLease { .. }) => lease.expires_at,
+        (Some(lease), Kind::Silent { .. }) => lease.renew_before().unwrap_or(lease.expires_at),
         _ => task.created_at,
     };
     Some(Item {
@@ -167,5 +194,29 @@ mod tests {
             Kind::StuckLease { lease_epoch: 2, .. }
         ));
         assert!(matches!(items[2].kind, Kind::OpenChange { .. }));
+    }
+
+    #[test]
+    fn a_holder_past_its_renewal_time_is_silent_before_its_lease_lapses() {
+        let now = now();
+        let mut silent = task("silent", "claimed", Some(60));
+        let mut renewing = task("renewing", "running", Some(240));
+        // Both were granted 300 seconds; one renewed 4 minutes ago, the
+        // other a minute ago.
+        for (item, ago) in [(&mut silent, 240), (&mut renewing, 60)] {
+            item.lease.as_mut().unwrap().renewed_at = Some(now - chrono::Duration::seconds(ago));
+        }
+        let validated = change(renewing.task.id, "validated");
+        let failed = task("failed", "failed", None);
+        let tasks = [renewing, failed, silent];
+
+        let items = needs_you(&tasks, &[validated], |id| short_id(id.0), now);
+
+        let labels: Vec<&str> = items.iter().map(|item| item.kind.label()).collect();
+        assert_eq!(labels, ["silent", "approve", "failed"]);
+        assert!(matches!(
+            items[0].kind,
+            Kind::Silent { lapses_at, .. } if lapses_at == now + chrono::Duration::seconds(60)
+        ));
     }
 }

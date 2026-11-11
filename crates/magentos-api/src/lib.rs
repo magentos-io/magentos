@@ -19,8 +19,9 @@ pub use cors::{InvalidOrigin, parse_allowed_origins};
 
 use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
+use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
-use magentos_worker::{Worker, WorkerSettings, shutdown_on_signal};
+use magentos_worker::{Worker, WorkerSettings, integration_handlers, shutdown_on_signal};
 use routes::router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
@@ -64,10 +65,11 @@ pub async fn serve(
 
     let shutdown = shutdown_on_signal();
     let worker = worker.map(|settings| {
-        let worker = Worker::new(
-            Store::with_secret_cipher(pool.clone(), secret_cipher.clone()),
-            settings,
-        );
+        let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
+        let worker =
+            integration_handlers(store.clone(), GitHostRegistry::with_builtin(tracker_policy))
+                .into_iter()
+                .fold(Worker::new(store, settings), Worker::with_handler);
         tracing::info!("the outbox worker runs in the API process");
         let shutdown = shutdown.clone();
         tokio::spawn(async move { worker.run(shutdown).await })

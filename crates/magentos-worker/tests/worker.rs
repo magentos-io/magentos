@@ -115,6 +115,7 @@ enum Behaviour {
     Succeed,
     FailRetryably,
     FailPermanently,
+    Wait,
 }
 
 /// Records every delivery in `handled`, then ends it as `behaviour` says.
@@ -140,6 +141,10 @@ impl Handler for Recorder {
             Behaviour::Succeed => Ok(()),
             Behaviour::FailRetryably => Err(HandlerError::Retryable("host unreachable".into())),
             Behaviour::FailPermanently => Err(HandlerError::Permanent("payload unreadable".into())),
+            Behaviour::Wait => Err(HandlerError::NotYet {
+                after: Duration::from_secs(30),
+                reason: "checks still running".into(),
+            }),
         }
     }
 }
@@ -232,6 +237,39 @@ async fn a_retryable_failure_backs_off_then_dead_letters(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM handled").await, 3);
     make_due(&pool).await;
     assert_eq!(worker.drain().await.unwrap(), DrainReport::default());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn waiting_looks_again_later_without_using_up_attempts(pool: PgPool) {
+    create_handled_table(&pool).await;
+    let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
+    let worker = worker(&pool, Behaviour::Wait);
+
+    for _ in 0..MAX_ATTEMPTS + 2 {
+        let report = worker.drain().await.unwrap();
+        assert_eq!(
+            report,
+            DrainReport {
+                postponed: 1,
+                ..DrainReport::default()
+            }
+        );
+        make_due(&pool).await;
+    }
+
+    assert_eq!(
+        row(&pool, id).await,
+        Row {
+            attempts: 0,
+            published: false,
+            dead_lettered: false,
+            last_error: None,
+        }
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM handled").await,
+        i64::from(MAX_ATTEMPTS + 2)
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

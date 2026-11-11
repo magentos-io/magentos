@@ -3,6 +3,7 @@
 pub(crate) mod agents;
 pub(crate) mod changes;
 pub(crate) mod connections;
+pub(crate) mod dead_letters;
 pub(crate) mod delete;
 pub(crate) mod get;
 pub(crate) mod groups;
@@ -12,6 +13,7 @@ pub(crate) mod issues;
 pub(crate) mod logs;
 pub(crate) mod organizations;
 pub(crate) mod projects;
+pub(crate) mod report;
 pub(crate) mod repositories;
 pub(crate) mod tags;
 pub(crate) mod tasks;
@@ -73,6 +75,12 @@ pub(crate) enum Command {
     /// Manage tags on projects, repositories, and tasks.
     #[command(subcommand)]
     Tags(tags::Command),
+    /// How often the operator stepped in for each change that landed
+    /// (operator token required).
+    Report(report::Args),
+    /// Deliveries the worker gave up on (operator token required).
+    #[command(subcommand)]
+    DeadLetters(dead_letters::Command),
     /// Open the operator console (operator token required).
     #[cfg(feature = "tui")]
     Tui,
@@ -99,6 +107,8 @@ impl Command {
             Self::Agents(command) => command.run(client).await,
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
+            Self::Report(args) => report::run(client, args).await,
+            Self::DeadLetters(command) => command.run(client).await,
             #[cfg(feature = "tui")]
             Self::Tui => tui::run(client).await,
         }

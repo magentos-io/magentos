@@ -96,6 +96,32 @@ impl TaskStatus {
     pub fn can_propose(self) -> bool {
         matches!(self, Self::Claimed | Self::Running)
     }
+
+    /// Returns whether the operator may send the task back to the queue:
+    /// only a task that stopped, failed or blocked, needs that.
+    pub fn can_requeue(self) -> bool {
+        matches!(self, Self::Failed | Self::Blocked)
+    }
+
+    /// Returns where a task with a proposed change goes once that change
+    /// ends: [`TaskStatus::Completed`] when it was integrated, otherwise back
+    /// to [`TaskStatus::Ready`] while attempts remain, or
+    /// [`TaskStatus::Failed`].
+    ///
+    /// `None` when the task is no longer waiting on its change, such as one
+    /// an operator cancelled meanwhile: its state was decided elsewhere.
+    pub fn after_change(self, integrated: bool, attempts: u32, max_attempts: u32) -> Option<Self> {
+        if self != Self::ChangeProposed {
+            return None;
+        }
+        Some(if integrated {
+            Self::Completed
+        } else if attempts < max_attempts {
+            Self::Ready
+        } else {
+            Self::Failed
+        })
+    }
 }
 
 #[derive(Debug, Error)]
@@ -367,6 +393,35 @@ mod tests {
     use super::{
         ConnectionProviderAdapter, ConnectionProviderError, ConnectionProviderRegistry, TaskStatus,
     };
+
+    #[test]
+    fn only_a_stopped_task_can_be_requeued() {
+        for status in [TaskStatus::Failed, TaskStatus::Blocked] {
+            assert!(status.can_requeue(), "{status:?}");
+        }
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Claimed,
+            TaskStatus::Running,
+            TaskStatus::ChangeProposed,
+            TaskStatus::Completed,
+            TaskStatus::Cancelled,
+        ] {
+            assert!(!status.can_requeue(), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_task_completes_with_its_change_or_retries_while_attempts_remain() {
+        let waiting = TaskStatus::ChangeProposed;
+        assert_eq!(
+            waiting.after_change(true, 3, 3),
+            Some(TaskStatus::Completed)
+        );
+        assert_eq!(waiting.after_change(false, 1, 3), Some(TaskStatus::Ready));
+        assert_eq!(waiting.after_change(false, 3, 3), Some(TaskStatus::Failed));
+        assert_eq!(TaskStatus::Cancelled.after_change(true, 1, 3), None);
+    }
 
     #[test]
     fn only_ready_or_claimed_tasks_can_be_claimed() {

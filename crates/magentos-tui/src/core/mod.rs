@@ -8,9 +8,13 @@ pub mod action;
 pub mod app;
 pub mod attention;
 pub mod cursor;
+pub mod diff;
 pub mod filter;
 #[cfg(test)]
 pub(crate) mod fixtures;
+pub mod graph;
+pub mod palette;
 pub mod query;
 pub mod store;
 pub mod sync;
+pub mod timeline;

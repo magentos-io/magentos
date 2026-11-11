@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, Cell, Paragraph, Row, Table, TableState},
 };
 
-use magentos_contracts::{ActorKind, ChangeLogEntry, TaskDetailResponse};
+use magentos_contracts::{ActorKind, AgentId, ChangeLogEntry, TaskDetailResponse};
 
 use super::{format, theme::Theme};
 use crate::core::{
@@ -51,7 +51,7 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
                 label("lease"),
                 Span::raw(format!(
                     "{}{profile} · epoch {} · ",
-                    format::short(&lease.holder_id.0.to_string()),
+                    app.agent_name(lease.holder_id),
                     lease.epoch
                 )),
                 Span::styled(text, if live { theme.ok } else { theme.danger }),
@@ -208,10 +208,9 @@ pub(super) fn history_table<'a>(
         let actor = match entry.actor_kind {
             Some(ActorKind::Operator) => Span::styled("operator", theme.warn),
             Some(ActorKind::Agent) => Span::styled(
-                entry.actor.map_or_else(
-                    || "agent".to_owned(),
-                    |id| format::short(&id.to_string()).to_owned(),
-                ),
+                entry
+                    .actor
+                    .map_or_else(|| "agent".to_owned(), |id| app.agent_name(AgentId(id))),
                 theme.accent,
             ),
             Some(ActorKind::Worker) => Span::styled("worker", theme.dim),
@@ -232,7 +231,7 @@ pub(super) fn history_table<'a>(
         rows,
         [
             Constraint::Length(12),
-            Constraint::Length(9),
+            Constraint::Length(14),
             Constraint::Length(20),
             Constraint::Length(16),
             Constraint::Fill(1),

@@ -9,13 +9,18 @@ mod agents;
 mod change_log;
 mod changes;
 mod command;
+mod dependencies;
 mod groups;
+mod integration;
+mod interventions;
 mod outbox;
 mod tags;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, request_hash};
+pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};
+pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
     AgentId, AgentPrincipal, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod,
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
@@ -1108,12 +1113,12 @@ impl Store {
             &hash,
             201,
             async |transaction| {
-                let row = sqlx::query_as::<_, RepositoryRow>(
+                let row = sqlx::query_as::<_, RepositoryRow>(&format!(
                     "INSERT INTO repositories
                         (id, project_id, name, git_remote_url, default_ref, connection_id)
                      VALUES ($1, $2, $3, $4, $5, $6)
-                     RETURNING id, project_id, name, git_remote_url, default_ref, connection_id, created_at",
-                )
+                     RETURNING {REPOSITORY_COLUMNS}"
+                ))
                 .bind(Uuid::new_v4())
                 .bind(request.project_id.0)
                 .bind(request.name)
@@ -1148,10 +1153,9 @@ impl Store {
         &self,
         repository_id: RepositoryId,
     ) -> Result<RepositoryResponse, StorageError> {
-        let row = sqlx::query_as::<_, RepositoryRow>(
-            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
-             FROM repositories WHERE id = $1",
-        )
+        let row = sqlx::query_as::<_, RepositoryRow>(&format!(
+            "SELECT {REPOSITORY_COLUMNS} FROM repositories WHERE id = $1"
+        ))
         .bind(repository_id.0)
         .fetch_optional(&self.pool)
         .await?
@@ -1210,10 +1214,10 @@ impl Store {
                         return Err(StorageError::ConnectionNotUsable);
                     }
                 }
-                let row = sqlx::query_as::<_, RepositoryRow>(
+                let row = sqlx::query_as::<_, RepositoryRow>(&format!(
                     "UPDATE repositories SET connection_id = $2 WHERE id = $1
-                     RETURNING id, project_id, name, git_remote_url, default_ref, connection_id, created_at",
-                )
+                     RETURNING {REPOSITORY_COLUMNS}"
+                ))
                 .bind(repository_id.0)
                 .bind(request.connection_id.map(|id| id.0))
                 .fetch_one(&mut **transaction)
@@ -1248,8 +1252,8 @@ impl Store {
         tag: Option<&TagSelector>,
         limit: Option<u32>,
     ) -> Result<Vec<RepositoryResponse>, StorageError> {
-        let rows = sqlx::query_as::<_, RepositoryRow>(
-            "SELECT id, project_id, name, git_remote_url, default_ref, connection_id, created_at
+        let rows = sqlx::query_as::<_, RepositoryRow>(&format!(
+            "SELECT {REPOSITORY_COLUMNS}
              FROM repositories
              WHERE ($1::uuid IS NULL OR project_id = $1)
                AND ($2::text IS NULL OR EXISTS (
@@ -1258,8 +1262,8 @@ impl Store {
                      AND ($3::text IS NULL OR tag.value = $3)
                ))
              ORDER BY created_at, id
-             LIMIT $4",
-        )
+             LIMIT $4"
+        ))
         .bind(project_id.map(|id| id.0))
         .bind(tag.map(|tag| tag.key.as_str()))
         .bind(tag.and_then(|tag| tag.value.as_deref()))
@@ -1299,7 +1303,8 @@ impl Store {
                 let row = sqlx::query_as::<_, TaskRow>(
                     "INSERT INTO tasks (id, repository_id, title, base_sha, status)
                      VALUES ($1, $2, $3, $4, $5)
-                     RETURNING id, repository_id, title, base_sha, status, version, created_at",
+                     RETURNING id, repository_id, title, base_sha, status, version, created_at,
+                               attempts, max_attempts",
                 )
                 .bind(task_id)
                 .bind(request.repository_id.0)
@@ -1377,6 +1382,9 @@ impl Store {
                 if !task.status.can_claim() {
                     return Err(StorageError::TaskNotClaimable);
                 }
+                if dependencies::waits(transaction, task_id).await? {
+                    return Err(StorageError::TaskWaitsOnDependencies);
+                }
 
                 // An unexpired lease excludes every claimant, its holder
                 // included: the holder extends it through `renew_task`.
@@ -1402,16 +1410,17 @@ impl Store {
                     sqlx::query_as::<_, (Option<String>, Option<String>)>(
                         "INSERT INTO leases
                         (resource_type, resource_id, holder_id, epoch, expires_at,
-                         holder_harness, holder_model)
+                         holder_harness, holder_model, renewed_at)
                      VALUES ($1, $2, $3, $4, $5,
                              (SELECT harness FROM agents WHERE id = $3),
-                             (SELECT model FROM agents WHERE id = $3))
+                             (SELECT model FROM agents WHERE id = $3), $6)
                      ON CONFLICT (resource_type, resource_id) DO UPDATE
                      SET holder_id = EXCLUDED.holder_id,
                          epoch = EXCLUDED.epoch,
                          expires_at = EXCLUDED.expires_at,
                          holder_harness = EXCLUDED.holder_harness,
-                         holder_model = EXCLUDED.holder_model
+                         holder_model = EXCLUDED.holder_model,
+                         renewed_at = EXCLUDED.renewed_at
                      RETURNING holder_harness, holder_model",
                     )
                     .bind(TASK_LEASE_RESOURCE_TYPE)
@@ -1419,6 +1428,7 @@ impl Store {
                     .bind(agent.agent_id.0)
                     .bind(epoch)
                     .bind(expires_at)
+                    .bind(now)
                     .fetch_one(&mut **transaction)
                     .await?;
 
@@ -1504,12 +1514,13 @@ impl Store {
                     granted_lease_seconds(request.requested_lease_seconds, max_lease_seconds);
                 let expires_at = now + Duration::seconds(i64::from(lease_seconds));
                 sqlx::query(
-                    "UPDATE leases SET expires_at = $3
+                    "UPDATE leases SET expires_at = $3, renewed_at = $4
                      WHERE resource_type = $1 AND resource_id = $2",
                 )
                 .bind(TASK_LEASE_RESOURCE_TYPE)
                 .bind(task_id.0)
                 .bind(expires_at)
+                .bind(now)
                 .execute(&mut **transaction)
                 .await?;
 
@@ -1619,7 +1630,8 @@ impl Store {
 
                 let row = sqlx::query_as::<_, TaskRow>(
                     "UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2
-                     RETURNING id, repository_id, title, base_sha, status, version, created_at",
+                     RETURNING id, repository_id, title, base_sha, status, version, created_at,
+                               attempts, max_attempts",
                 )
                 .bind(TaskStatus::Ready.as_str())
                 .bind(task_id.0)
@@ -1660,7 +1672,7 @@ impl Store {
     ) -> Result<TaskDetailResponse, StorageError> {
         sqlx::query_as::<_, TaskDetailRow>(
             "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
-                    task.version, task.created_at,
+                    task.version, task.created_at, task.attempts, task.max_attempts,
                     project.id AS project_id,
                     project.organization_id, project.user_id,
                     repository.git_remote_url, repository.default_ref,
@@ -1670,6 +1682,7 @@ impl Store {
                     lease.expires_at AS lease_expires_at,
                     lease.holder_harness AS lease_holder_harness,
                     lease.holder_model AS lease_holder_model,
+                    lease.renewed_at AS lease_renewed_at,
                     link.provider AS link_provider,
                     link.connection_id AS link_connection_id,
                     link.external_id AS link_external_id,
@@ -1708,11 +1721,13 @@ impl Store {
         // One row more than the page tells whether another page follows.
         let mut rows = sqlx::query_as::<_, TaskListRow>(
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
+                    attempts, max_attempts,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
                     lease.holder_harness AS lease_holder_harness,
-                    lease.holder_model AS lease_holder_model
+                    lease.holder_model AS lease_holder_model,
+                    lease.renewed_at AS lease_renewed_at
              FROM tasks
              LEFT JOIN leases lease
                     ON lease.resource_type = $7 AND lease.resource_id = tasks.id
@@ -2429,6 +2444,27 @@ pub enum StorageError {
     /// The requested change is absent.
     #[error("change does not exist")]
     ChangeNotFound,
+    /// The change already ended, so it can no longer be reviewed.
+    #[error("change is no longer open")]
+    ChangeNotOpen,
+    /// Only a failed or blocked task can be sent back to the queue.
+    #[error("only a failed or blocked task can be requeued")]
+    TaskNotRequeueable,
+    /// No dead letter has that id.
+    #[error("dead letter does not exist")]
+    DeliveryNotFound,
+    /// A task may not depend on itself, or on a task that already depends on it.
+    #[error("the dependency would make the tasks wait on each other")]
+    DependencyCycle,
+    /// A task may depend only on a task of its own project.
+    #[error("a task may depend only on a task of its own project")]
+    DependencyAcrossProjects,
+    /// The task does not depend on that task.
+    #[error("dependency does not exist")]
+    DependencyNotFound,
+    /// The task depends on a task that has not completed.
+    #[error("task waits on dependencies that have not completed")]
+    TaskWaitsOnDependencies,
     /// The requested user is absent.
     #[error("user does not exist")]
     UserNotFound,
@@ -2652,6 +2688,10 @@ struct RepositoryConnectionChanged<'a> {
     repository: &'a RepositoryResponse,
 }
 
+/// Columns of a [`RepositoryRow`], in order.
+const REPOSITORY_COLUMNS: &str = "id, project_id, name, git_remote_url, default_ref, connection_id, \
+     created_at, required_approvals, merge_method";
+
 #[derive(FromRow)]
 struct RepositoryRow {
     id: Uuid,
@@ -2661,6 +2701,8 @@ struct RepositoryRow {
     default_ref: String,
     connection_id: Option<Uuid>,
     created_at: DateTime<Utc>,
+    required_approvals: i32,
+    merge_method: String,
 }
 
 impl TryFrom<RepositoryRow> for RepositoryResponse {
@@ -2676,6 +2718,8 @@ impl TryFrom<RepositoryRow> for RepositoryResponse {
             default_ref: row.default_ref,
             connection_id: row.connection_id.map(ConnectionId),
             created_at: row.created_at,
+            required_approvals: count(row.required_approvals),
+            merge_method: row.merge_method,
         })
     }
 }
@@ -2689,6 +2733,8 @@ struct TaskRow {
     status: String,
     version: i64,
     created_at: DateTime<Utc>,
+    attempts: i32,
+    max_attempts: i32,
 }
 
 /// Filters for [`Store::list_tasks`]; the caller's project scope is separate.
@@ -2726,6 +2772,7 @@ struct TaskListRow {
     lease_expires_at: Option<DateTime<Utc>>,
     lease_holder_harness: Option<String>,
     lease_holder_model: Option<String>,
+    lease_renewed_at: Option<DateTime<Utc>>,
 }
 
 impl From<TaskListRow> for TaskListItem {
@@ -2738,6 +2785,7 @@ impl From<TaskListRow> for TaskListItem {
                 row.lease_expires_at,
                 row.lease_holder_harness,
                 row.lease_holder_model,
+                row.lease_renewed_at,
             ),
         }
     }
@@ -2750,6 +2798,7 @@ fn lease_response(
     expires_at: Option<DateTime<Utc>>,
     holder_harness: Option<String>,
     holder_model: Option<String>,
+    renewed_at: Option<DateTime<Utc>>,
 ) -> Option<LeaseResponse> {
     match (holder_id, epoch, expires_at) {
         (Some(holder_id), Some(epoch), Some(expires_at)) => Some(LeaseResponse {
@@ -2758,6 +2807,7 @@ fn lease_response(
             expires_at,
             holder_harness,
             holder_model,
+            renewed_at,
         }),
         _ => None,
     }
@@ -2773,8 +2823,15 @@ impl From<TaskRow> for TaskResponse {
             status: row.status,
             version: row.version,
             created_at: row.created_at,
+            attempts: count(row.attempts),
+            max_attempts: count(row.max_attempts),
         }
     }
+}
+
+/// A non-negative counter column as the API shows it.
+fn count(value: i32) -> u32 {
+    u32::try_from(value).unwrap_or_default()
 }
 
 #[derive(FromRow)]
@@ -2786,6 +2843,8 @@ struct TaskDetailRow {
     status: String,
     version: i64,
     created_at: DateTime<Utc>,
+    attempts: i32,
+    max_attempts: i32,
     project_id: Uuid,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
@@ -2797,6 +2856,7 @@ struct TaskDetailRow {
     lease_expires_at: Option<DateTime<Utc>>,
     lease_holder_harness: Option<String>,
     lease_holder_model: Option<String>,
+    lease_renewed_at: Option<DateTime<Utc>>,
     link_provider: Option<String>,
     link_connection_id: Option<Uuid>,
     link_external_id: Option<String>,
@@ -2819,6 +2879,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             row.lease_expires_at,
             row.lease_holder_harness,
             row.lease_holder_model,
+            row.lease_renewed_at,
         );
         let external_link = match (
             row.link_provider,
@@ -2844,6 +2905,8 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
                 status: row.status,
                 version: row.version,
                 created_at: row.created_at,
+                attempts: count(row.attempts),
+                max_attempts: count(row.max_attempts),
             },
             project_id: ProjectId(row.project_id),
             owner,

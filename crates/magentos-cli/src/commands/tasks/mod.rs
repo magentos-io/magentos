@@ -2,10 +2,12 @@
 
 pub(crate) mod claim;
 pub(crate) mod create;
+pub(crate) mod depend;
 pub(crate) mod get;
 pub(crate) mod list;
 pub(crate) mod release;
 pub(crate) mod renew;
+pub(crate) mod requeue;
 
 use clap::Subcommand;
 
@@ -26,6 +28,16 @@ pub(crate) enum Command {
     Renew(renew::Args),
     /// Give a claimed task back.
     Release(release::Args),
+    /// Send a failed or blocked task back to the queue with more attempts
+    /// (operator token required).
+    Requeue(requeue::Args),
+    /// Make a task wait until another of its project completes; agents
+    /// cannot claim it before (operator token required).
+    Depend(depend::Args),
+    /// Stop a task waiting on another (operator token required).
+    Undepend(depend::Args),
+    /// List which tasks wait on which (operator token required).
+    Dependencies(depend::ListArgs),
 }
 
 impl Command {
@@ -38,6 +50,10 @@ impl Command {
             Self::Claim(args) => claim::run(client, args).await,
             Self::Renew(args) => renew::run(client, args).await,
             Self::Release(args) => release::run(client, args).await,
+            Self::Requeue(args) => requeue::run(client, args).await,
+            Self::Depend(args) => depend::run(client, args, false).await,
+            Self::Undepend(args) => depend::run(client, args, true).await,
+            Self::Dependencies(args) => depend::list(client, args).await,
         }
     }
 }

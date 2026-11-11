@@ -7,7 +7,7 @@ use crate::auth::Caller;
 
 /// Each capability and whether the operator and an agent have it. It mirrors
 /// the route policy and the handlers' own checks.
-const CAPABILITIES: [(&str, bool, bool); 11] = [
+const CAPABILITIES: [(&str, bool, bool); 14] = [
     (capability::TASK_READ, true, true),
     (capability::TASK_CREATE, true, false),
     (capability::TASK_DELETE, true, false),
@@ -16,9 +16,12 @@ const CAPABILITIES: [(&str, bool, bool); 11] = [
     (capability::TASK_RELEASE_ANY, true, false),
     (capability::CHANGE_READ, true, true),
     (capability::CHANGE_PROPOSE, false, true),
+    (capability::CHANGE_REVIEW, true, false),
     (capability::TAG_WRITE, true, false),
     (capability::AGENT_MANAGE, true, false),
     (capability::LOG_READ, true, false),
+    (capability::TASK_REQUEUE, true, false),
+    (capability::DELIVERY_MANAGE, true, false),
 ];
 
 /// Describes the caller, so a client can adapt to what it may do.

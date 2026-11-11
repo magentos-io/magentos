@@ -19,6 +19,8 @@ pub struct Theme {
     pub badge: Style,
     /// Border of the focused pane.
     pub focus: Style,
+    /// The `◆` beside operations that count as interventions.
+    pub mark: Style,
 }
 
 impl Theme {
@@ -45,6 +47,7 @@ impl Theme {
             bar: none.add_modifier(Modifier::REVERSED),
             badge: none.add_modifier(Modifier::BOLD | Modifier::REVERSED),
             focus: none.add_modifier(Modifier::BOLD),
+            mark: none.add_modifier(Modifier::BOLD),
         }
     }
 
@@ -69,6 +72,7 @@ impl Default for Theme {
         const GREEN: Color = Color::Rgb(0x9E, 0xCE, 0x6A);
         const AMBER: Color = Color::Rgb(0xE5, 0xB5, 0x67);
         const RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
+        const ORANGE: Color = Color::Rgb(0xF2, 0x9B, 0x62);
         const SELECTED: Color = Color::Rgb(0x1E, 0x26, 0x33);
         const BAR: Color = Color::Rgb(0x16, 0x1B, 0x22);
         const INK: Color = Color::Rgb(0x0E, 0x11, 0x16);
@@ -83,6 +87,7 @@ impl Default for Theme {
             bar: Style::new().bg(BAR).fg(TEXT),
             badge: Style::new().bg(BLUE).fg(INK).add_modifier(Modifier::BOLD),
             focus: Style::new().fg(BLUE),
+            mark: Style::new().fg(ORANGE),
         }
     }
 }

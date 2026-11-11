@@ -15,6 +15,7 @@
 
 pub mod config;
 pub mod handler;
+pub mod integration;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -29,6 +30,7 @@ use tracing_subscriber::EnvFilter;
 
 pub use config::{ConfigError, WorkerSettings};
 pub use handler::{Handler, HandlerError};
+pub use integration::integration_handlers;
 
 /// Log filter used when `RUST_LOG` is unset.
 pub const DEFAULT_LOG_FILTER: &str = "magentos_worker=info";
@@ -91,6 +93,8 @@ pub struct DrainReport {
     pub completed: usize,
     /// Deliveries released for a later attempt.
     pub retried: usize,
+    /// Deliveries released for a later look, waiting on something outside.
+    pub postponed: usize,
     /// Deliveries given up on.
     pub dead_lettered: usize,
     /// Deliveries whose outcome could not be recorded, because the claim was
@@ -103,6 +107,7 @@ impl DrainReport {
         match settlement {
             Settlement::Completed => self.completed += 1,
             Settlement::Retried => self.retried += 1,
+            Settlement::Postponed => self.postponed += 1,
             Settlement::DeadLettered => self.dead_lettered += 1,
             Settlement::Unsettled => self.unsettled += 1,
         }
@@ -114,6 +119,7 @@ impl DrainReport {
 enum Settlement {
     Completed,
     Retried,
+    Postponed,
     DeadLettered,
     Unsettled,
 }
@@ -121,6 +127,7 @@ enum Settlement {
 /// What the handler made of one delivery, before it is recorded.
 enum Outcome {
     Done,
+    Wait(Duration, String),
     Retry(String),
     GiveUp(String),
 }
@@ -291,6 +298,13 @@ impl Worker {
                 .complete_outbox(&delivery)
                 .await
                 .map(|()| Settlement::Completed),
+            Outcome::Wait(delay, reason) => {
+                tracing::info!(%reason, ?delay, "delivery waits; looking again later");
+                self.store
+                    .postpone_outbox(&delivery, delay)
+                    .await
+                    .map(|()| Settlement::Postponed)
+            }
             Outcome::Retry(error) => match self.settings.retry.after_failure(attempt) {
                 RetryDecision::RetryAfter(delay) => {
                     tracing::warn!(%error, ?delay, "delivery failed; retrying later");
@@ -328,6 +342,7 @@ impl Worker {
             Ok(Ok(())) => Outcome::Done,
             Ok(Err(HandlerError::Retryable(error))) => Outcome::Retry(error),
             Ok(Err(HandlerError::Permanent(error))) => Outcome::GiveUp(error),
+            Ok(Err(HandlerError::NotYet { after, reason })) => Outcome::Wait(after, reason),
             Err(_) => Outcome::Retry(format!("the handler did not finish within {deadline:?}")),
         }
     }

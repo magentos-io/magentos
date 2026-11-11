@@ -3,9 +3,14 @@
 mod change;
 mod chrome;
 pub mod format;
+mod graph;
 mod help;
 mod home;
+mod import;
 pub mod keymap;
+mod lease;
+mod queues;
+mod report;
 mod task;
 pub mod theme;
 
@@ -26,22 +31,26 @@ pub struct Chrome {
 
 /// Draws the whole console.
 pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
-    let [header, body, footer] = Layout::vertical([
+    let [header, tabs, body, footer] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
     .areas(frame.area());
     chrome::header(frame, header, app, chrome, theme);
+    chrome::tabs(frame, tabs, app, theme);
     match app.screen() {
         Screen::Home(home) => home::render(frame, body, app, home, theme),
         Screen::Task(view) => task::render(frame, body, app, view, theme),
         Screen::Change(view) => change::render(frame, body, app, view, theme),
+        Screen::Lease(view) => lease::render(frame, body, app, view, theme),
+        Screen::Import(view) => import::render(frame, body, app, view, theme),
         Screen::Help => help::render(frame, body, app, theme),
     }
     chrome::footer(frame, footer, app, theme);
     if let Some(prompt) = &app.prompt {
-        chrome::prompt(frame, prompt, theme);
+        chrome::prompt(frame, prompt, app, theme);
     }
 }
 
@@ -54,10 +63,13 @@ mod tests {
 
     use super::{Chrome, draw, theme::Theme};
     use crate::core::{
-        action::Action,
+        action::{Action, View},
         app::{App, ChangeView, Msg, Screen},
-        fixtures::{change, entry, task},
-        query::{Answer, Query, Scope},
+        fixtures::{
+            change, dead_letter, diff, entry, head, integration, issue, project, report,
+            repository, task,
+        },
+        query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope},
     };
 
     fn app() -> App {
@@ -114,6 +126,155 @@ mod tests {
     }
 
     #[test]
+    fn the_report_shows_the_trend_the_ratio_and_the_dead_letters() {
+        let mut app = app();
+        app.update(Msg::Action(Action::Show(View::Report)));
+        app.store.seed(
+            Query::Report,
+            Answer::Report(Box::new(report(&[(0, 1), (2, 1), (1, 2)]))),
+        );
+        app.store.seed(
+            Query::DeadLetters,
+            Answer::DeadLetters(vec![dead_letter(
+                "io.magentos.change.proposed.v1",
+                ("change", uuid::Uuid::new_v4()),
+            )]),
+        );
+
+        for (width, height) in [(80, 24), (160, 40)] {
+            let shown = screen(&app, width, height);
+
+            assert!(shown.contains("·█▅"), "{shown}");
+            assert!(shown.contains("0.75 per change merged"), "{shown}");
+            assert!(shown.contains("tasks.requeue"), "{shown}");
+            assert!(shown.contains("Dead letters  1"), "{shown}");
+            assert!(shown.contains("change.proposed.v1"), "{shown}");
+        }
+        assert!(screen(&app, 160, 40).contains("git host unreachable"));
+    }
+
+    #[test]
+    fn importing_lists_the_open_issues_and_confirms_the_base() {
+        let mut app = app();
+        let repository = repository(project("acme").id, "app");
+        let id = repository.id;
+        app.store
+            .seed(Query::Repositories, Answer::Repositories(vec![repository]));
+        app.store.seed(
+            Query::Me,
+            Answer::Me(MeResponse {
+                principal: Principal::Operator { label: None },
+                server_version: "1.8.0".to_owned(),
+                capabilities: vec![capability::TASK_CREATE.to_owned()],
+            }),
+        );
+        app.update(Msg::Action(Action::Import));
+        app.store.seed(
+            Query::Issues(id),
+            Answer::Issues(Box::new(RepositoryIssues {
+                head: head(id),
+                issues: vec![issue(42, "Login loops")],
+                more: true,
+            })),
+        );
+
+        let shown = screen(&app, 100, 24);
+        assert!(shown.contains("import issues into app"), "{shown}");
+        assert!(shown.contains("main @ cccccccc"), "{shown}");
+        assert!(shown.contains("#42"), "{shown}");
+        assert!(shown.contains("Login loops"), "{shown}");
+        assert!(shown.contains("the tracker has more"), "{shown}");
+
+        app.update(Msg::Action(Action::Open));
+        let shown = screen(&app, 100, 30);
+        assert!(shown.contains("Create task"), "{shown}");
+        assert!(shown.contains("mirrors acme/app#42"), "{shown}");
+        assert!(shown.contains("--external-id 'acme/app#42'"), "{shown}");
+    }
+
+    #[test]
+    fn the_queues_group_changes_by_repository_and_stage() {
+        let mut app = app();
+        let id = app.visible_tasks()[0].task.id;
+        let waiting = change(id, "validated");
+        let waiting_id = waiting.id;
+        let mut repository = repository(project("acme").id, "app");
+        repository.required_approvals = 2;
+        app.update(Msg::Action(Action::Show(View::Queues)));
+        app.store.seed(
+            Query::Queues(Scope::default()),
+            Answer::Queues(vec![RepositoryQueue {
+                repository,
+                changes: vec![waiting, change(id, "validating")],
+            }]),
+        );
+        let mut standing = integration(waiting_id, "validated", 1);
+        standing.required_approvals = 2;
+        app.store.seed(
+            Query::Integration(waiting_id),
+            Answer::Integration(Box::new(standing)),
+        );
+        app.store.seed(
+            Query::Report,
+            Answer::Report(Box::new(report(&[(0, 0), (3, 1)]))),
+        );
+
+        let shown = screen(&app, 140, 24);
+
+        assert!(shown.contains("Integration queues  2 open"), "{shown}");
+        assert!(shown.contains("▸ app"), "{shown}");
+        assert!(shown.contains("into main · 2 approvals · merge"), "{shown}");
+        assert!(shown.contains("1 checks · 1 your approval"), "{shown}");
+        assert!(shown.contains("1 of 2 approvals"), "{shown}");
+        assert!(
+            shown.contains("◆ ·█ 3.00/merge"),
+            "the header shows the trend: {shown}"
+        );
+    }
+
+    #[test]
+    fn tasks_of_several_repositories_say_whose_they_are() {
+        let mut app = app();
+        app.update(Msg::Action(Action::Show(View::Tasks)));
+
+        let shown = screen(&app, 160, 24);
+
+        assert!(shown.contains("REPO"), "{shown}");
+        assert!(
+            !screen(&app, 100, 24).contains("REPO"),
+            "narrow lists skip it"
+        );
+    }
+
+    #[test]
+    fn the_graph_shows_what_each_task_waits_on() {
+        let mut app = app();
+        let [schema, api] =
+            ["Add the schema", "Serve the API"].map(|title| task(title, "ready", None).task);
+        app.update(Msg::Action(Action::Show(View::Graph)));
+        app.store.seed(
+            Query::Dependencies(Scope::default()),
+            Answer::Dependencies(Box::new(magentos_contracts::ListDependenciesResponse {
+                dependencies: vec![magentos_contracts::TaskDependencyResponse {
+                    task_id: api.id,
+                    depends_on_task_id: schema.id,
+                }],
+                tasks: vec![api, schema],
+            })),
+        );
+
+        let shown = screen(&app, 120, 20);
+
+        assert!(
+            shown.contains("2 tasks · 1 dependencies · 1 waiting"),
+            "{shown}"
+        );
+        assert!(shown.contains("└ Serve the API"), "{shown}");
+        assert!(shown.contains("◷ Add the schema"), "{shown}");
+        assert!(shown.contains("1 wait"), "{shown}");
+    }
+
+    #[test]
     fn a_confirmation_names_the_operation_and_its_key() {
         let mut app = app();
         app.update(Msg::Action(Action::Release));
@@ -154,10 +315,165 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("magentos/fix-login"), "{shown}");
-        assert!(shown.contains(&"b".repeat(40)), "{shown}");
         assert!(shown.contains("History 1"), "{shown}");
         assert!(shown.contains("status proposed→validating"), "{shown}");
-        assert!(shown.contains("copy the commit"), "{shown}");
+        assert!(
+            shown.contains("asking the Git host for the diff"),
+            "{shown}"
+        );
+        assert!(shown.contains("approve the change"), "{shown}");
+    }
+
+    #[test]
+    fn a_change_under_review_shows_its_diff_checks_and_policy() {
+        let mut app = app();
+        let id = app.visible_tasks()[0].task.id;
+        let change = change(id, "validated");
+        let change_id = change.id;
+        app.screens
+            .push(Screen::Change(ChangeView::new(change_id, id)));
+        app.store
+            .seed(Query::Changes(id), Answer::Changes(vec![change]));
+        app.store.seed(
+            Query::Integration(change_id),
+            Answer::Integration(Box::new(integration(change_id, "validated", 0))),
+        );
+        app.store
+            .seed(Query::Diff(change_id), Answer::Diff(Box::new(diff())));
+
+        for width in [120, 90] {
+            let shown = screen(&app, width, 34);
+
+            assert!(shown.contains("#7 into main"), "{shown}");
+            assert!(shown.contains("0 of 1 approvals"), "{shown}");
+            assert!(shown.contains("2 files +4 −2 · file 1/2"), "{shown}");
+            assert!(shown.contains("▸ src/login.rs"), "{shown}");
+            assert!(shown.contains("+let retries = 3;"), "{shown}");
+            assert!(shown.contains("✓ test  success"), "{shown}");
+        }
+
+        app.update(Msg::Action(Action::WideDiff));
+        let wide = screen(&app, 120, 34);
+        assert!(!wide.contains("History"), "{wide}");
+        assert!(wide.contains("logo.png"), "{wide}");
+    }
+
+    #[test]
+    fn approving_says_the_worker_merges_and_shows_the_cli_command() {
+        let mut app = app();
+        app.store.seed(
+            Query::Me,
+            Answer::Me(MeResponse {
+                principal: Principal::Operator { label: None },
+                server_version: "1.8.0".to_owned(),
+                capabilities: vec![capability::CHANGE_REVIEW.to_owned()],
+            }),
+        );
+        let id = app.visible_tasks()[0].task.id;
+        let change = change(id, "validated");
+        let change_id = change.id;
+        app.screens
+            .push(Screen::Change(ChangeView::new(change_id, id)));
+        app.store
+            .seed(Query::Changes(id), Answer::Changes(vec![change]));
+        app.store.seed(
+            Query::Integration(change_id),
+            Answer::Integration(Box::new(integration(change_id, "validated", 0))),
+        );
+        for action in [
+            Action::Approve,
+            Action::Input('o'),
+            Action::Input('k'),
+            Action::Submit,
+        ] {
+            app.update(Msg::Action(action));
+        }
+
+        let shown = screen(&app, 120, 34);
+
+        assert!(shown.contains("Approve change"), "{shown}");
+        assert!(shown.contains("counts as an intervention"), "{shown}");
+        assert!(shown.contains("1 of 1 with yours"), "{shown}");
+        assert!(
+            shown.contains("the worker merges it into main by merge at once"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("$ magentos changes approve --change-id"),
+            "{shown}"
+        );
+        assert!(shown.contains("--note 'ok'"), "{shown}");
+    }
+
+    #[test]
+    fn the_release_dialog_says_what_releasing_does_and_the_cli_equivalent() {
+        let mut app = app();
+        let id = app.visible_tasks()[0].task.id;
+        app.update(Msg::Action(Action::Release));
+
+        let shown = screen(&app, 120, 40);
+
+        assert!(shown.contains("counts as an intervention"), "{shown}");
+        assert!(
+            shown.contains("→ ready now · attempt 1/3 stays used"),
+            "{shown}"
+        );
+        assert!(shown.contains("409 STALE_LEASE"), "{shown}");
+        assert!(
+            shown.contains(&format!("$ magentos tasks release --task-id {}", id.0)),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn the_lease_screen_shows_the_renewals_the_holder_and_the_timeline() {
+        use magentos_contracts::{AgentId, AgentResponse, ProjectId};
+        use uuid::Uuid;
+
+        let mut app = app();
+        let item = app.visible_tasks()[0].clone();
+        let (id, holder) = (item.task.id, item.lease.as_ref().unwrap().holder_id);
+        app.store.seed(
+            Query::Agents(Scope::default()),
+            Answer::Agents(vec![AgentResponse {
+                id: AgentId(holder.0),
+                project_id: ProjectId(Uuid::new_v4()),
+                name: "cursor-1".to_owned(),
+                harness: None,
+                model: None,
+                created_at: app.now,
+                disabled_at: None,
+            }]),
+        );
+        let at = |minutes: i64| (app.now - chrono::Duration::minutes(minutes)).to_rfc3339();
+        let mut claim = entry(2, "leases", ChangeKind::Insert, &[id.0], &[]);
+        claim.after = Some(json!({ "epoch": 2 }));
+        claim.occurred_at = app.now - chrono::Duration::minutes(9);
+        let mut renew = entry(
+            3,
+            "leases",
+            ChangeKind::Update,
+            &[id.0],
+            &[("expires_at", json!(at(4)), json!(at(0)))],
+        );
+        renew.after = Some(json!({ "epoch": 2 }));
+        renew.occurred_at = app.now - chrono::Duration::minutes(5);
+        app.store
+            .seed(Query::History(id), Answer::History(vec![renew, claim]));
+        app.update(Msg::Action(Action::Open));
+
+        let shown = screen(&app, 140, 40);
+
+        assert!(
+            shown.contains("Lease  epoch 2 · cursor-1 · attempt 1/3"),
+            "{shown}"
+        );
+        assert!(shown.contains("lapsed 30s ago"), "{shown}");
+        assert!(shown.contains("▮"), "{shown}");
+        assert!(shown.contains("Agent  cursor-1"), "{shown}");
+        assert!(shown.contains("no change proposed"), "{shown}");
+        assert!(shown.contains("Timeline"), "{shown}");
+        assert!(shown.contains("release the lease ◆"), "{shown}");
     }
 
     #[test]
@@ -187,6 +503,7 @@ mod tests {
     fn the_tasks_list_shows_the_model_a_holder_declared_when_there_is_room() {
         let mut app = app();
         app.seed_tasks(vec![profiled_task()]);
+        app.update(Msg::Action(Action::Show(View::Tasks)));
 
         let wide = screen(&app, 160, 48);
         assert!(wide.contains("MODEL"), "{wide}");

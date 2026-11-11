@@ -1,3 +1,11 @@
+# [1.14.0](https://github.com/magentos-io/magentos/compare/v1.13.0...v1.14.0) (2026-11-11)
+
+
+### Features
+
+* **catalog:** rename and move resources across api, cli, and console ([aaaa0a8](https://github.com/magentos-io/magentos/commit/aaaa0a88929a77de3c4f827072d99192073ae1da))
+* **tui:** add the operator console's review, report, and fleet views ([912f6ba](https://github.com/magentos-io/magentos/commit/912f6bae34d952293af61665eab1c6788699f72f))
+
 # [1.13.0](https://github.com/magentos-io/magentos/compare/v1.12.0...v1.13.0) (2026-11-11)
 
 

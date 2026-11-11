@@ -1,3 +1,10 @@
+# [1.15.0](https://github.com/magentos-io/magentos/compare/v1.14.0...v1.15.0) (2026-11-11)
+
+
+### Features
+
+* **web:** add the browser console served by the api ([0e04838](https://github.com/magentos-io/magentos/commit/0e048385d29e67dc82aae0366de48372cbac356d))
+
 # [1.14.0](https://github.com/magentos-io/magentos/compare/v1.13.0...v1.14.0) (2026-11-11)
 
 

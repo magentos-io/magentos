@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-api"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-cli"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "axum",
  "clap",
@@ -1655,7 +1655,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-client"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "axum",
  "magentos-contracts",
@@ -1671,7 +1671,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-contracts"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "chrono",
  "schemars",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-domain"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "magentos-contracts",
  "serde_json",
@@ -1695,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-mcp"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-ops"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "magentos-client",
  "magentos-contracts",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-providers"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-storage"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-tui"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "chrono",
  "crossterm",
@@ -1793,7 +1793,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-worker"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "async-trait",
  "chrono",

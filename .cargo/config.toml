@@ -1,0 +1,6 @@
+# Where `cargo test -p magentos-contracts` writes the TypeScript types of the
+# API for the web console. CI fails when the committed files drift.
+[env]
+TS_RS_EXPORT_DIR = { value = "web/src/gen", relative = true }
+# JSON numbers, not bigint: every i64 the API sends fits in a double.
+TS_RS_LARGE_INT = "number"

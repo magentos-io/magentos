@@ -5,3 +5,5 @@ idocs
 target
 node_modules
 .github
+web/node_modules
+web/dist

@@ -54,6 +54,7 @@ impl TagTarget {
 /// Validated tag key, safe to use as a URL path segment.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TagKey(String);
 
 impl TagKey {
@@ -117,6 +118,7 @@ impl TagSelector {
 
 /// Request for setting a tag's value.
 #[derive(Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SetTagRequest {
     /// Tag value; omit for a bare tag.
     #[serde(default)]
@@ -125,6 +127,7 @@ pub struct SetTagRequest {
 
 /// Persisted tag returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TagResponse {
     /// Tag key, unique on its resource.
     pub key: TagKey,
@@ -136,6 +139,7 @@ pub struct TagResponse {
 
 /// Tags on one resource, ordered by key.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListTagsResponse {
     /// Tags on the resource.
     pub tags: Vec<TagResponse>,

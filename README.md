@@ -14,6 +14,7 @@ The initial foundation provides:
 - a GitHub adapter that can also open pull requests, read check runs, and merge only a pinned commit (not exposed through the API yet);
 - an Axum API, a Rust CLI, and an MCP server (stdio or Streamable HTTP) through which Claude Code, Codex CLI, and Cursor agents claim tasks and propose changes with their own token ([MCP](docs/MCP.md));
 - an operator console, `magentos tui`, that shows what needs you and acts on tasks, live from the change log ([Console](docs/TUI.md));
+- the same console in a browser, a React app the API serves from its own origin ([Web console](docs/WEB.md));
 - a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
 - resource names (`mrn:io.magentos:<resource>:<uuid>`), event types, and queues all live in the `io.magentos` namespace;
 - Docker Compose services for PostgreSQL, NATS JetStream, MinIO, the API, and the worker.
@@ -49,6 +50,7 @@ cargo run --package magentos-cli -- health
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+(cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build)
 ```
 
-See [local development](docs/LOCAL_DEVELOPMENT.md), [API conventions](docs/API.md), [MCP](docs/MCP.md), [console](docs/TUI.md), and [contributor guidance](CONTRIBUTING.md) for setup and implementation rules.
+See [local development](docs/LOCAL_DEVELOPMENT.md), [API conventions](docs/API.md), [MCP](docs/MCP.md), [console](docs/TUI.md), [web console](docs/WEB.md), and [contributor guidance](CONTRIBUTING.md) for setup and implementation rules.

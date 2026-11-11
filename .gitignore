@@ -4,3 +4,6 @@ node_modules
 .env
 .env.*
 !.env.example
+
+# Web console build output; magentos-api embeds it with --features console.
+web/dist

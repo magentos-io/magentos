@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * Magentos console tokens, from the Web layouts canvas. shadcn/ui components
+ * read the semantic names (background, card, primary, ...); screens also use
+ * the status colors, one per lifecycle state, and the chart series colors.
+ */
+:root {
+  --background: #0a0a0b;
+  --foreground: #fafafa;
+  --panel: #0f0f11;
+  --card: #111113;
+  --card-foreground: #fafafa;
+  --popover: #141416;
+  --popover-foreground: #fafafa;
+  --surface: #141416;
+  --surface-2: #1c1c21;
+  --hover: #151518;
+  --primary: #8b93ff;
+  --primary-foreground: #0a0a0b;
+  --secondary: #1c1c21;
+  --secondary-foreground: #fafafa;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --faint: #8b8b94;
+  --soft: #d4d4d8;
+  --accent: #1c1c21;
+  --accent-foreground: #fafafa;
+  --link: #a5abff;
+  --destructive: #f07171;
+  --destructive-border: #5b2328;
+  --border: #232327;
+  --border-strong: #2e2e33;
+  --row: #1a1a1e;
+  --input: #2e2e33;
+  --ring: #8b93ff;
+  --selected: #17182a;
+
+  --status-ready: #8b8b94;
+  --status-claimed: #7aa7f5;
+  --status-proposed: #b49cf7;
+  --status-validating: #e0b050;
+  --status-done: #4cc38a;
+  --status-stale: #ec835a;
+  --status-failed: #f07171;
+
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #b49cf7;
+
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-panel: var(--panel);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-hover: var(--hover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-soft: var(--soft);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-destructive-border: var(--destructive-border);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-row: var(--row);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-selected: var(--selected);
+
+  --color-status-ready: var(--status-ready);
+  --color-status-claimed: var(--status-claimed);
+  --color-status-proposed: var(--status-proposed);
+  --color-status-validating: var(--status-validating);
+  --color-status-done: var(--status-done);
+  --color-status-stale: var(--status-stale);
+  --color-status-failed: var(--status-failed);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  a {
+    color: var(--link);
+    text-decoration: none;
+  }
+  a:hover {
+    color: #c9ccff;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+}
+
+/* React Flow ships its own stylesheet; the graph screen imports it. These
+ * align its controls with the console. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-2);
+  --xy-controls-button-color: var(--soft);
+  --xy-controls-button-border-color: var(--border-strong);
+  --xy-minimap-background-color: var(--card);
+  --xy-edge-stroke: #52525b;
+  --xy-attribution-background-color: transparent;
+}

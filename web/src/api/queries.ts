@@ -1,0 +1,265 @@
+/**
+ * Every read the console makes, under one set of query keys.
+ *
+ * The change log stream (`live.ts`) invalidates these keys when a commit
+ * touches what they show, so screens never poll.
+ */
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
+import type { ChangeLogPage } from "@/gen/ChangeLogPage";
+import type { ChangeResponse } from "@/gen/ChangeResponse";
+import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
+import type { ListChangesResponse } from "@/gen/ListChangesResponse";
+import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
+import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
+import type { ListTagsResponse } from "@/gen/ListTagsResponse";
+import type { ListTasksResponse } from "@/gen/ListTasksResponse";
+import type { MeResponse } from "@/gen/MeResponse";
+import type { ResourceKind } from "@/gen/ResourceKind";
+import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
+import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
+import type { TaskListItem } from "@/gen/TaskListItem";
+import { api } from "./client";
+
+/** Prefixes that match every query of one kind, to invalidate them all at
+ * once: `scopes.tasks` matches the task list of every project. Each key
+ * below starts with its scope, so the two cannot drift apart. */
+export const scopes = {
+  projects: ["projects"],
+  repositories: ["repositories"],
+  agents: ["agents"],
+  tasks: ["tasks"],
+  changes: ["changes"],
+  tags: ["tags"],
+  resourceLogs: ["logs", "resource"],
+} as const;
+
+export const keys = {
+  me: ["me"] as const,
+  projects: scopes.projects,
+  repositories: (project: string) => [...scopes.repositories, project] as const,
+  agents: (project: string) => [...scopes.agents, project] as const,
+  tasks: (project: string) => [...scopes.tasks, project] as const,
+  task: (id: string) => ["task", id] as const,
+  changes: (project: string) => [...scopes.changes, project] as const,
+  taskChanges: (task: string) => [...scopes.changes, "task", task] as const,
+  change: (id: string | null) => ["change", id] as const,
+  tags: (resource: string, id: string) => [...scopes.tags, resource, id] as const,
+  tree: (resource: string, id: string) => ["tree", resource, id] as const,
+  logs: (filters: LogFilters) => ["logs", filters] as const,
+  logEntry: (id: number | undefined) => ["logs", "entry", id] as const,
+  resourceLog: (resource: string, id: string) => [...scopes.resourceLogs, resource, id] as const,
+  activity: (project: string, operation: string, since: string) =>
+    ["logs", "activity", project, operation, since] as const,
+};
+
+/** Pages the console reads at most from a list; the API caps a page at 200. */
+const MAX_PAGES = 5;
+const PAGE = 200;
+
+export function useMe(enabled = true) {
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: ({ signal }) => api.get<MeResponse>("/v1/me", undefined, signal),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useProjects(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.projects,
+    queryFn: ({ signal }) => api.get<ListProjectsResponse>("/v1/projects", { limit: PAGE }, signal),
+    enabled,
+  });
+}
+
+export function useRepositories(project: string | null) {
+  return useQuery({
+    queryKey: keys.repositories(project ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListRepositoriesResponse>(
+        "/v1/repositories",
+        { project_id: project, limit: PAGE },
+        signal,
+      ),
+    enabled: project !== null,
+  });
+}
+
+/** A project's agents, to name lease holders. Operator only; agents get none. */
+export function useAgents(project: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.agents(project ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListAgentsResponse>(`/v1/projects/${project}/agents`, undefined, signal),
+    enabled: enabled && project !== null,
+    staleTime: 60_000,
+  });
+}
+
+export type TaskList = { tasks: TaskListItem[]; truncated: boolean };
+
+/** Every task of the project, oldest first, following `next_after`. */
+export function useTasks(project: string | null) {
+  return useQuery({
+    queryKey: keys.tasks(project ?? ""),
+    queryFn: async ({ signal }): Promise<TaskList> => {
+      const tasks: TaskListItem[] = [];
+      let after: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const response = await api.get<ListTasksResponse>(
+          "/v1/tasks",
+          { project_id: project, limit: PAGE, after },
+          signal,
+        );
+        tasks.push(...response.tasks);
+        after = response.next_after ?? undefined;
+        if (!after) return { tasks, truncated: false };
+      }
+      return { tasks, truncated: true };
+    },
+    enabled: project !== null,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useTask(id: string) {
+  return useQuery({
+    queryKey: keys.task(id),
+    queryFn: ({ signal }) => api.get<TaskDetailResponse>(`/v1/tasks/${id}`, undefined, signal),
+  });
+}
+
+/** The project's changes across tasks, oldest first. The listing takes one
+ * page, so the newest 200 are what an operator reviews. */
+export function useChanges(project: string | null) {
+  return useQuery({
+    queryKey: keys.changes(project ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListChangesResponse>("/v1/changes", { project_id: project, limit: PAGE }, signal),
+    enabled: project !== null,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useTaskChanges(task: string) {
+  return useQuery({
+    queryKey: keys.taskChanges(task),
+    queryFn: ({ signal }) => api.get<ListChangesResponse>("/v1/changes", { task_id: task }, signal),
+  });
+}
+
+export function useChange(id: string | null) {
+  return useQuery({
+    queryKey: keys.change(id),
+    queryFn: ({ signal }) => api.get<ChangeResponse>(`/v1/changes/${id}`, undefined, signal),
+    enabled: id !== null,
+  });
+}
+
+export function useTags(resource: ResourceKind, id: string) {
+  return useQuery({
+    queryKey: keys.tags(resource, id),
+    queryFn: ({ signal }) =>
+      api.get<ListTagsResponse>(`/v1/tags/${resource}/${id}`, undefined, signal),
+  });
+}
+
+/** What deleting `id` removes, fetched when the dialog opens. */
+export function useTree(resource: ResourceKind, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.tree(resource, id),
+    queryFn: ({ signal }) =>
+      api.get<ResourceTreeResponse>(`/v1/tree/${resource}/${id}`, undefined, signal),
+    enabled,
+    staleTime: 0,
+  });
+}
+
+export type LogFilters = {
+  actor_kind?: "operator" | "agent" | "worker";
+  table?: string;
+  operation?: string;
+  resource?: string;
+};
+
+/** The change log, newest first, a page at a time. With `resource` it reads
+ * that resource's history, which includes rows that reference it. */
+export function useLogs(filters: LogFilters, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: keys.logs(filters),
+    queryFn: ({ pageParam, signal }) => {
+      const { resource, ...query } = filters;
+      const path = resource ? resourceLogPath(resource) : "/v1/logs";
+      return api.get<ChangeLogPage>(path, { ...query, limit: 100, before: pageParam }, signal);
+    },
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next_before ?? undefined,
+    enabled,
+  });
+}
+
+/** The history of one resource. The API files history by ID alone: the kind
+ * in the path must be a resource kind but does not narrow the result, and a
+ * change, which has no kind of its own, is read the same way. */
+export function resourceLogPath(id: string, resource: ResourceKind = "task"): string {
+  return `/v1/logs/${resource}/${id}`;
+}
+
+/** Every change log entry filed under one resource, newest first. */
+export function useResourceLog(id: string, enabled: boolean, resource: ResourceKind = "task") {
+  return useQuery({
+    queryKey: keys.resourceLog(resource, id),
+    queryFn: async ({ signal }) => {
+      const entries: ChangeLogEntry[] = [];
+      let before: number | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const response = await api.get<ChangeLogPage>(
+          resourceLogPath(id, resource),
+          { limit: PAGE, before },
+          signal,
+        );
+        entries.push(...response.entries);
+        before = response.next_before ?? undefined;
+        if (before === undefined) break;
+      }
+      return entries;
+    },
+    enabled,
+  });
+}
+
+/** Transactions that ran `operation` since `since`, newest first, for the
+ * throughput chart: each claim or proposal writes several rows in one. */
+export function useActivity(
+  project: string | null,
+  operation: string,
+  since: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: keys.activity(project ?? "", operation, since),
+    queryFn: async ({ signal }) => {
+      const entries: ChangeLogEntry[] = [];
+      let before: number | undefined;
+      let truncated = true;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const response = await api.get<ChangeLogPage>(
+          "/v1/logs",
+          { operation, since, limit: PAGE, before },
+          signal,
+        );
+        entries.push(...response.entries);
+        before = response.next_before ?? undefined;
+        if (before === undefined) {
+          truncated = false;
+          break;
+        }
+      }
+      return { entries, truncated };
+    },
+    enabled: enabled && project !== null,
+    staleTime: 30_000,
+  });
+}

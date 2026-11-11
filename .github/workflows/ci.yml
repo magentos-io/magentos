@@ -58,6 +58,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The console command is behind a feature the workspace build leaves off.
       - run: cargo clippy --package magentos-cli --features tui --all-targets --locked -- -D warnings
+      # So is the web console the API can serve.
+      - run: cargo clippy --package magentos-api --features console --all-targets --locked -- -D warnings
 
   test:
     name: Test (PostgreSQL)
@@ -87,6 +89,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
       - run: cargo test --package magentos-cli --features tui --locked
+      - run: cargo test --package magentos-api --features console --lib console --locked
+      # `cargo test` rewrites the console's TypeScript types (ts-rs) and its
+      # copy of the operations catalog: they must match what is committed.
+      - name: Generated web types are up to date
+        run: |
+          git add --intent-to-add web/src/gen
+          git diff --exit-code -- web/src/gen || {
+            echo "::error::web/src/gen drifted from the Rust contracts; run cargo test and commit it"
+            exit 1
+          }
+
+  web:
+    name: Web console
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
 
   build:
     name: Build
@@ -156,7 +187,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, build, docker]
+    needs: [lint, test, web, build, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -41,6 +41,7 @@ macro_rules! id_type {
         #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
         #[serde(transparent)]
         #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+        #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
         pub struct $name(pub Uuid);
     };
 }
@@ -63,6 +64,7 @@ pub const ACTOR_HEADER: &str = "x-magentos-user";
 /// Public resource kinds supported by destructive and context operations.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum ResourceKind {
     /// Organizations.
     Organization,
@@ -110,6 +112,7 @@ impl ResourceKind {
 
 /// Outcome of deleting a resource.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DeleteResourceResponse {
     /// Deleted resource kind.
     pub resource: ResourceKind,
@@ -121,6 +124,7 @@ pub struct DeleteResourceResponse {
 
 /// A context-oriented node in a resource hierarchy.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ResourceTreeNode {
     /// Resource represented by this node.
     pub resource: ResourceKind,
@@ -134,6 +138,7 @@ pub struct ResourceTreeNode {
 
 /// Context hierarchy rooted at a public resource.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ResourceTreeResponse {
     /// Requested resource and all of its owned context.
     pub root: ResourceTreeNode,
@@ -146,6 +151,7 @@ pub const MRN_PREFIX: &str = "mrn:io.magentos:";
 /// Stable public Magentos resource name, `mrn:io.magentos:{resource}:{uuid}`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Mrn(String);
 
 impl Mrn {
@@ -232,6 +238,7 @@ pub struct ListUsersResponse {
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "owner_type", content = "owner_id", rename_all = "snake_case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum ProjectOwner {
     /// An organization owns the project.
     Organization(OrganizationId),
@@ -432,6 +439,7 @@ fn default_max_lease_seconds() -> u32 {
 
 /// Persisted project returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ProjectResponse {
     /// Stable project identifier.
     pub id: ProjectId,
@@ -503,6 +511,7 @@ pub struct ListProjectsQuery {
 
 /// Projects matching a [`ListProjectsQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListProjectsResponse {
     /// Matching projects.
     pub projects: Vec<ProjectResponse>,
@@ -525,6 +534,7 @@ pub struct CreateRepositoryRequest {
 
 /// Persisted repository returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RepositoryResponse {
     /// Stable repository identifier.
     pub id: RepositoryId,
@@ -660,6 +670,7 @@ pub struct ListRepositoriesQuery {
 
 /// Repositories matching a [`ListRepositoriesQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListRepositoriesResponse {
     /// Matching repositories.
     pub repositories: Vec<RepositoryResponse>,
@@ -720,6 +731,7 @@ pub struct TaskExternalLinkRequest {
 /// Persisted tracker link returned with a task.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskExternalLinkResponse {
     /// Provider kind of the connection that reaches the tracker.
     pub provider: String,
@@ -734,6 +746,7 @@ pub struct TaskExternalLinkResponse {
 /// Persisted task returned by the API.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskResponse {
     /// Stable task identifier.
     pub id: TaskId,
@@ -812,6 +825,7 @@ pub fn renew_before(expires_at: DateTime<Utc>, granted_seconds: u32) -> DateTime
 /// permitted connection serves the repository.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskRepositoryResponse {
     /// Repository containing the task's baseline.
     pub id: RepositoryId,
@@ -826,6 +840,7 @@ pub struct TaskRepositoryResponse {
 /// Current lease on a task.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LeaseResponse {
     /// Agent holding, or last holding, the lease.
     pub holder_id: AgentId,
@@ -862,6 +877,7 @@ impl LeaseResponse {
 /// Git connection.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskDetailResponse {
     /// The task itself.
     #[serde(flatten)]
@@ -898,6 +914,7 @@ pub struct ListTasksQuery {
 /// Tasks matching a [`ListTasksQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListTasksResponse {
     /// Matching tasks.
     pub tasks: Vec<TaskListItem>,
@@ -943,6 +960,7 @@ impl TaskCursor {
 /// needs no request per task.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskListItem {
     /// The task itself.
     #[serde(flatten)]
@@ -967,6 +985,7 @@ pub struct RenewTaskRequest {
 /// Request for giving a claimed task back so another agent can claim it.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ReleaseTaskRequest {
     /// Fencing epoch returned by the claim; stale epochs are rejected.
     pub lease_epoch: i64,

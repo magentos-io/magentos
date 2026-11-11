@@ -985,6 +985,50 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+impl Danger {
+    /// Name of the level in the exported catalog.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::Confirm => "confirm",
+            Self::Destructive => "destructive",
+        }
+    }
+}
+
+/// The catalog as a TypeScript module, for front ends that cannot link this
+/// crate, such as the web console. Its tests write it to `web/src/gen/ops.ts`.
+pub fn catalog_typescript() -> String {
+    let mut out = String::from(
+        "// Generated from magentos_ops::CATALOG by `cargo test -p magentos-ops`. Do not edit.\n\n\
+         export type Danger = \"safe\" | \"confirm\" | \"destructive\";\n\n\
+         export type OperationSpec = {\n  id: string;\n  title: string;\n  capability: string;\n  danger: Danger;\n};\n\n",
+    );
+    // `io.magentos.task.release` becomes `TASK_RELEASE`.
+    let constant = |spec: &Spec| {
+        spec.id
+            .trim_start_matches("io.magentos.")
+            .replace('.', "_")
+            .to_ascii_uppercase()
+    };
+    for spec in CATALOG {
+        out.push_str(&format!(
+            "export const {}: OperationSpec = {{\n  id: \"{}\",\n  title: \"{}\",\n  capability: \"{}\",\n  danger: \"{}\",\n}};\n\n",
+            constant(spec),
+            spec.id,
+            spec.title,
+            spec.capability,
+            spec.danger.as_str(),
+        ));
+    }
+    let names: Vec<String> = CATALOG.iter().map(|spec| constant(spec)).collect();
+    out.push_str(&format!(
+        "export const CATALOG: readonly OperationSpec[] = [{}];\n",
+        names.join(", ")
+    ));
+    out
+}
+
 fn json<T: serde::Serialize>(result: Result<T, ApiError>) -> Result<Value, ApiError> {
     result.map(|value| serde_json::to_value(value).expect("API answers always serialize"))
 }
@@ -1022,6 +1066,30 @@ mod tests {
             delete.to_string(),
             "delete task 00000000-0000-0000-0000-000000000000"
         );
+    }
+
+    /// Writes the catalog for the web console, which cannot link this crate.
+    /// CI fails when the committed file differs from what this test writes.
+    #[test]
+    fn export_catalog_for_the_web_console() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/gen/ops.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, super::catalog_typescript()).unwrap();
+    }
+
+    #[test]
+    fn the_exported_catalog_names_every_operation() {
+        let typescript = super::catalog_typescript();
+
+        for spec in CATALOG {
+            assert!(
+                typescript.contains(&format!("id: \"{}\"", spec.id)),
+                "{}",
+                spec.id
+            );
+        }
+        assert!(typescript.contains("danger: \"destructive\""));
     }
 
     #[test]

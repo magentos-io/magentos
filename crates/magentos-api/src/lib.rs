@@ -3,6 +3,8 @@
 mod actor;
 mod auth;
 mod change_feed;
+#[cfg(feature = "console")]
+mod console;
 mod cors;
 mod error;
 mod idempotency;

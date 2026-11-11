@@ -44,6 +44,7 @@ pub mod capability {
 
 /// `GET /v1/me`: the caller as authentication established it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MeResponse {
     /// The operator, with the user it acts as, or the agent and its project.
     pub principal: Principal,

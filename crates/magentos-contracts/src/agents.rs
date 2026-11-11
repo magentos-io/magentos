@@ -19,6 +19,7 @@ pub const MAX_AGENT_PROFILE_LENGTH: usize = 100;
 /// Kind of caller that caused a change, as recorded in the change log.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum ActorKind {
     /// A person holding the operator token.
     Operator,
@@ -51,6 +52,7 @@ impl ActorKind {
 
 /// An authenticated agent and the one project its token is scoped to.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AgentPrincipal {
     /// The agent, which becomes the lease holder of what it claims.
     pub agent_id: AgentId,
@@ -61,6 +63,7 @@ pub struct AgentPrincipal {
 /// Who is calling, as established by authentication rather than by the request.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum Principal {
     /// A person holding the operator token. `label` is the user the operator
     /// says they act as: an attribution label, never an access decision.
@@ -224,6 +227,7 @@ pub fn validate_update_agent(request: &UpdateAgentRequest) -> Result<(), Validat
 
 /// A registered agent.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AgentResponse {
     /// Stable agent identifier, recorded as the holder of its leases.
     pub id: AgentId,
@@ -245,6 +249,7 @@ pub struct AgentResponse {
 
 /// Agents of one project, oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListAgentsResponse {
     /// Matching agents.
     pub agents: Vec<AgentResponse>,

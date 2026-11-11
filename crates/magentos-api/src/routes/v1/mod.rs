@@ -1,6 +1,7 @@
 //! Version 1 of the public HTTP API.
 
 mod agents;
+mod catalog;
 mod changes;
 mod connections;
 mod delete;
@@ -33,7 +34,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/connections/{connection_id}",
-            get(connections::get::handler).delete(delete::connection),
+            get(connections::get::handler)
+                .patch(catalog::rename_connection)
+                .delete(delete::connection),
         )
         .route(
             "/connections/{connection_id}/discover",
@@ -61,7 +64,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/organizations/{organization_id}",
-            get(organizations::get::handler).delete(delete::organization),
+            get(organizations::get::handler)
+                .patch(catalog::rename_organization)
+                .delete(delete::organization),
         )
         .route(
             "/groups",
@@ -69,8 +74,11 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/groups/{group_id}",
-            get(groups::get::handler).delete(delete::group),
+            get(groups::get::handler)
+                .patch(catalog::rename_group)
+                .delete(delete::group),
         )
+        .route("/groups/{group_id}/move", post(catalog::move_group))
         .route("/groups/{group_id}/members", get(groups::members::list))
         .route(
             "/groups/{group_id}/members/{user_id}",
@@ -82,7 +90,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/users/{user_id}",
-            get(users::get::handler).delete(delete::user),
+            get(users::get::handler)
+                .patch(catalog::rename_user)
+                .delete(delete::user),
         )
         .route(
             "/projects",
@@ -95,6 +105,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
                 .delete(delete::project),
         )
         .route(
+            "/projects/{project_id}/move",
+            get(catalog::preview_project_move).post(catalog::move_project),
+        )
+        .route(
             "/repositories",
             post(repositories::create::handler).get(repositories::list::handler),
         )
@@ -103,6 +117,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(repositories::get::handler)
                 .patch(repositories::update::handler)
                 .delete(delete::repository),
+        )
+        .route(
+            "/repositories/{repository_id}/move",
+            get(catalog::preview_repository_move).post(catalog::move_repository),
         )
         .route(
             "/repositories/{repository_id}/head",

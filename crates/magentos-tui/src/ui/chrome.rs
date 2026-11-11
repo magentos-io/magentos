@@ -7,19 +7,23 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-use magentos_contracts::Principal;
+use std::collections::BTreeMap;
+
+use magentos_contracts::{MoveReport, Principal, ResourceTreeNode};
 use magentos_ops::Danger;
 
 use magentos_ops::Operation;
 
 use super::{
     Chrome, format,
-    keymap::{self, NORMAL, Scope},
+    keymap::{self, CATALOG_KEYS, NORMAL, Scope},
     theme::Theme,
 };
 use crate::core::{
     action::{Action, View},
-    app::{App, Prompt, Purpose, Screen, StreamStatus, confirm_word},
+    app::{App, Prompt, Purpose, Screen, StreamStatus, confirm_word, new_kinds},
+    catalog::{self, Node},
+    query::PlannedMove,
 };
 
 /// The top bar: where the console points, who it acts as, and liveness.
@@ -190,6 +194,20 @@ pub fn footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 fn hints(app: &App, theme: &Theme) -> Line<'static> {
     // The keys worth a reminder on each screen; help lists them all.
     let (place, shown): (Scope, &[Action]) = match app.screen() {
+        Screen::Home(home) if home.view == View::Catalog => {
+            let mut spans = vec![Span::raw(" ")];
+            let reminders = NORMAL.iter().filter(|binding| {
+                matches!(
+                    binding.action,
+                    Action::Palette | Action::Help | Action::Quit
+                ) && !binding.keys.is_empty()
+            });
+            for binding in CATALOG_KEYS.iter().chain(reminders) {
+                spans.push(Span::styled(format!(" {} ", binding.keys), theme.badge));
+                spans.push(Span::styled(format!(" {}  ", binding.help), theme.dim));
+            }
+            return Line::from(spans);
+        }
         Screen::Home(home) if home.view == View::Report => (
             Scope::Home,
             &[
@@ -338,7 +356,12 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
             lines.push(Line::raw(""));
             lines.extend(consequences(operation, app, theme));
             lines.extend([Line::raw(""), ask, Line::raw("")]);
-            if let Some(command) = operation.command() {
+            // A move or delete shows the command it would run, `--force`
+            // included once the preview says it detaches something.
+            let resolved = app
+                .resolved(operation)
+                .unwrap_or_else(|_| operation.clone());
+            if let Some(command) = resolved.command() {
                 // Wrapped here so the box is tall enough for every row.
                 let width = usize::from(frame.area().width.min(PROMPT_WIDTH).saturating_sub(2));
                 lines.extend(
@@ -351,7 +374,39 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
             (spec.title, lines)
         }
         Prompt::Input { purpose, text } => {
+            let kinds: String;
             let (title, help) = match purpose {
+                Purpose::NewChild(parent) => {
+                    kinds = new_kinds(*parent)
+                        .iter()
+                        .map(|kind| match *kind {
+                            "repository" => "repository <name> <remote-url> [branch]".to_owned(),
+                            kind => format!("{kind} <name>"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ("New", kinds.as_str())
+                }
+                Purpose::Rename(_) => (
+                    "Rename",
+                    "the new name; organisations, users, and siblings keep names unique",
+                ),
+                Purpose::Edit(Node::Project(_)) => {
+                    ("Edit project", "lease=<seconds>, from 60 to 1800")
+                }
+                Purpose::Edit(_) => (
+                    "Edit repository",
+                    "remote=<url> ref=<branch> approvals=<n> merge=merge|squash|rebase; change what you need",
+                ),
+                Purpose::Move(Node::Group(_)) => (
+                    "Move group",
+                    "a group of its organisation, by name or ID prefix, or top",
+                ),
+                Purpose::Move(Node::Project(_)) => (
+                    "Move project",
+                    "an organisation or user, by name or ID prefix; org <name> or user <name> when both match",
+                ),
+                Purpose::Move(_) => ("Move repository", "a project, by name or ID prefix"),
                 Purpose::Filter => (
                     "Filter tasks",
                     "words in the title or ID, status:failed, tag:team=payments; empty clears",
@@ -372,7 +427,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                 ),
                 Purpose::Command => (
                     "Command",
-                    "home, tasks, changes, agents, log, report, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
+                    "home, tasks, changes, agents, log, report, queues, graph, catalog, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
                 ),
             };
             let lines = vec![
@@ -382,7 +437,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                     Span::styled("▏", theme.accent),
                 ]),
                 Line::raw(""),
-                Line::styled(help, theme.dim),
+                Line::styled(help.to_owned(), theme.dim),
             ];
             (title, lines)
         }
@@ -645,7 +700,205 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
                 note_line(note.as_deref(), theme),
             ]
         }
-        Operation::SetTag { .. } | Operation::RemoveTag { .. } => Vec::new(),
+        Operation::SetTag { .. }
+        | Operation::RemoveTag { .. }
+        | Operation::Create(_)
+        | Operation::Rename { .. } => Vec::new(),
+        Operation::EditProject {
+            project_id,
+            max_lease_seconds,
+        } => {
+            let from = app
+                .store
+                .catalog()
+                .and_then(|catalog| catalog.project(*project_id))
+                .map_or_else(
+                    || "?".to_owned(),
+                    |project| format!("{}s", project.max_lease_seconds),
+                );
+            vec![
+                Line::from(vec![
+                    label("lease cap"),
+                    Span::raw(format!("{from} → {max_lease_seconds}s")),
+                ]),
+                Line::from(vec![
+                    label("leases"),
+                    Span::raw(
+                        "the next claim or renewal gets it; granted leases keep their expiry",
+                    ),
+                ]),
+            ]
+        }
+        Operation::EditRepository {
+            git_remote_url,
+            default_ref,
+            required_approvals,
+            merge_method,
+            ..
+        } => {
+            let mut lines = Vec::new();
+            let mut change = |name: &str, value: Option<String>| {
+                if let Some(value) = value {
+                    lines.push(Line::from(vec![
+                        label(name),
+                        Span::raw(format!("→ {value}")),
+                    ]));
+                }
+            };
+            change("remote", git_remote_url.as_ref().map(ToString::to_string));
+            change(
+                "ref",
+                default_ref
+                    .as_deref()
+                    .map(|git_ref| catalog::branch(git_ref).to_owned()),
+            );
+            change(
+                "approvals",
+                required_approvals.map(|count| count.to_string()),
+            );
+            change("merge", merge_method.clone());
+            lines.push(Line::styled(
+                "The changes still open are integrated under the new settings too.",
+                theme.dim,
+            ));
+            lines
+        }
+        Operation::MoveGroup { .. } => vec![
+            Line::from(vec![
+                label("groups"),
+                Span::raw("its subgroups move with it"),
+            ]),
+            Line::from(vec![label("members"), Span::raw("stay members")]),
+        ],
+        Operation::MoveProject {
+            project_id, owner, ..
+        } => {
+            let planned = PlannedMove::Project(*project_id, owner.clone());
+            move_lines(
+                app.store.move_preview(&planned),
+                "its repositories, tasks, agents, and own connections",
+                theme,
+            )
+        }
+        Operation::MoveRepository {
+            repository_id,
+            project_id,
+            ..
+        } => {
+            let planned = PlannedMove::Repository(*repository_id, *project_id);
+            move_lines(
+                app.store.move_preview(&planned),
+                "its tasks, with their changes and history",
+                theme,
+            )
+        }
+        Operation::Delete { resource, id, .. } => match app.store.tree(*resource, *id) {
+            None => vec![Line::styled("reading what it owns…", theme.dim)],
+            Some(tree) if tree.children.is_empty() => vec![Line::from(vec![
+                label("lost"),
+                Span::raw(format!(
+                    "the {}; it owns nothing",
+                    resource.aggregate_type()
+                )),
+            ])],
+            Some(tree) => {
+                let mut counts = BTreeMap::new();
+                count(tree, &mut counts);
+                let owned = counts
+                    .iter()
+                    .map(|(kind, count)| {
+                        format!("{count} {kind}{}", if *count == 1 { "" } else { "s" })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut lines = vec![Line::from(vec![
+                    label("lost"),
+                    Span::styled(
+                        format!("the {} and all it owns: {owned}", resource.aggregate_type()),
+                        theme.danger,
+                    ),
+                ])];
+                for child in tree.children.iter().take(MOST_LISTED) {
+                    lines.push(Line::styled(
+                        format!(
+                            "          {} {}",
+                            child.resource.aggregate_type(),
+                            child.name
+                        ),
+                        theme.dim,
+                    ));
+                }
+                if tree.children.len() > MOST_LISTED {
+                    lines.push(Line::styled(
+                        format!("          and {} more", tree.children.len() - MOST_LISTED),
+                        theme.dim,
+                    ));
+                }
+                lines
+            }
+        },
+    }
+}
+
+/// Most detached references or owned resources a dialog lists.
+const MOST_LISTED: usize = 6;
+
+/// What a move carries along and what it would detach or be blocked by.
+fn move_lines(preview: Option<&MoveReport>, carried: &str, theme: &Theme) -> Vec<Line<'static>> {
+    let label = |text: &str| Span::styled(format!("{text:<10}"), theme.dim);
+    let Some(preview) = preview else {
+        return vec![Line::styled(
+            "reading what the move would detach…",
+            theme.dim,
+        )];
+    };
+    let mut lines = vec![Line::from(vec![
+        label("moves"),
+        Span::raw(carried.to_owned()),
+    ])];
+    for blocker in &preview.blockers {
+        lines.push(Line::from(vec![
+            label("blocked"),
+            Span::styled(blocker.clone(), theme.danger),
+        ]));
+    }
+    if preview.detached.is_empty() {
+        lines.push(Line::from(vec![
+            label("detaches"),
+            Span::styled("nothing: all it uses is usable there", theme.ok),
+        ]));
+    }
+    for (index, detached) in preview.detached.iter().take(MOST_LISTED).enumerate() {
+        lines.push(Line::from(vec![
+            label(if index == 0 { "detaches" } else { "" }),
+            Span::styled(
+                format!(
+                    "{} {} loses {}",
+                    detached.resource.aggregate_type(),
+                    detached.name,
+                    detached.loses
+                ),
+                theme.warn,
+            ),
+        ]));
+    }
+    if preview.detached.len() > MOST_LISTED {
+        lines.push(Line::styled(
+            format!(
+                "          and {} more",
+                preview.detached.len() - MOST_LISTED
+            ),
+            theme.warn,
+        ));
+    }
+    lines
+}
+
+/// How many resources of each kind sit below `node`.
+fn count(node: &ResourceTreeNode, counts: &mut BTreeMap<&'static str, usize>) {
+    for child in &node.children {
+        *counts.entry(child.resource.aggregate_type()).or_default() += 1;
+        count(child, counts);
     }
 }
 

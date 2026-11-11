@@ -1,14 +1,17 @@
 //! Each operation makes its one API call, under the attempt's key.
 
 use magentos_client::ApiClient;
-use magentos_contracts::{ConnectionId, RepositoryId, ResourceKind, TaskId};
-use magentos_ops::{IssueLink, Operation};
+use magentos_contracts::{
+    ConnectionId, GroupId, OrganizationId, ProjectId, ProjectOwner, RepositoryId, ResourceKind,
+    TaskId,
+};
+use magentos_ops::{IssueLink, NewResource, Operation};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, header, method, path},
+    matchers::{body_json, header, method, path, query_param},
 };
 
 async fn api(server: &MockServer) -> ApiClient {
@@ -97,6 +100,130 @@ async fn each_operation_calls_its_route_with_the_key() {
                 external_id: "acme/app#42".to_owned(),
                 url: None,
             }),
+        },
+    ] {
+        let result = operation.run(&api, "key-1").await;
+        assert!(result.is_ok(), "{operation}: {result:?}");
+    }
+}
+
+#[tokio::test]
+async fn catalog_operations_call_their_routes() {
+    let server = MockServer::start().await;
+    let (organization, group, project, repository) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let report = json!({"blockers": [], "detached": []});
+    let group_json = json!({
+        "id": group, "mrn": format!("mrn:io.magentos:group:{group}"),
+        "organization_id": organization, "parent_group_id": null, "name": "web",
+        "created_at": "2026-11-10T10:00:00Z",
+    });
+    let repository_json = json!({
+        "id": repository, "mrn": format!("mrn:io.magentos:repository:{repository}"),
+        "project_id": project, "name": "web", "git_remote_url": "https://example.com/web.git",
+        "default_ref": "refs/heads/trunk", "connection_id": null,
+        "created_at": "2026-11-10T10:00:00Z",
+    });
+    for (verb, route, body, answer) in [
+        (
+            "POST",
+            "/v1/groups".to_owned(),
+            json!({"organization_id": organization, "parent_group_id": null, "name": "web"}),
+            group_json.clone(),
+        ),
+        (
+            "PATCH",
+            format!("/v1/organizations/{organization}"),
+            json!({"name": "acme"}),
+            json!({"id": organization, "name": "acme"}),
+        ),
+        (
+            "POST",
+            format!("/v1/groups/{group}/move"),
+            json!({"parent_group_id": null}),
+            group_json,
+        ),
+        (
+            "POST",
+            format!("/v1/projects/{project}/move"),
+            json!({"owner": {"owner_type": "organization", "owner_id": organization}, "force": true}),
+            report.clone(),
+        ),
+        (
+            "POST",
+            format!("/v1/repositories/{repository}/move"),
+            json!({"project_id": project, "force": false}),
+            report,
+        ),
+        (
+            "PATCH",
+            format!("/v1/repositories/{repository}"),
+            json!({"default_ref": "trunk"}),
+            repository_json,
+        ),
+    ] {
+        Mock::given(method(verb))
+            .and(path(route))
+            .and(header("idempotency-key", "key-1"))
+            .and(body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/projects/{project}")))
+        .and(query_param("force", "true"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"resource": "project", "id": project, "forced": true})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = api(&server).await;
+
+    for operation in [
+        Operation::Create(NewResource::Group {
+            organization_id: OrganizationId(organization),
+            parent_group_id: None,
+            name: "web".to_owned(),
+        }),
+        Operation::Rename {
+            resource: ResourceKind::Organization,
+            id: organization,
+            name: "acme".to_owned(),
+        },
+        Operation::MoveGroup {
+            group_id: GroupId(group),
+            parent_group_id: None,
+        },
+        Operation::MoveProject {
+            project_id: ProjectId(project),
+            owner: ProjectOwner::Organization(OrganizationId(organization)),
+            force: true,
+        },
+        Operation::MoveRepository {
+            repository_id: RepositoryId(repository),
+            project_id: ProjectId(project),
+            force: false,
+        },
+        Operation::EditRepository {
+            repository_id: RepositoryId(repository),
+            git_remote_url: None,
+            default_ref: Some("trunk".to_owned()),
+            required_approvals: None,
+            merge_method: None,
+        },
+        Operation::Delete {
+            resource: ResourceKind::Project,
+            id: project,
+            name: "app".to_owned(),
+            force: true,
         },
     ] {
         let result = operation.run(&api, "key-1").await;

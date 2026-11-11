@@ -10,12 +10,18 @@ use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogEntry, ChangeResponse, DeadLetterResponse,
-    InterventionReportResponse, ListDependenciesResponse, MeResponse, ProjectResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, TagResponse, TaskDetailResponse,
-    TaskId, TaskListItem,
+    InterventionReportResponse, ListDependenciesResponse, MeResponse, MoveReport, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
+    TagResponse, TaskDetailResponse, TaskId, TaskListItem,
 };
+use uuid::Uuid;
 
-use super::query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList, TaskPages};
+use super::{
+    catalog::Catalog,
+    query::{
+        Answer, PlannedMove, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList, TaskPages,
+    },
+};
 
 /// How far one query got.
 #[derive(Debug)]
@@ -301,6 +307,30 @@ impl Store {
         match self.answer_of(&Query::Queues(scope)) {
             Some(Answer::Queues(queues)) => queues,
             _ => &[],
+        }
+    }
+
+    /// The catalog, once read.
+    pub fn catalog(&self) -> Option<&Catalog> {
+        match self.answer_of(&Query::Catalog)? {
+            Answer::Catalog(catalog) => Some(catalog),
+            _ => None,
+        }
+    }
+
+    /// What `planned` would detach or be blocked by, once read.
+    pub fn move_preview(&self, planned: &PlannedMove) -> Option<&MoveReport> {
+        match self.answer_of(&Query::MovePreview(planned.clone()))? {
+            Answer::MovePreview(report) => Some(report),
+            _ => None,
+        }
+    }
+
+    /// A resource and what it owns, once read.
+    pub fn tree(&self, resource: ResourceKind, id: Uuid) -> Option<&ResourceTreeNode> {
+        match self.answer_of(&Query::Tree(resource, id))? {
+            Answer::Tree(tree) => Some(&tree.root),
+            _ => None,
         }
     }
 

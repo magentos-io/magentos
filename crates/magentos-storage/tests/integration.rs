@@ -467,6 +467,7 @@ async fn a_repository_without_required_approvals_merges_on_its_evidence(pool: Pg
             UpdateRepositoryRequest {
                 required_approvals: Some(0),
                 merge_method: Some("squash".to_owned()),
+                ..UpdateRepositoryRequest::default()
             },
             None,
             "policy",
@@ -501,8 +502,8 @@ async fn an_unknown_merge_method_is_refused(pool: PgPool) {
         .update_repository(
             fixture.repository,
             UpdateRepositoryRequest {
-                required_approvals: None,
                 merge_method: Some("fast-forward".to_owned()),
+                ..UpdateRepositoryRequest::default()
             },
             None,
             "policy",

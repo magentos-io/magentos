@@ -498,7 +498,10 @@ impl Store {
                 let row = sqlx::query_as::<_, RepositoryRow>(&format!(
                     "UPDATE repositories
                      SET required_approvals = COALESCE($2, required_approvals),
-                         merge_method = COALESCE($3, merge_method)
+                         merge_method = COALESCE($3, merge_method),
+                         name = COALESCE($4, name),
+                         git_remote_url = COALESCE($5, git_remote_url),
+                         default_ref = COALESCE($6, default_ref)
                      WHERE id = $1
                      RETURNING {}",
                     crate::REPOSITORY_COLUMNS
@@ -510,8 +513,12 @@ impl Store {
                         .map(|approvals| i32::try_from(approvals).unwrap_or(i32::MAX)),
                 )
                 .bind(&request.merge_method)
+                .bind(&request.name)
+                .bind(request.git_remote_url.as_ref().map(ToString::to_string))
+                .bind(request.default_ref.as_deref().map(full_ref))
                 .fetch_optional(&mut **transaction)
-                .await?
+                .await
+                .map_err(|error| crate::catalog::unique_as(error, || StorageError::NameTaken))?
                 .ok_or(StorageError::RepositoryNotFound)?;
                 let response = RepositoryResponse::try_from(row)?;
                 let event = NewEvent::new(
@@ -527,6 +534,15 @@ impl Store {
             },
         )
         .await
+    }
+}
+
+/// A branch name as the full ref repositories store.
+fn full_ref(name: &str) -> String {
+    if name.starts_with("refs/") {
+        name.to_owned()
+    } else {
+        format!("refs/heads/{name}")
     }
 }
 

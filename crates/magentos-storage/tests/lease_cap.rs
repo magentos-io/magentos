@@ -88,7 +88,8 @@ async fn set_cap(store: &Store, project_id: ProjectId, seconds: u32, key: &str) 
         .update_project(
             project_id,
             UpdateProjectRequest {
-                max_lease_seconds: seconds,
+                name: None,
+                max_lease_seconds: Some(seconds),
             },
             None,
             key,
@@ -236,7 +237,8 @@ async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
             .update_project(
                 project_id,
                 UpdateProjectRequest {
-                    max_lease_seconds: invalid,
+                    name: None,
+                    max_lease_seconds: Some(invalid),
                 },
                 None,
                 &format!("invalid-{invalid}"),
@@ -250,7 +252,8 @@ async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
     }
 
     let update = || UpdateProjectRequest {
-        max_lease_seconds: 600,
+        name: None,
+        max_lease_seconds: Some(600),
     };
     let first = store
         .update_project(project_id, update(), None, "update")
@@ -266,7 +269,8 @@ async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
         .update_project(
             project_id,
             UpdateProjectRequest {
-                max_lease_seconds: 700,
+                name: None,
+                max_lease_seconds: Some(700),
             },
             None,
             "update",

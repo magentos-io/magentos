@@ -118,6 +118,10 @@ impl IntoResponse for ApiError {
                 | StorageError::RetryBudgetExhausted
                 | StorageError::ExternalTicketAlreadyLinked
                 | StorageError::GroupNameTaken
+                | StorageError::NameTaken
+                | StorageError::GroupCycle
+                | StorageError::MoveBlocked(_)
+                | StorageError::MoveDetaches(_)
                 | StorageError::ResourceHasDependents
                 | StorageError::TaskNotProposable
                 | StorageError::ChangeAlreadyProposed
@@ -352,6 +356,10 @@ mod tests {
             StorageError::RetryBudgetExhausted,
             StorageError::ExternalTicketAlreadyLinked,
             StorageError::GroupNameTaken,
+            StorageError::NameTaken,
+            StorageError::GroupCycle,
+            StorageError::MoveBlocked("a task is leased".to_owned()),
+            StorageError::MoveDetaches(2),
         ] {
             let (status, body) = render(error.into()).await;
 

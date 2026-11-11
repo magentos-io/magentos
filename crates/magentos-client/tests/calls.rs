@@ -188,7 +188,8 @@ async fn updating_a_project_patches_its_lease_cap_under_a_key() {
         .update_project(
             project,
             &UpdateProjectRequest {
-                max_lease_seconds: 900,
+                name: None,
+                max_lease_seconds: Some(900),
             },
             "cap-1",
         )

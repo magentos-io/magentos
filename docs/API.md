@@ -31,7 +31,11 @@ curl -i http://127.0.0.1:8080/readyz
 | `POST` | `/v1/organizations` | Create an organization principal |
 | `POST` | `/v1/users` | Create a user principal |
 | `POST` | `/v1/projects` | Create a project |
-| `PATCH` | `/v1/projects/{project_id}` | Set the project's lease cap (operator only, see [Task leases](#task-leases)) |
+| `PATCH` | `/v1/projects/{project_id}` | Rename the project or set its lease cap (operator only, see [Task leases](#task-leases)) |
+| `PATCH` | `/v1/organizations/{id}`, `/v1/users/{id}`, `/v1/groups/{id}`, `/v1/connections/{id}` | Rename (operator only, see [Organising the catalog](#organising-the-catalog)) |
+| `POST` | `/v1/groups/{group_id}/move` | Move a group within its organization |
+| `GET`, `POST` | `/v1/projects/{project_id}/move` | Preview, then move a project to another owner |
+| `GET`, `POST` | `/v1/repositories/{repository_id}/move` | Preview, then move a repository to another project |
 | `POST` | `/v1/repositories` | Register a Git repository |
 | `PUT` | `/v1/repositories/{repository_id}/connection` | Point a repository at another connection, or detach it |
 | `POST` | `/v1/connections` | Register a provider or generic Git connection |
@@ -110,8 +114,10 @@ magentos repositories set-connection --repository-id "$REPOSITORY_ID" --detach
 ### A repository's integration policy
 
 `PATCH /v1/repositories/{repository_id}` sets how the worker integrates the
-repository's changes. It requires an `Idempotency-Key`; omitted fields keep
-their value.
+repository's changes, and also takes a new `name` (unique within the project),
+`git_remote_url`, and `default_ref` (`main` is stored as `refs/heads/main`).
+It requires an `Idempotency-Key`; omitted fields keep their value, and at least
+one must be present.
 
 ```json
 { "required_approvals": 2, "merge_method": "squash" }
@@ -241,7 +247,7 @@ the operations it would be allowed, instead of finding out from a `403`:
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
 | `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
-| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage` | yes | no |
+| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no |
 
 The list is advice for user interfaces; every route still checks the token
 itself. A capability a client does not know should be ignored.
@@ -536,6 +542,60 @@ Every event is queued for `io.magentos.event_bus`, which nothing consumes yet.
 Events that the worker acts on are also queued for that worker's destination
 (see [Worker](LOCAL_DEVELOPMENT.md#worker)).
 
+## Organising the catalog
+
+Every route here is operator-only and requires an `Idempotency-Key`.
+
+**Renaming.** `PATCH` an organization, user, group, or connection with
+`{"name": "..."}`; a project or repository takes `name` in its own `PATCH`. A
+name is 1 to 200 printable characters. Organization and user names are unique,
+as are a group's among its siblings, a connection's among its owner's, and a
+repository's within its project; a taken name is `409 CONFLICT`. Each rename
+emits `io.magentos.<aggregate>.renamed.v1` (project and repository renames
+emit their `updated` event).
+
+**Moving a group.** `POST /v1/groups/{group_id}/move` with
+`{"parent_group_id": "<group>"}`, or `null` for the top of the organization.
+The parent must be in the same organization (`404` otherwise), and a group
+cannot move under itself or one of its descendants (`409`). Its subgroups and
+members move with it. Emits `io.magentos.group.moved.v1`.
+
+**Moving a project or a repository.** A project moves to another owner with
+its repositories, tasks, agents, and the connections it owns; a repository
+moves to another project with its tasks. What the new place may not use is
+detached:
+
+- a repository's connection that is neither the project's own nor its new
+  owner's;
+- a task's tracker link through such a connection;
+- for a repository, a dependency between one of its tasks and a task that
+  stays behind, since dependencies never cross projects.
+
+Preview first, with nothing changed:
+
+```bash
+curl -s "$API/v1/projects/$PROJECT/move?organization_id=$ORG" -H "Authorization: Bearer $TOKEN"
+curl -s "$API/v1/repositories/$REPO/move?project_id=$PROJECT" -H "Authorization: Bearer $TOKEN"
+# {"blockers": [], "detached": [{"resource": "repository", "id": "...", "name": "web",
+#   "loses": "its connection github-acme"}]}
+```
+
+`POST` the same path with `{"owner": {"owner_type": "organization", "owner_id":
+"..."}}` or `{"project_id": "..."}`. While the move would detach anything, it
+is `409 CONFLICT` unless the body also has `"force": true`; the answer is the
+report of what was detached. Blockers cannot be forced: a repository does not
+move while one of its tasks holds a live lease or has a change being
+integrated, nor into a project with a repository of the same name. The move
+emits `io.magentos.project.moved.v1` or `io.magentos.repository.moved.v1` with
+what it detached.
+
+The CLI is `magentos rename <resource> <id> <name>`, `magentos move group <id>
+--parent-group-id <id>|--top`, `magentos move project <id>
+--organization-id <id>|--user-id <id> [--preview|--force]`, `magentos move
+repository <id> --project-id <id> [--preview|--force]`, and `magentos
+repositories update --repository-id <id> [--name] [--git-remote-url]
+[--default-ref] [--required-approvals] [--merge-method]`.
+
 ## Resource deletion and context trees
 
 `DELETE` requires an `Idempotency-Key`. A delete with dependent records returns
@@ -636,7 +696,7 @@ issued, and the server rejects any other epoch.
 - **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
 - **Duration.** A project's `max_lease_seconds` caps every lease, claim and renewal alike: 300 unless the operator changed it, from 60 to 1800. A requested duration above it is clamped to it, not refused. `requested_lease_seconds` may be left out, which asks for the cap itself. Zero is rejected with `400 VALIDATION_FAILED`.
 - **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
-- **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
+- **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).
 - Lease expiry is evaluated with PostgreSQL time, not the API host clock.

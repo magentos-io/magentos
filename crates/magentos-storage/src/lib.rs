@@ -6,6 +6,7 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod agents;
+mod catalog;
 mod change_log;
 mod changes;
 mod command;
@@ -31,7 +32,7 @@ use magentos_contracts::{
     SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
     TagSelector, TaskCursor, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
     TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
-    validate_max_lease_seconds,
+    validate_update_project,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -41,7 +42,7 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-const TASK_LEASE_RESOURCE_TYPE: &str = "task";
+pub(crate) const TASK_LEASE_RESOURCE_TYPE: &str = "task";
 const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";
 const USER_CREATE_SCOPE: &str = "users.create";
 const CONNECTION_CREATE_SCOPE: &str = "connections.create";
@@ -1024,8 +1025,7 @@ impl Store {
         actor: Option<UserId>,
         idempotency_key: &str,
     ) -> Result<ProjectResponse, StorageError> {
-        validate_max_lease_seconds(request.max_lease_seconds)
-            .map_err(StorageError::InvalidRequest)?;
+        validate_update_project(&request).map_err(StorageError::InvalidRequest)?;
         let hash = request_hash(PROJECT_UPDATE_SCOPE, &(project_id, &request))?;
         self.run_command(
             PROJECT_UPDATE_SCOPE,
@@ -1034,11 +1034,19 @@ impl Store {
             200,
             async |transaction| {
                 let row = sqlx::query_as::<_, ProjectRow>(
-                    "UPDATE projects SET max_lease_seconds = $2 WHERE id = $1
+                    "UPDATE projects
+                     SET name = COALESCE($2, name),
+                         max_lease_seconds = COALESCE($3, max_lease_seconds)
+                     WHERE id = $1
                      RETURNING id, name, organization_id, user_id, max_lease_seconds, created_at",
                 )
                 .bind(project_id.0)
-                .bind(i32::try_from(request.max_lease_seconds).unwrap_or(i32::MAX))
+                .bind(&request.name)
+                .bind(
+                    request
+                        .max_lease_seconds
+                        .map(|seconds| i32::try_from(seconds).unwrap_or(i32::MAX)),
+                )
                 .fetch_optional(&mut **transaction)
                 .await?
                 .ok_or(StorageError::ProjectNotFound)?;
@@ -2522,6 +2530,18 @@ pub enum StorageError {
     /// A sibling group already uses the requested name.
     #[error("a sibling group already uses this name")]
     GroupNameTaken,
+    /// Another resource of the same kind and owner already uses the name.
+    #[error("the name is already taken")]
+    NameTaken,
+    /// The group would move under itself or one of its descendants.
+    #[error("a group cannot move under itself or one of its descendants")]
+    GroupCycle,
+    /// The move cannot happen until the named obstacles clear.
+    #[error("the move is blocked: {0}")]
+    MoveBlocked(String),
+    /// The move would detach references; retry with force to detach them.
+    #[error("the move would detach {0} reference(s); retry with force")]
+    MoveDetaches(usize),
     /// Another agent has a current lease for the task.
     #[error("task already has an active lease")]
     TaskAlreadyClaimed,
@@ -2645,7 +2665,7 @@ impl TryFrom<ProjectRow> for ProjectResponse {
 }
 
 #[derive(FromRow)]
-struct OrganizationRow {
+pub(crate) struct OrganizationRow {
     id: Uuid,
     name: String,
     created_at: DateTime<Utc>,
@@ -2663,7 +2683,7 @@ impl From<OrganizationRow> for OrganizationResponse {
 }
 
 #[derive(FromRow)]
-struct UserRow {
+pub(crate) struct UserRow {
     id: Uuid,
     name: String,
     created_at: DateTime<Utc>,
@@ -2931,7 +2951,7 @@ struct LeaseRow {
     holder_model: Option<String>,
 }
 #[derive(FromRow)]
-struct ConnectionRow {
+pub(crate) struct ConnectionRow {
     id: Uuid,
     user_id: Option<Uuid>,
     organization_id: Option<Uuid>,

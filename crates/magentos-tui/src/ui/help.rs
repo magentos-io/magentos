@@ -10,7 +10,10 @@ use ratatui::{
 
 use magentos_ops::CATALOG;
 
-use super::{keymap::NORMAL, theme::Theme};
+use super::{
+    keymap::{CATALOG_KEYS, NORMAL},
+    theme::Theme,
+};
 use crate::core::app::App;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
@@ -18,11 +21,17 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
     let rows = NORMAL
         .iter()
+        .chain(CATALOG_KEYS)
         .filter(|binding| !binding.keys.is_empty())
         .map(|binding| {
+            let help = if binding.scope == super::keymap::Scope::Catalog {
+                format!("{} (catalog)", binding.help)
+            } else {
+                binding.help.to_owned()
+            };
             Row::new([
                 Cell::from(Span::styled(binding.keys, theme.accent)),
-                Cell::from(binding.help),
+                Cell::from(help),
             ])
         });
     frame.render_widget(

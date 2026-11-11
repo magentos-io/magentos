@@ -5,10 +5,14 @@ use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse, DeadLetterResponse,
     InterventionReportQuery, InterventionReportResponse, ListChangesQuery, ListDependenciesQuery,
-    ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse, ProjectId, ProjectResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, TagResponse,
-    TaskDetailResponse, TaskId, TaskListItem, TrackerIssue, TrackerState,
+    ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse, MoveReport, ProjectId,
+    ProjectOwner, ProjectResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
+    ResourceKind, ResourceTreeResponse, TagResponse, TaskDetailResponse, TaskId, TaskListItem,
+    TrackerIssue, TrackerState,
 };
+use uuid::Uuid;
+
+use super::catalog::Catalog;
 
 /// Tasks per request; the API caps a page at 200.
 const PAGE: u32 = 200;
@@ -93,6 +97,20 @@ pub enum Query {
     Queues(Scope),
     /// Which tasks in scope wait on which.
     Dependencies(Scope),
+    /// Every organisation, user, group, project, repository, and
+    /// connection.
+    Catalog,
+    /// What a move would detach, or what blocks it.
+    MovePreview(PlannedMove),
+    /// A resource and everything it owns, which a forced delete takes.
+    Tree(ResourceKind, Uuid),
+}
+
+/// A move whose consequences are read before it is confirmed.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum PlannedMove {
+    Project(ProjectId, ProjectOwner),
+    Repository(RepositoryId, ProjectId),
 }
 
 /// What a [`Query`] returned.
@@ -119,6 +137,9 @@ pub enum Answer {
     Issues(Box<RepositoryIssues>),
     Queues(Vec<RepositoryQueue>),
     Dependencies(Box<ListDependenciesResponse>),
+    Catalog(Box<Catalog>),
+    MovePreview(MoveReport),
+    Tree(Box<ResourceTreeResponse>),
 }
 
 /// One repository and its open changes, oldest first.
@@ -179,7 +200,10 @@ impl Query {
             | Self::Head(_)
             | Self::Issues(_)
             | Self::Queues(_)
-            | Self::Dependencies(_) => None,
+            | Self::Dependencies(_)
+            | Self::Catalog
+            | Self::MovePreview(_)
+            | Self::Tree(..) => None,
         }
     }
 
@@ -236,6 +260,23 @@ impl Query {
                     repository_id: scope.repository,
                 };
                 Answer::Dependencies(Box::new(api.list_dependencies(&query).await?))
+            }
+            Self::Catalog => Answer::Catalog(Box::new(Catalog {
+                organizations: api.list_organizations(PAGE).await?.organizations,
+                users: api.list_users(PAGE).await?.users,
+                groups: api.list_groups(PAGE).await?.groups,
+                projects: api.list_projects(PAGE).await?.projects,
+                repositories: api.list_repositories(PAGE).await?.repositories,
+                connections: api.list_connections(PAGE).await?.connections,
+            })),
+            Self::MovePreview(PlannedMove::Project(project, owner)) => {
+                Answer::MovePreview(api.preview_project_move(*project, owner).await?)
+            }
+            Self::MovePreview(PlannedMove::Repository(repository, project)) => {
+                Answer::MovePreview(api.preview_repository_move(*repository, *project).await?)
+            }
+            Self::Tree(resource, id) => {
+                Answer::Tree(Box::new(api.resource_tree(*resource, *id).await?))
             }
             Self::Task(id) => Answer::Task(Box::new(api.get_task(*id).await?)),
             Self::Changes(id) => Answer::Changes(api.list_changes(*id).await?.changes),

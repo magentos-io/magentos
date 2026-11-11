@@ -15,8 +15,15 @@ const TASK_TABLES: [&str; 5] = [
     "resource_tags",
     "task_external_links",
 ];
-/// Tables the scope is chosen from.
-const CATALOG_TABLES: [&str; 2] = ["projects", "repositories"];
+/// Tables the scope is chosen from, and the catalog shows.
+const CATALOG_TABLES: [&str; 6] = [
+    "organizations",
+    "users",
+    "groups",
+    "projects",
+    "repositories",
+    "connections",
+];
 /// Tables the agents view shows.
 const AGENT_TABLES: [&str; 2] = ["agents", "agent_tokens"];
 /// Tables a change's integration is read from. Each files its rows under
@@ -57,7 +64,10 @@ impl Affected {
         match query {
             Query::Tasks(_) | Query::Attention(_) => self.lists,
             Query::OpenChanges(_) | Query::Queues(_) => self.open_changes,
-            Query::Projects | Query::Repositories => self.catalog,
+            Query::Projects | Query::Repositories | Query::Catalog => self.catalog,
+            // A move or delete preview depends on most tables; any commit
+            // may change it.
+            Query::MovePreview(_) | Query::Tree(..) => self.log,
             Query::Task(id) | Query::Changes(id) | Query::History(id) | Query::Tags(id) => {
                 self.tasks.contains(id)
             }
@@ -226,13 +236,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_repository_refreshes_the_scopes_and_users_refresh_nothing() {
+    fn a_new_repository_refreshes_the_scopes_and_users_only_the_catalog() {
         let affected = affected(&commit(&[("repositories", vec![Uuid::new_v4()])]));
         assert!(affected.touches(&Query::Repositories));
+        assert!(affected.touches(&Query::Catalog));
         assert!(!affected.lists);
 
         let users = super::affected(&commit(&[("users", vec![Uuid::new_v4()])]));
-        assert!(!users.lists && !users.catalog && !users.agents && users.tasks.is_empty());
+        assert!(users.touches(&Query::Catalog));
+        assert!(!users.lists && !users.agents && users.tasks.is_empty());
         assert!(users.touches(&Query::Log), "every commit shows in the log");
     }
 

@@ -1,3 +1,10 @@
+# [1.13.0](https://github.com/magentos-io/magentos/compare/v1.12.0...v1.13.0) (2026-11-11)
+
+
+### Features
+
+* **mcp:** serve the agent tools over streamable http ([42bf321](https://github.com/magentos-io/magentos/commit/42bf321afa0db17e4801263a6cba80bc30259589))
+
 # [1.12.0](https://github.com/magentos-io/magentos/compare/v1.11.0...v1.12.0) (2026-11-11)
 
 

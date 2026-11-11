@@ -18,11 +18,13 @@ pub const CHANGE_LOG_CHANNEL: &str = "io.magentos.change_log";
 /// Position of an entry in the change log. Later changes have larger IDs.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeLogEntryId(pub i64);
 
 /// What a change did to its row.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum ChangeKind {
     /// The row was created.
     Insert,
@@ -45,6 +47,7 @@ impl ChangeKind {
 
 /// One field's value on either side of a change. Absent values are JSON null.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct FieldChange {
     /// Value before the change.
     pub before: Value,
@@ -57,6 +60,7 @@ pub struct FieldChange {
 /// `before`, `after`, and `delta` never contain secret material: the database
 /// strips it before the entry is written.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeLogEntry {
     /// Position in the change log.
     pub id: ChangeLogEntryId,
@@ -117,6 +121,7 @@ pub struct ChangeLogQuery {
 
 /// One page of change log entries, newest first.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeLogPage {
     /// Matching entries.
     pub entries: Vec<ChangeLogEntry>,
@@ -131,6 +136,7 @@ pub struct ChangeLogPage {
 /// before every commit.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeLogPosition(pub i64);
 
 impl ChangeLogPosition {
@@ -170,6 +176,7 @@ pub fn validate_change_log_position(position: ChangeLogPosition) -> Result<(), V
 
 /// The change log entries of one committed transaction, as streamed.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangeLogCommit {
     /// Place of this commit in the stream; resume after it to continue.
     pub position: ChangeLogPosition,

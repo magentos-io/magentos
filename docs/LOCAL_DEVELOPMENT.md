@@ -109,8 +109,9 @@ rebuilding.
 
 ## Browser clients and live updates
 
-A web console served by a development server on another origin needs that
-origin allowed. Set it in `.env` for Docker Compose, or export it before
+The [web console](WEB.md) needs no CORS setting: the API serves it from its own
+origin, and its development server forwards `/v1` to the API. Another page
+served from another origin needs that origin allowed. Set it in `.env` for Docker Compose, or export it before
 `cargo run`:
 
 ```bash

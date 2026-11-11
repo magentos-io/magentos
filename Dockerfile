@@ -1,7 +1,16 @@
+# The web console. Node only builds it: the API embeds web/dist and serves it.
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM rust:1.94-bookworm AS builder
 WORKDIR /workspace
 COPY . .
-RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-mcp --package magentos-worker
+COPY --from=web /web/dist web/dist
+RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-mcp --package magentos-worker --features magentos-api/console
 
 # Listed before `api` so that a build without --target still produces the API.
 FROM debian:bookworm-slim AS worker

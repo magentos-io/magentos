@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Serve the web console, built into web/dist by `npm run build` in web/, from
+# the API's own origin. Without the build, the console answers 503.
+console = ["dep:rust-embed"]
+
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
@@ -14,6 +19,7 @@ magentos-providers = { path = "../magentos-providers" }
 magentos-storage = { path = "../magentos-storage" }
 magentos-worker = { path = "../magentos-worker" }
 reqwest.workspace = true
+rust-embed = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

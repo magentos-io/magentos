@@ -34,6 +34,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rand = "0.8"
 ratatui = "0.30"
 rmcp = { version = "3.9", default-features = false, features = ["macros", "server", "transport-io", "transport-streamable-http-server"] }
+rust-embed = { version = "8.14", features = ["mime-guess"] }
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -47,6 +48,7 @@ tower-http = { version = "0.6", features = ["cors", "request-id", "trace"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings", "serde-json-impl", "url-impl", "uuid-impl"] }
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 wiremock = "0.6"

@@ -1,0 +1,138 @@
+// Generated from magentos_ops::CATALOG by `cargo test -p magentos-ops`. Do not edit.
+
+export type Danger = "safe" | "confirm" | "destructive";
+
+export type OperationSpec = {
+  id: string;
+  title: string;
+  capability: string;
+  danger: Danger;
+};
+
+export const TASK_CREATE: OperationSpec = {
+  id: "io.magentos.task.create",
+  title: "Create task",
+  capability: "io.magentos.task.create",
+  danger: "confirm",
+};
+
+export const TASK_DEPEND: OperationSpec = {
+  id: "io.magentos.task.depend",
+  title: "Add dependency",
+  capability: "io.magentos.task.create",
+  danger: "safe",
+};
+
+export const TASK_UNDEPEND: OperationSpec = {
+  id: "io.magentos.task.undepend",
+  title: "Remove dependency",
+  capability: "io.magentos.task.create",
+  danger: "safe",
+};
+
+export const TASK_RELEASE: OperationSpec = {
+  id: "io.magentos.task.release",
+  title: "Release lease",
+  capability: "io.magentos.task.release_any",
+  danger: "confirm",
+};
+
+export const TASK_DELETE: OperationSpec = {
+  id: "io.magentos.task.delete",
+  title: "Delete task",
+  capability: "io.magentos.task.delete",
+  danger: "destructive",
+};
+
+export const TAG_SET: OperationSpec = {
+  id: "io.magentos.tag.set",
+  title: "Set tag",
+  capability: "io.magentos.tag.write",
+  danger: "safe",
+};
+
+export const TAG_REMOVE: OperationSpec = {
+  id: "io.magentos.tag.remove",
+  title: "Remove tag",
+  capability: "io.magentos.tag.write",
+  danger: "safe",
+};
+
+export const AGENT_DISABLE: OperationSpec = {
+  id: "io.magentos.agent.disable",
+  title: "Disable agent",
+  capability: "io.magentos.agent.manage",
+  danger: "destructive",
+};
+
+export const CHANGE_APPROVE: OperationSpec = {
+  id: "io.magentos.change.approve",
+  title: "Approve change",
+  capability: "io.magentos.change.review",
+  danger: "confirm",
+};
+
+export const CHANGE_REJECT: OperationSpec = {
+  id: "io.magentos.change.reject",
+  title: "Reject change",
+  capability: "io.magentos.change.review",
+  danger: "confirm",
+};
+
+export const TASK_REQUEUE: OperationSpec = {
+  id: "io.magentos.task.requeue",
+  title: "Requeue task",
+  capability: "io.magentos.task.requeue",
+  danger: "confirm",
+};
+
+export const DELIVERY_RETRY: OperationSpec = {
+  id: "io.magentos.delivery.retry",
+  title: "Retry dead letter",
+  capability: "io.magentos.delivery.manage",
+  danger: "confirm",
+};
+
+export const CATALOG_CREATE: OperationSpec = {
+  id: "io.magentos.catalog.create",
+  title: "Create",
+  capability: "io.magentos.catalog.manage",
+  danger: "safe",
+};
+
+export const CATALOG_RENAME: OperationSpec = {
+  id: "io.magentos.catalog.rename",
+  title: "Rename",
+  capability: "io.magentos.catalog.manage",
+  danger: "safe",
+};
+
+export const PROJECT_UPDATE: OperationSpec = {
+  id: "io.magentos.project.update",
+  title: "Edit project",
+  capability: "io.magentos.catalog.manage",
+  danger: "confirm",
+};
+
+export const REPOSITORY_UPDATE: OperationSpec = {
+  id: "io.magentos.repository.update",
+  title: "Edit repository",
+  capability: "io.magentos.catalog.manage",
+  danger: "confirm",
+};
+
+export const CATALOG_MOVE: OperationSpec = {
+  id: "io.magentos.catalog.move",
+  title: "Move",
+  capability: "io.magentos.catalog.manage",
+  danger: "confirm",
+};
+
+export const CATALOG_DELETE: OperationSpec = {
+  id: "io.magentos.catalog.delete",
+  title: "Delete",
+  capability: "io.magentos.catalog.manage",
+  danger: "destructive",
+};
+
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];

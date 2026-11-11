@@ -1,5 +1,6 @@
 //! Drawing the core's state, and reading keys into its actions.
 
+mod catalog;
 mod change;
 mod chrome;
 pub mod format;
@@ -57,19 +58,22 @@ pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use magentos_contracts::{ChangeKind, MeResponse, Principal, capability};
+    use magentos_contracts::{
+        ChangeKind, Detachment, MeResponse, MoveReport, Principal, ProjectOwner, ResourceKind,
+        capability,
+    };
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 
     use super::{Chrome, draw, theme::Theme};
     use crate::core::{
         action::{Action, View},
-        app::{App, ChangeView, Msg, Screen},
+        app::{App, ChangeView, Msg, Prompt, Screen},
         fixtures::{
-            change, dead_letter, diff, entry, head, integration, issue, project, report,
+            catalog, change, dead_letter, diff, entry, head, integration, issue, project, report,
             repository, task,
         },
-        query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope},
+        query::{Answer, PlannedMove, Query, RepositoryIssues, RepositoryQueue, Scope},
     };
 
     fn app() -> App {
@@ -272,6 +276,61 @@ mod tests {
         assert!(shown.contains("└ Serve the API"), "{shown}");
         assert!(shown.contains("◷ Add the schema"), "{shown}");
         assert!(shown.contains("1 wait"), "{shown}");
+    }
+
+    #[test]
+    fn the_catalog_is_a_tree_and_a_move_shows_what_it_detaches() {
+        let mut app = app();
+        let catalog = catalog();
+        let (project, alice) = (catalog.projects[0].id, catalog.users[0].id);
+        app.store
+            .seed(Query::Catalog, Answer::Catalog(Box::new(catalog)));
+        app.update(Msg::Action(Action::Show(View::Catalog)));
+
+        let shown = screen(&app, 120, 24);
+
+        assert!(
+            shown.contains("1 organisations · 1 users · 1 projects"),
+            "{shown}"
+        );
+        assert!(shown.contains("■ acme"), "{shown}");
+        assert!(shown.contains("    ○ web"), "{shown}");
+        assert!(shown.contains("    ⎇ web"), "{shown}");
+        assert!(
+            shown.contains("main · 1 approval · merge · via github-acme"),
+            "{shown}"
+        );
+        assert!(shown.contains(" r  rename"), "{shown}");
+
+        app.prompt = Some(Prompt::Confirm {
+            operation: magentos_ops::Operation::MoveProject {
+                project_id: project,
+                owner: ProjectOwner::User(alice),
+                force: false,
+            },
+            key: "key-1".to_owned(),
+            typed: String::new(),
+        });
+        app.store.seed(
+            Query::MovePreview(PlannedMove::Project(project, ProjectOwner::User(alice))),
+            Answer::MovePreview(MoveReport {
+                blockers: Vec::new(),
+                detached: vec![Detachment {
+                    resource: ResourceKind::Repository,
+                    id: uuid::Uuid::nil(),
+                    name: "web".to_owned(),
+                    loses: "its connection github-acme".to_owned(),
+                }],
+            }),
+        );
+
+        let shown = screen(&app, 120, 30);
+
+        assert!(
+            shown.contains("repository web loses its connection github-acme"),
+            "{shown}"
+        );
+        assert!(shown.contains("--force"), "{shown}");
     }
 
     #[test]

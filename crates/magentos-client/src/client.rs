@@ -5,22 +5,27 @@ use std::time::Duration;
 use magentos_contracts::{
     ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, ConnectionId, CreateTaskRequest, DeadLetterResponse,
-    DeleteResourceResponse, InterventionReportQuery, InterventionReportResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListDeadLettersResponse, ListDependenciesQuery, ListDependenciesResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
-    MeResponse, ProjectId, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    ClaimTaskRequest, ClaimTaskResponse, ConnectionId, CreateGroupRequest,
+    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
+    CreateUserRequest, DeadLetterResponse, DeleteResourceResponse, GroupId, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, ListAgentTokensResponse,
+    ListAgentsResponse, ListChangesQuery, ListChangesResponse, ListConnectionsResponse,
+    ListDeadLettersResponse, ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse,
+    ListOrganizationsResponse, ListProjectsResponse, ListRepositoriesResponse, ListTagsResponse,
+    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MoveGroupRequest,
+    MoveProjectRequest, MoveReport, MoveRepositoryRequest, OrganizationResponse, ProjectId,
+    ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest, RenameRequest,
     RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest,
-    ResourceKind, ReviewChangeRequest, SetTagRequest, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TrackerIssue, TrackerPage, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest,
+    ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SetTagRequest, TagResponse,
+    TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse, TrackerIssue, TrackerPage,
+    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UserResponse,
 };
 use reqwest::{
     RequestBuilder,
     header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -467,8 +472,8 @@ impl ApiClient {
             .await
     }
 
-    /// `PATCH /v1/repositories/{repository_id}`: its integration policy.
-    /// Operator only.
+    /// `PATCH /v1/repositories/{repository_id}`: its name, remote, default
+    /// ref, or integration policy. Operator only.
     pub async fn update_repository(
         &self,
         repository_id: RepositoryId,
@@ -570,8 +575,8 @@ impl ApiClient {
         .await
     }
 
-    /// `PATCH /v1/projects/{project_id}`: sets the project's lease cap. Operator
-    /// only.
+    /// `PATCH /v1/projects/{project_id}`: renames the project or sets its
+    /// lease cap. Operator only.
     pub async fn update_project(
         &self,
         project_id: ProjectId,
@@ -618,6 +623,198 @@ impl ApiClient {
                 .query(&[("limit", limit)]),
         )
         .await
+    }
+
+    /// `GET /v1/organizations`: the first `limit` organisations.
+    pub async fn list_organizations(
+        &self,
+        limit: u32,
+    ) -> Result<ListOrganizationsResponse, ApiError> {
+        self.list("organizations", limit).await
+    }
+
+    /// `GET /v1/users`: the first `limit` users.
+    pub async fn list_users(&self, limit: u32) -> Result<ListUsersResponse, ApiError> {
+        self.list("users", limit).await
+    }
+
+    /// `GET /v1/groups`: the first `limit` groups, of every organisation.
+    pub async fn list_groups(&self, limit: u32) -> Result<ListGroupsResponse, ApiError> {
+        self.list("groups", limit).await
+    }
+
+    /// `GET /v1/connections`: the first `limit` connections, never with their
+    /// credentials.
+    pub async fn list_connections(&self, limit: u32) -> Result<ListConnectionsResponse, ApiError> {
+        self.list("connections", limit).await
+    }
+
+    async fn list<T: DeserializeOwned>(&self, path: &str, limit: u32) -> Result<T, ApiError> {
+        self.send(self.http.get(self.route(path)).query(&[("limit", limit)]))
+            .await
+    }
+
+    /// `POST /v1/organizations`.
+    pub async fn create_organization(
+        &self,
+        request: &CreateOrganizationRequest,
+        key: &str,
+    ) -> Result<OrganizationResponse, ApiError> {
+        self.mutate("organizations", request, key).await
+    }
+
+    /// `POST /v1/users`.
+    pub async fn create_user(
+        &self,
+        request: &CreateUserRequest,
+        key: &str,
+    ) -> Result<UserResponse, ApiError> {
+        self.mutate("users", request, key).await
+    }
+
+    /// `POST /v1/groups`.
+    pub async fn create_group(
+        &self,
+        request: &CreateGroupRequest,
+        key: &str,
+    ) -> Result<GroupResponse, ApiError> {
+        self.mutate("groups", request, key).await
+    }
+
+    /// `POST /v1/projects`.
+    pub async fn create_project(
+        &self,
+        request: &CreateProjectRequest,
+        key: &str,
+    ) -> Result<ProjectResponse, ApiError> {
+        self.mutate("projects", request, key).await
+    }
+
+    /// `POST /v1/repositories`.
+    pub async fn create_repository(
+        &self,
+        request: &CreateRepositoryRequest,
+        key: &str,
+    ) -> Result<RepositoryResponse, ApiError> {
+        self.mutate("repositories", request, key).await
+    }
+
+    /// `PATCH /v1/{resource}/{id}` with a new name: an organisation, user,
+    /// group, connection, project, or repository. Operator only.
+    pub async fn rename(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        name: &str,
+        key: &str,
+    ) -> Result<Value, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("{}/{id}", resource.path())))
+            .json(&RenameRequest {
+                name: name.to_owned(),
+            });
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/groups/{group_id}/move`: re-parents a group within its
+    /// organisation.
+    pub async fn move_group(
+        &self,
+        group_id: GroupId,
+        request: &MoveGroupRequest,
+        key: &str,
+    ) -> Result<GroupResponse, ApiError> {
+        self.mutate(&format!("groups/{}/move", group_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/projects/{project_id}/move`: what moving the project to
+    /// `owner` would detach, or what blocks it.
+    pub async fn preview_project_move(
+        &self,
+        project_id: ProjectId,
+        owner: &ProjectOwner,
+    ) -> Result<MoveReport, ApiError> {
+        let owner = match owner {
+            ProjectOwner::Organization(id) => ("organization_id", id.0),
+            ProjectOwner::User(id) => ("user_id", id.0),
+        };
+        self.send(
+            self.http
+                .get(self.route(&format!("projects/{}/move", project_id.0)))
+                .query(&[owner]),
+        )
+        .await
+    }
+
+    /// `POST /v1/projects/{project_id}/move`.
+    pub async fn move_project(
+        &self,
+        project_id: ProjectId,
+        request: &MoveProjectRequest,
+        key: &str,
+    ) -> Result<MoveReport, ApiError> {
+        self.mutate(&format!("projects/{}/move", project_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/repositories/{repository_id}/move`: what moving the
+    /// repository to `project_id` would detach, or what blocks it.
+    pub async fn preview_repository_move(
+        &self,
+        repository_id: RepositoryId,
+        project_id: ProjectId,
+    ) -> Result<MoveReport, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("repositories/{}/move", repository_id.0)))
+                .query(&[("project_id", project_id.0)]),
+        )
+        .await
+    }
+
+    /// `POST /v1/repositories/{repository_id}/move`.
+    pub async fn move_repository(
+        &self,
+        repository_id: RepositoryId,
+        request: &MoveRepositoryRequest,
+        key: &str,
+    ) -> Result<MoveReport, ApiError> {
+        self.mutate(
+            &format!("repositories/{}/move", repository_id.0),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `GET /v1/tree/{resource}/{id}`: the resource and everything it owns,
+    /// which a forced delete removes or detaches.
+    pub async fn resource_tree(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+    ) -> Result<ResourceTreeResponse, ApiError> {
+        let kind = resource.aggregate_type();
+        self.send(self.http.get(self.route(&format!("tree/{kind}/{id}"))))
+            .await
+    }
+
+    /// `DELETE /v1/{resource}/{id}`; `force` removes or detaches what the
+    /// resource owns rather than refusing.
+    pub async fn delete(
+        &self,
+        resource: ResourceKind,
+        id: Uuid,
+        force: bool,
+        key: &str,
+    ) -> Result<DeleteResourceResponse, ApiError> {
+        let request = self
+            .http
+            .delete(self.route(&format!("{}/{id}", resource.path())))
+            .query(&[("force", force)]);
+        self.keyed(request, key).await
     }
 
     /// `GET /v1/tags/{resource}/{id}`: one resource's tags, ordered by key.

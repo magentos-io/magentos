@@ -87,6 +87,14 @@ pub enum Action {
     Complete,
     /// Close the open prompt without acting.
     Cancel,
+    /// Create a resource under the selected catalog row.
+    NewChild,
+    /// Rename the selected catalog row.
+    Rename,
+    /// Edit the settings of the selected project or repository.
+    Edit,
+    /// Move the selected group, project, or repository.
+    Move,
 }
 
 /// The top-level views, one key each.
@@ -109,11 +117,13 @@ pub enum View {
     Queues,
     /// Which tasks wait on which.
     Graph,
+    /// Organisations, users, groups, projects, and repositories, as a tree.
+    Catalog,
 }
 
 impl View {
     /// Every view, in the order of their keys.
-    pub const ALL: [View; 8] = [
+    pub const ALL: [View; 9] = [
         View::Home,
         View::Tasks,
         View::Changes,
@@ -122,6 +132,7 @@ impl View {
         View::Report,
         View::Queues,
         View::Graph,
+        View::Catalog,
     ];
 
     /// The view's name in the tab bar and the palette.
@@ -135,6 +146,7 @@ impl View {
             View::Report => "Report",
             View::Queues => "Queues",
             View::Graph => "Graph",
+            View::Catalog => "Catalog",
         }
     }
 }
@@ -144,6 +156,8 @@ impl View {
 pub enum Mode {
     /// Keys navigate and act.
     Normal,
+    /// The catalog view's keys come first, then the others.
+    Catalog,
     /// Keys type into a prompt.
     Prompt,
 }

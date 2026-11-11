@@ -8,6 +8,7 @@ use url::Url;
 use uuid::Uuid;
 
 mod agents;
+mod catalog;
 mod change_log;
 mod changes;
 mod dependencies;
@@ -18,6 +19,7 @@ mod tags;
 mod tracker;
 
 pub use agents::*;
+pub use catalog::*;
 pub use change_log::*;
 pub use changes::*;
 pub use dependencies::*;
@@ -59,7 +61,7 @@ id_type!(ChangeId);
 pub const ACTOR_HEADER: &str = "x-magentos-user";
 
 /// Public resource kinds supported by destructive and context operations.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceKind {
     /// Organizations.
@@ -227,7 +229,7 @@ pub struct ListUsersResponse {
 }
 
 /// Exactly one principal that owns a project.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "owner_type", content = "owner_id", rename_all = "snake_case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum ProjectOwner {
@@ -280,7 +282,7 @@ pub enum ConnectionAuthMethod {
 }
 
 /// Principal that owns a reusable provider connection.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "owner_type", content = "owner_id", rename_all = "snake_case")]
 pub enum ConnectionOwner {
     /// A user owns the connection.
@@ -447,15 +449,34 @@ pub struct ProjectResponse {
     pub created_at: DateTime<Utc>,
 }
 
-/// Request for changing a project's settings.
+/// Request for renaming a project or changing its lease cap. Omitted fields
+/// stay as they are; at least one must be present.
 ///
 /// Only the operator may send it. A lease already granted keeps its expiry;
 /// the new cap applies to the next claim or renewal.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProjectRequest {
+    /// New name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// New lease cap in seconds, from 60 to 1800.
-    pub max_lease_seconds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lease_seconds: Option<u32>,
+}
+
+/// Verifies a project update: at least one field, each valid.
+pub fn validate_update_project(request: &UpdateProjectRequest) -> Result<(), ValidationError> {
+    if let Some(name) = &request.name {
+        validate_name(name)?;
+    }
+    if let Some(seconds) = request.max_lease_seconds {
+        validate_max_lease_seconds(seconds)?;
+    }
+    if request.name.is_none() && request.max_lease_seconds.is_none() {
+        return Err(ValidationError::Required("name or max_lease_seconds"));
+    }
+    Ok(())
 }
 
 /// Verifies that a lease cap is within the range a project may set.
@@ -562,12 +583,22 @@ fn default_merge_method() -> String {
     MERGE_METHODS[0].to_owned()
 }
 
-/// Request for changing a repository's integration policy. Omitted fields
-/// stay as they are; the new policy applies to the next decision the worker
-/// makes, including for changes already open.
+/// Request for renaming a repository, or changing its remote, default ref,
+/// or integration policy. Omitted fields stay as they are; at least one must
+/// be present. The new policy applies to the next decision the worker makes,
+/// including for changes already open.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRepositoryRequest {
+    /// New name, unique within the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// New Git remote URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_remote_url: Option<Url>,
+    /// New default ref, such as `main` or `refs/heads/main`; stored in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_ref: Option<String>,
     /// Approvals a change needs before the worker merges it, from 0 to 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_approvals: Option<u32>,
@@ -593,9 +624,24 @@ pub fn validate_update_repository(
     {
         return Err(ValidationError::InvalidMergeMethod);
     }
-    if request.required_approvals.is_none() && request.merge_method.is_none() {
+    if let Some(name) = &request.name {
+        validate_name(name)?;
+    }
+    if let Some(default_ref) = &request.default_ref {
+        validate_branch_name(
+            default_ref
+                .strip_prefix("refs/heads/")
+                .unwrap_or(default_ref),
+        )?;
+    }
+    if request.required_approvals.is_none()
+        && request.merge_method.is_none()
+        && request.name.is_none()
+        && request.git_remote_url.is_none()
+        && request.default_ref.is_none()
+    {
         return Err(ValidationError::Required(
-            "required_approvals or merge_method",
+            "name, git_remote_url, default_ref, required_approvals, or merge_method",
         ));
     }
     Ok(())
@@ -986,6 +1032,9 @@ pub enum ValidationError {
     /// A review note was too long.
     #[error("a review note must be at most 2000 characters")]
     InvalidReviewNote,
+    /// A name was too long or held control characters.
+    #[error("a name must be at most 200 printable characters")]
+    InvalidName,
     /// A requeue asked for no attempts, or too many.
     #[error("extra_attempts must be between 1 and 10")]
     InvalidExtraAttempts,

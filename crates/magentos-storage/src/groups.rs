@@ -304,7 +304,7 @@ async fn lock_group(
 }
 
 #[derive(FromRow)]
-struct GroupRow {
+pub(crate) struct GroupRow {
     id: Uuid,
     organization_id: Uuid,
     parent_group_id: Option<Uuid>,

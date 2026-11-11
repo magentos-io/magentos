@@ -4,15 +4,19 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use magentos_contracts::{
-    AgentId, ChangeCheckResponse, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
-    ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeResponse, ChangeReviewResponse,
-    ChangedFileResponse, DeadLetterResponse, FieldChange, InterventionDay,
-    InterventionReportResponse, LeaseResponse, Mrn, ProjectId, ProjectResponse,
-    PullRequestResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse, TaskId,
-    TaskListItem, TaskResponse, TrackerIssue, TrackerState,
+    AgentId, AgentResponse, ChangeCheckResponse, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeKind, ChangeLogEntry, ChangeLogEntryId, ChangeResponse,
+    ChangeReviewResponse, ChangedFileResponse, ConnectionAuthMethod, ConnectionId, ConnectionOwner,
+    ConnectionProvider, ConnectionResponse, DeadLetterResponse, FieldChange, GroupId,
+    GroupResponse, InterventionDay, InterventionReportResponse, LeaseResponse, Mrn, OrganizationId,
+    OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, PullRequestResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, TaskId, TaskListItem, TaskResponse,
+    TrackerIssue, TrackerState, UserId, UserResponse,
 };
 use serde_json::Value;
 use uuid::Uuid;
+
+use super::catalog::Catalog;
 
 /// The moment every fixture is relative to.
 pub fn now() -> DateTime<Utc> {
@@ -264,4 +268,85 @@ pub fn entry(
             })
             .collect::<BTreeMap<_, _>>(),
     }
+}
+
+/// An organisation `acme` with groups `platform` and `platform/web`, a
+/// connection, and a project `app` with a repository `web`; and a user
+/// `alice`. IDs count up from 1.
+pub fn catalog() -> Catalog {
+    let acme = OrganizationId(Uuid::from_u128(1));
+    let platform = GroupId(Uuid::from_u128(2));
+    let app = ProjectId(Uuid::from_u128(3));
+    Catalog {
+        organizations: vec![OrganizationResponse {
+            id: acme,
+            mrn: Mrn::new("organization", acme.0),
+            name: "acme".to_owned(),
+            created_at: now(),
+        }],
+        users: vec![UserResponse {
+            id: UserId(Uuid::from_u128(9)),
+            mrn: Mrn::new("user", Uuid::from_u128(9)),
+            name: "alice".to_owned(),
+            created_at: now(),
+        }],
+        groups: vec![
+            GroupResponse {
+                id: platform,
+                mrn: Mrn::new("group", platform.0),
+                organization_id: acme,
+                parent_group_id: None,
+                name: "platform".to_owned(),
+                created_at: now(),
+            },
+            GroupResponse {
+                id: GroupId(Uuid::from_u128(4)),
+                mrn: Mrn::new("group", Uuid::from_u128(4)),
+                organization_id: acme,
+                parent_group_id: Some(platform),
+                name: "web".to_owned(),
+                created_at: now(),
+            },
+        ],
+        projects: vec![ProjectResponse {
+            id: app,
+            mrn: Mrn::new("project", app.0),
+            name: "app".to_owned(),
+            owner: Some(ProjectOwner::Organization(acme)),
+            max_lease_seconds: 300,
+            created_at: now(),
+        }],
+        repositories: vec![RepositoryResponse {
+            id: RepositoryId(Uuid::from_u128(5)),
+            mrn: Mrn::new("repository", Uuid::from_u128(5)),
+            project_id: app,
+            name: "web".to_owned(),
+            git_remote_url: "https://example.com/web.git".parse().unwrap(),
+            default_ref: "refs/heads/main".to_owned(),
+            connection_id: Some(ConnectionId(Uuid::from_u128(6))),
+            required_approvals: 1,
+            merge_method: "merge".to_owned(),
+            created_at: now(),
+        }],
+        connections: vec![ConnectionResponse {
+            id: ConnectionId(Uuid::from_u128(6)),
+            mrn: Mrn::new("connection", Uuid::from_u128(6)),
+            owner: ConnectionOwner::Organization(acme),
+            provider: ConnectionProvider::new("github").unwrap(),
+            auth_method: ConnectionAuthMethod::OAuth,
+            provider_config: serde_json::json!({}),
+            name: "github-acme".to_owned(),
+            status: "active".to_owned(),
+            created_at: now(),
+        }],
+    }
+}
+
+/// An agent of `project`.
+pub fn project_agent(project: ProjectId) -> AgentResponse {
+    serde_json::from_value(serde_json::json!({
+        "id": AgentId(Uuid::new_v4()), "mrn": Mrn::new("agent", Uuid::new_v4()),
+        "project_id": project, "name": "builder", "created_at": now(),
+    }))
+    .unwrap()
 }

@@ -11,9 +11,12 @@ use std::fmt;
 
 use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
-    AgentId, ChangeId, ConnectionId, CreateTaskRequest, ReleaseTaskRequest, RepositoryId,
-    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, TaskExternalLinkRequest, TaskId,
-    capability,
+    AgentId, ChangeId, ConnectionId, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest, GroupId,
+    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
+    ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
+    ReviewChangeRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    UpdateRepositoryRequest, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -148,8 +151,58 @@ pub const RETRY_DEAD_LETTER: Spec = Spec {
     intervention: false,
 };
 
+/// Creates an organisation, user, group, project, or repository.
+pub const CREATE_RESOURCE: Spec = Spec {
+    id: "io.magentos.catalog.create",
+    title: "Create",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Renames an organisation, user, group, connection, project, or repository.
+pub const RENAME_RESOURCE: Spec = Spec {
+    id: "io.magentos.catalog.rename",
+    title: "Rename",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Sets the longest lease an agent of a project may hold.
+pub const EDIT_PROJECT: Spec = Spec {
+    id: "io.magentos.project.update",
+    title: "Edit project",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Changes a repository's remote, default ref, or integration policy.
+pub const EDIT_REPOSITORY: Spec = Spec {
+    id: "io.magentos.repository.update",
+    title: "Edit repository",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Moves a group, project, or repository somewhere else in the catalog.
+pub const MOVE_RESOURCE: Spec = Spec {
+    id: "io.magentos.catalog.move",
+    title: "Move",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes an organisation, user, group, connection, project, or
+/// repository, and with `force` what it owns.
+pub const DELETE_RESOURCE: Spec = Spec {
+    id: "io.magentos.catalog.delete",
+    title: "Delete",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 12] = [
+pub const CATALOG: [&Spec; 18] = [
     &CREATE_TASK,
     &ADD_DEPENDENCY,
     &REMOVE_DEPENDENCY,
@@ -162,6 +215,12 @@ pub const CATALOG: [&Spec; 12] = [
     &REJECT_CHANGE,
     &REQUEUE_TASK,
     &RETRY_DEAD_LETTER,
+    &CREATE_RESOURCE,
+    &RENAME_RESOURCE,
+    &EDIT_PROJECT,
+    &EDIT_REPOSITORY,
+    &MOVE_RESOURCE,
+    &DELETE_RESOURCE,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -216,6 +275,104 @@ pub enum Operation {
         base_sha: String,
         issue: Option<IssueLink>,
     },
+    /// Create an organisation, user, group, project, or repository.
+    Create(NewResource),
+    /// Give a resource a new name.
+    Rename {
+        resource: ResourceKind,
+        id: Uuid,
+        name: String,
+    },
+    /// Set the longest lease an agent of the project may hold.
+    EditProject {
+        project_id: ProjectId,
+        max_lease_seconds: u32,
+    },
+    /// Change what of a repository is `Some`.
+    EditRepository {
+        repository_id: RepositoryId,
+        git_remote_url: Option<Url>,
+        default_ref: Option<String>,
+        required_approvals: Option<u32>,
+        merge_method: Option<String>,
+    },
+    /// Move a group under `parent_group_id`, or to the top of its
+    /// organisation.
+    MoveGroup {
+        group_id: GroupId,
+        parent_group_id: Option<GroupId>,
+    },
+    /// Move a project to another owner; `force` detaches what the new owner
+    /// may not use.
+    MoveProject {
+        project_id: ProjectId,
+        owner: ProjectOwner,
+        force: bool,
+    },
+    /// Move a repository to another project; `force` detaches what the new
+    /// project may not use.
+    MoveRepository {
+        repository_id: RepositoryId,
+        project_id: ProjectId,
+        force: bool,
+    },
+    /// Delete a resource; `force` removes or detaches what it owns.
+    Delete {
+        resource: ResourceKind,
+        id: Uuid,
+        name: String,
+        force: bool,
+    },
+}
+
+/// A resource to create, with what it needs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NewResource {
+    Organization {
+        name: String,
+    },
+    User {
+        name: String,
+    },
+    Group {
+        organization_id: OrganizationId,
+        parent_group_id: Option<GroupId>,
+        name: String,
+    },
+    Project {
+        owner: ProjectOwner,
+        name: String,
+    },
+    Repository {
+        project_id: ProjectId,
+        name: String,
+        git_remote_url: Url,
+        default_ref: Option<String>,
+    },
+}
+
+impl NewResource {
+    /// What kind of resource it is.
+    pub fn kind(&self) -> ResourceKind {
+        match self {
+            Self::Organization { .. } => ResourceKind::Organization,
+            Self::User { .. } => ResourceKind::User,
+            Self::Group { .. } => ResourceKind::Group,
+            Self::Project { .. } => ResourceKind::Project,
+            Self::Repository { .. } => ResourceKind::Repository,
+        }
+    }
+
+    /// Its name.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Organization { name }
+            | Self::User { name }
+            | Self::Group { name, .. }
+            | Self::Project { name, .. }
+            | Self::Repository { name, .. } => name,
+        }
+    }
 }
 
 /// The tracker issue a new task mirrors.
@@ -245,6 +402,14 @@ impl Operation {
             Self::CreateTask { .. } => &CREATE_TASK,
             Self::AddDependency { .. } => &ADD_DEPENDENCY,
             Self::RemoveDependency { .. } => &REMOVE_DEPENDENCY,
+            Self::Create(_) => &CREATE_RESOURCE,
+            Self::Rename { .. } => &RENAME_RESOURCE,
+            Self::EditProject { .. } => &EDIT_PROJECT,
+            Self::EditRepository { .. } => &EDIT_REPOSITORY,
+            Self::MoveGroup { .. } | Self::MoveProject { .. } | Self::MoveRepository { .. } => {
+                &MOVE_RESOURCE
+            }
+            Self::Delete { .. } => &DELETE_RESOURCE,
         }
     }
 
@@ -334,6 +499,89 @@ impl Operation {
                 }
                 Some(command)
             }
+            Self::Create(resource) => Some(create_command(resource)),
+            Self::Rename { resource, id, name } => Some(format!(
+                "magentos rename {} {id} {}",
+                resource.aggregate_type(),
+                quoted(name)
+            )),
+            Self::EditProject {
+                project_id,
+                max_lease_seconds,
+            } => Some(format!(
+                "magentos projects update --project-id {} --max-lease-seconds {max_lease_seconds}",
+                project_id.0
+            )),
+            Self::EditRepository {
+                repository_id,
+                git_remote_url,
+                default_ref,
+                required_approvals,
+                merge_method,
+            } => {
+                let mut command = format!(
+                    "magentos repositories update --repository-id {}",
+                    repository_id.0
+                );
+                if let Some(url) = git_remote_url {
+                    command.push_str(&format!(" --git-remote-url {}", quoted(url.as_str())));
+                }
+                if let Some(default_ref) = default_ref {
+                    command.push_str(&format!(" --default-ref {}", quoted(default_ref)));
+                }
+                if let Some(approvals) = required_approvals {
+                    command.push_str(&format!(" --required-approvals {approvals}"));
+                }
+                if let Some(method) = merge_method {
+                    command.push_str(&format!(" --merge-method {method}"));
+                }
+                Some(command)
+            }
+            Self::MoveGroup {
+                group_id,
+                parent_group_id,
+            } => Some(match parent_group_id {
+                Some(parent) => format!(
+                    "magentos move group {} --parent-group-id {}",
+                    group_id.0, parent.0
+                ),
+                None => format!("magentos move group {} --top", group_id.0),
+            }),
+            Self::MoveProject {
+                project_id,
+                owner,
+                force,
+            } => {
+                let owner = match owner {
+                    ProjectOwner::Organization(id) => format!("--organization-id {}", id.0),
+                    ProjectOwner::User(id) => format!("--user-id {}", id.0),
+                };
+                Some(format!(
+                    "magentos move project {} {owner}{}",
+                    project_id.0,
+                    forced(*force)
+                ))
+            }
+            Self::MoveRepository {
+                repository_id,
+                project_id,
+                force,
+            } => Some(format!(
+                "magentos move repository {} --project-id {}{}",
+                repository_id.0,
+                project_id.0,
+                forced(*force)
+            )),
+            Self::Delete {
+                resource,
+                id,
+                force,
+                ..
+            } => Some(format!(
+                "magentos delete {} {id}{}",
+                resource.aggregate_type(),
+                forced(*force)
+            )),
             Self::DeleteTask { .. } | Self::SetTag { .. } | Self::RemoveTag { .. } => None,
         }
     }
@@ -409,8 +657,168 @@ impl Operation {
                 };
                 json(api.create_task(&request, key).await)
             }
+            Self::Create(resource) => create(api, resource, key).await,
+            Self::Rename { resource, id, name } => api.rename(*resource, *id, name, key).await,
+            Self::EditProject {
+                project_id,
+                max_lease_seconds,
+            } => {
+                let request = UpdateProjectRequest {
+                    name: None,
+                    max_lease_seconds: Some(*max_lease_seconds),
+                };
+                json(api.update_project(*project_id, &request, key).await)
+            }
+            Self::EditRepository {
+                repository_id,
+                git_remote_url,
+                default_ref,
+                required_approvals,
+                merge_method,
+            } => {
+                let request = UpdateRepositoryRequest {
+                    git_remote_url: git_remote_url.clone(),
+                    default_ref: default_ref.clone(),
+                    required_approvals: *required_approvals,
+                    merge_method: merge_method.clone(),
+                    ..UpdateRepositoryRequest::default()
+                };
+                json(api.update_repository(*repository_id, &request, key).await)
+            }
+            Self::MoveGroup {
+                group_id,
+                parent_group_id,
+            } => {
+                let request = MoveGroupRequest {
+                    parent_group_id: *parent_group_id,
+                };
+                json(api.move_group(*group_id, &request, key).await)
+            }
+            Self::MoveProject {
+                project_id,
+                owner,
+                force,
+            } => {
+                let request = MoveProjectRequest {
+                    owner: owner.clone(),
+                    force: *force,
+                };
+                json(api.move_project(*project_id, &request, key).await)
+            }
+            Self::MoveRepository {
+                repository_id,
+                project_id,
+                force,
+            } => {
+                let request = MoveRepositoryRequest {
+                    project_id: *project_id,
+                    force: *force,
+                };
+                json(api.move_repository(*repository_id, &request, key).await)
+            }
+            Self::Delete {
+                resource,
+                id,
+                force,
+                ..
+            } => json(api.delete(*resource, *id, *force, key).await),
         }
     }
+}
+
+async fn create(api: &ApiClient, resource: &NewResource, key: &str) -> Result<Value, ApiError> {
+    match resource.clone() {
+        NewResource::Organization { name } => json(
+            api.create_organization(&CreateOrganizationRequest { name }, key)
+                .await,
+        ),
+        NewResource::User { name } => json(api.create_user(&CreateUserRequest { name }, key).await),
+        NewResource::Group {
+            organization_id,
+            parent_group_id,
+            name,
+        } => {
+            let request = CreateGroupRequest {
+                organization_id,
+                parent_group_id,
+                name,
+            };
+            json(api.create_group(&request, key).await)
+        }
+        NewResource::Project { owner, name } => json(
+            api.create_project(&CreateProjectRequest { name, owner }, key)
+                .await,
+        ),
+        NewResource::Repository {
+            project_id,
+            name,
+            git_remote_url,
+            default_ref,
+        } => {
+            let request = CreateRepositoryRequest {
+                project_id,
+                name,
+                git_remote_url,
+                default_ref,
+                connection_id: None,
+            };
+            json(api.create_repository(&request, key).await)
+        }
+    }
+}
+
+fn create_command(resource: &NewResource) -> String {
+    match resource {
+        NewResource::Organization { name } => {
+            format!("magentos organizations create --name {}", quoted(name))
+        }
+        NewResource::User { name } => format!("magentos users create --name {}", quoted(name)),
+        NewResource::Group {
+            organization_id,
+            parent_group_id,
+            name,
+        } => {
+            let parent = parent_group_id
+                .map(|parent| format!(" --parent-group-id {}", parent.0))
+                .unwrap_or_default();
+            format!(
+                "magentos groups create --organization-id {}{parent} --name {}",
+                organization_id.0,
+                quoted(name)
+            )
+        }
+        NewResource::Project { owner, name } => {
+            let (kind, id) = match owner {
+                ProjectOwner::Organization(id) => ("organization", id.0),
+                ProjectOwner::User(id) => ("user", id.0),
+            };
+            format!(
+                "magentos projects create --name {} --owner-type {kind} --owner-id {id}",
+                quoted(name)
+            )
+        }
+        NewResource::Repository {
+            project_id,
+            name,
+            git_remote_url,
+            default_ref,
+        } => {
+            let default_ref = default_ref
+                .as_deref()
+                .map(|default_ref| format!(" --default-ref {}", quoted(default_ref)))
+                .unwrap_or_default();
+            format!(
+                "magentos repositories create --project-id {} --name {} --git-remote-url {}{default_ref}",
+                project_id.0,
+                quoted(name),
+                quoted(git_remote_url.as_str())
+            )
+        }
+    }
+}
+
+fn forced(force: bool) -> &'static str {
+    if force { " --force" } else { "" }
 }
 
 /// One line naming the operation and its target, for confirmations and logs.
@@ -501,6 +909,73 @@ impl fmt::Display for Operation {
                 ),
                 None => write!(formatter, "create task {title:?}"),
             },
+            Self::Create(resource) => write!(
+                formatter,
+                "create {} {:?}",
+                resource.kind().aggregate_type(),
+                resource.name()
+            ),
+            Self::Rename { resource, id, name } => write!(
+                formatter,
+                "rename {} {id} to {name:?}",
+                resource.aggregate_type()
+            ),
+            Self::EditProject {
+                project_id,
+                max_lease_seconds,
+            } => write!(
+                formatter,
+                "cap leases of project {} at {max_lease_seconds}s",
+                project_id.0
+            ),
+            Self::EditRepository { repository_id, .. } => {
+                write!(formatter, "edit repository {}", repository_id.0)
+            }
+            Self::MoveGroup {
+                group_id,
+                parent_group_id: Some(parent),
+            } => write!(
+                formatter,
+                "move group {} under group {}",
+                group_id.0, parent.0
+            ),
+            Self::MoveGroup {
+                group_id,
+                parent_group_id: None,
+            } => write!(
+                formatter,
+                "move group {} to the top of its organisation",
+                group_id.0
+            ),
+            Self::MoveProject {
+                project_id, owner, ..
+            } => {
+                let (kind, id) = match owner {
+                    ProjectOwner::Organization(id) => ("organisation", id.0),
+                    ProjectOwner::User(id) => ("user", id.0),
+                };
+                write!(formatter, "move project {} to {kind} {id}", project_id.0)
+            }
+            Self::MoveRepository {
+                repository_id,
+                project_id,
+                ..
+            } => write!(
+                formatter,
+                "move repository {} to project {}",
+                repository_id.0, project_id.0
+            ),
+            Self::Delete {
+                resource,
+                name,
+                force,
+                ..
+            } => write!(
+                formatter,
+                "delete {} {name:?}{}",
+                resource.aggregate_type(),
+                if *force { " and what it owns" } else { "" }
+            ),
         }
     }
 }
@@ -519,7 +994,10 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{CATALOG, Danger, Operation};
-    use magentos_contracts::{ChangeId, ConnectionId, RepositoryId, TaskId};
+    use magentos_contracts::{
+        ChangeId, ConnectionId, ProjectId, ProjectOwner, RepositoryId, ResourceKind, TaskId,
+        UserId, capability,
+    };
     use uuid::Uuid;
 
     #[test]
@@ -544,6 +1022,44 @@ mod tests {
             delete.to_string(),
             "delete task 00000000-0000-0000-0000-000000000000"
         );
+    }
+
+    #[test]
+    fn catalog_operations_name_the_cli_commands_that_make_them() {
+        let id = Uuid::nil();
+        let rename = Operation::Rename {
+            resource: ResourceKind::Organization,
+            id,
+            name: "acme's".to_owned(),
+        };
+        let move_project = Operation::MoveProject {
+            project_id: ProjectId(id),
+            owner: ProjectOwner::User(UserId(id)),
+            force: true,
+        };
+        let delete = Operation::Delete {
+            resource: ResourceKind::Repository,
+            id,
+            name: "web".to_owned(),
+            force: false,
+        };
+
+        assert_eq!(
+            rename.command().as_deref(),
+            Some("magentos rename organization 00000000-0000-0000-0000-000000000000 'acme'\\''s'")
+        );
+        assert_eq!(
+            move_project.command().as_deref(),
+            Some(
+                "magentos move project 00000000-0000-0000-0000-000000000000 \
+                 --user-id 00000000-0000-0000-0000-000000000000 --force"
+            )
+        );
+        assert_eq!(delete.spec().danger, Danger::Destructive);
+        assert_eq!(delete.to_string(), "delete repository \"web\"");
+        for operation in [rename, move_project, delete] {
+            assert_eq!(operation.spec().capability, capability::CATALOG_MANAGE);
+        }
     }
 
     #[test]

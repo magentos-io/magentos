@@ -1,7 +1,7 @@
 //! `magentos projects update` implementation.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::{UpdateProjectRequest, validate_max_lease_seconds};
+use magentos_contracts::{UpdateProjectRequest, validate_update_project};
 use uuid::Uuid;
 
 use crate::{
@@ -15,10 +15,13 @@ pub(crate) struct Args {
     /// Project to change.
     #[arg(long)]
     project_id: Uuid,
+    /// New name for the project.
+    #[arg(long)]
+    name: Option<String>,
     /// Longest lease an agent may hold, in seconds, from 60 to 1800. It applies
     /// to the next claim or renewal.
     #[arg(long)]
-    max_lease_seconds: u32,
+    max_lease_seconds: Option<u32>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -26,7 +29,11 @@ pub(crate) struct Args {
 
 /// Calls the selected API version's project update endpoint.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
-    validate_max_lease_seconds(args.max_lease_seconds)?;
+    let request = UpdateProjectRequest {
+        name: args.name,
+        max_lease_seconds: args.max_lease_seconds,
+    };
+    validate_update_project(&request)?;
     let response = client
         .http()
         .patch(client.versioned_endpoint(&format!("projects/{}", args.project_id))?)
@@ -34,9 +41,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             "Idempotency-Key",
             idempotency_key(args.idempotency_key, "project-update"),
         )
-        .json(&UpdateProjectRequest {
-            max_lease_seconds: args.max_lease_seconds,
-        })
+        .json(&request)
         .send()
         .await?;
     client.print_response(response).await

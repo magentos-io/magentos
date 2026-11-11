@@ -9,18 +9,20 @@ use magentos_contracts::{
     ChangeResponse, DeadLetterResponse, Principal, RepositoryId, ResourceKind, TagKey, TagSelector,
     TaskId, TaskListItem, TrackerIssue, capability,
 };
-use magentos_ops::{Danger, IssueLink, Operation};
+use magentos_contracts::{ProjectOwner, validate_max_lease_seconds, validate_name};
+use magentos_ops::{Danger, IssueLink, NewResource, Operation};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     action::{Action, Mode, View},
     attention::{self, Item, ItemKey, Kind, short_id},
+    catalog::{self, Destination, Node},
     cursor::Cursor,
     diff::{self, LineKind},
     filter::Filter,
     graph, palette,
-    query::{Answer, MAX_TASK_PAGES, Query, Scope, TaskList, TaskPages},
+    query::{Answer, MAX_TASK_PAGES, PlannedMove, Query, Scope, TaskList, TaskPages},
     store::{Fetch, Store},
     sync,
 };
@@ -125,6 +127,8 @@ pub struct Home {
     pub log: Cursor<ChangeLogEntryId>,
     /// Selection in the dead letters.
     pub dead_letters: Cursor<Uuid>,
+    /// Selection in the catalog tree.
+    pub catalog: Cursor<Node>,
     /// What the task list is filtered by.
     pub filter: Filter,
     /// Pages of the task list to load beyond the first.
@@ -145,6 +149,7 @@ pub enum Pane {
     DeadLetters,
     Queues,
     Graph,
+    Catalog,
 }
 
 impl Pane {
@@ -159,6 +164,7 @@ impl Pane {
             View::Report => &[Pane::DeadLetters],
             View::Queues => &[Pane::Queues],
             View::Graph => &[Pane::Graph],
+            View::Catalog => &[Pane::Catalog],
         }
     }
 }
@@ -311,6 +317,14 @@ pub enum Purpose {
     Reject(ChangeId),
     /// The title of a new task in a repository.
     NewTask(RepositoryId),
+    /// What to create under a catalog row, or at the top.
+    NewChild(Option<Node>),
+    /// A catalog row's new name.
+    Rename(Node),
+    /// A project's or repository's settings.
+    Edit(Node),
+    /// Where a catalog row moves.
+    Move(Node),
 }
 
 /// A message in the status line.
@@ -398,10 +412,10 @@ impl App {
 
     /// Which key bindings apply.
     pub fn mode(&self) -> Mode {
-        if self.prompt.is_some() {
-            Mode::Prompt
-        } else {
-            Mode::Normal
+        match self.screen() {
+            _ if self.prompt.is_some() => Mode::Prompt,
+            Screen::Home(home) if home.view == View::Catalog => Mode::Catalog,
+            _ => Mode::Normal,
         }
     }
 
@@ -643,7 +657,7 @@ impl App {
                     let ids = self.graph_ids();
                     ids.get(home.graph.index(ids.iter().copied())).copied()
                 }
-                Pane::Log | Pane::DeadLetters => None,
+                Pane::Log | Pane::DeadLetters | Pane::Catalog => None,
             },
             Screen::Task(view) => Some(view.id),
             Screen::Lease(view) => Some(view.task),
@@ -926,6 +940,8 @@ impl App {
             View::Graph => {
                 wanted.insert(Query::Dependencies(self.scope));
             }
+            // The whole catalog, whatever the scope, with each project's agents.
+            View::Catalog => wanted.extend([Query::Catalog, Query::Agents(Scope::default())]),
             View::Home | View::Tasks | View::Changes | View::Agents => {}
         }
         // The header shows the interventions trend.
@@ -977,6 +993,9 @@ impl App {
         }) = &self.prompt
         {
             wanted.insert(Query::Head(*repository));
+        }
+        if let Some(Prompt::Confirm { operation, .. }) = &self.prompt {
+            wanted.extend(preview_of(operation));
         }
         wanted
     }
@@ -1031,6 +1050,7 @@ impl App {
                 _ => {}
             },
             Action::Open if matches!(self.screen(), Screen::Import(_)) => self.ask_import(),
+            Action::Open if self.mode() == Mode::Catalog => self.scope_to_node(),
             Action::Open => {
                 if let Some(screen) = self.opened() {
                     self.screens.push(screen);
@@ -1079,11 +1099,21 @@ impl App {
                     self.screens.push(Screen::Task(view));
                 }
             }
+            Action::Delete if self.home().view == View::Catalog => self.ask_delete(),
             Action::Delete => {
                 if let Some(task_id) = self.selected_task() {
                     self.ask(Operation::DeleteTask { task_id });
                 }
             }
+            Action::NewChild => {
+                if self.offered(capability::CATALOG_MANAGE) {
+                    self.prompt = Some(Prompt::Input {
+                        purpose: Purpose::NewChild(self.selected_node()),
+                        text: String::new(),
+                    });
+                }
+            }
+            Action::Rename | Action::Edit | Action::Move => self.ask_catalog(action),
             Action::NewTask | Action::Import => {
                 let Some(repository) = self.target_repository() else {
                     self.say("narrow to one repository first: :repo <name>", true);
@@ -1222,6 +1252,165 @@ impl App {
         Vec::new()
     }
 
+    /// The catalog row selected, if the catalog shows.
+    pub fn selected_node(&self) -> Option<Node> {
+        let Screen::Home(home) = self.screen() else {
+            return None;
+        };
+        if home.view != View::Catalog {
+            return None;
+        }
+        let rows = self.catalog_rows();
+        let at = home.catalog.index(rows.iter().map(|row| row.node));
+        rows.get(at).map(|row| row.node)
+    }
+
+    /// The catalog's rows, as shown.
+    pub fn catalog_rows(&self) -> Vec<catalog::Row> {
+        self.store.catalog().map_or_else(Vec::new, |catalog| {
+            catalog.rows(self.store.agents(Scope::default()))
+        })
+    }
+
+    /// Narrows the console to the selected project or repository, and
+    /// shows its tasks.
+    fn scope_to_node(&mut self) {
+        let scope = match self.selected_node() {
+            Some(Node::Project(project)) => Scope {
+                project: Some(project),
+                repository: None,
+            },
+            Some(Node::Repository(id)) => {
+                let project = self
+                    .store
+                    .catalog()
+                    .and_then(|catalog| catalog.repository(id))
+                    .map(|repository| repository.project_id);
+                Scope {
+                    project,
+                    repository: Some(id),
+                }
+            }
+            _ => return self.say("⏎ narrows the console to a project or repository", true),
+        };
+        self.set_scope(scope);
+        let home = self.home_mut();
+        home.view = View::Tasks;
+        home.pane = Pane::Tasks;
+    }
+
+    /// Opens the prompt that renames, edits, or moves the selected row.
+    fn ask_catalog(&mut self, action: Action) {
+        let (Some(node), Some(catalog)) = (self.selected_node(), self.store.catalog()) else {
+            return self.say("select a row of the catalog first: 9", true);
+        };
+        let text = match action {
+            Action::Rename if matches!(node, Node::Agents(_)) => {
+                return self.say("this row has no name of its own", true);
+            }
+            Action::Rename => catalog.name(node).unwrap_or_default().to_owned(),
+            Action::Edit => match node {
+                Node::Project(id) => match catalog.project(id) {
+                    Some(project) => format!("lease={}", project.max_lease_seconds),
+                    None => return,
+                },
+                Node::Repository(id) => match catalog.repository(id) {
+                    Some(repository) => format!(
+                        "remote={} ref={} approvals={} merge={}",
+                        repository.git_remote_url,
+                        catalog::branch(&repository.default_ref),
+                        repository.required_approvals,
+                        repository.merge_method
+                    ),
+                    None => return,
+                },
+                _ => {
+                    return self.say(
+                        "only projects and repositories have settings; r renames",
+                        true,
+                    );
+                }
+            },
+            _ if matches!(
+                node,
+                Node::Group(_) | Node::Project(_) | Node::Repository(_)
+            ) =>
+            {
+                String::new()
+            }
+            _ => return self.say("only groups, projects, and repositories move", true),
+        };
+        if !self.offered(capability::CATALOG_MANAGE) {
+            return;
+        }
+        let purpose = match action {
+            Action::Rename => Purpose::Rename(node),
+            Action::Edit => Purpose::Edit(node),
+            _ => Purpose::Move(node),
+        };
+        self.prompt = Some(Prompt::Input { purpose, text });
+    }
+
+    /// Asks to delete the selected row, previewing what it owns.
+    fn ask_delete(&mut self) {
+        let Some(node) = self.selected_node() else {
+            return self.say("select a row of the catalog first", true);
+        };
+        let Some((resource, id)) = node.resource() else {
+            return self.say("agents are disabled, not deleted: 4 lists them", true);
+        };
+        let name = self
+            .store
+            .catalog()
+            .and_then(|catalog| catalog.name(node))
+            .unwrap_or_default()
+            .to_owned();
+        self.ask(Operation::Delete {
+            resource,
+            id,
+            name,
+            force: false,
+        });
+    }
+
+    /// `operation` as it would run now: a move or delete detaches what its
+    /// preview shows, and refuses while the preview is unread or blocked.
+    pub fn resolved(&self, operation: &Operation) -> Result<Operation, String> {
+        let mut operation = operation.clone();
+        match &mut operation {
+            Operation::MoveProject {
+                project_id,
+                owner,
+                force,
+            } => {
+                let planned = PlannedMove::Project(*project_id, owner.clone());
+                *force = detaches(self.store.move_preview(&planned))?;
+            }
+            Operation::MoveRepository {
+                repository_id,
+                project_id,
+                force,
+            } => {
+                let planned = PlannedMove::Repository(*repository_id, *project_id);
+                *force = detaches(self.store.move_preview(&planned))?;
+            }
+            Operation::Delete {
+                resource,
+                id,
+                force,
+                ..
+            } => {
+                let tree = self
+                    .store
+                    .tree(*resource, *id)
+                    .ok_or("still reading what it owns")?;
+                *force = !tree.children.is_empty();
+            }
+            _ => {}
+        }
+        Ok(operation)
+    }
+
     fn prompted(&mut self, action: Action) -> Vec<Effect> {
         if action == Action::Complete {
             self.complete_command();
@@ -1327,10 +1516,17 @@ impl App {
     }
 
     fn confirmed(&mut self) -> Vec<Effect> {
-        match self.prompt.take() {
-            Some(Prompt::Confirm { operation, key, .. }) => vec![self.run(operation, key)],
-            other => {
-                self.prompt = other;
+        let Some(Prompt::Confirm { operation, key, .. }) = &self.prompt else {
+            return Vec::new();
+        };
+        match self.resolved(operation) {
+            Ok(operation) => {
+                let key = key.clone();
+                self.prompt = None;
+                vec![self.run(operation, key)]
+            }
+            Err(reason) => {
+                self.say(&reason, true);
                 Vec::new()
             }
         }
@@ -1406,6 +1602,60 @@ impl App {
                             });
                         }
                     },
+                }
+            }
+            Purpose::NewChild(parent) => match new_resource(parent, text, self.store.catalog()) {
+                Ok(resource) => return self.run_now(Operation::Create(resource)),
+                Err(error) => self.say(&error, true),
+            },
+            Purpose::Rename(node) => {
+                let Some((resource, id)) = node.resource() else {
+                    return Vec::new();
+                };
+                match validate_name(text) {
+                    Ok(()) => {
+                        return self.run_now(Operation::Rename {
+                            resource,
+                            id,
+                            name: text.to_owned(),
+                        });
+                    }
+                    Err(error) => self.say(&error.to_string(), true),
+                }
+            }
+            Purpose::Edit(node) => match self.edit(node, text) {
+                Ok(Some(operation)) => self.ask(operation),
+                Ok(None) => self.say("nothing changed", false),
+                Err(error) => self.say(&error, true),
+            },
+            Purpose::Move(node) => {
+                let destination = match self.store.catalog() {
+                    Some(catalog) => catalog.destination(node, text),
+                    None => Err("the catalog is still loading".to_owned()),
+                };
+                match (node, destination) {
+                    (_, Err(error)) => self.say(&error, true),
+                    (Node::Group(group_id), Ok(Destination::Group(parent_group_id))) => {
+                        self.ask(Operation::MoveGroup {
+                            group_id,
+                            parent_group_id,
+                        });
+                    }
+                    (Node::Project(project_id), Ok(Destination::Owner(owner))) => {
+                        self.ask(Operation::MoveProject {
+                            project_id,
+                            owner,
+                            force: false,
+                        });
+                    }
+                    (Node::Repository(repository_id), Ok(Destination::Project(project_id))) => {
+                        self.ask(Operation::MoveRepository {
+                            repository_id,
+                            project_id,
+                            force: false,
+                        });
+                    }
+                    _ => {}
                 }
             }
             Purpose::Approve(change_id) | Purpose::Reject(change_id) => {
@@ -1549,6 +1799,8 @@ impl App {
                 Pane::Tasks | Pane::Graph => self
                     .selected_task()
                     .map(|id| Screen::Task(TaskView::new(id))),
+                // The catalog scopes instead; see `Action::Open`.
+                Pane::Catalog => None,
                 // A dead letter about a change opens the change, if known.
                 Pane::DeadLetters => {
                     let dead = self.selected_dead_letter_row(home)?;
@@ -1746,6 +1998,110 @@ impl App {
         offered
     }
 
+    /// Runs a safe `operation` at once, if the API offers it.
+    fn run_now(&mut self, operation: Operation) -> Vec<Effect> {
+        if !self.offered(operation.spec().capability) {
+            return Vec::new();
+        }
+        let key = operation.new_key(SURFACE);
+        vec![self.run(operation, key)]
+    }
+
+    /// The edit `text` asks of a project's or repository's settings, written
+    /// `key=value`: `lease` for a project; `remote`, `ref`, `approvals`, and
+    /// `merge` for a repository. `None` when it changes nothing.
+    fn edit(&self, node: Node, text: &str) -> Result<Option<Operation>, String> {
+        let catalog = self.store.catalog().ok_or("the catalog is still loading")?;
+        let mut pairs = Vec::new();
+        for word in text.split_whitespace() {
+            let (key, value) = word
+                .split_once('=')
+                .ok_or_else(|| format!("{word:?} is not key=value"))?;
+            pairs.push((key, value));
+        }
+        match node {
+            Node::Project(project_id) => {
+                let project = catalog.project(project_id).ok_or("the project is gone")?;
+                let mut lease = project.max_lease_seconds;
+                for (key, value) in pairs {
+                    match key {
+                        "lease" => {
+                            lease = value
+                                .trim_end_matches('s')
+                                .parse()
+                                .map_err(|_| format!("lease is in seconds, not {value:?}"))?;
+                        }
+                        other => {
+                            return Err(format!("a project has no {other:?}; lease=<seconds>"));
+                        }
+                    }
+                }
+                validate_max_lease_seconds(lease).map_err(|error| error.to_string())?;
+                Ok(
+                    (lease != project.max_lease_seconds).then_some(Operation::EditProject {
+                        project_id,
+                        max_lease_seconds: lease,
+                    }),
+                )
+            }
+            Node::Repository(repository_id) => {
+                let repository = catalog
+                    .repository(repository_id)
+                    .ok_or("the repository is gone")?;
+                let (mut remote, mut git_ref, mut approvals, mut merge) = (None, None, None, None);
+                for (key, value) in pairs {
+                    match key {
+                        "remote" => {
+                            let url: url::Url = value
+                                .parse()
+                                .map_err(|_| format!("{value:?} is not a URL"))?;
+                            remote = (url != repository.git_remote_url).then_some(url);
+                        }
+                        "ref" => {
+                            git_ref = (catalog::branch(value)
+                                != catalog::branch(&repository.default_ref))
+                            .then(|| value.to_owned());
+                        }
+                        "approvals" => {
+                            let wanted: u32 = value
+                                .parse()
+                                .map_err(|_| format!("approvals is a count, not {value:?}"))?;
+                            approvals = (wanted != repository.required_approvals).then_some(wanted);
+                        }
+                        "merge" => {
+                            merge = (value != repository.merge_method).then(|| value.to_owned());
+                        }
+                        other => {
+                            return Err(format!(
+                                "a repository has no {other:?}; remote, ref, approvals, merge"
+                            ));
+                        }
+                    }
+                }
+                let request = magentos_contracts::UpdateRepositoryRequest {
+                    git_remote_url: remote.clone(),
+                    default_ref: git_ref.clone(),
+                    required_approvals: approvals,
+                    merge_method: merge.clone(),
+                    ..Default::default()
+                };
+                if remote.is_none() && git_ref.is_none() && approvals.is_none() && merge.is_none() {
+                    return Ok(None);
+                }
+                magentos_contracts::validate_update_repository(&request)
+                    .map_err(|error| error.to_string())?;
+                Ok(Some(Operation::EditRepository {
+                    repository_id,
+                    git_remote_url: remote,
+                    default_ref: git_ref,
+                    required_approvals: approvals,
+                    merge_method: merge,
+                }))
+            }
+            _ => Err("only projects and repositories have settings".to_owned()),
+        }
+    }
+
     fn run(&mut self, operation: Operation, key: String) -> Effect {
         self.say(&format!("{}…", operation.spec().title), false);
         self.running.push((operation.clone(), key.clone()));
@@ -1777,6 +2133,26 @@ impl App {
             | Operation::RejectChange { change_id, .. } => {
                 self.store.invalidate([Query::Integration(*change_id)]);
                 self.change_task(*change_id)
+            }
+            Operation::Create(_)
+            | Operation::Rename { .. }
+            | Operation::EditProject { .. }
+            | Operation::EditRepository { .. }
+            | Operation::MoveGroup { .. }
+            | Operation::MoveProject { .. }
+            | Operation::MoveRepository { .. }
+            | Operation::Delete { .. } => {
+                self.store.invalidate_where(|query| {
+                    matches!(
+                        query,
+                        Query::Catalog
+                            | Query::Projects
+                            | Query::Repositories
+                            | Query::MovePreview(_)
+                            | Query::Tree(..)
+                    )
+                });
+                None
             }
         };
         match result {
@@ -1872,6 +2248,7 @@ impl App {
                 Pane::Graph => home.graph.move_by(delta, &keys.graph),
                 Pane::Log => home.log.move_by(delta, &keys.log),
                 Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
+                Pane::Catalog => home.catalog.move_by(delta, &keys.catalog),
                 Pane::Tasks => {
                     home.tasks.move_by(delta, tasks);
                     // Reaching the end of the loaded tasks loads the next page.
@@ -1931,6 +2308,7 @@ impl App {
                     home.graph.settle(&keys.graph);
                     home.log.settle(&keys.log);
                     home.dead_letters.settle(&keys.dead_letters);
+                    home.catalog.settle(&keys.catalog);
                 }
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
@@ -1976,6 +2354,7 @@ impl App {
                 .iter()
                 .map(|dead| dead.id)
                 .collect(),
+            catalog: self.catalog_rows().iter().map(|row| row.node).collect(),
         }
     }
 
@@ -1998,6 +2377,127 @@ struct HomeKeys {
     graph: Vec<TaskId>,
     log: Vec<ChangeLogEntryId>,
     dead_letters: Vec<Uuid>,
+    catalog: Vec<Node>,
+}
+
+/// The reads the confirm dialog of `operation` shows.
+fn preview_of(operation: &Operation) -> Option<Query> {
+    match operation {
+        Operation::MoveProject {
+            project_id, owner, ..
+        } => Some(Query::MovePreview(PlannedMove::Project(
+            *project_id,
+            owner.clone(),
+        ))),
+        Operation::MoveRepository {
+            repository_id,
+            project_id,
+            ..
+        } => Some(Query::MovePreview(PlannedMove::Repository(
+            *repository_id,
+            *project_id,
+        ))),
+        Operation::Delete { resource, id, .. } => Some(Query::Tree(*resource, *id)),
+        _ => None,
+    }
+}
+
+/// Whether a move must detach what its preview lists; an error while the
+/// preview is unread or names what blocks the move.
+fn detaches(preview: Option<&magentos_contracts::MoveReport>) -> Result<bool, String> {
+    let preview = preview.ok_or("still reading what the move would detach")?;
+    if !preview.blockers.is_empty() {
+        return Err(format!(
+            "the move is blocked: {}",
+            preview.blockers.join("; ")
+        ));
+    }
+    Ok(!preview.detached.is_empty())
+}
+
+/// What may be created under `parent`, in the words the prompt takes.
+pub fn new_kinds(parent: Option<Node>) -> &'static [&'static str] {
+    match parent {
+        Some(Node::Organization(_)) => &["project", "group", "organization", "user"],
+        Some(Node::Group(_)) => &["group", "organization", "user"],
+        Some(Node::User(_)) => &["project", "organization", "user"],
+        Some(Node::Project(_) | Node::Repository(_)) => &["repository", "organization", "user"],
+        Some(Node::Connection(_) | Node::Agents(_)) | None => &["organization", "user"],
+    }
+}
+
+/// The resource `text` names: a kind of [`new_kinds`], then its name, and
+/// for a repository its remote URL and optionally its branch.
+fn new_resource(
+    parent: Option<Node>,
+    text: &str,
+    catalog: Option<&catalog::Catalog>,
+) -> Result<NewResource, String> {
+    let kinds = new_kinds(parent);
+    let mut words = text.split_whitespace();
+    let kind = words.next().unwrap_or_default();
+    if !kinds.contains(&kind) {
+        return Err(format!("start with what to create: {}", kinds.join(", ")));
+    }
+    let name = words.next().ok_or("give it a name")?.to_owned();
+    validate_name(&name).map_err(|error| error.to_string())?;
+    let catalog = catalog.ok_or("the catalog is still loading")?;
+    Ok(match (kind, parent) {
+        ("organization", _) => NewResource::Organization { name },
+        ("user", _) => NewResource::User { name },
+        ("group", Some(Node::Organization(organization_id))) => NewResource::Group {
+            organization_id,
+            parent_group_id: None,
+            name,
+        },
+        ("group", Some(Node::Group(parent))) => NewResource::Group {
+            organization_id: catalog
+                .group(parent)
+                .ok_or("the group is gone")?
+                .organization_id,
+            parent_group_id: Some(parent),
+            name,
+        },
+        ("project", Some(Node::Organization(id))) => NewResource::Project {
+            owner: ProjectOwner::Organization(id),
+            name,
+        },
+        ("project", Some(Node::User(id))) => NewResource::Project {
+            owner: ProjectOwner::User(id),
+            name,
+        },
+        ("repository", Some(node)) => {
+            let project_id = match node {
+                Node::Project(id) => id,
+                Node::Repository(id) => {
+                    catalog
+                        .repository(id)
+                        .ok_or("the repository is gone")?
+                        .project_id
+                }
+                _ => return Err("a repository goes in a project".to_owned()),
+            };
+            let git_remote_url = words
+                .next()
+                .ok_or("give the repository its remote URL after its name")?
+                .parse()
+                .map_err(|_| "the remote is not a URL".to_owned())?;
+            let default_ref = words.next().map(|branch| {
+                if branch.starts_with("refs/") {
+                    branch.to_owned()
+                } else {
+                    format!("refs/heads/{branch}")
+                }
+            });
+            NewResource::Repository {
+                project_id,
+                name,
+                git_remote_url,
+                default_ref,
+            }
+        }
+        _ => return Err(format!("{kind} cannot go there")),
+    })
 }
 
 /// What the operator types to confirm a destructive `operation`.
@@ -2073,8 +2573,11 @@ fn change_history_keys(store: &Store, view: &ChangeView) -> Vec<ChangeLogEntryId
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
     use magentos_client::ApiError;
-    use magentos_contracts::{ChangeKind, MeResponse, Principal, TaskListItem, capability};
-    use magentos_ops::Operation;
+    use magentos_contracts::{
+        ChangeKind, Detachment, MeResponse, MoveReport, Principal, ProjectOwner, ResourceKind,
+        ResourceTreeNode, ResourceTreeResponse, TaskListItem, capability,
+    };
+    use magentos_ops::{NewResource, Operation};
     use uuid::Uuid;
 
     use super::{
@@ -2082,11 +2585,16 @@ mod tests {
         StreamStatus,
     };
     use crate::core::{
-        action::{Action, View},
+        action::{Action, Mode, View},
+        catalog::Node,
         fixtures::{
-            change, dead_letter, diff, entry, head, integration, issue, project, repository, task,
+            catalog, change, dead_letter, diff, entry, head, integration, issue, project,
+            project_agent, repository, task,
         },
-        query::{Answer, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList, TaskPages},
+        query::{
+            Answer, PlannedMove, Query, RepositoryIssues, RepositoryQueue, Scope, TaskList,
+            TaskPages,
+        },
     };
 
     /// `app` with one repository, which new tasks go to.
@@ -2862,6 +3370,226 @@ mod tests {
                 depends_on: schema.id
             }]
         );
+    }
+
+    /// `app` showing the catalog of [`fixtures::catalog`], its first row
+    /// selected.
+    fn in_catalog() -> App {
+        let mut app = app(&[capability::CATALOG_MANAGE], Vec::new());
+        app.store
+            .seed(Query::Catalog, Answer::Catalog(Box::new(catalog())));
+        app.store.seed(
+            Query::Agents(Scope::default()),
+            Answer::Agents(vec![project_agent(catalog().projects[0].id)]),
+        );
+        press(&mut app, &[Action::Show(View::Catalog)]);
+        app
+    }
+
+    /// Selects the catalog row named `name`.
+    fn select(app: &mut App, name: &str) {
+        press(app, &[Action::Top]);
+        while app
+            .store
+            .catalog()
+            .and_then(|catalog| catalog.name(app.selected_node().unwrap()))
+            != Some(name)
+        {
+            press(app, &[Action::Down]);
+        }
+    }
+
+    #[test]
+    fn the_catalog_creates_under_the_row_and_renames_it() {
+        let mut app = in_catalog();
+        assert_eq!(app.mode(), Mode::Catalog);
+        let acme = catalog().organizations[0].id;
+
+        let effects = type_in(&mut app, Action::NewChild, "project shop");
+        let renamed = type_in(&mut app, Action::Rename, "acme-corp");
+        let refused = type_in(&mut app, Action::NewChild, "repository web");
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::Create(NewResource::Project {
+                owner: ProjectOwner::Organization(acme),
+                name: "shop".to_owned(),
+            })]
+        );
+        assert_eq!(
+            runs(&renamed),
+            [&Operation::Rename {
+                resource: ResourceKind::Organization,
+                id: acme.0,
+                name: "acme-corp".to_owned(),
+            }]
+        );
+        assert!(runs(&refused).is_empty());
+        assert!(app.toast.as_ref().is_some_and(|toast| toast.error));
+    }
+
+    #[test]
+    fn a_repository_edit_sends_only_what_changed() {
+        let mut app = in_catalog();
+        // The repository `web` sits under the project `app`, after the group
+        // of the same name.
+        select(&mut app, "app");
+        select_next(&mut app, "web");
+        assert!(matches!(app.selected_node(), Some(Node::Repository(_))));
+
+        press(&mut app, &[Action::Edit]);
+        let Some(Prompt::Input { text, .. }) = &app.prompt else {
+            panic!("the edit prompt opens");
+        };
+        assert_eq!(
+            text,
+            "remote=https://example.com/web.git ref=main approvals=1 merge=merge"
+        );
+        type_in(
+            &mut app,
+            Action::Edit,
+            "remote=https://example.com/web.git ref=main approvals=2 merge=squash",
+        );
+
+        let Some(Prompt::Confirm { operation, .. }) = &app.prompt else {
+            panic!("an edit is confirmed");
+        };
+        assert_eq!(
+            operation,
+            &Operation::EditRepository {
+                repository_id: catalog().repositories[0].id,
+                git_remote_url: None,
+                default_ref: None,
+                required_approvals: Some(2),
+                merge_method: Some("squash".to_owned()),
+            }
+        );
+    }
+
+    /// Moves down until the row named `name`, starting below the selection.
+    fn select_next(app: &mut App, name: &str) {
+        while app
+            .store
+            .catalog()
+            .and_then(|catalog| catalog.name(app.selected_node().unwrap()))
+            != Some(name)
+        {
+            press(app, &[Action::Down]);
+        }
+    }
+
+    #[test]
+    fn a_move_reads_its_preview_and_detaches_only_what_it_showed() {
+        let mut app = in_catalog();
+        select(&mut app, "app");
+        let project = catalog().projects[0].id;
+        let alice = catalog().users[0].id;
+
+        type_in(&mut app, Action::Move, "user alice");
+        let planned = PlannedMove::Project(project, ProjectOwner::User(alice));
+        assert!(app.wanted().contains(&Query::MovePreview(planned.clone())));
+        let early = press(&mut app, &[Action::Input('y')]);
+        assert!(runs(&early).is_empty(), "nothing runs before the preview");
+
+        app.store.seed(
+            Query::MovePreview(planned),
+            Answer::MovePreview(MoveReport {
+                blockers: Vec::new(),
+                detached: vec![Detachment {
+                    resource: ResourceKind::Repository,
+                    id: catalog().repositories[0].id.0,
+                    name: "web".to_owned(),
+                    loses: "its connection github-acme".to_owned(),
+                }],
+            }),
+        );
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::MoveProject {
+                project_id: project,
+                owner: ProjectOwner::User(alice),
+                force: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_blocked_move_cannot_be_confirmed() {
+        let mut app = in_catalog();
+        select(&mut app, "app");
+        select_next(&mut app, "web");
+        let repository = catalog().repositories[0].id;
+        let project = catalog().projects[0].id;
+        type_in(&mut app, Action::Move, "app");
+        app.store.seed(
+            Query::MovePreview(PlannedMove::Repository(repository, project)),
+            Answer::MovePreview(MoveReport {
+                blockers: vec!["the repository is already in that project".to_owned()],
+                detached: Vec::new(),
+            }),
+        );
+
+        let effects = press(&mut app, &[Action::Input('y')]);
+
+        assert!(runs(&effects).is_empty());
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+    }
+
+    #[test]
+    fn deleting_a_row_forces_only_when_it_owns_something() {
+        let mut app = in_catalog();
+        select(&mut app, "app");
+        let project = catalog().projects[0].id;
+        press(&mut app, &[Action::Delete]);
+        assert!(
+            app.wanted()
+                .contains(&Query::Tree(ResourceKind::Project, project.0))
+        );
+        app.store.seed(
+            Query::Tree(ResourceKind::Project, project.0),
+            Answer::Tree(Box::new(ResourceTreeResponse {
+                root: ResourceTreeNode {
+                    resource: ResourceKind::Project,
+                    id: project.0,
+                    name: "app".to_owned(),
+                    children: vec![ResourceTreeNode {
+                        resource: ResourceKind::Repository,
+                        id: catalog().repositories[0].id.0,
+                        name: "web".to_owned(),
+                        children: Vec::new(),
+                    }],
+                },
+            })),
+        );
+
+        let mut actions: Vec<Action> = DESTRUCTIVE_WORD.chars().map(Action::Input).collect();
+        actions.push(Action::Submit);
+        let effects = press(&mut app, &actions);
+
+        assert_eq!(
+            runs(&effects),
+            [&Operation::Delete {
+                resource: ResourceKind::Project,
+                id: project.0,
+                name: "app".to_owned(),
+                force: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn enter_on_a_repository_shows_its_tasks() {
+        let mut app = in_catalog();
+        select(&mut app, "app");
+        select_next(&mut app, "web");
+
+        press(&mut app, &[Action::Open]);
+
+        assert_eq!(app.home().view, View::Tasks);
+        assert_eq!(app.scope.repository, Some(catalog().repositories[0].id));
+        assert_eq!(app.scope.project, Some(catalog().projects[0].id));
     }
 
     #[test]

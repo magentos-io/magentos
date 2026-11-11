@@ -12,7 +12,7 @@ use crate::{client::ApiClient, error::CliError};
 pub(crate) enum Command {
     /// Create a project.
     Create(create::Args),
-    /// Change a project's settings, such as its lease cap.
+    /// Rename a project or change its lease cap.
     Update(update::Args),
 }
 

@@ -61,6 +61,20 @@ A tab bar under the header switches between eight views, `1` to `8`:
   prefix>` makes the selected task wait on another and `:undepend <id prefix>`
   stops it; an agent cannot claim a task while it waits. See
   [Task dependencies](API.md#task-dependencies).
+- **Catalog** shows the whole catalog as a tree, whatever the scope: each
+  organisation with its groups, connections, and projects; each project with
+  its repositories (`main · 1 approval · merge · via github-acme`), how many
+  agents it has, and its own connections; then each user with what they own.
+  It has its own keys: `n` creates under the selected row (`project shop`,
+  `group web`, `repository web https://… main`, or a top-level `organization`
+  or `user`), `r` renames, `e` edits a project's lease cap or a repository's
+  remote, branch, approvals, and merge method (`key=value`, prefilled), `m`
+  moves a group, project, or repository (by name or ID prefix), `X` deletes,
+  and `⏎` narrows the console to the project or repository and shows its
+  tasks. A move shows what it would detach and a delete what it would take
+  before you confirm; see
+  [Organising the catalog](API.md#organising-the-catalog). Connections are
+  created with `magentos connections create`, which handles their credentials.
 
 Deeper screens replace the tab bar with where they are, such as
 `Home › e21b04d9  Reject stale epoch  [claimed]`:
@@ -142,7 +156,7 @@ where the agents and the worker should have got on alone.
 
 | Key | Action |
 |---|---|
-| `1` … `8` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph |
+| `1` … `9` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog |
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
 | `⏎` | Open the selected item |
@@ -163,12 +177,15 @@ where the agents and the worker should have got on alone.
 | `c` | Copy the commands that check the change's result out |
 | `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
 | `/` | Filter tasks |
-| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
+| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `catalog`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
 | `r` | Retry the last failed operation |
 | `ctrl-l` | Read everything on screen again |
 | `ctrl-r` | Follow live updates again after they stopped |
 | `?` | Help |
 | `q`, `ctrl-c` | Quit |
+
+In the catalog, `n`, `r`, `e`, `m`, `X`, and `⏎` act on the selected row
+instead (see *Catalog* above); every other key works as everywhere else.
 
 ## Acting safely
 
@@ -189,6 +206,11 @@ where the agents and the worker should have got on alone.
 - **Release is fenced.** The console sends the epoch it showed you. If an agent
   claimed the task since, the API answers `STALE_LEASE` and nothing is
   released (see [operator release](API.md#task-leases)).
+- **A move or delete shows what it takes.** Moving a project or repository
+  reads the API's preview first: what blocks the move, which it refuses to
+  confirm, and what it would detach, which `y` then detaches. Deleting a
+  catalog row lists what it owns, and goes with `--force` only when it owns
+  something. Until the preview is read, nothing can be confirmed.
 - **Retry is safe.** An operation that failed or whose outcome is unknown keeps
   its key, and `r` sends it again under the same key: the API replays the first
   outcome instead of acting twice. The key is also sent as `X-Request-Id`, so

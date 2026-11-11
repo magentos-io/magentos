@@ -21,6 +21,18 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, "/v1/organizations".to_owned()),
         (Method::GET, format!("/v1/organizations/{id}")),
         (Method::DELETE, format!("/v1/organizations/{id}")),
+        (Method::PATCH, format!("/v1/organizations/{id}")),
+        (Method::PATCH, format!("/v1/users/{id}")),
+        (Method::PATCH, format!("/v1/groups/{id}")),
+        (Method::POST, format!("/v1/groups/{id}/move")),
+        (Method::PATCH, format!("/v1/connections/{id}")),
+        (Method::GET, format!("/v1/projects/{id}/move?user_id={id}")),
+        (Method::POST, format!("/v1/projects/{id}/move")),
+        (
+            Method::GET,
+            format!("/v1/repositories/{id}/move?project_id={id}"),
+        ),
+        (Method::POST, format!("/v1/repositories/{id}/move")),
         (Method::GET, "/v1/users".to_owned()),
         (Method::POST, "/v1/users".to_owned()),
         (Method::GET, format!("/v1/users/{id}")),
@@ -828,7 +840,8 @@ async fn the_operator_sets_a_project_lease_cap_that_claims_and_renewals_follow(p
         json!({"max_lease_seconds": 1801}),
         json!({"max_lease_seconds": -1}),
         json!({"max_lease_seconds": "900"}),
-        json!({"max_lease_seconds": 900, "name": "renamed"}),
+        json!({"max_lease_seconds": 900, "owner": "someone"}),
+        json!({"name": "  "}),
     ] {
         let (status, error) = send(
             &world.app,

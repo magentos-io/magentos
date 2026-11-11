@@ -26,6 +26,7 @@ use crate::{auth::OperatorToken, state::AppState};
 
 mod agents;
 mod browser;
+mod catalog;
 mod changes;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.

@@ -37,6 +37,9 @@ pub mod capability {
     pub const TASK_REQUEUE: &str = "io.magentos.task.requeue";
     /// List the deliveries the worker gave up on, and send them back.
     pub const DELIVERY_MANAGE: &str = "io.magentos.delivery.manage";
+    /// Create, rename, edit, move, and delete organisations, users, groups,
+    /// projects, repositories, and connections.
+    pub const CATALOG_MANAGE: &str = "io.magentos.catalog.manage";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

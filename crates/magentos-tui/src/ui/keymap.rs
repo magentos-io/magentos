@@ -16,6 +16,8 @@ pub enum Scope {
     Tasks,
     /// Wherever a change is selected: the home and change screens.
     Changes,
+    /// The catalog view, whose keys come before the others.
+    Catalog,
 }
 
 impl Scope {
@@ -140,6 +142,13 @@ pub const NORMAL: &[Binding] = &[
         "which tasks wait on which",
         Everywhere,
     ),
+    key(
+        Char('9'),
+        Action::Show(View::Catalog),
+        "9",
+        "organisations, users, projects, repositories",
+        Everywhere,
+    ),
     key(Char('R'), Action::Release, "R", "release the lease", Tasks),
     key(
         Char('w'),
@@ -237,6 +246,40 @@ pub const NORMAL: &[Binding] = &[
     key(Char('h'), Action::Back, "", "", Everywhere),
 ];
 
+/// Bindings of the catalog view, which win over [`NORMAL`] there.
+pub const CATALOG_KEYS: &[Binding] = &[
+    key(
+        Char('n'),
+        Action::NewChild,
+        "n",
+        "new, under the row",
+        Scope::Catalog,
+    ),
+    key(Char('r'), Action::Rename, "r", "rename", Scope::Catalog),
+    key(
+        Char('e'),
+        Action::Edit,
+        "e",
+        "edit lease cap, remote, ref, policy",
+        Scope::Catalog,
+    ),
+    key(Char('m'), Action::Move, "m", "move", Scope::Catalog),
+    key(
+        Char('X'),
+        Action::Delete,
+        "X",
+        "delete, with what it owns",
+        Scope::Catalog,
+    ),
+    key(
+        KeyCode::Enter,
+        Action::Open,
+        "⏎",
+        "show its tasks",
+        Scope::Catalog,
+    ),
+];
+
 /// Whether running `action` counts as an intervention, as the key bar marks
 /// it with `◆`.
 pub fn intervenes(action: Action) -> bool {
@@ -267,13 +310,21 @@ pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
             Char(c) if !control => Some(Action::Input(c)),
             _ => None,
         },
-        Mode::Normal => NORMAL
-            .iter()
-            .find(|binding| {
-                binding.code == event.code
-                    && binding.modifiers.contains(KeyModifiers::CONTROL) == control
-            })
-            .map(|binding| binding.action),
+        Mode::Normal | Mode::Catalog => {
+            let first: &[Binding] = if mode == Mode::Catalog {
+                CATALOG_KEYS
+            } else {
+                &[]
+            };
+            first
+                .iter()
+                .chain(NORMAL)
+                .find(|binding| {
+                    binding.code == event.code
+                        && binding.modifiers.contains(KeyModifiers::CONTROL) == control
+                })
+                .map(|binding| binding.action)
+        }
     }
 }
 
@@ -281,7 +332,7 @@ pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use super::{NORMAL, action};
+    use super::{CATALOG_KEYS, NORMAL, action};
     use crate::core::action::{Action, Mode, View};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -324,11 +375,23 @@ mod tests {
 
     #[test]
     fn no_key_is_bound_twice() {
-        for (index, binding) in NORMAL.iter().enumerate() {
-            let twin = NORMAL[index + 1..]
-                .iter()
-                .find(|other| other.code == binding.code && other.modifiers == binding.modifiers);
-            assert!(twin.is_none(), "{:?} is bound twice", binding.code);
+        for table in [NORMAL, CATALOG_KEYS] {
+            for (index, binding) in table.iter().enumerate() {
+                let twin = table[index + 1..].iter().find(|other| {
+                    other.code == binding.code && other.modifiers == binding.modifiers
+                });
+                assert!(twin.is_none(), "{:?} is bound twice", binding.code);
+            }
         }
+    }
+
+    #[test]
+    fn the_catalog_keys_win_in_the_catalog_only() {
+        let r = press(KeyCode::Char('r'), KeyModifiers::NONE);
+        let j = press(KeyCode::Char('j'), KeyModifiers::NONE);
+
+        assert_eq!(action(Mode::Catalog, r), Some(Action::Rename));
+        assert_eq!(action(Mode::Normal, r), Some(Action::Retry));
+        assert_eq!(action(Mode::Catalog, j), Some(Action::Down));
     }
 }

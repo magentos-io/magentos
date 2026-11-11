@@ -1,3 +1,12 @@
+# [1.16.0](https://github.com/magentos-io/magentos/compare/v1.15.0...v1.16.0) (2026-11-11)
+
+
+### Features
+
+* **contracts:** export the review, dependency, and report types to ts ([94417d5](https://github.com/magentos-io/magentos/commit/94417d51786801fb2b035743f5c91df59b05eb0c))
+* **contracts:** give tasks, changes, agents, and tokens an mrn ([21b2791](https://github.com/magentos-io/magentos/commit/21b27911608ed05f0b328fa37de8ad0c879d4eea))
+* **web:** review changes, requeue tasks, and manage agents ([cc673d3](https://github.com/magentos-io/magentos/commit/cc673d34f35761705b229f8b42e562a2ff8a6d6c))
+
 # [1.15.0](https://github.com/magentos-io/magentos/compare/v1.14.0...v1.15.0) (2026-11-11)
 
 

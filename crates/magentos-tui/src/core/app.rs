@@ -3063,6 +3063,7 @@ mod tests {
     fn agent(id: magentos_contracts::AgentId, name: &str) -> magentos_contracts::AgentResponse {
         magentos_contracts::AgentResponse {
             id,
+            mrn: magentos_contracts::Mrn::new("agent", id.0),
             project_id: magentos_contracts::ProjectId(uuid::Uuid::new_v4()),
             name: name.to_owned(),
             harness: Some("cursor".to_owned()),

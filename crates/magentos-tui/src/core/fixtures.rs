@@ -26,9 +26,11 @@ pub fn now() -> DateTime<Utc> {
 /// A listed task created an hour ago, with a lease at epoch 2 that ends
 /// `lease_ends_in` seconds from [`now`], if any.
 pub fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListItem {
+    let task_id = Uuid::new_v4();
     TaskListItem {
         task: TaskResponse {
-            id: TaskId(Uuid::new_v4()),
+            id: TaskId(task_id),
+            mrn: Mrn::new("task", task_id),
             repository_id: RepositoryId(Uuid::new_v4()),
             title: title.to_owned(),
             base_sha: "a".repeat(40),
@@ -83,8 +85,10 @@ pub fn repository(project: ProjectId, name: &str) -> RepositoryResponse {
 
 /// A change of `task` proposed five minutes ago.
 pub fn change(task: TaskId, status: &str) -> ChangeResponse {
+    let id = Uuid::new_v4();
     ChangeResponse {
-        id: ChangeId(Uuid::new_v4()),
+        id: ChangeId(id),
+        mrn: Mrn::new("change", id),
         task_id: task,
         proposed_by: AgentId(Uuid::new_v4()),
         lease_epoch: 1,

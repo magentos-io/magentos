@@ -496,6 +496,7 @@ mod tests {
             Query::Agents(Scope::default()),
             Answer::Agents(vec![AgentResponse {
                 id: AgentId(holder.0),
+                mrn: magentos_contracts::Mrn::new("agent", holder.0),
                 project_id: ProjectId(Uuid::new_v4()),
                 name: "cursor-1".to_owned(),
                 harness: None,
@@ -608,6 +609,7 @@ mod tests {
             Query::Changes(task_id),
             Answer::Changes(vec![ChangeResponse {
                 id: ChangeId(Uuid::new_v4()),
+                mrn: magentos_contracts::Mrn::new("change", Uuid::new_v4()),
                 task_id,
                 proposed_by: AgentId(Uuid::new_v4()),
                 lease_epoch: 2,

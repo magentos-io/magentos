@@ -151,6 +151,7 @@ pub const MRN_PREFIX: &str = "mrn:io.magentos:";
 /// Stable public Magentos resource name, `mrn:io.magentos:{resource}:{uuid}`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Mrn(String);
 
@@ -750,6 +751,8 @@ pub struct TaskExternalLinkResponse {
 pub struct TaskResponse {
     /// Stable task identifier.
     pub id: TaskId,
+    /// Public resource name of the task.
+    pub mrn: Mrn,
     /// Repository containing the task's baseline.
     pub repository_id: RepositoryId,
     /// Concise work description.

@@ -387,6 +387,7 @@ impl From<AgentRow> for AgentResponse {
     fn from(row: AgentRow) -> Self {
         Self {
             id: AgentId(row.id),
+            mrn: magentos_contracts::Mrn::new("agent", row.id),
             project_id: ProjectId(row.project_id),
             name: row.name,
             harness: row.harness,
@@ -411,6 +412,7 @@ impl From<TokenRow> for AgentTokenResponse {
     fn from(row: TokenRow) -> Self {
         Self {
             id: AgentTokenId(row.id),
+            mrn: magentos_contracts::Mrn::new("agent_token", row.id),
             agent_id: AgentId(row.agent_id),
             prefix: row.prefix,
             created_at: row.created_at,

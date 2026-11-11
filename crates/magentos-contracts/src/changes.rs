@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AgentId, ChangeId, ProjectId, RepositoryId, TaskId, UserId, ValidationError, validate_git_sha,
-    validate_lease_epoch,
+    AgentId, ChangeId, Mrn, ProjectId, RepositoryId, TaskId, UserId, ValidationError,
+    validate_git_sha, validate_lease_epoch,
 };
 
 /// Longest accepted branch name, in bytes.
@@ -40,6 +40,8 @@ pub struct ProposeChangeRequest {
 pub struct ChangeResponse {
     /// Stable change identifier.
     pub id: ChangeId,
+    /// Public resource name of the change.
+    pub mrn: Mrn,
     /// Task the change belongs to.
     pub task_id: TaskId,
     /// Agent that proposed the change.

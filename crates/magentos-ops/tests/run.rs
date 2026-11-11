@@ -26,7 +26,8 @@ async fn each_operation_calls_its_route_with_the_key() {
     let server = MockServer::start().await;
     let task = Uuid::new_v4();
     let task_json = json!({
-        "id": task, "repository_id": Uuid::new_v4(), "title": "t", "base_sha": "a".repeat(40),
+        "id": task, "mrn": format!("mrn:io.magentos:task:{task}"),
+        "repository_id": Uuid::new_v4(), "title": "t", "base_sha": "a".repeat(40),
         "status": "ready", "version": 2, "created_at": "2026-11-10T10:00:00Z",
     });
     let deleted = json!({"resource": "task", "id": task, "forced": false});

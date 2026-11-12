@@ -80,6 +80,8 @@ as; it is sent as `X-Magentos-User`, a label for the change log only (see
 | Change log | `g l` | Every write with its actor, transaction, and request; filters by actor kind, table, and resource; new commits arrive at the top, `Space` pauses; the selected entry shows its row before and after; export as JSONL |
 | Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
 | Agents | `g a` | The project's agents with what each is doing (working, silent, lease expired, awaiting review, idle, disabled), the task it holds, and a button to disable it; operator token only |
+| Code | `g r` | A repository's directories and files, read from its Git host at one commit: pick a repository, name a branch or a commit, click through the tree, read a file with numbered lines. A change's detail links to the code at its result; operator token only |
+| Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub* authorizes at GitHub and returns to the console; each GitHub connection lists the repositories it reaches and registers one in a click; operator token only |
 | Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
 
 `Ctrl K` opens the command palette (pages, tasks, changes, sign out), `Ctrl B`
@@ -90,6 +92,32 @@ link shows what its sender saw.
 
 The project comes from the header. An operator with several projects picks
 one; the choice is remembered in the browser.
+
+## Connecting GitHub and reading code
+
+*Connect GitHub* asks the API to start an OAuth authorization as the web
+client, then sends the browser to GitHub. GitHub returns to
+`<console origin>/oauth/callback`, a page that hands the one-time `state` and
+`code` to the API; the API exchanges them for a token and keeps it encrypted.
+No token reaches the page. The connection is owned by the project, the
+narrowest owner its repositories may use.
+
+This needs the web OAuth App described in
+[Connections](CONNECTIONS.md#web-console): its callback must be exactly
+`<console origin>/oauth/callback`, and the API needs
+`MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID`, `..._CLIENT_SECRET`, and
+`..._REDIRECT_URI`. Without them the button answers with what is missing. The
+session lives in the tab's `sessionStorage`, which survives the trip to GitHub
+and back in the same tab.
+
+The Code screen asks the API for one directory or one file at a time
+([Reading a repository's code](API.md#reading-a-repositorys-code)); nothing is
+cloned or stored. The first read resolves a branch to a commit and shows it
+(`@ a1b2c3d`); every click after reads that commit, so the files belong to one
+tree even if the branch moves. *Latest* reads the branch again. A file over
+1 MiB, or one that is not text, is described instead of shown, and links and
+submodules are listed but never opened. Only the lines in view are drawn, so a
+large file stays quick.
 
 ## Acting safely
 

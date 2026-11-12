@@ -5,8 +5,12 @@
 //! branch name and commit is validated before a request is built.
 
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
-use magentos_contracts::{ValidationError, validate_branch_name, validate_git_sha};
+use magentos_contracts::{
+    CodeEntryKind, CodeOmitted, ValidationError, validate_branch_name, validate_code_path,
+    validate_git_sha,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use url::Url;
@@ -16,8 +20,9 @@ use super::{
 };
 use crate::{
     BaseRelation, BranchInspection, ChangedFile, CheckConclusion, CheckRun, CheckStatus,
-    ComparedCommit, Comparison, GitHostAdapter, MergeMethod, MergeOutcome, NewPullRequest,
-    ProviderError, PullRequest, PullRequestState, TrackerContext,
+    ComparedCommit, Comparison, Directory, DirectoryEntry, FileContent, GitHostAdapter,
+    MergeMethod, MergeOutcome, NewPullRequest, ProviderError, PullRequest, PullRequestState,
+    TrackerContext,
 };
 
 const CHECK_RUNS_PER_PAGE: u32 = 100;
@@ -27,6 +32,8 @@ const MAX_CHECK_RUN_PAGES: u32 = 5;
 const MAX_TITLE_CHARS: usize = 256;
 /// Files GitHub lists in one comparison; it leaves out the rest.
 const MAX_COMPARED_FILES: usize = 300;
+/// Entries GitHub lists for one directory; it leaves out the rest.
+const MAX_DIRECTORY_ENTRIES: usize = 1000;
 
 #[async_trait]
 impl GitHostAdapter for GithubAdapter {
@@ -261,6 +268,111 @@ impl GitHostAdapter for GithubAdapter {
         comparison_from_json(&body)
     }
 
+    async fn read_directory(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+        path: &str,
+    ) -> Result<Directory, ProviderError> {
+        let body = self
+            .read_contents(context, target, commit_sha, path)
+            .await?;
+        let Value::Array(listed) = &body else {
+            return Err(ProviderError::InvalidRequest(
+                "the path is a file, not a directory".into(),
+            ));
+        };
+        let mut entries = listed
+            .iter()
+            .map(directory_entry_from_json)
+            .collect::<Result<Vec<_>, ProviderError>>()?;
+        entries.sort_by_key(|entry| {
+            (
+                entry.kind != CodeEntryKind::Directory,
+                entry.name.to_lowercase(),
+                entry.name.clone(),
+            )
+        });
+        Ok(Directory {
+            truncated: entries.len() >= MAX_DIRECTORY_ENTRIES,
+            entries,
+        })
+    }
+
+    async fn read_file(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<FileContent, ProviderError> {
+        if path.is_empty() {
+            return Err(ProviderError::InvalidRequest(
+                "the path is a directory, not a file".into(),
+            ));
+        }
+        let body = self
+            .read_contents(context, target, commit_sha, path)
+            .await?;
+        if body.is_array() {
+            return Err(ProviderError::InvalidRequest(
+                "the path is a directory, not a file".into(),
+            ));
+        }
+        match string_field(&body, "type")? {
+            "file" => {}
+            "dir" => {
+                return Err(ProviderError::InvalidRequest(
+                    "the path is a directory, not a file".into(),
+                ));
+            }
+            other => {
+                return Err(ProviderError::InvalidRequest(format!(
+                    "the path is a {other}, not a file"
+                )));
+            }
+        }
+        let sha = string_field(&body, "sha")?.to_owned();
+        let size = body
+            .get("size")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| malformed("size"))?;
+        let omit = |omitted| FileContent {
+            sha: sha.clone(),
+            size,
+            content: None,
+            omitted: Some(omitted),
+        };
+        // Beyond one megabyte GitHub sends no content at all.
+        if size > max_bytes {
+            return Ok(omit(CodeOmitted::TooLarge));
+        }
+        if body.get("encoding").and_then(Value::as_str) != Some("base64") {
+            return Err(malformed("base64 content"));
+        }
+        let encoded: String = string_field(&body, "content")?
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        let bytes = STANDARD
+            .decode(encoded)
+            .map_err(|_| ProviderError::Upstream("the file content is not valid base64".into()))?;
+        if bytes.len() as u64 > max_bytes {
+            return Ok(omit(CodeOmitted::TooLarge));
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => Ok(FileContent {
+                sha,
+                size,
+                content: Some(text),
+                omitted: None,
+            }),
+            _ => Ok(omit(CodeOmitted::Binary)),
+        }
+    }
+
     async fn merge_pull_request(
         &self,
         context: &TrackerContext,
@@ -404,6 +516,57 @@ fn comparison_from_json(value: &Value) -> Result<Comparison, ProviderError> {
         truncated: files.len() >= MAX_COMPARED_FILES,
         commits,
         files,
+    })
+}
+
+impl GithubAdapter {
+    /// Calls the contents API for `path` at `commit_sha`. The answer is a list
+    /// for a directory and an object for anything else.
+    async fn read_contents(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+        path: &str,
+    ) -> Result<Value, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        validate_git_sha(commit_sha).map_err(invalid)?;
+        validate_code_path(path).map_err(invalid)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+
+        let mut segments = vec!["repos", owner, repository, "contents"];
+        if !path.is_empty() {
+            segments.extend(path.split('/'));
+        }
+        let mut url = endpoint(&root, &segments)?;
+        url.query_pairs_mut().append_pair("ref", commit_sha);
+        self.http.send(self.request(context, url)?).await?.json()
+    }
+}
+
+fn directory_entry_from_json(value: &Value) -> Result<DirectoryEntry, ProviderError> {
+    let kind = match string_field(value, "type")? {
+        "file" => CodeEntryKind::File,
+        "dir" => CodeEntryKind::Directory,
+        "symlink" => CodeEntryKind::Symlink,
+        "submodule" => CodeEntryKind::Submodule,
+        other => {
+            return Err(ProviderError::Upstream(format!(
+                "unknown directory entry type {other}"
+            )));
+        }
+    };
+    Ok(DirectoryEntry {
+        name: string_field(value, "name")?.to_owned(),
+        path: string_field(value, "path")?.to_owned(),
+        kind,
+        size: match kind {
+            CodeEntryKind::File | CodeEntryKind::Symlink => {
+                value.get("size").and_then(Value::as_u64)
+            }
+            CodeEntryKind::Directory | CodeEntryKind::Submodule => None,
+        },
+        sha: string_field(value, "sha")?.to_owned(),
     })
 }
 
@@ -1247,5 +1410,341 @@ mod tests {
 
         assert!(matches!(error, ProviderError::InvalidRequest(_)));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    async fn mount_contents(server: &MockServer, route: &str, response: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/app/contents{route}")))
+            .and(query_param("ref", BASE))
+            .and(header("authorization", "Bearer tok"))
+            .respond_with(response)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    fn entry(name: &str, kind: &str) -> Value {
+        json!({
+            "name": name,
+            "path": format!("src/{name}"),
+            "type": kind,
+            "size": if kind == "dir" { 0 } else { 12 },
+            "sha": "c".repeat(40),
+        })
+    }
+
+    fn file_json(content: &str, size: u64) -> Value {
+        json!({
+            "type": "file",
+            "name": "lib.rs",
+            "path": "src/lib.rs",
+            "sha": "d".repeat(40),
+            "size": size,
+            "encoding": "base64",
+            "content": content,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_directory_lists_its_folders_first_then_files_by_name() {
+        let server = MockServer::start().await;
+        mount_contents(
+            &server,
+            "/src",
+            ResponseTemplate::new(200).set_body_json(json!([
+                entry("b.rs", "file"),
+                entry("z", "dir"),
+                entry("A.rs", "file"),
+                entry("link", "symlink"),
+                entry("vendor", "submodule"),
+            ])),
+        )
+        .await;
+
+        let directory = adapter()
+            .read_directory(&context(&server), "acme/app", BASE, "src")
+            .await
+            .unwrap();
+
+        let names: Vec<_> = directory.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["z", "A.rs", "b.rs", "link", "vendor"].map(String::from)[..]
+        );
+        assert!(!directory.truncated);
+        let folder = &directory.entries[0];
+        assert_eq!(folder.kind, magentos_contracts::CodeEntryKind::Directory);
+        assert_eq!(folder.size, None);
+        assert_eq!(directory.entries[2].size, Some(12));
+    }
+
+    #[tokio::test]
+    async fn the_root_is_read_without_a_path() {
+        let server = MockServer::start().await;
+        mount_contents(
+            &server,
+            "",
+            ResponseTemplate::new(200).set_body_json(json!([entry("README.md", "file")])),
+        )
+        .await;
+
+        let directory = adapter()
+            .read_directory(&context(&server), "acme/app", BASE, "")
+            .await
+            .unwrap();
+
+        assert_eq!(directory.entries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_directory_at_the_host_limit_is_reported_as_truncated() {
+        let server = MockServer::start().await;
+        let listed: Vec<Value> = (0..1000).map(|i| entry(&format!("f{i}"), "file")).collect();
+        mount_contents(
+            &server,
+            "/src",
+            ResponseTemplate::new(200).set_body_json(listed),
+        )
+        .await;
+
+        let directory = adapter()
+            .read_directory(&context(&server), "acme/app", BASE, "src")
+            .await
+            .unwrap();
+
+        assert!(directory.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_decoded_from_the_hosts_wrapped_base64() {
+        let server = MockServer::start().await;
+        // "fn main() {}\n" as GitHub sends it: base64 wrapped with line breaks.
+        mount_contents(
+            &server,
+            "/src/lib.rs",
+            ResponseTemplate::new(200).set_body_json(file_json("Zm4gbWFp\nbigpIHt9Cg==\n", 13)),
+        )
+        .await;
+
+        let file = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "src/lib.rs", 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(file.content.as_deref(), Some("fn main() {}\n"));
+        assert_eq!(file.omitted, None);
+        assert_eq!(file.size, 13);
+        assert_eq!(file.sha, "d".repeat(40));
+    }
+
+    #[tokio::test]
+    async fn a_file_over_the_limit_is_described_without_reading_its_content() {
+        let server = MockServer::start().await;
+        let mut body = file_json("", 5_000_000);
+        body["encoding"] = json!("none");
+        mount_contents(
+            &server,
+            "/src/lib.rs",
+            ResponseTemplate::new(200).set_body_json(body),
+        )
+        .await;
+
+        let file = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "src/lib.rs", 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(file.content, None);
+        assert_eq!(
+            file.omitted,
+            Some(magentos_contracts::CodeOmitted::TooLarge)
+        );
+        assert_eq!(file.size, 5_000_000);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_text_is_marked_binary() {
+        for encoded in [
+            // A NUL byte, as in most binary formats.
+            "AAEC", // 0xff 0xfe, which is not UTF-8.
+            "//4=",
+        ] {
+            let server = MockServer::start().await;
+            mount_contents(
+                &server,
+                "/src/lib.rs",
+                ResponseTemplate::new(200).set_body_json(file_json(encoded, 3)),
+            )
+            .await;
+
+            let file = adapter()
+                .read_file(&context(&server), "acme/app", BASE, "src/lib.rs", 1024)
+                .await
+                .unwrap();
+
+            assert_eq!(file.content, None, "{encoded}");
+            assert_eq!(file.omitted, Some(magentos_contracts::CodeOmitted::Binary));
+        }
+    }
+
+    #[tokio::test]
+    async fn content_that_expands_past_the_limit_is_not_returned() {
+        let server = MockServer::start().await;
+        // The host claims 3 bytes but sends more than the limit allows.
+        mount_contents(
+            &server,
+            "/src/lib.rs",
+            ResponseTemplate::new(200).set_body_json(file_json("YWJjZGVmZ2g=", 3)),
+        )
+        .await;
+
+        let file = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "src/lib.rs", 4)
+            .await
+            .unwrap();
+
+        assert_eq!(file.content, None);
+        assert_eq!(
+            file.omitted,
+            Some(magentos_contracts::CodeOmitted::TooLarge)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_wrong_kind_of_path_is_a_validation_error() {
+        let server = MockServer::start().await;
+        mount_contents(
+            &server,
+            "/src",
+            ResponseTemplate::new(200).set_body_json(json!([entry("a.rs", "file")])),
+        )
+        .await;
+        let error = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "src", 1024)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::InvalidRequest(_)),
+            "{error:?}"
+        );
+
+        let server = MockServer::start().await;
+        mount_contents(
+            &server,
+            "/src/lib.rs",
+            ResponseTemplate::new(200).set_body_json(file_json("YQ==", 1)),
+        )
+        .await;
+        let error = adapter()
+            .read_directory(&context(&server), "acme/app", BASE, "src/lib.rs")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::InvalidRequest(_)),
+            "{error:?}"
+        );
+
+        let server = MockServer::start().await;
+        let mut link = file_json("", 0);
+        link["type"] = json!("symlink");
+        mount_contents(
+            &server,
+            "/src/lib.rs",
+            ResponseTemplate::new(200).set_body_json(link),
+        )
+        .await;
+        let error = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "src/lib.rs", 1024)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::InvalidRequest(_)),
+            "{error:?}"
+        );
+
+        // The root is a directory, so reading it as a file asks nothing.
+        let server = MockServer::start().await;
+        let error = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "", 1024)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::InvalidRequest(_)),
+            "{error:?}"
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_missing_path_is_not_found() {
+        let server = MockServer::start().await;
+        mount_contents(
+            &server,
+            "/nowhere",
+            ResponseTemplate::new(404).set_body_json(json!({"message": "Not Found"})),
+        )
+        .await;
+
+        let error = adapter()
+            .read_directory(&context(&server), "acme/app", BASE, "nowhere")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProviderError::NotFound), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn unsafe_code_paths_and_refs_are_refused_without_a_request() {
+        let server = MockServer::start().await;
+        let adapter = adapter();
+        let context = context(&server);
+
+        for (target, commit, path) in [
+            ("acme/app", BASE, "../secret"),
+            ("acme/app", BASE, "/etc/passwd"),
+            ("acme/app", BASE, "src//lib.rs"),
+            ("acme/app", BASE, "src/./lib.rs"),
+            // A branch name is not a commit: only a SHA pins the tree.
+            ("acme/app", "main", "src"),
+            ("acme/app", "not-a-sha", "src"),
+            ("acme/../app", BASE, "src"),
+        ] {
+            let error = adapter
+                .read_directory(&context, target, commit, path)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ProviderError::InvalidRequest(_)),
+                "{target} {commit} {path}: {error:?}"
+            );
+            let error = adapter
+                .read_file(&context, target, commit, path, 1024)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ProviderError::InvalidRequest(_)),
+                "{target} {commit} {path}: {error:?}"
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn path_segments_are_percent_encoded_and_never_reach_another_route() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/contents/dir%20x/a%3Fb%23c.rs"))
+            .and(query_param("ref", BASE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(file_json("YQ==", 1)))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let file = adapter()
+            .read_file(&context(&server), "acme/app", BASE, "dir x/a?b#c.rs", 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(file.content.as_deref(), Some("a"));
     }
 }

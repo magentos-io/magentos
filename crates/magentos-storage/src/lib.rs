@@ -26,12 +26,13 @@ use magentos_contracts::{
     AgentId, AgentPrincipal, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod,
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    CreateUserRequest, DeleteResourceResponse, LeaseResponse, OrganizationId, OrganizationResponse,
-    ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    RepositoryResponse, ResourceKind, ResourceTreeNode, ResourceTreeResponse,
-    SetRepositoryConnectionRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagSelector, TaskCursor, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem,
-    TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
+    CreateUserRequest, DeleteResourceResponse, LeaseResponse, OAuthClient, OrganizationId,
+    OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
+    ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagSelector, TaskCursor,
+    TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem, TaskRepositoryResponse,
+    TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
     validate_update_project,
 };
 use magentos_domain::TaskStatus;
@@ -48,6 +49,9 @@ const USER_CREATE_SCOPE: &str = "users.create";
 const CONNECTION_CREATE_SCOPE: &str = "connections.create";
 const OAUTH_START_SCOPE: &str = "connections.oauth.start";
 const OAUTH_CONSUME_SCOPE: &str = "connections.oauth.consume";
+const OAUTH_DEVICE_START_SCOPE: &str = "connections.oauth.device.start";
+const OAUTH_DEVICE_POLL_SCOPE: &str = "connections.oauth.device.poll";
+const OAUTH_DEVICE_COMPLETE_SCOPE: &str = "connections.oauth.device.complete";
 const PROJECT_CREATE_SCOPE: &str = "projects.create";
 const PROJECT_UPDATE_SCOPE: &str = "projects.update";
 const REPOSITORY_CREATE_SCOPE: &str = "repositories.create";
@@ -81,7 +85,7 @@ pub struct OAuthProviderConfiguration {
     pub token_url: Url,
     /// Requested OAuth scopes.
     pub scopes: Vec<String>,
-    /// Registered local callback URL.
+    /// Registered callback URL of the client that starts the flow.
     pub redirect_uri: Url,
 }
 
@@ -91,6 +95,29 @@ pub struct PendingOAuthAuthorization {
     pub connection: CreateConnectionRequest,
     /// PKCE verifier associated with the authorization request.
     pub code_verifier: String,
+    /// Client that started the flow, whose redirect URI the exchange must repeat.
+    pub client: OAuthClient,
+}
+
+/// A device authorization the API may ask the provider about.
+pub struct PendingDeviceAuthorization {
+    /// Connection metadata that receives the access token.
+    pub connection: CreateConnectionRequest,
+    /// The provider's device code, which never leaves the API.
+    pub device_code: String,
+    /// Seconds the provider asks between polls.
+    pub interval: u32,
+}
+
+/// Whether a poll may go to the provider now.
+pub enum DevicePoll {
+    /// The previous poll was too recent; ask again after `interval` seconds.
+    TooSoon {
+        /// Seconds to wait.
+        interval: u32,
+    },
+    /// Ask the provider.
+    Ready(PendingDeviceAuthorization),
 }
 
 /// A connection's decrypted credential for server-side provider calls.
@@ -820,8 +847,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO oauth_authorizations
                 (state_hash, user_id, organization_id, project_id, provider, name, provider_config,
-                 code_verifier_secret_id, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(mins => $9))",
+                 code_verifier_secret_id, client, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(mins => $10))",
         )
         .bind(state_hash)
         .bind(user_id)
@@ -831,6 +858,7 @@ impl Store {
         .bind(request.name)
         .bind(Json(request.provider_config))
         .bind(verifier_secret_id)
+        .bind(request.client.as_str())
         .bind(OAUTH_AUTHORIZATION_TTL_MINUTES as i32)
         .execute(&mut *transaction)
         .await?;
@@ -862,7 +890,7 @@ impl Store {
         let mut transaction = self.begin_change(OAUTH_CONSUME_SCOPE).await?;
         let row = sqlx::query_as::<_, OAuthAuthorizationRow>(
             "SELECT user_id, organization_id, project_id, provider, name, provider_config,
-                    code_verifier_secret_id
+                    code_verifier_secret_id, client
              FROM oauth_authorizations
              WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > now()
              FOR UPDATE",
@@ -892,19 +920,25 @@ impl Store {
                 credential: None,
             },
             code_verifier,
+            client: OAuthClient::from_stored(&row.client)
+                .ok_or(StorageError::OAuthAuthorizationInvalid)?,
         })
     }
 
     /// Looks up a database-managed OAuth provider configuration.
+    ///
+    /// `key` is the provider's name, or the provider's name and a client
+    /// joined by an underscore for a client other than the command line,
+    /// such as `github_web`.
     pub async fn oauth_provider_configuration(
         &self,
-        provider: &ConnectionProvider,
+        key: &str,
     ) -> Result<Option<OAuthProviderConfiguration>, StorageError> {
         let row = sqlx::query_as::<_, OAuthProviderConfigurationRow>(
             "SELECT client_id, client_secret_id, authorization_url, token_url, scopes, redirect_uri
              FROM oauth_provider_configurations WHERE provider = $1",
         )
-        .bind(provider.as_str())
+        .bind(key)
         .fetch_optional(&self.pool)
         .await?;
         let Some(row) = row else {
@@ -939,6 +973,162 @@ impl Store {
                 .parse()
                 .map_err(StorageError::InvalidOAuthUrl)?,
         }))
+    }
+
+    /// Records a device authorization the provider just issued.
+    ///
+    /// The provider's device code is encrypted and never returned: the caller
+    /// polls with the id this returns.
+    pub async fn start_device_authorization(
+        &self,
+        request: StartDeviceAuthorizationRequest,
+        device_code: &str,
+        interval: u32,
+        expires_in: u32,
+    ) -> Result<Uuid, StorageError> {
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        ensure_connection_owner_exists(&self.pool, &request.owner).await?;
+
+        let id = Uuid::new_v4();
+        let secret_id = Uuid::new_v4();
+        let (user_id, organization_id, project_id) = connection_owner_ids(&request.owner);
+        let encrypted = secret_cipher.encrypt(device_code.as_bytes())?;
+        let mut transaction = self.begin_change(OAUTH_DEVICE_START_SCOPE).await?;
+        insert_encrypted_secret(
+            &mut transaction,
+            secret_id,
+            encrypted,
+            secret_cipher.key_version(),
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO oauth_device_authorizations
+                (id, user_id, organization_id, project_id, provider, name, provider_config,
+                 device_code_secret_id, interval_seconds, next_poll_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                     now() + make_interval(secs => $9), now() + make_interval(secs => $10))",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(organization_id)
+        .bind(project_id)
+        .bind(request.provider.as_str())
+        .bind(request.name)
+        .bind(Json(request.provider_config))
+        .bind(secret_id)
+        .bind(interval as i32)
+        .bind(expires_in as f64)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(id)
+    }
+
+    /// Decides whether the provider may be asked about a device authorization
+    /// now, and reserves the next interval if so.
+    ///
+    /// The reservation is what stops two pollers, or one eager one, from asking
+    /// the provider more often than it allows.
+    pub async fn begin_device_poll(&self, id: Uuid) -> Result<DevicePoll, StorageError> {
+        let secret_cipher = self
+            .secret_cipher
+            .as_ref()
+            .ok_or(StorageError::SecretCipherNotConfigured)?;
+        let mut transaction = self.begin_change(OAUTH_DEVICE_POLL_SCOPE).await?;
+        let row = sqlx::query_as::<_, OAuthDeviceAuthorizationRow>(
+            "SELECT user_id, organization_id, project_id, provider, name, provider_config,
+                    device_code_secret_id, interval_seconds, next_poll_at > now() AS waiting
+             FROM oauth_device_authorizations
+             WHERE id = $1 AND expires_at > now()
+             FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(StorageError::OAuthAuthorizationInvalid)?;
+        if row.waiting {
+            return Ok(DevicePoll::TooSoon {
+                interval: row.interval_seconds as u32,
+            });
+        }
+        sqlx::query(
+            "UPDATE oauth_device_authorizations
+             SET next_poll_at = now() + make_interval(secs => interval_seconds)
+             WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+        let secret = load_encrypted_secret(&mut transaction, row.device_code_secret_id).await?;
+        transaction.commit().await?;
+        let device_code = String::from_utf8(secret_cipher.decrypt(&secret)?)
+            .map_err(|_| StorageError::InvalidSecretEncoding)?;
+        Ok(DevicePoll::Ready(PendingDeviceAuthorization {
+            connection: CreateConnectionRequest {
+                owner: connection_owner_from_ids(row.user_id, row.organization_id, row.project_id)?,
+                provider: ConnectionProvider::new(row.provider)
+                    .map_err(|_| StorageError::InvalidConnection)?,
+                auth_method: ConnectionAuthMethod::OAuth,
+                name: row.name,
+                provider_config: row.provider_config.0,
+                credential: None,
+            },
+            device_code,
+            interval: row.interval_seconds as u32,
+        }))
+    }
+
+    /// Lengthens the polling interval after the provider asked to slow down.
+    pub async fn slow_down_device_authorization(
+        &self,
+        id: Uuid,
+        interval: u32,
+    ) -> Result<(), StorageError> {
+        let mut transaction = self.begin_change(OAUTH_DEVICE_POLL_SCOPE).await?;
+        sqlx::query(
+            "UPDATE oauth_device_authorizations
+             SET interval_seconds = LEAST(GREATEST(interval_seconds, $2), 60),
+                 next_poll_at = now() + make_interval(secs => LEAST(GREATEST(interval_seconds, $2), 60))
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(interval as i32)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Ends a device authorization that was refused or expired at the provider.
+    pub async fn abandon_device_authorization(&self, id: Uuid) -> Result<(), StorageError> {
+        let mut transaction = self.begin_change(OAUTH_DEVICE_COMPLETE_SCOPE).await?;
+        delete_device_authorization(&mut transaction, id).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Claims a device authorization and stores the connection it produced, in
+    /// one transaction.
+    ///
+    /// Claiming deletes the row, so of two polls that both obtained a token
+    /// only one creates a connection; the other is told the authorization is
+    /// no longer valid.
+    pub async fn complete_device_authorization(
+        &self,
+        id: Uuid,
+        request: CreateConnectionRequest,
+    ) -> Result<ConnectionResponse, StorageError> {
+        self.ensure_connection_owner(&request).await?;
+        let mut transaction = self.begin_change(OAUTH_DEVICE_COMPLETE_SCOPE).await?;
+        if !delete_device_authorization(&mut transaction, id).await? {
+            return Err(StorageError::OAuthAuthorizationInvalid);
+        }
+        let response = self.insert_connection(&mut transaction, request).await?;
+        transaction.commit().await?;
+        Ok(response)
     }
 
     /// Persists a new project and returns its server-assigned identity.
@@ -2986,6 +3176,28 @@ struct ConnectionCredentialRow {
     wrapping_nonce: Option<Vec<u8>>,
 }
 
+/// Deletes a device authorization and its encrypted device code. Reports
+/// whether the row existed.
+async fn delete_device_authorization(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<bool, StorageError> {
+    let secret_id = sqlx::query_scalar::<_, Uuid>(
+        "DELETE FROM oauth_device_authorizations WHERE id = $1 RETURNING device_code_secret_id",
+    )
+    .bind(id)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some(secret_id) = secret_id else {
+        return Ok(false);
+    };
+    sqlx::query("DELETE FROM encrypted_secrets WHERE id = $1")
+        .bind(secret_id)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(true)
+}
+
 #[derive(FromRow)]
 struct OAuthAuthorizationRow {
     user_id: Option<Uuid>,
@@ -2995,6 +3207,20 @@ struct OAuthAuthorizationRow {
     name: String,
     provider_config: Json<serde_json::Value>,
     code_verifier_secret_id: Uuid,
+    client: String,
+}
+
+#[derive(FromRow)]
+struct OAuthDeviceAuthorizationRow {
+    user_id: Option<Uuid>,
+    organization_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+    provider: String,
+    name: String,
+    provider_config: Json<serde_json::Value>,
+    device_code_secret_id: Uuid,
+    interval_seconds: i32,
+    waiting: bool,
 }
 
 #[derive(FromRow)]

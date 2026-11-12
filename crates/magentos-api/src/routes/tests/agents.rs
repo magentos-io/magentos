@@ -61,6 +61,8 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, format!("/v1/connections/{id}/discover")),
         (Method::GET, format!("/v1/connections/{id}/issues")),
         (Method::POST, "/v1/connections/oauth/authorize".to_owned()),
+        (Method::POST, "/v1/connections/oauth/device".to_owned()),
+        (Method::POST, "/v1/connections/oauth/device/poll".to_owned()),
         (Method::GET, "/v1/tasks".to_owned()),
         (Method::POST, "/v1/tasks".to_owned()),
         (Method::GET, format!("/v1/tasks/{id}")),

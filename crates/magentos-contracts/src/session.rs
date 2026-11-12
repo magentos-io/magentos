@@ -23,6 +23,8 @@ pub mod capability {
     pub const TASK_RELEASE_ANY: &str = "io.magentos.task.release_any";
     /// Read proposed changes.
     pub const CHANGE_READ: &str = "io.magentos.change.read";
+    /// Browse a repository's directories and files on its Git host.
+    pub const CODE_READ: &str = "io.magentos.code.read";
     /// Propose a change for a leased task.
     pub const CHANGE_PROPOSE: &str = "io.magentos.change.propose";
     /// Approve or reject a change, and set a repository's integration policy.

@@ -2,7 +2,7 @@
 
 use std::env;
 
-use magentos_contracts::{ConnectionId, ConnectionProvider};
+use magentos_contracts::{ConnectionId, ConnectionProvider, OAuthClient};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
 use magentos_providers::{
     GitHostAdapter, GitHostRegistry, TrackerAdapter, TrackerContext, TrackerRegistry,
@@ -115,43 +115,105 @@ impl AppState {
     }
 
     /// Resolves database-managed OAuth configuration before environment fallback.
+    ///
+    /// The command line uses the provider's own configuration. Another client
+    /// has settings of its own, because its redirect URI differs and some
+    /// providers' apps accept a single callback: they are named like
+    /// `github_web` in the database and
+    /// `MAGENTOS_OAUTH_GITHUB_WEB_*` in the environment. Its endpoints and
+    /// scopes default to the command line's, so only the client id, secret,
+    /// and redirect URI must be set.
     pub(crate) async fn oauth_provider_configuration(
         &self,
         provider: &ConnectionProvider,
+        client: OAuthClient,
     ) -> Result<OAuthProviderConfiguration, ApiError> {
-        if let Some(configuration) = self.store.oauth_provider_configuration(provider).await? {
+        let (key, prefix) = match client {
+            OAuthClient::Cli => (
+                provider.as_str().to_owned(),
+                format!("MAGENTOS_OAUTH_{}", provider.as_str().to_ascii_uppercase()),
+            ),
+            OAuthClient::Web => (
+                format!("{}_web", provider.as_str()),
+                format!(
+                    "MAGENTOS_OAUTH_{}_WEB",
+                    provider.as_str().to_ascii_uppercase()
+                ),
+            ),
+        };
+        if let Some(configuration) = self.store.oauth_provider_configuration(&key).await? {
             return Ok(configuration);
         }
 
-        let prefix = format!("MAGENTOS_OAUTH_{}", provider.as_str().to_ascii_uppercase());
-        let required = |suffix: &str| {
-            env::var(format!("{prefix}_{suffix}")).map_err(|_| {
-                ApiError::OAuthConfiguration(format!(
-                    "OAuth provider {} is not configured",
-                    provider.as_str()
-                ))
-            })
+        let base = format!("MAGENTOS_OAUTH_{}", provider.as_str().to_ascii_uppercase());
+        let not_configured = || {
+            ApiError::OAuthConfiguration(format!(
+                "OAuth provider {} is not configured for the {} client",
+                provider.as_str(),
+                match client {
+                    OAuthClient::Cli => "command line",
+                    OAuthClient::Web => "web",
+                }
+            ))
         };
-        let authorization_url = required("AUTHORIZATION_URL")?
-            .parse::<Url>()
-            .map_err(|error| ApiError::OAuthConfiguration(error.to_string()))?;
-        let token_url = required("TOKEN_URL")?
-            .parse::<Url>()
-            .map_err(|error| ApiError::OAuthConfiguration(error.to_string()))?;
-        let redirect_uri = required("REDIRECT_URI")?
-            .parse::<Url>()
-            .map_err(|error| ApiError::OAuthConfiguration(error.to_string()))?;
-        let scopes = required("SCOPES")?
-            .split_whitespace()
-            .map(ToOwned::to_owned)
-            .collect();
+        // A variable that is set but empty, as Compose passes an unset one, is absent.
+        let read = |name: String| env::var(name).ok().filter(|value| !value.is_empty());
+        let own = |suffix: &str| read(format!("{prefix}_{suffix}")).ok_or_else(not_configured);
+        // The endpoints and scopes a second client shares with the first.
+        let shared = |suffix: &str| match own(suffix) {
+            Ok(value) => Ok(value),
+            Err(error) if client == OAuthClient::Cli => Err(error),
+            Err(_) => read(format!("{base}_{suffix}")).ok_or_else(not_configured),
+        };
+        let url = |value: String| {
+            value
+                .parse::<Url>()
+                .map_err(|error| ApiError::OAuthConfiguration(error.to_string()))
+        };
         Ok(OAuthProviderConfiguration {
-            client_id: required("CLIENT_ID")?,
-            client_secret: required("CLIENT_SECRET")?,
-            authorization_url,
-            token_url,
-            scopes,
-            redirect_uri,
+            client_id: own("CLIENT_ID")?,
+            client_secret: own("CLIENT_SECRET")?,
+            authorization_url: url(shared("AUTHORIZATION_URL")?)?,
+            token_url: url(shared("TOKEN_URL")?)?,
+            scopes: shared("SCOPES")?
+                .split_whitespace()
+                .map(ToOwned::to_owned)
+                .collect(),
+            redirect_uri: url(own("REDIRECT_URI")?)?,
         })
+    }
+
+    /// Where a device authorization starts at the provider.
+    ///
+    /// `MAGENTOS_OAUTH_<PROVIDER>_DEVICE_CODE_URL` names it. Without that, a
+    /// provider whose authorization endpoint ends in `/login/oauth/authorize`,
+    /// as GitHub's and GitHub Enterprise Server's do, has it beside it at
+    /// `/login/device/code`.
+    pub(crate) fn device_code_url(
+        provider: &ConnectionProvider,
+        configuration: &OAuthProviderConfiguration,
+    ) -> Result<Url, ApiError> {
+        let name = format!(
+            "MAGENTOS_OAUTH_{}_DEVICE_CODE_URL",
+            provider.as_str().to_ascii_uppercase()
+        );
+        if let Some(value) = env::var(&name).ok().filter(|value| !value.is_empty()) {
+            return value
+                .parse()
+                .map_err(|error: url::ParseError| ApiError::OAuthConfiguration(error.to_string()));
+        }
+        let mut url = configuration.authorization_url.clone();
+        match url.path().strip_suffix("/login/oauth/authorize") {
+            Some(prefix) => {
+                let path = format!("{prefix}/login/device/code");
+                url.set_path(&path);
+                url.set_query(None);
+                Ok(url)
+            }
+            None => Err(ApiError::OAuthConfiguration(format!(
+                "the device flow is not configured for {}: set {name}",
+                provider.as_str()
+            ))),
+        }
     }
 }

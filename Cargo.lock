@@ -1739,6 +1739,7 @@ name = "magentos-providers"
 version = "1.16.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "magentos-contracts",
  "magentos-domain",

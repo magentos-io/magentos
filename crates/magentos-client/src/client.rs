@@ -5,20 +5,24 @@ use std::time::Duration;
 use magentos_contracts::{
     ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, ConnectionId, CreateGroupRequest,
+    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateGroupRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    CreateUserRequest, DeadLetterResponse, DeleteResourceResponse, GroupId, GroupResponse,
-    InterventionReportQuery, InterventionReportResponse, ListAgentTokensResponse,
-    ListAgentsResponse, ListChangesQuery, ListChangesResponse, ListConnectionsResponse,
-    ListDeadLettersResponse, ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse,
-    ListOrganizationsResponse, ListProjectsResponse, ListRepositoriesResponse, ListTagsResponse,
-    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MoveGroupRequest,
-    MoveProjectRequest, MoveReport, MoveRepositoryRequest, OrganizationResponse, ProjectId,
+    CreateUserRequest, DeadLetterResponse, DeleteResourceResponse, DeviceAuthorizationPollResponse,
+    DeviceAuthorizationResponse, GroupId, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
+    ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
+    MoveRepositoryRequest, OrganizationResponse, PollDeviceAuthorizationRequest, ProjectId,
     ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest, RenameRequest,
     RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest,
-    ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SetTagRequest, TagResponse,
-    TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse, TrackerIssue, TrackerPage,
-    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UserResponse,
+    ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SetTagRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAgentRequest,
+    UpdateProjectRequest, UpdateRepositoryRequest, UserResponse,
 };
 use reqwest::{
     RequestBuilder,
@@ -360,6 +364,109 @@ impl ApiClient {
         self.send(
             self.http
                 .get(self.route(&format!("repositories/{}/head", repository_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/repositories/{repository_id}/tree`: one directory of the
+    /// repository at a commit, read from its Git host. Operator only.
+    pub async fn repository_tree(
+        &self,
+        repository_id: RepositoryId,
+        query: &CodeQuery,
+    ) -> Result<CodeTreeResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("repositories/{}/tree", repository_id.0)))
+                .query(query),
+        )
+        .await
+    }
+
+    /// `GET /v1/repositories/{repository_id}/file`: one file of the repository
+    /// at a commit, as text or with the reason it is not shown. Operator only.
+    pub async fn repository_file(
+        &self,
+        repository_id: RepositoryId,
+        query: &CodeQuery,
+    ) -> Result<CodeFileResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("repositories/{}/file", repository_id.0)))
+                .query(query),
+        )
+        .await
+    }
+
+    /// `GET /v1/connections/{connection_id}/discover`: one page of the
+    /// repositories the connection can reach. Operator only.
+    pub async fn discover(
+        &self,
+        connection_id: ConnectionId,
+        page: &TrackerPageRequest,
+    ) -> Result<TrackerPage<TrackerContainer>, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("connections/{}/discover", connection_id.0)))
+                .query(page),
+        )
+        .await
+    }
+
+    /// `POST /v1/connections/oauth/authorize`: begins a browser authorization
+    /// and returns the provider URL to open. Operator only. It takes no
+    /// idempotency key: the authorization it starts is single use.
+    pub async fn start_oauth(
+        &self,
+        request: &StartOAuthConnectionRequest,
+    ) -> Result<StartOAuthConnectionResponse, ApiError> {
+        self.send(
+            self.http
+                .post(self.route("connections/oauth/authorize"))
+                .json(request),
+        )
+        .await
+    }
+
+    /// `POST /v1/connections/oauth/complete`: exchanges the code the provider
+    /// redirected with and creates the connection. Operator only.
+    pub async fn complete_oauth(
+        &self,
+        request: &CompleteOAuthConnectionRequest,
+    ) -> Result<ConnectionResponse, ApiError> {
+        self.send(
+            self.http
+                .post(self.route("connections/oauth/complete"))
+                .json(request),
+        )
+        .await
+    }
+
+    /// `POST /v1/connections/oauth/device`: begins a device authorization for a
+    /// terminal that cannot receive a redirect. Operator only.
+    pub async fn start_device_authorization(
+        &self,
+        request: &StartDeviceAuthorizationRequest,
+    ) -> Result<DeviceAuthorizationResponse, ApiError> {
+        self.send(
+            self.http
+                .post(self.route("connections/oauth/device"))
+                .json(request),
+        )
+        .await
+    }
+
+    /// `POST /v1/connections/oauth/device/poll`: asks whether the operator has
+    /// agreed. Poll no faster than the `interval` the last answer named; an
+    /// earlier poll is answered `pending` without asking the provider.
+    pub async fn poll_device_authorization(
+        &self,
+        request: &PollDeviceAuthorizationRequest,
+    ) -> Result<DeviceAuthorizationPollResponse, ApiError> {
+        self.send(
+            self.http
+                .post(self.route("connections/oauth/device/poll"))
+                .json(request),
         )
         .await
     }

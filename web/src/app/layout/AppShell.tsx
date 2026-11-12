@@ -53,6 +53,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     "g c": () => void navigate({ to: "/changes" }),
     "g g": () => void navigate({ to: "/graph" }),
     "g a": () => void navigate({ to: "/agents" }),
+    "g r": () => void navigate({ to: "/code" }),
+    "g n": () => void navigate({ to: "/connections" }),
     "g l": () => void navigate({ to: "/log" }),
     "g s": () => void navigate({ to: "/settings" }),
   });

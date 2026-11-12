@@ -10,6 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use magentos_contracts::{CodeEntryKind, CodeOmitted};
 use magentos_domain::BaseUrlPolicy;
 use thiserror::Error;
 use url::Url;
@@ -95,6 +96,32 @@ pub trait GitHostAdapter: Send + Sync {
         base_sha: &str,
         head_sha: &str,
     ) -> Result<Comparison, ProviderError>;
+
+    /// Lists the entries of the directory at `path` as they were at
+    /// `commit_sha`. An empty `path` is the repository root.
+    ///
+    /// The commit is a SHA, never a branch name, so a push between two calls
+    /// cannot make a listing and a file read describe different trees.
+    async fn read_directory(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+        path: &str,
+    ) -> Result<Directory, ProviderError>;
+
+    /// Reads the file at `path` as it was at `commit_sha`.
+    ///
+    /// A file larger than `max_bytes`, and one that is not UTF-8 text, is
+    /// described but not returned.
+    async fn read_file(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        commit_sha: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<FileContent, ProviderError>;
 
     /// Merges a pull request only if its head is still `expected_head_sha`.
     ///
@@ -228,6 +255,43 @@ pub struct Comparison {
     pub files: Vec<ChangedFile>,
     /// Whether the host left files out because the comparison is too large.
     pub truncated: bool,
+}
+
+/// The entries of one directory at a commit.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Directory {
+    /// Directories first, then the rest, each group by name.
+    pub entries: Vec<DirectoryEntry>,
+    /// Whether the host left entries out because the directory is too large.
+    pub truncated: bool,
+}
+
+/// One entry of a directory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectoryEntry {
+    /// Name inside its directory.
+    pub name: String,
+    /// Path from the repository root.
+    pub path: String,
+    /// What the entry is.
+    pub kind: CodeEntryKind,
+    /// Size in bytes; absent for directories and submodules.
+    pub size: Option<u64>,
+    /// The host's object id for the entry.
+    pub sha: String,
+}
+
+/// A file at a commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileContent {
+    /// The host's object id for the file.
+    pub sha: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// The file as UTF-8 text; absent when `omitted` says why.
+    pub content: Option<String>,
+    /// Why `content` is absent.
+    pub omitted: Option<CodeOmitted>,
 }
 
 /// One commit of a comparison.

@@ -54,6 +54,7 @@ pub struct TrackerIssue {
 
 /// The kind of container a tracker exposes for discovery.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum TrackerContainerKind {
     /// A Git repository (GitHub, GitLab).
@@ -64,6 +65,7 @@ pub enum TrackerContainerKind {
 
 /// A repository or project discovered through a connection.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TrackerContainer {
     /// Whether this is a repository or a tracker project.
     pub kind: TrackerContainerKind,
@@ -79,6 +81,7 @@ pub struct TrackerContainer {
 
 /// One page of tracker results with an opaque cursor for the next page.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TrackerPage<T> {
     /// Items on this page.
     pub items: Vec<T>,
@@ -88,6 +91,7 @@ pub struct TrackerPage<T> {
 
 /// Pagination controls for tracker reads.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TrackerPageRequest {
     /// Maximum items to return; the server applies a default and a cap.
     pub limit: Option<u32>,

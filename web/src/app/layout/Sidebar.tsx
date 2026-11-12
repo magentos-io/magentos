@@ -1,11 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import {
   Bot,
+  FolderGit2,
   GitPullRequestArrow,
   History,
   LayoutGrid,
   ListChecks,
   Network,
+  Plug,
   Settings,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -15,11 +17,20 @@ import { leaseIsLive, leaseIsStuck } from "@/domain/status";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
-import { AGENT_MANAGE } from "@/workspace/capabilities";
+import { AGENT_MANAGE, CATALOG_MANAGE, CODE_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 type Item = {
-  to: "/" | "/tasks" | "/changes" | "/graph" | "/agents" | "/log" | "/settings";
+  to:
+    | "/"
+    | "/tasks"
+    | "/changes"
+    | "/graph"
+    | "/agents"
+    | "/code"
+    | "/connections"
+    | "/log"
+    | "/settings";
   label: string;
   icon: ReactNode;
   hint?: ReactNode;
@@ -73,6 +84,26 @@ export function Sidebar({
       : []),
   ];
   const govern: Item[] = [
+    ...(can(CODE_READ)
+      ? [
+          {
+            to: "/code" as const,
+            label: "Code",
+            icon: <FolderGit2 className={icon} />,
+            hint: <Kbd>G R</Kbd>,
+          },
+        ]
+      : []),
+    ...(can(CATALOG_MANAGE)
+      ? [
+          {
+            to: "/connections" as const,
+            label: "Connections",
+            icon: <Plug className={icon} />,
+            hint: <Kbd>G N</Kbd>,
+          },
+        ]
+      : []),
     ...(can("io.magentos.log.read")
       ? [
           {

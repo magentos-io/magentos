@@ -40,7 +40,9 @@ curl -i http://127.0.0.1:8080/readyz
 | `PUT` | `/v1/repositories/{repository_id}/connection` | Point a repository at another connection, or detach it |
 | `POST` | `/v1/connections` | Register a provider or generic Git connection |
 | `POST` | `/v1/connections/oauth/authorize` | Begin a PKCE OAuth authorization |
-| `POST` | `/v1/connections/oauth/complete` | Exchange a localhost-captured OAuth code |
+| `POST` | `/v1/connections/oauth/complete` | Exchange the code a browser or localhost listener captured |
+| `POST` | `/v1/connections/oauth/device` | Begin a device authorization: a code to enter at the provider |
+| `POST` | `/v1/connections/oauth/device/poll` | Ask whether the operator agreed; creates the connection when they did |
 | `POST` | `/v1/tasks` | Create a ready task from a fixed Git object ID |
 | `GET` | `/v1/tasks` | List tasks with their current lease, optionally filtered by repository and state |
 | `GET` | `/v1/tasks/{task_id}` | Read a task with its owner, repository, Git connection, and lease |
@@ -153,6 +155,61 @@ with `connection_id` to [`GET /v1/connections/{connection_id}/issues`](#reading-
 to list the issues a task may mirror. A repository without a connection is
 `422 UNSUPPORTED_OPERATION`. Operators only.
 
+### Reading a repository's code
+
+`GET /v1/repositories/{repository_id}/tree` lists one directory and
+`GET /v1/repositories/{repository_id}/file` reads one file, both as the
+repository's Git host has them. Nothing is stored and nothing is cloned: the
+host is asked each time, through the repository's connection.
+
+| Query | Meaning |
+| --- | --- |
+| `path` | Path from the repository root, such as `src/lib.rs`. Empty or absent reads the root directory. |
+| `ref` | A branch name or a full commit SHA. The repository's default branch when absent. |
+
+```json
+{
+  "repository_id": "...", "commit_sha": "c0ffee...", "path": "src",
+  "entries": [
+    {"name": "util", "path": "src/util", "kind": "directory", "size": null, "sha": "..."},
+    {"name": "lib.rs", "path": "src/lib.rs", "kind": "file", "size": 1204, "sha": "..."}
+  ],
+  "truncated": false
+}
+```
+
+A branch is resolved to a commit once, and the answer names it in
+`commit_sha`. A client that keeps browsing sends that commit back as `ref`, so
+every directory and file it shows describes the same tree even if the branch
+moves meanwhile. Entries list directories first, then the rest, each by name;
+`kind` is `file`, `directory`, `symlink`, or `submodule`, and symlinks and
+submodules are listed but never followed. `truncated` is true when the host
+left entries out of a very large directory.
+
+The file answer carries the text, or the reason it does not:
+
+```json
+{
+  "repository_id": "...", "commit_sha": "c0ffee...", "path": "src/lib.rs",
+  "sha": "...", "size": 1204, "content": "fn main() {}\n", "omitted": null
+}
+```
+
+A file over 1 MiB, or one that is not UTF-8 text, comes back with
+`content: null` and `omitted` set to `too_large` or `binary`: the file exists
+and is described, so a client shows that instead of an error. A `path` that
+leaves the repository (a leading slash, an empty, `.`, or `..` segment, a
+backslash, or a control character), a `ref` that is neither a SHA nor a
+branch name, and an unknown query parameter are `400 VALIDATION_FAILED`
+before the host is called. A missing path or ref is `404 NOT_FOUND`; a
+directory read as a file, or a file read as a directory, is `400`; a
+repository without a connection is `422 UNSUPPORTED_OPERATION`.
+
+Operators only, with the capability `io.magentos.code.read`: agent tokens get
+`403 FORBIDDEN`. An agent works in its own checkout and does not need the
+control plane to read code. The host sees the connection's credential, which
+never reaches the caller.
+
 ## Groups
 
 A group belongs to one organization and may nest under a parent in the same organization. The parent is set at creation and cannot change, so the hierarchy cannot contain a cycle. Names are unique among siblings; a duplicate returns `409 CONFLICT`.
@@ -249,7 +306,7 @@ the operations it would be allowed, instead of finding out from a `403`:
 | Capability | Operator | Agent |
 |---|---|---|
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
-| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.code.read` | yes | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
 | `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no |
 

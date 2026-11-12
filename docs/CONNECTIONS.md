@@ -6,7 +6,10 @@ The connection foundation is available. It provides principal and project
 ownership, connection metadata, provider/authentication validation, encrypted
 credential persistence, and repository-to-connection authorization.
 
-GitHub supports a browser-based localhost OAuth callback flow. GitHub
+GitHub supports three ways to connect an account: a browser flow with a
+localhost callback (the command line), the same browser flow with a callback
+on the API's own origin (the web console), and a device flow for a terminal
+that cannot receive a redirect (the console). GitHub
 connections can also read repositories and issues from the tracker (see
 [Reading from trackers](API.md#reading-from-trackers)). GitLab and Jira
 repository and issue reads, issue writes (create, comment, transition), GitLab
@@ -480,6 +483,72 @@ The CLI starts a one-time listener on `127.0.0.1:50209`, opens and prints the
 authorization URL, accepts the callback once, then submits the authorization
 code to the API. The API performs the token exchange and stores the access
 token encrypted. The token is never printed by the CLI.
+
+#### Web console
+
+The command line's callback is a localhost listener and the web console's is a
+page of the API's own origin, such as `https://magentos.example.com/oauth/callback`,
+so the two flows have separate settings. GitHub lets one OAuth App list up to
+ten redirect URIs: register both on the same app and give the web settings the
+same client ID and secret as the command line's. A provider whose app accepts
+a single callback needs a second app instead. Set:
+
+```bash
+MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID=...
+MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET=...
+MAGENTOS_OAUTH_GITHUB_WEB_REDIRECT_URI=https://magentos.example.com/oauth/callback
+```
+
+The endpoints and scopes default to the command line's app, so only these three
+are required. In the database the settings are keyed `github_web`. The request
+that starts the flow names its client (`"client": "web"`; the command line when
+absent), and the API repeats that client's redirect URI when it exchanges the
+code, which the provider requires to match.
+
+#### Device flow
+
+The terminal console cannot receive a redirect, so it asks the API for a
+device authorization. The API gets a code from GitHub and returns what the
+operator must do: open a page, on any device, and type a short code. The
+console then polls until the operator agrees.
+
+```text
+POST /v1/connections/oauth/device       -> {id, user_code, verification_uri, expires_in, interval}
+POST /v1/connections/oauth/device/poll  -> {status: pending | slow_down | completed, interval, connection}
+```
+
+It uses the command line's OAuth App, which must have **Device Flow** enabled
+in its settings (GitHub answers `device_flow_disabled` otherwise, and the API
+says so). It needs no redirect and sends no client secret. The provider's
+device code stays on the API, encrypted, and the console only holds the `id`.
+
+- **Polling.** A poll earlier than `interval` is answered `pending` without
+  asking GitHub, so an eager client cannot get the app throttled. A `slow_down`
+  from GitHub lengthens the interval, never past a minute.
+- **One connection.** The poll that completes claims the authorization by
+  deleting it, in the same transaction that creates the connection, so two
+  polls that both obtained a token still make one connection.
+- **Failure.** A refused or expired code, or a code that can never succeed, is
+  `400 VALIDATION_FAILED` with the reason, and the authorization is removed.
+- **Where it starts.** `MAGENTOS_OAUTH_GITHUB_DEVICE_CODE_URL` names the
+  endpoint. Without it, a provider whose authorization URL ends in
+  `/login/oauth/authorize`, as GitHub's and GitHub Enterprise Server's do, has
+  it at `/login/device/code` beside it.
+
+#### Scopes
+
+`MAGENTOS_OAUTH_GITHUB_SCOPES` decides what the stored token may do. With an
+OAuth App, `repo` is the only scope that reads private repositories, and it
+also lets the token write to every repository the account can reach.
+`public_repo` limits it to public ones. The token stays encrypted on the API
+and never reaches a browser, a console, or an agent, but it is as broad as its
+scope. When that is too much, register a fine-grained personal access token
+limited to the repositories the connection serves (see below); a GitHub App
+would narrow it further and is not supported yet.
+
+All OAuth routes are operator-only. Whoever holds the operator token can use
+any connection, so a connection made by OAuth is the identity of the account
+that agreed, shared by every operator.
 
 Use a fine-grained personal access token with the narrowest repository
 permissions required by the future operation when OAuth cannot be used.

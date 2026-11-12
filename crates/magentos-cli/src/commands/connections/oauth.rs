@@ -10,8 +10,8 @@ use axum::{
 };
 use clap::{Args as ClapArgs, ValueEnum};
 use magentos_contracts::{
-    CompleteOAuthConnectionRequest, ConnectionOwner, ConnectionProvider, OrganizationId, ProjectId,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, UserId,
+    CompleteOAuthConnectionRequest, ConnectionOwner, ConnectionProvider, OAuthClient,
+    OrganizationId, ProjectId, StartOAuthConnectionRequest, StartOAuthConnectionResponse, UserId,
 };
 use serde::Deserialize;
 use tokio::{
@@ -98,6 +98,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
                 provider,
                 name: args.name,
                 provider_config,
+                client: OAuthClient::Cli,
             })
             .send()
             .await?,

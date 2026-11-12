@@ -59,6 +59,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(connections::oauth::complete),
         )
         .route(
+            "/connections/oauth/device",
+            post(connections::oauth::start_device),
+        )
+        .route(
+            "/connections/oauth/device/poll",
+            post(connections::oauth::poll_device),
+        )
+        .route(
             "/organizations",
             post(organizations::create::handler).get(organizations::list::handler),
         )
@@ -125,6 +133,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/repositories/{repository_id}/head",
             get(repositories::head::handler),
+        )
+        .route(
+            "/repositories/{repository_id}/tree",
+            get(repositories::code::tree),
+        )
+        .route(
+            "/repositories/{repository_id}/file",
+            get(repositories::code::file),
         )
         .route(
             "/repositories/{repository_id}/connection",

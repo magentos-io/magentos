@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path},
+    matchers::{header, method, path, query_param},
 };
 
 use super::{
@@ -807,4 +807,192 @@ async fn the_operator_sets_a_repositorys_integration_policy(pool: PgPool) {
 
     let (status, refused) = request(json!({"required_approvals": 11}), "policy-2").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+}
+
+async fn first_repository_id(fixture: &Proposal) -> String {
+    let (_, repositories) = get(&fixture.app, "/v1/repositories").await;
+    repositories["repositories"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn host_has_main_at(fixture: &Proposal, sha: &str) {
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/git/ref/heads/main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ref": "refs/heads/main",
+            "object": {"sha": sha, "type": "commit"},
+        })))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_directory_is_listed_at_the_commit_its_branch_pointed_to(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+    host_has_main_at(&fixture, &RESULT_SHA.to_ascii_uppercase()).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/contents/src"))
+        .and(query_param("ref", RESULT_SHA))
+        .and(header("authorization", "Bearer ghp_test_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"name": "lib.rs", "path": "src/lib.rs", "type": "file", "size": 12, "sha": "d".repeat(40)},
+            {"name": "util", "path": "src/util", "type": "dir", "size": 0, "sha": "e".repeat(40)},
+        ])))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let (status, tree) = get(
+        &fixture.app,
+        &format!("/v1/repositories/{repository_id}/tree?path=src"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{tree}");
+    assert_eq!(
+        tree["commit_sha"], RESULT_SHA,
+        "the branch is pinned, lower-cased"
+    );
+    assert_eq!(tree["path"], "src");
+    assert_eq!(tree["entries"][0]["name"], "util", "directories come first");
+    assert_eq!(tree["entries"][0]["kind"], "directory");
+    assert_eq!(tree["entries"][1]["name"], "lib.rs");
+    assert_eq!(tree["entries"][1]["size"], 12);
+    assert_eq!(tree["truncated"], false);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_commit_given_as_the_ref_is_used_as_it_is(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+    // No branch lookup is mounted: resolving a branch would fail the request.
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/contents/src/lib.rs"))
+        .and(query_param("ref", BASE_SHA))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "type": "file", "name": "lib.rs", "path": "src/lib.rs",
+            "sha": "d".repeat(40), "size": 13, "encoding": "base64",
+            "content": "Zm4gbWFpbigpIHt9Cg==\n",
+        })))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let (status, file) = get(
+        &fixture.app,
+        &format!("/v1/repositories/{repository_id}/file?path=src/lib.rs&ref={BASE_SHA}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["commit_sha"], BASE_SHA);
+    assert_eq!(file["content"], "fn main() {}\n");
+    assert_eq!(file["omitted"], Value::Null);
+    assert_eq!(file["size"], 13);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_file_too_large_to_show_says_so_instead_of_failing(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/contents/big.bin"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "type": "file", "name": "big.bin", "path": "big.bin",
+            "sha": "d".repeat(40), "size": 3_000_000, "encoding": "none", "content": "",
+        })))
+        .mount(&fixture.server)
+        .await;
+
+    let (status, file) = get(
+        &fixture.app,
+        &format!("/v1/repositories/{repository_id}/file?path=big.bin&ref={BASE_SHA}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["content"], Value::Null);
+    assert_eq!(file["omitted"], "too_large");
+    assert_eq!(file["size"], 3_000_000);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn reading_code_is_for_operators_and_never_for_agents(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+
+    for route in ["tree", "file"] {
+        let (status, _) = get_as(
+            &fixture.app,
+            &fixture.token,
+            &format!("/v1/repositories/{repository_id}/{route}?ref={BASE_SHA}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+    }
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn unsafe_paths_and_refs_are_refused_before_the_host_is_asked(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+
+    for query in [
+        "path=..%2Fsecret",
+        "path=%2Fetc%2Fpasswd",
+        "path=src%2F%2Flib.rs",
+        "path=src%5Clib.rs",
+        "ref=--upload-pack%3Dx",
+        "ref=refs%2Fheads%2F..%2Fx",
+        "unknown=1",
+    ] {
+        for route in ["tree", "file"] {
+            let (status, error) = get(
+                &fixture.app,
+                &format!("/v1/repositories/{repository_id}/{route}?{query}"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{route} {query}: {error}");
+        }
+    }
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_repository_without_a_connection_cannot_be_browsed(pool: PgPool) {
+    let fixture = Proposal::new(pool, None).await;
+    let repository_id = first_repository_id(&fixture).await;
+
+    let (status, error) = get(
+        &fixture.app,
+        &format!("/v1/repositories/{repository_id}/tree"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    assert_eq!(error["code"], "UNSUPPORTED_OPERATION");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_path_that_does_not_exist_is_not_found(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    let repository_id = first_repository_id(&fixture).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/contents/nowhere"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"message": "Not Found"})))
+        .mount(&fixture.server)
+        .await;
+
+    let (status, error) = get(
+        &fixture.app,
+        &format!("/v1/repositories/{repository_id}/tree?path=nowhere&ref={BASE_SHA}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
 }

@@ -1,3 +1,11 @@
+# [1.17.0](https://github.com/magentos-io/magentos/compare/v1.16.0...v1.17.0) (2026-11-12)
+
+
+### Features
+
+* **api:** read repository code and add web and device oauth ([474ef5e](https://github.com/magentos-io/magentos/commit/474ef5ede50ce652c42b45c492497d0aa86ac25f))
+* **web:** add connections and code screens ([faf431d](https://github.com/magentos-io/magentos/commit/faf431d5a409590d4e1547a3a60cbf927d490d7f))
+
 # [1.16.0](https://github.com/magentos-io/magentos/compare/v1.15.0...v1.16.0) (2026-11-11)
 
 

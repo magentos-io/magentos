@@ -18,6 +18,7 @@ import { Empty } from "@/components/ui/empty";
 import { RANGES, type Range } from "@/domain/buckets";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
+import type { CodeSearch } from "@/features/code/search-params";
 import { ACTOR_FILTERS, type ActorFilter } from "@/features/log/search-params";
 import { TASK_TABS, type TaskTab } from "@/features/tasks/search-params";
 import { WorkspaceProvider } from "@/workspace/context";
@@ -137,6 +138,46 @@ const agentsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
 });
 
+const codeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/code",
+  component: lazyRouteComponent(() => import("@/features/code/CodePage"), "CodePage"),
+  validateSearch: (search: Record<string, unknown>): CodeSearch => ({
+    repo: text(search.repo),
+    ref: text(search.ref),
+    at: text(search.at),
+    dir: text(search.dir),
+    file: text(search.file),
+  }),
+});
+
+const connectionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connections",
+  component: lazyRouteComponent(
+    () => import("@/features/connections/ConnectionsPage"),
+    "ConnectionsPage",
+  ),
+});
+
+/** Where GitHub returns the browser after the operator authorizes. */
+const oauthCallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oauth/callback",
+  component: lazyRouteComponent(
+    () => import("@/features/connections/OAuthCallbackPage"),
+    "OAuthCallbackPage",
+  ),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { code?: string; state?: string; error?: string; error_description?: string } => ({
+    code: text(search.code),
+    state: text(search.state),
+    error: text(search.error),
+    error_description: text(search.error_description),
+  }),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -151,6 +192,9 @@ const routeTree = rootRoute.addChildren([
   logRoute,
   graphRoute,
   agentsRoute,
+  codeRoute,
+  connectionsRoute,
+  oauthCallbackRoute,
   settingsRoute,
 ]);
 

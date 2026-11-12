@@ -26,6 +26,8 @@ src/
 │   ├── tasks/          TasksPage, TaskPage, LeaseTimeline
 │   ├── changes/        ChangesPage
 │   ├── log/            LogPage
+│   ├── code/           CodePage: a repository's tree and files at one commit
+│   ├── connections/    ConnectionsPage, OAuthCallbackPage (where GitHub returns)
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage
 ├── components/         Parts shared by several screens

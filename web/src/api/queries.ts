@@ -5,14 +5,18 @@
  * touches what they show, so screens never poll.
  */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { isCommitSha } from "@/domain/code";
 import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
+import type { CodeFileResponse } from "@/gen/CodeFileResponse";
+import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
 import type { ListChangesResponse } from "@/gen/ListChangesResponse";
+import type { ListConnectionsResponse } from "@/gen/ListConnectionsResponse";
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
@@ -22,6 +26,8 @@ import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
+import type { TrackerContainer } from "@/gen/TrackerContainer";
+import type { TrackerPage } from "@/gen/TrackerPage";
 import { api } from "./client";
 
 /** Prefixes that match every query of one kind, to invalidate them all at
@@ -35,6 +41,7 @@ export const scopes = {
   changes: ["changes"],
   tags: ["tags"],
   resourceLogs: ["logs", "resource"],
+  connections: ["connections"],
 } as const;
 
 export const keys = {
@@ -54,6 +61,12 @@ export const keys = {
   diff: (id: string | null) => ["diff", id] as const,
   tags: (resource: string, id: string) => [...scopes.tags, resource, id] as const,
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
+  connections: scopes.connections,
+  /** Under `connections`, so a new connection refreshes what it can reach. */
+  discover: (connection: string) => [...scopes.connections, "discover", connection] as const,
+  /** Not under `repositories`: a commit's files never change. */
+  code: (repository: string, ref: string, kind: "tree" | "file", path: string) =>
+    ["code", repository, ref, kind, path] as const,
   logs: (filters: LogFilters) => ["logs", filters] as const,
   logEntry: (id: number | undefined) => ["logs", "entry", id] as const,
   resourceLog: (resource: string, id: string) => [...scopes.resourceLogs, resource, id] as const,
@@ -302,5 +315,60 @@ export function useActivity(
     },
     enabled: enabled && project !== null,
     staleTime: 30_000,
+  });
+}
+
+/** The connections to Git hosts, without their credentials. Operator only. */
+export function useConnections(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.connections,
+    queryFn: ({ signal }) =>
+      api.get<ListConnectionsResponse>("/v1/connections", { limit: PAGE }, signal),
+    enabled,
+  });
+}
+
+/** The repositories a connection can reach, a page at a time. */
+export function useDiscoveredRepositories(connection: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: keys.discover(connection),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<TrackerPage<TrackerContainer>>(
+        `/v1/connections/${connection}/discover`,
+        { limit: 30, cursor: pageParam },
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+/** One directory of a repository at `ref`, asked of its Git host. A commit
+ * never changes, so one is read once; a branch is read again after a while. */
+export function useCodeTree(repository: string | null, ref: string | undefined, path: string) {
+  return useQuery({
+    queryKey: keys.code(repository ?? "", ref ?? "", "tree", path),
+    queryFn: ({ signal }) =>
+      api.get<CodeTreeResponse>(`/v1/repositories/${repository}/tree`, { path, ref }, signal),
+    enabled: repository !== null,
+    staleTime: isCommitSha(ref) ? Number.POSITIVE_INFINITY : 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** One file of a repository at `ref`; `path` null reads nothing. */
+export function useCodeFile(
+  repository: string | null,
+  ref: string | undefined,
+  path: string | null,
+) {
+  return useQuery({
+    queryKey: keys.code(repository ?? "", ref ?? "", "file", path ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<CodeFileResponse>(`/v1/repositories/${repository}/file`, { path, ref }, signal),
+    enabled: repository !== null && path !== null,
+    staleTime: isCommitSha(ref) ? Number.POSITIVE_INFINITY : 30_000,
   });
 }

@@ -19,7 +19,7 @@ import { CHANGE_APPROVE, CHANGE_REJECT } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
-import { LOG_READ } from "@/workspace/capabilities";
+import { CODE_READ, LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 import type { ChangeFilter } from "./search-params";
@@ -48,6 +48,9 @@ export function ChangesPage() {
   const tasks = useTasks(projectId);
   const [review, setReview] = useState<Verdict | null>(null);
   const titles = new Map((tasks.data?.tasks ?? []).map((task) => [task.id, task.title]));
+  const repositories = new Map(
+    (tasks.data?.tasks ?? []).map((task) => [task.id, task.repository_id]),
+  );
 
   const all = changes.data?.changes ?? [];
   const filter = FILTERS.find((candidate) => candidate.value === status) ?? FILTERS[0];
@@ -205,6 +208,7 @@ export function ChangesPage() {
           <ChangeDetail
             change={selected}
             title={titles.get(selected.task_id)}
+            repositoryId={repositories.get(selected.task_id)}
             onReview={{
               approve: canApprove ? () => setReview("approve") : undefined,
               reject: canReject ? () => setReview("reject") : undefined,
@@ -244,10 +248,13 @@ export function ChangesPage() {
 function ChangeDetail({
   change,
   title,
+  repositoryId,
   onReview,
 }: {
   change: ChangeResponse;
   title?: string;
+  /** The task's repository, to open its code at this change's result. */
+  repositoryId?: string;
   /** Each verdict the caller may give on this change; absent when it may not. */
   onReview: { approve?: () => void; reject?: () => void };
 }) {
@@ -280,6 +287,13 @@ function ChangeDetail({
         <Prop label="Result" mono title={change.result_sha}>
           {change.branch} @ {shortSha(change.result_sha)}
         </Prop>
+        {can(CODE_READ) && repositoryId && (
+          <Prop label="Code" className="text-link">
+            <Link to="/code" search={{ repo: repositoryId, ref: change.result_sha }}>
+              Browse the result
+            </Link>
+          </Prop>
+        )}
         <Prop label="Proposed">{dateTime(change.created_at)}</Prop>
       </div>
 

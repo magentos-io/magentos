@@ -99,6 +99,21 @@ if (-not $env:MAGENTOS_BIND_ADDRESS) { $env:MAGENTOS_BIND_ADDRESS = "127.0.0.1:8
 cargo run --package magentos-api
 ```
 
+`scripts/dev-api.ps1` does all of this in one command: it loads `.env`, fills in
+the development defaults (database, bind address, GitHub OAuth endpoints and
+callbacks, the embedded worker), starts PostgreSQL with Docker, builds the web
+console when `web/dist` is missing, refuses to start on a busy port, and runs
+`cargo run --package magentos-api --features console`. It prints a summary
+without secrets. A variable already set in the session wins over `.env`, and
+`.env` wins over the script's defaults.
+
+```powershell
+.\scripts\dev-api.ps1                 # everything
+.\scripts\dev-api.ps1 -BuildWeb       # rebuild the web console first
+.\scripts\dev-api.ps1 -DryRun         # check the setup, do not start the API
+.\scripts\dev-api.ps1 -SkipDocker     # PostgreSQL already runs
+```
+
 In a second window, point the CLI at it with
 `$env:MAGENTOS_API_URL = "http://127.0.0.1:8080"`, and use `curl.exe` rather than
 `curl`, which PowerShell aliases to another command. Do not start the API with

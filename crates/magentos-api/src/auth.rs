@@ -50,6 +50,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
         ("GET", "/me")
             | ("GET", "/tasks")
             | ("GET", "/tasks/{task_id}")
+            | ("POST", "/tasks/next")
             | ("POST", "/tasks/{task_id}/claim")
             | ("POST", "/tasks/{task_id}/renew")
             | ("POST", "/tasks/{task_id}/release")
@@ -194,6 +195,7 @@ mod tests {
             (Method::GET, "/v1/me"),
             (Method::GET, "/v1/tasks"),
             (Method::GET, "/v1/tasks/{task_id}"),
+            (Method::POST, "/v1/tasks/next"),
             (Method::POST, "/v1/tasks/{task_id}/claim"),
             (Method::POST, "/v1/tasks/{task_id}/renew"),
             (Method::POST, "/v1/tasks/{task_id}/release"),
@@ -241,6 +243,8 @@ mod tests {
             (Method::GET, "/v1/dead-letters"),
             (Method::POST, "/v1/dead-letters/{delivery_id}/retry"),
             (Method::GET, "/v1/logs"),
+            (Method::PUT, "/v1/tags/{resource}/{id}/{key}"),
+            (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

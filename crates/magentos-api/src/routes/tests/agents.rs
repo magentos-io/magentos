@@ -68,6 +68,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, "/v1/tasks".to_owned()),
         (Method::GET, format!("/v1/tasks/{id}")),
         (Method::DELETE, format!("/v1/tasks/{id}")),
+        (Method::POST, "/v1/tasks/next".to_owned()),
         (Method::POST, format!("/v1/tasks/{id}/claim")),
         (Method::POST, format!("/v1/tasks/{id}/renew")),
         (Method::POST, format!("/v1/tasks/{id}/release")),
@@ -293,6 +294,91 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_agent_asks_for_the_next_task_and_the_operator_cannot(pool: PgPool) {
+    let world = world(pool).await;
+
+    let (status, next) = post_as(
+        &world.app,
+        &world.token,
+        "/v1/tasks/next",
+        "next-1",
+        json!({"requested_lease_seconds": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(next["claimed"]["lease"]["task_id"], world.task_id.as_str());
+    assert_eq!(next["claimed"]["lease"]["lease_epoch"], 1);
+    assert_eq!(next["claimed"]["task"]["id"], world.task_id.as_str());
+    assert_eq!(next["claimed"]["task"]["status"], "claimed");
+
+    let (status, empty) = post_as(
+        &world.app,
+        &world.token,
+        "/v1/tasks/next",
+        "next-2",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({"claimed": null}));
+
+    let (status, error) = send(
+        &world.app,
+        Method::POST,
+        "/v1/tasks/next",
+        Some(&world.token),
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let (status, error) = post_as(
+        &world.app,
+        &world.token,
+        "/v1/tasks/next",
+        "next-3",
+        json!({"task_id": world.task_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the server picks: {error}");
+
+    let (status, error) = post(&world.app, "/v1/tasks/next", Some("operator"), json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn only_the_operator_tags_an_agent(pool: PgPool) {
+    let world = world(pool).await;
+    let (agent_id, _) = agent_token(&world.app, &world.project_id, "second").await;
+    let path = format!("/v1/tags/agent/{agent_id}/requires.lang");
+
+    let (status, error) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(&world.token),
+        Some("agent-tag"),
+        Some(json!({"value": "rust"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+
+    let (status, tag) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("operator-tag"),
+        Some(json!({"value": "rust"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tag}");
+    let (status, listed) = get(&world.app, &format!("/v1/tags/agent/{agent_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["tags"][0]["key"], "requires.lang");
 }
 
 #[sqlx::test(migrations = "../../migrations")]

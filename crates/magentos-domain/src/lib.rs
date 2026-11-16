@@ -9,11 +9,13 @@ use thiserror::Error;
 mod base_url;
 mod change_delta;
 mod change_status;
+mod eligibility;
 mod retry;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
 pub use change_delta::field_delta;
 pub use change_status::ChangeStatus;
+pub use eligibility::{REQUIREMENT_TAG_PREFIX, requirements_met};
 pub use retry::{RetryDecision, RetryPolicy};
 
 /// Lifecycle state of a logical unit of development work.
@@ -73,6 +75,12 @@ impl TaskStatus {
     /// existing lease has expired or belongs to the idempotent caller.
     pub fn can_claim(self) -> bool {
         matches!(self, Self::Ready | Self::Claimed)
+    }
+
+    /// Returns every status for which [`TaskStatus::can_claim`] holds, for
+    /// queries that look for claimable tasks.
+    pub fn claimable() -> &'static [Self] {
+        &[Self::Ready, Self::Claimed]
     }
 
     /// Returns whether the holder of a lease can extend it.
@@ -428,6 +436,26 @@ mod tests {
         assert!(TaskStatus::Ready.can_claim());
         assert!(TaskStatus::Claimed.can_claim());
         assert!(!TaskStatus::Completed.can_claim());
+    }
+
+    #[test]
+    fn claimable_lists_exactly_the_statuses_that_can_be_claimed() {
+        for status in [
+            TaskStatus::Ready,
+            TaskStatus::Claimed,
+            TaskStatus::Running,
+            TaskStatus::Blocked,
+            TaskStatus::ChangeProposed,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
+            assert_eq!(
+                TaskStatus::claimable().contains(&status),
+                status.can_claim(),
+                "{status:?}"
+            );
+        }
     }
 
     #[test]

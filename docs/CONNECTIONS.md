@@ -9,7 +9,8 @@ credential persistence, and repository-to-connection authorization.
 GitHub supports three ways to connect an account: a browser flow with a
 localhost callback (the command line), the same browser flow with a callback
 on the API's own origin (the web console), and a device flow for a terminal
-that cannot receive a redirect (the console). GitHub
+that cannot receive a redirect. The terminal console (`magentos tui`, view
+`0`) offers both the device flow and the localhost browser flow. GitHub
 connections can also read repositories and issues from the tracker (see
 [Reading from trackers](API.md#reading-from-trackers)). GitLab and Jira
 repository and issue reads, issue writes (create, comment, transition), GitLab
@@ -482,7 +483,9 @@ magentos connections oauth \
 The CLI starts a one-time listener on `127.0.0.1:50209`, opens and prints the
 authorization URL, accepts the callback once, then submits the authorization
 code to the API. The API performs the token exchange and stores the access
-token encrypted. The token is never printed by the CLI.
+token encrypted. The token is never printed by the CLI. The terminal console's
+`C` runs the same flow, with the same listener, from its Connections view; it
+needs the port free, so only one of them can wait for GitHub at a time.
 
 #### Web console
 
@@ -507,10 +510,11 @@ code, which the provider requires to match.
 
 #### Device flow
 
-The terminal console cannot receive a redirect, so it asks the API for a
-device authorization. The API gets a code from GitHub and returns what the
-operator must do: open a page, on any device, and type a short code. The
-console then polls until the operator agrees.
+A terminal that cannot receive a redirect, such as the console over SSH, asks
+the API for a device authorization: `magentos init`, and `c` in the terminal
+console. The API gets a code from GitHub and returns what the operator must
+do: open a page, on any device, and type a short code. The client then polls
+until the operator agrees.
 
 ```text
 POST /v1/connections/oauth/device       -> {id, user_code, verification_uri, expires_in, interval}
@@ -582,15 +586,13 @@ do not provide GitHub/GitLab issue capabilities.
 
 The next connection-manager milestones are:
 
-1. OAuth authorization start/callback endpoints with state, PKCE, and
-   server-side token exchange.
-2. Refresh, reconnect-required, revoke, and rotation lifecycle handling.
-3. GitHub/GitLab/Jira adapters for repository discovery and normalized issue
+1. Refresh, reconnect-required, revoke, and rotation lifecycle handling.
+2. GitHub/GitLab/Jira adapters for repository discovery and normalized issue
    operations. GitHub reads are done; GitLab and Jira reads, importing an issue
    as a task, and asynchronous issue writes through a worker are next.
-4. Connection list/get/revoke APIs and corresponding CLI commands.
-5. Caller-to-owner authorization for operators. Request authentication exists
+3. Connection list/get/revoke APIs and corresponding CLI commands.
+4. Caller-to-owner authorization for operators. Request authentication exists
    (operator and project-scoped agent tokens), but every operator may still use
    every connection; OIDC and per-user permissions are deferred.
-6. Durable idempotency records for OAuth completion, which today relies on its
+5. Durable idempotency records for OAuth completion, which today relies on its
    one-time authorization instead.

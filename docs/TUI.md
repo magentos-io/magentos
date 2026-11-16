@@ -73,8 +73,33 @@ A tab bar under the header switches between eight views, `1` to `8`:
   and `⏎` narrows the console to the project or repository and shows its
   tasks. A move shows what it would detach and a delete what it would take
   before you confirm; see
-  [Organising the catalog](API.md#organising-the-catalog). Connections are
-  created with `magentos connections create`, which handles their credentials.
+  [Organising the catalog](API.md#organising-the-catalog). `c` and `C`
+  connect GitHub for the selected row's owner (see *Connections*).
+- **Connections** (`0`) lists every connection by name with its provider,
+  owner, and status (`reconnect_required` and `revoked` stand out), and beside
+  the selected one its auth method, age, ID, settings, and the repositories
+  that read through it. `r` renames and `X` deletes it, as in the catalog, and
+  `y` copies its ID. `c` connects GitHub by device code and `C` in the browser;
+  both ask for the connection's name (`github` offered), then optionally
+  `in <owner>` such as `in org acme` or `in project shop`. Without one it goes
+  to the selected connection's owner, or the selected catalog row's (a group
+  belongs to its organisation, a repository to its project), or the project in
+  scope.
+  - **By code** works anywhere, over SSH too: the console shows a short code,
+    copies it, and opens `github.com/login/device`, where you type it on any
+    device. It asks the API every few seconds until you agree, never sooner
+    than GitHub allows, and shows how long the code has left.
+  - **In the browser** needs the console and the browser on one machine: it
+    listens on `127.0.0.1:50209`, as `magentos connections oauth` does, opens
+    GitHub's consent page, and has the API exchange the code once GitHub
+    redirects back. It gives up after five minutes.
+
+  In the dialog, `o` opens the page again, `y` copies the code or the page,
+  `esc` stops (and frees the port), and after a failure `r` starts again. The
+  new connection is selected once it is listed. Neither flow shows a token: the
+  API exchanges and stores it encrypted. Connecting needs the
+  `io.magentos.catalog.manage` capability. A personal access token is still
+  added with `magentos connections create`.
 
 Deeper screens replace the tab bar with where they are, such as
 `Home › e21b04d9  Reject stale epoch  [claimed]`:
@@ -159,7 +184,7 @@ where the agents and the worker should have got on alone.
 
 | Key | Action |
 |---|---|
-| `1` … `9` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog |
+| `1` … `9`, `0` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog, Connections |
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
 | `⏎` | Open the selected item |
@@ -180,15 +205,17 @@ where the agents and the worker should have got on alone.
 | `c` | Copy the commands that check the change's result out |
 | `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
 | `/` | Filter tasks |
-| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `catalog`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
+| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `catalog`, `connections`, `connect [<name> [in <owner>]]`, `connect-browser [<name> [in <owner>]]`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
 | `r` | Retry the last failed operation |
 | `ctrl-l` | Read everything on screen again |
 | `ctrl-r` | Follow live updates again after they stopped |
 | `?` | Help |
 | `q`, `ctrl-c` | Quit |
 
-In the catalog, `n`, `r`, `e`, `m`, `X`, and `⏎` act on the selected row
-instead (see *Catalog* above); every other key works as everywhere else.
+In the catalog, `n`, `r`, `e`, `m`, `X`, `⏎`, `c`, and `C` act on the
+selected row instead (see *Catalog* above), and among the connections `c`,
+`C`, `r`, and `X` do (see *Connections*); every other key works as everywhere
+else.
 
 ## Acting safely
 
@@ -247,8 +274,14 @@ If the stream stops for good, the header says so and `ctrl-r` follows it again.
   so another front end can reuse it and tests drive it directly.
 - `ui`: drawing with ratatui and the key map. Rendering is tested against
   ratatui's `TestBackend`.
-- `runtime`: the terminal, the event loop, and the effects (API calls and the
-  stream), on tokio.
+- `runtime`: the terminal, the event loop, and the effects (API calls, the
+  stream, opening the browser, and the OAuth redirect listener), on tokio.
+
+Connecting is not an operation of `magentos-ops`: starting and polling a
+device authorization change nothing to replay, and completing the browser flow
+takes no key because its state is single use. `core::connect` holds the
+dialog's state and decides when to poll, on the clock; the browser opener and
+the redirect listener come from `magentos_client::oauth`, shared with the CLI.
 
 Operations come from `magentos-ops`, the catalog the CLI also runs, so a
 release from the console and from `magentos tasks release` send the same

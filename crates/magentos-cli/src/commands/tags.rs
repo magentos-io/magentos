@@ -39,6 +39,8 @@ enum TaggableResource {
     Repository,
     /// A task.
     Task,
+    /// An agent: its `requires.*` tags say which tasks it may take.
+    Agent,
 }
 
 /// The resource a tag command acts on.
@@ -56,6 +58,7 @@ impl Target {
             TaggableResource::Project => ResourceKind::Project,
             TaggableResource::Repository => ResourceKind::Repository,
             TaggableResource::Task => ResourceKind::Task,
+            TaggableResource::Agent => ResourceKind::Agent,
         }
     }
 

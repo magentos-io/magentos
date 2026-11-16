@@ -265,6 +265,16 @@ mod tests {
             vec!["agents", "tokens", "list", "--agent-id", id],
             vec!["agents", "tokens", "revoke", "--token-id", id],
             vec!["--token", "mag_x", "tasks", "claim", "--task-id", id],
+            vec!["--token", "mag_x", "tasks", "next"],
+            vec![
+                "tasks",
+                "next",
+                "--lease-seconds",
+                "600",
+                "--idempotency-key",
+                "k",
+            ],
+            vec!["tags", "set", "agent", id, "requires.lang=rust"],
         ] {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");

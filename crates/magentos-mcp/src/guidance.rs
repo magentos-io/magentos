@@ -14,13 +14,17 @@ use serde_json::{Value, json};
 /// Name of the MCP prompt that carries [`WORKFLOW`].
 pub const WORKFLOW_PROMPT: &str = "magentos_workflow";
 
+/// How long to wait before asking `task_next` again when no task was
+/// eligible: long enough not to poll the API in a loop.
+const WAIT_FOR_WORK_SECONDS: u32 = 30;
+
 /// The working loop. It is the server's instructions and the text of the
 /// [`WORKFLOW_PROMPT`] prompt, so a harness that serves either one gives the
 /// model the same words.
 pub const WORKFLOW: &str = "\
 Magentos coordinates coding tasks between agents. Work on a task only while you hold its lease:
-1. task_list (status \"ready\") or task_get to find a task; task_claim it. Keep the returned \
-lease_epoch, an integer: every later call on that task needs it.
+1. task_next claims the best ready task for you; or find one with task_list (status \"ready\") \
+or task_get and task_claim it. Keep the returned lease_epoch, an integer: every later call on that task needs it.
 2. While you work, call task_renew before renew_before (the result's `next` repeats it). A lease \
 that lapses is lost: renew, never assume.
 3. Push your result commit to a branch, then change_propose it with the same lease_epoch. \
@@ -59,6 +63,9 @@ pub struct Next {
     /// Latest instant to make the call, when it is time-bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<DateTime<Utc>>,
+    /// Seconds to wait before making the call, when calling now is useless.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_seconds: Option<u32>,
     /// Tool to call once the work is pushed, when this one only keeps the lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub then: Option<String>,
@@ -72,7 +79,19 @@ impl Next {
             tool: "task_renew".to_owned(),
             arguments: json!({"task_id": task_id, "lease_epoch": lease_epoch}),
             before,
+            after_seconds: None,
             then: Some("change_propose".to_owned()),
+        }
+    }
+
+    /// No task is eligible now: wait `after_seconds`, then ask again.
+    pub fn wait_then_retry() -> Self {
+        Self {
+            tool: "task_next".to_owned(),
+            arguments: json!({}),
+            before: None,
+            after_seconds: Some(WAIT_FOR_WORK_SECONDS),
+            then: None,
         }
     }
 
@@ -82,6 +101,7 @@ impl Next {
             tool: "task_list".to_owned(),
             arguments: json!({"status": "ready"}),
             before: None,
+            after_seconds: None,
             then: None,
         }
     }
@@ -92,6 +112,7 @@ impl Next {
             tool: "change_get".to_owned(),
             arguments: json!({"change_id": change_id}),
             before: None,
+            after_seconds: None,
             then: None,
         }
     }
@@ -104,6 +125,10 @@ pub fn hint(tool: &str, error: &ApiError) -> Option<&'static str> {
         ("STALE_LEASE", _) => {
             "Another holder has a newer lease on this task. Stop working on it and call \
              task_list for a ready task."
+        }
+        ("CONFLICT", "task_next") => {
+            "Another agent took that task first. Call task_next again without an \
+             idempotency_key."
         }
         ("CONFLICT", "task_claim") => {
             "The task is not ready to claim, or another agent holds it. Call task_get to see its \
@@ -134,7 +159,9 @@ pub fn hint(tool: &str, error: &ApiError) -> Option<&'static str> {
              cannot help."
         }
         ("FORBIDDEN", _) => "This token may not do that. Do not retry.",
-        (_, "task_claim" | "task_renew" | "task_release" | "change_propose") if error.retryable => {
+        (_, "task_next" | "task_claim" | "task_renew" | "task_release" | "change_propose")
+            if error.retryable =>
+        {
             "The outcome is uncertain. Retry the same call with the same idempotency_key."
         }
         _ if error.retryable => "Retry the same call.",
@@ -163,6 +190,7 @@ mod tests {
     #[test]
     fn the_workflow_names_every_tool_a_working_loop_uses() {
         for tool in [
+            "task_next",
             "task_list",
             "task_get",
             "task_claim",
@@ -181,6 +209,7 @@ mod tests {
     fn every_error_a_model_can_act_on_has_a_hint_that_names_the_next_tool() {
         for (code, tool, names) in [
             ("STALE_LEASE", "task_renew", "task_list"),
+            ("CONFLICT", "task_next", "task_next"),
             ("CONFLICT", "task_claim", "task_get"),
             ("CONFLICT", "task_renew", "task_claim"),
             ("CONFLICT", "task_release", "task_get"),
@@ -218,6 +247,11 @@ mod tests {
         assert_eq!(renew["arguments"]["lease_epoch"], 2);
         assert_eq!(renew["then"], "change_propose");
         assert!(renew.get("before").is_none());
+
+        let wait = serde_json::to_value(Next::wait_then_retry()).unwrap();
+        assert_eq!(wait["tool"], "task_next");
+        assert!(wait["after_seconds"].as_u64().unwrap() > 0);
+        assert!(renew.get("after_seconds").is_none());
 
         let work = serde_json::to_value(Next::find_work()).unwrap();
         assert_eq!(work["arguments"]["status"], "ready");

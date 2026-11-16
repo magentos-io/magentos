@@ -4,8 +4,6 @@ pub(crate) mod create;
 pub(crate) mod discover;
 pub(crate) mod oauth;
 
-pub(crate) use oauth::open_browser;
-
 use clap::Subcommand;
 
 use crate::{client::ApiClient, error::CliError};

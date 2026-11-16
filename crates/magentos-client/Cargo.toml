@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+axum = { workspace = true, optional = true }
 magentos-contracts = { path = "../magentos-contracts" }
 reqwest.workspace = true
 serde.workspace = true
@@ -14,6 +15,11 @@ thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[features]
+# A localhost listener for the provider redirect of the browser OAuth flow,
+# for terminals; the MCP adapter builds without it.
+loopback = ["dep:axum"]
 
 [dev-dependencies]
 axum.workspace = true

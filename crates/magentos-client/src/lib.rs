@@ -6,10 +6,12 @@
 //! answers, and failures into [`ApiError`] from the API's error envelope.
 //! [`ApiClient::change_log_stream`] follows the change log as it is written,
 //! resuming after dropped connections. [`ApiClient::http`] serves routes that
-//! have no typed call yet.
+//! have no typed call yet. [`oauth`] opens the operator's browser and, with
+//! the `loopback` feature, receives an OAuth redirect on localhost.
 
 mod client;
 mod error;
+pub mod oauth;
 pub mod sse;
 mod stream;
 

@@ -8,7 +8,7 @@
 use std::{future::Future, path::PathBuf, time::Duration};
 
 use clap::Args as ClapArgs;
-use magentos_client::ApiError;
+use magentos_client::{ApiError, oauth::open_browser};
 use magentos_contracts::{
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, DevicePollStatus,
@@ -21,7 +21,6 @@ use serde::de::DeserializeOwned;
 use url::Url;
 use uuid::Uuid;
 
-use super::connections::open_browser;
 use crate::{
     client::{ApiClient, ensure_success, idempotency_key},
     error::CliError,

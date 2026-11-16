@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 axum.workspace = true
 clap.workspace = true
-magentos-client = { path = "../magentos-client" }
+magentos-client = { path = "../magentos-client", features = ["loopback"] }
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-ops = { path = "../magentos-ops" }
 magentos-tui = { path = "../magentos-tui", optional = true }

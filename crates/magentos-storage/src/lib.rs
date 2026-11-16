@@ -2179,6 +2179,12 @@ impl Store {
                     .fetch_optional(&self.pool)
                     .await?
             }
+            ResourceKind::Agent => {
+                sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM agents WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
         };
         Ok(row.map(|(id, name)| ResourceTreeNode {
             resource,
@@ -2278,7 +2284,7 @@ impl Store {
             .into_iter()
             .map(|(id,)| (ResourceKind::Group, id))
             .collect(),
-            ResourceKind::Connection | ResourceKind::Task => Vec::new(),
+            ResourceKind::Connection | ResourceKind::Task | ResourceKind::Agent => Vec::new(),
         };
         for (resource, id) in children {
             let child = self
@@ -2305,6 +2311,7 @@ fn not_found(resource: ResourceKind) -> StorageError {
         ResourceKind::Connection => StorageError::ConnectionNotFound,
         ResourceKind::Task => StorageError::TaskNotFound,
         ResourceKind::Group => StorageError::GroupNotFound,
+        ResourceKind::Agent => StorageError::AgentNotFound,
     }
 }
 
@@ -2333,6 +2340,7 @@ async fn has_dependents(
         ResourceKind::Group => {
             "SELECT EXISTS(SELECT 1 FROM groups WHERE parent_group_id=$1 UNION ALL SELECT 1 FROM group_members WHERE group_id=$1)"
         }
+        ResourceKind::Agent => "SELECT EXISTS(SELECT 1 FROM agent_tokens WHERE agent_id=$1)",
     };
     Ok(sqlx::query_scalar(query)
         .bind(id)
@@ -2357,9 +2365,12 @@ async fn remove_dependents(
         }
         ResourceKind::Repository => "repository_id=$1",
         ResourceKind::Task => "id=$1",
-        ResourceKind::Connection | ResourceKind::Group => "",
+        ResourceKind::Connection | ResourceKind::Group | ResourceKind::Agent => "",
     };
-    if !matches!(resource, ResourceKind::Connection | ResourceKind::Group) {
+    if !matches!(
+        resource,
+        ResourceKind::Connection | ResourceKind::Group | ResourceKind::Agent
+    ) {
         let task_ids = format!("SELECT id FROM tasks WHERE {task_predicate}");
         let mut queries = vec![
             format!(
@@ -2477,6 +2488,12 @@ async fn remove_dependents(
             .bind(id)
             .execute(&mut **transaction)
             .await?;
+        }
+        ResourceKind::Agent => {
+            sqlx::query("DELETE FROM agent_tokens WHERE agent_id=$1")
+                .bind(id)
+                .execute(&mut **transaction)
+                .await?;
         }
         ResourceKind::Repository | ResourceKind::Task => {}
     }

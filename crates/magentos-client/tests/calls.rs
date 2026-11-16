@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
-    ACTOR_HEADER, ClaimTaskRequest, ProjectId, ResourceKind, TaskId, UpdateProjectRequest,
+    ACTOR_HEADER, AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, ProjectId,
+    ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
@@ -403,4 +404,97 @@ async fn a_derived_client_sends_its_own_token_and_leaves_the_original_alone() {
         original.with_token("bad\ntoken").is_err(),
         "a token a header cannot carry is refused"
     );
+}
+
+#[tokio::test]
+async fn editing_a_task_patches_only_what_changes_under_a_key() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    Mock::given(method("PATCH"))
+        .and(path(format!("/v1/tasks/{}", task.0)))
+        .and(header("idempotency-key", "edit-1"))
+        .and(body_json(json!({"priority": -3})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": task.0, "mrn": format!("mrn:io.magentos:task:{}", task.0),
+            "repository_id": Uuid::new_v4(), "title": "t", "description": "Body",
+            "priority": -3, "base_sha": "a".repeat(40), "status": "ready", "version": 2,
+            "created_at": "2026-11-16T10:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let request = UpdateTaskRequest {
+        priority: Some(-3),
+        ..UpdateTaskRequest::default()
+    };
+    let updated = client(&server.uri())
+        .update_task(task, &request, "edit-1")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (updated.priority, updated.description.as_str()),
+        (-3, "Body")
+    );
+}
+
+#[tokio::test]
+async fn enrolling_creates_an_agent_and_issues_a_token_under_their_keys() {
+    let server = MockServer::start().await;
+    let project = ProjectId(Uuid::new_v4());
+    let agent = AgentId(Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/projects/{}/agents", project.0)))
+        .and(header("idempotency-key", "create-1"))
+        .and(body_json(
+            json!({"name": "claude-1", "harness": "claude-code"}),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": agent.0, "mrn": format!("mrn:io.magentos:agent:{}", agent.0),
+            "project_id": project.0, "name": "claude-1", "harness": "claude-code",
+            "model": null, "created_at": "2026-11-16T10:00:00Z", "disabled_at": null,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/agents/{}/tokens", agent.0)))
+        .and(header("idempotency-key", "token-1"))
+        .and(body_json(json!({"expires_in_seconds": 28_800})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": Uuid::new_v4(), "mrn": "mrn:io.magentos:agent_token:x", "agent_id": agent.0,
+            "prefix": "abcd", "created_at": "2026-11-16T10:00:00Z",
+            "expires_at": "2026-11-16T18:00:00Z", "revoked_at": null, "token": "mag_abcd_secret",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = client(&server.uri());
+
+    let created = api
+        .create_agent(
+            project,
+            &CreateAgentRequest {
+                name: "claude-1".to_owned(),
+                harness: Some("claude-code".to_owned()),
+                model: None,
+            },
+            "create-1",
+        )
+        .await
+        .unwrap();
+    let token = api
+        .issue_agent_token(
+            created.id,
+            &IssueAgentTokenRequest {
+                expires_in_seconds: Some(28_800),
+            },
+            "token-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(created.id, agent);
+    assert_eq!(token.token.as_deref(), Some("mag_abcd_secret"));
 }

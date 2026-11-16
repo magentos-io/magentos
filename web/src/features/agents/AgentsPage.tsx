@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useChanges, useTasks } from "@/api/queries";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
+import { EnrollAgentDialog } from "@/components/operations/EnrollAgentDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
@@ -25,6 +26,7 @@ export function AgentsPage() {
   const tasks = useTasks(projectId);
   const changes = useChanges(projectId);
   const [disabling, setDisabling] = useState<AgentResponse | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
 
   const taskList = tasks.data?.tasks ?? [];
   const open = (changes.data?.changes ?? []).filter(changeIsOpen);
@@ -52,6 +54,8 @@ export function AgentsPage() {
           {project?.name ?? "project"} · {agents.length} agent{agents.length === 1 ? "" : "s"} ·{" "}
           {working} working
         </span>
+        <span className="flex-1" />
+        {projectId && <Button onClick={() => setEnrolling(true)}>Enroll agent</Button>}
       </div>
 
       <Card aria-label="Agents">
@@ -127,6 +131,9 @@ export function AgentsPage() {
         </div>
       </Card>
 
+      {enrolling && projectId && (
+        <EnrollAgentDialog projectId={projectId} agents={agents} open onOpenChange={setEnrolling} />
+      )}
       {disabling &&
         (() => {
           const held = heldBy(disabling, taskList);

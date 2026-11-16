@@ -3,15 +3,16 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, ChangeDiffResponse, ChangeId,
-    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateGroupRequest,
-    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    CreateUserRequest, DeadLetterResponse, DeleteResourceResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, GroupId, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, AgentTokenResponse,
+    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
+    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
+    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest, DeadLetterResponse,
+    DeleteResourceResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId,
+    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
     ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
@@ -22,7 +23,7 @@ use magentos_contracts::{
     StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
     TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
     TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UserResponse,
+    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserResponse,
 };
 use reqwest::{
     RequestBuilder,
@@ -645,6 +646,30 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
+    /// `POST /v1/projects/{project_id}/agents`: registers an agent. Operator only.
+    pub async fn create_agent(
+        &self,
+        project_id: ProjectId,
+        request: &CreateAgentRequest,
+        key: &str,
+    ) -> Result<AgentResponse, ApiError> {
+        self.mutate(&format!("projects/{}/agents", project_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/agents/{agent_id}/tokens`: issues a token, whose secret only
+    /// the first answer carries; a replay under the same key omits it.
+    /// Operator only.
+    pub async fn issue_agent_token(
+        &self,
+        agent_id: AgentId,
+        request: &IssueAgentTokenRequest,
+        key: &str,
+    ) -> Result<AgentTokenResponse, ApiError> {
+        self.mutate(&format!("agents/{}/tokens", agent_id.0), request, key)
+            .await
+    }
+
     /// `GET /v1/projects/{project_id}/agents`: a project's agents, oldest
     /// first. Operator only.
     pub async fn list_agents(&self, project_id: ProjectId) -> Result<ListAgentsResponse, ApiError> {
@@ -692,6 +717,21 @@ impl ApiClient {
         let request = self
             .http
             .patch(self.route(&format!("projects/{}", project_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `PATCH /v1/tasks/{task_id}`: changes a task's title, description, or
+    /// priority. Operator only.
+    pub async fn update_task(
+        &self,
+        task_id: TaskId,
+        request: &UpdateTaskRequest,
+        key: &str,
+    ) -> Result<TaskResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("tasks/{}", task_id.0)))
             .json(request);
         self.keyed(request, key).await
     }

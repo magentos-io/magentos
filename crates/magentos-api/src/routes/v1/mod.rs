@@ -152,7 +152,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/tasks/{task_id}",
-            get(tasks::get::handler).delete(delete::task),
+            get(tasks::get::handler)
+                .patch(tasks::update::handler)
+                .delete(delete::task),
         )
         .route("/me", get(me::handler))
         .route("/tree/{resource}/{id}", get(delete::tree))

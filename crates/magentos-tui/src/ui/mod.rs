@@ -303,11 +303,11 @@ mod tests {
         assert!(shown.contains(" r  rename"), "{shown}");
 
         app.prompt = Some(Prompt::Confirm {
-            operation: magentos_ops::Operation::MoveProject {
+            operation: Box::new(magentos_ops::Operation::MoveProject {
                 project_id: project,
                 owner: ProjectOwner::User(alice),
                 force: false,
-            },
+            }),
             key: "key-1".to_owned(),
             typed: String::new(),
         });
@@ -603,6 +603,7 @@ mod tests {
                 },
                 lease: listed.lease,
                 external_link: None,
+                history: Vec::new(),
             })),
         );
         app.store.seed(

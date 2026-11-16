@@ -160,6 +160,34 @@ cargo xtask check
 runs the rest. See [working with coding agents](AGENT_HARNESS.md) for every
 step and what each one enforces.
 
+## Set up a working copy
+
+With the stack running and the operator token in `MAGENTOS_TOKEN`, two commands
+bind a clone of a GitHub repository to Magentos and make an agent ready to work
+in it:
+
+```bash
+magentos init --github acme/app
+magentos agents enroll claude-1 --harness claude-code --model claude-sonnet-5-5
+```
+
+`init` finds or creates the organization (`--org`, default the repository
+owner), the project (`--project`, default the repository name), a GitHub
+connection, and the repository, and writes their IDs to
+`.magentos/project.json`, which holds no secret. Without `--connection-id` it
+reuses an active GitHub connection of the organization, or authorizes a new one
+with the OAuth device flow: it prints a code to enter on GitHub and waits. Each
+resource is looked up by name before it is created, under a key derived from
+that name, so running `init` again, or twice at once, creates nothing twice.
+Lookups are narrowed on the server (projects of the organization, repositories
+of the project) and read 200 at most; when a page is full without the resource,
+`init` stops rather than risk a duplicate. `--organization-id` names an
+organization directly.
+
+`enroll` is described in [Agents and tokens](API.md#agents-and-tokens): it
+writes the token to the git-ignored `.env` and the MCP configuration to
+`.mcp.json`. Load `.env` into the harness's environment, then start it.
+
 ## End-to-end run
 
 `scripts/e2e.sh` drives the real `magentos-api`, `magentos-cli`, and

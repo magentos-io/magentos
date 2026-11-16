@@ -8,6 +8,7 @@ import { ChangeStanding } from "@/components/ChangeStanding";
 import { DiffView } from "@/components/DiffView";
 import { HistoryLine } from "@/components/LogEntry";
 import { DeleteTaskDialog } from "@/components/operations/DeleteTaskDialog";
+import { EditTaskDialog } from "@/components/operations/EditTaskDialog";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
 import { RequeueTaskDialog } from "@/components/operations/RequeueTaskDialog";
 import { TagEditor } from "@/components/operations/TagEditor";
@@ -19,6 +20,7 @@ import { Planned } from "@/components/ui/planned";
 import { Prop } from "@/components/ui/prop";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { attemptReason } from "@/domain/attempts";
 import { age, changeLabel, countdown, dateTime, shortSha, taskLabel } from "@/domain/format";
 import {
   changeStatusLabel,
@@ -29,7 +31,7 @@ import {
   taskStatusLabel,
   taskTone,
 } from "@/domain/status";
-import { TASK_DELETE, TASK_RELEASE, TASK_REQUEUE } from "@/gen/ops";
+import { TASK_DELETE, TASK_RELEASE, TASK_REQUEUE, TASK_UPDATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useNow } from "@/hooks/use-now";
 import { copy } from "@/lib/clipboard";
@@ -47,7 +49,7 @@ export function TaskPage() {
   const task = useTask(taskId);
   const changes = useTaskChanges(taskId);
   const history = useResourceLog(taskId, can(LOG_READ));
-  const [dialog, setDialog] = useState<"release" | "requeue" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "release" | "requeue" | "delete" | null>(null);
 
   const detail = task.data;
   const lease = detail?.lease ?? null;
@@ -111,6 +113,7 @@ export function TaskPage() {
               </a>
             </Button>
           )}
+          {offers(TASK_UPDATE) && <Button onClick={() => setDialog("edit")}>Edit</Button>}
           {canRelease && (
             <Button onClick={() => setDialog("release")}>
               Release lease <Kbd>R</Kbd>
@@ -145,46 +148,70 @@ export function TaskPage() {
 
       <div className="flex flex-wrap items-start gap-3 px-[22px] pt-3.5 pb-6">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
+          <Card aria-label="Description">
+            <CardHeader>
+              <CardTitle>Description</CardTitle>
+              <CardDescription>what the agent reads with the task</CardDescription>
+            </CardHeader>
+            {detail.description.trim() === "" ? (
+              <Empty>Only the title says what to do.</Empty>
+            ) : (
+              <p className="m-0 max-h-80 overflow-y-auto whitespace-pre-wrap break-words px-3.5 py-3 text-[13px] leading-5 text-soft">
+                {detail.description}
+              </p>
+            )}
+          </Card>
           <TabsContent value="changes">
             <Card aria-label="Changes of this task">
               <CardHeader>
                 <CardTitle>Changes</CardTitle>
-                <CardDescription>oldest first, stale and rejected included</CardDescription>
+                <CardDescription>
+                  oldest first, stale and rejected included, with why each stopped
+                </CardDescription>
               </CardHeader>
               {changeList.length === 0 ? (
                 <Empty>No change proposed yet.</Empty>
               ) : (
-                changeList.map((change) => (
-                  <Link
-                    key={change.id}
-                    to="/changes"
-                    search={{ change: change.id, status: "all" }}
-                    className="grid grid-cols-[18px_84px_1fr_auto_auto] items-center gap-2.5 border-b border-row px-3.5 py-2.5 text-[13px] text-[#e4e4e7] last:border-b-0 hover:bg-hover hover:text-[#e4e4e7]"
-                  >
-                    <StatusDot
-                      tone={changeTone(change.status)}
-                      label={changeStatusLabel(change.status)}
-                    />
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {changeLabel(change.id)}
-                    </span>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate font-mono text-xs">
-                        {change.branch} @ {shortSha(change.result_sha)}
+                changeList.map((change) => {
+                  const attempt = detail.history.find((entry) => entry.change_id === change.id);
+                  const reason = attempt ? attemptReason(attempt) : null;
+                  return (
+                    <Link
+                      key={change.id}
+                      to="/changes"
+                      search={{ change: change.id, status: "all" }}
+                      className="grid grid-cols-[18px_84px_1fr_auto_auto] items-center gap-2.5 border-b border-row px-3.5 py-2.5 text-[13px] text-[#e4e4e7] last:border-b-0 hover:bg-hover hover:text-[#e4e4e7]"
+                    >
+                      <StatusDot
+                        tone={changeTone(change.status)}
+                        label={changeStatusLabel(change.status)}
+                      />
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {changeLabel(change.id)}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {agentName(change.proposed_by)} · epoch {change.lease_epoch}
-                        {change.agent_model && ` · ${change.agent_model}`}
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate font-mono text-xs">
+                          {change.branch} @ {shortSha(change.result_sha)}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {agentName(change.proposed_by)} · epoch {change.lease_epoch}
+                          {change.agent_model && ` · ${change.agent_model}`}
+                        </span>
+                        {reason && (
+                          <span className="truncate text-[11px] text-status-stale" title={reason}>
+                            {reason}
+                          </span>
+                        )}
                       </span>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {changeStatusLabel(change.status)}
-                    </span>
-                    <span className="font-mono text-xs text-faint">
-                      {age(change.created_at, now)}
-                    </span>
-                  </Link>
-                ))
+                      <span className="text-xs text-muted-foreground">
+                        {changeStatusLabel(change.status)}
+                      </span>
+                      <span className="font-mono text-xs text-faint">
+                        {age(change.created_at, now)}
+                      </span>
+                    </Link>
+                  );
+                })
               )}
             </Card>
           </TabsContent>
@@ -237,6 +264,9 @@ export function TaskPage() {
             <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
               <Prop label="Status" className="text-status-proposed">
                 {stuck ? "Claimed · lease expired" : taskStatusLabel(detail.status)}
+              </Prop>
+              <Prop label="Priority" mono>
+                {detail.priority}
               </Prop>
               <Prop label="Holder">
                 {lease ? (
@@ -334,6 +364,9 @@ export function TaskPage() {
         </aside>
       </div>
 
+      {dialog === "edit" && (
+        <EditTaskDialog task={detail} open onOpenChange={(open) => !open && setDialog(null)} />
+      )}
       {dialog === "release" && (
         <ReleaseLeaseDialog task={detail} open onOpenChange={(open) => !open && setDialog(null)} />
       )}

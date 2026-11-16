@@ -8,3 +8,4 @@ pub(crate) mod list;
 pub(crate) mod release;
 pub(crate) mod renew;
 pub(crate) mod requeue;
+pub(crate) mod update;

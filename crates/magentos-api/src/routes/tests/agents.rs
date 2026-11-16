@@ -44,6 +44,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, "/v1/projects".to_owned()),
         (Method::GET, format!("/v1/projects/{id}")),
         (Method::PATCH, format!("/v1/projects/{id}")),
+        (Method::PATCH, format!("/v1/tasks/{id}")),
         (Method::GET, format!("/v1/projects/{id}/agents")),
         (Method::POST, format!("/v1/projects/{id}/agents")),
         (Method::PATCH, format!("/v1/agents/{id}")),
@@ -925,5 +926,101 @@ async fn the_operator_sets_a_project_lease_cap_that_claims_and_renewals_follow(p
         json!({"lease_epoch": 1, "requested_lease_seconds": 0}),
     )
     .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_edit_is_validated_idempotent_and_operator_only(pool: PgPool) {
+    let world = world(pool).await;
+    let path = format!("/v1/tasks/{}", world.task_id);
+
+    // An agent reads what it is asked to do; it never rewrites it.
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &path,
+        Some(&world.token),
+        Some("self"),
+        Some(json!({"description": "do less"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+
+    for body in [
+        json!({}),
+        json!({"priority": 101}),
+        json!({"title": " "}),
+        json!({"description": "x".repeat(65_537)}),
+        json!({"status": "ready"}),
+    ] {
+        let (status, error) = send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some("bad"),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    }
+
+    let patch = |key: &'static str, priority: i32| {
+        send(
+            &world.app,
+            Method::PATCH,
+            &path,
+            None,
+            Some(key),
+            Some(json!({"description": "The form loses the password.", "priority": priority})),
+        )
+    };
+    let (status, first) = patch("same", 5).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["priority"], 5);
+    let (status, replayed) = patch("same", 5).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed, first);
+    let (status, error) = patch("same", 6).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let (status, error) = send(
+        &world.app,
+        Method::PATCH,
+        &path,
+        None,
+        None,
+        Some(json!({"priority": 1})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an edit needs a key: {error}"
+    );
+
+    // The agent reads the new text, with the task's history, at its next get.
+    let (status, detail) = get_as(&world.app, &world.token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["description"], "The form loses the password.");
+    assert_eq!(detail["history"], json!([]));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_is_created_with_its_description_and_a_bounded_priority(pool: PgPool) {
+    let world = world(pool).await;
+    let body = |priority: i32| {
+        json!({
+            "repository_id": world.repository_id, "title": "t", "base_sha": "a".repeat(40),
+            "description": "Body", "priority": priority,
+        })
+    };
+
+    let (status, task) = post(&world.app, "/v1/tasks", Some("described"), body(-100)).await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    assert_eq!(
+        (task["description"].as_str(), task["priority"].as_i64()),
+        (Some("Body"), Some(-100))
+    );
+    let (status, error) = post(&world.app, "/v1/tasks", Some("too-low"), body(-101)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 }

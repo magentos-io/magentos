@@ -19,6 +19,14 @@ export const TASK_CREATE: OperationSpec = {
   intervention: false,
 };
 
+export const TASK_UPDATE: OperationSpec = {
+  id: "io.magentos.task.update",
+  title: "Edit task",
+  capability: "io.magentos.task.create",
+  danger: "safe",
+  intervention: false,
+};
+
 export const TASK_DEPEND: OperationSpec = {
   id: "io.magentos.task.depend",
   title: "Add dependency",
@@ -155,4 +163,4 @@ export const CATALOG_DELETE: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];

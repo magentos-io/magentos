@@ -75,6 +75,8 @@ async fn task(store: &Store, repository_id: RepositoryId, title: &str) -> TaskId
                 repository_id,
                 title: title.to_owned(),
                 base_sha: "a".repeat(40),
+                description: None,
+                priority: None,
                 external_link: None,
             },
             &format!("task-{title}"),

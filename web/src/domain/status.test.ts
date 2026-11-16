@@ -30,6 +30,8 @@ describe("lease state", () => {
       repository_id: TASK,
       title: "t",
       base_sha: "a".repeat(40),
+      description: "",
+      priority: 0,
       status: "claimed",
       version: 2,
       attempts: 1,

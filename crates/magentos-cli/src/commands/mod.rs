@@ -5,9 +5,11 @@ pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod dead_letters;
 pub(crate) mod delete;
+pub(crate) mod enroll;
 pub(crate) mod get;
 pub(crate) mod groups;
 pub(crate) mod health;
+pub(crate) mod init;
 pub(crate) mod inspect;
 pub(crate) mod issues;
 pub(crate) mod logs;
@@ -33,6 +35,9 @@ use crate::{client::ApiClient, error::CliError};
 pub(crate) enum Command {
     /// Check API process liveness.
     Health,
+    /// Bind this working copy to a GitHub repository: organisation, project,
+    /// connection, and repository, found or created (operator token required).
+    Init(init::Args),
     /// List resources or fetch one resource by ID.
     Get(get::Args),
     /// Read a single resource in detail.
@@ -99,6 +104,7 @@ impl Command {
     pub(crate) async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
             Self::Health => health::run(client).await,
+            Self::Init(args) => init::run(client, args).await,
             Self::Get(args) => get::run(client, args).await,
             Self::Inspect(args) => inspect::run(client, args).await,
             Self::Delete(args) => delete::run(client, args).await,

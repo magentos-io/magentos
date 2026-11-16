@@ -4,6 +4,7 @@ mod client;
 mod commands;
 mod context;
 mod error;
+mod workspace;
 
 use clap::Parser;
 use clap::ValueEnum;
@@ -80,6 +81,68 @@ mod tests {
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
         }
         assert!(Cli::try_parse_from(["magentos", "tags", "list", "group", id]).is_err());
+    }
+
+    #[test]
+    fn parses_setup_and_task_edit_commands() {
+        let id = "00000000-0000-0000-0000-000000000000";
+        let parses = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("magentos").chain(args.iter().copied())).is_ok()
+        };
+
+        assert!(parses(&["init", "--github", "acme/app"]));
+        assert!(parses(&[
+            "init",
+            "--github",
+            "acme/app",
+            "--org",
+            "Acme",
+            "--connection-id",
+            id
+        ]));
+        assert!(!parses(&["init", "--github", "acme"]));
+        assert!(parses(&["agents", "enroll", "claude-1"]));
+        assert!(parses(&[
+            "agents",
+            "enroll",
+            "claude-1",
+            "--project-id",
+            id,
+            "--ttl",
+            "30m"
+        ]));
+        assert!(!parses(&["agents", "enroll", "claude-1", "--ttl", "0h"]));
+        assert!(parses(&[
+            "tasks",
+            "update",
+            "--task-id",
+            id,
+            "--priority",
+            "-5"
+        ]));
+        assert!(parses(&[
+            "tasks",
+            "create",
+            "--repository-id",
+            id,
+            "--title",
+            "t",
+            "--base-sha",
+            "a",
+            "--description-file",
+            "-"
+        ]));
+        // One description source at a time.
+        assert!(!parses(&[
+            "tasks",
+            "update",
+            "--task-id",
+            id,
+            "--description",
+            "x",
+            "--description-file",
+            "f"
+        ]));
     }
 
     #[test]

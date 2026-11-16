@@ -33,6 +33,8 @@ function task(
     repository_id: TASK,
     title,
     base_sha: "a".repeat(40),
+    description: "",
+    priority: 0,
     status,
     version: 1,
     created_at: at(-createdAgo),

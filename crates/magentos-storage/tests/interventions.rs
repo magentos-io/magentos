@@ -51,6 +51,8 @@ async fn setup(pool: &PgPool) -> (Store, TaskId) {
                 repository_id: repository.id,
                 title: "seed task".to_owned(),
                 base_sha: BASE_SHA.to_owned(),
+                description: None,
+                priority: None,
                 external_link: None,
             },
             "seed-task",

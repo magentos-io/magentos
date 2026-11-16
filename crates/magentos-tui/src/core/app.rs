@@ -295,7 +295,8 @@ pub enum Activity<'a> {
 pub enum Prompt {
     /// Confirm an operation, which runs under `key` once confirmed.
     Confirm {
-        operation: Operation,
+        /// Boxed: an operation is far larger than the other prompts.
+        operation: Box<Operation>,
         key: String,
         /// What the operator typed, for a destructive operation.
         typed: String,
@@ -811,6 +812,8 @@ impl App {
         let operation = Operation::CreateTask {
             repository_id,
             title: issue.title.clone(),
+            description: Some(issue.description.clone()).filter(|body| !body.trim().is_empty()),
+            priority: None,
             base_sha: issues.head.sha.clone(),
             issue: Some(IssueLink {
                 connection_id: issues.head.connection_id,
@@ -1430,13 +1433,9 @@ impl App {
                 return self.confirmed();
             }
             // Waiting is the release dialog's other answer.
-            (
-                Prompt::Confirm {
-                    operation: Operation::ReleaseTask { .. },
-                    ..
-                },
-                Action::Input('w'),
-            ) => {
+            (Prompt::Confirm { operation, .. }, Action::Input('w'))
+                if matches!(**operation, Operation::ReleaseTask { .. }) =>
+            {
                 self.prompt = None;
                 self.wait();
             }
@@ -1585,6 +1584,8 @@ impl App {
                         self.ask(Operation::CreateTask {
                             repository_id,
                             title: title.to_owned(),
+                            description: None,
+                            priority: None,
                             base_sha,
                             issue: None,
                         });
@@ -1984,7 +1985,7 @@ impl App {
         }
         let key = operation.new_key(SURFACE);
         self.prompt = Some(Prompt::Confirm {
-            operation,
+            operation: Box::new(operation),
             key,
             typed: String::new(),
         });
@@ -2121,7 +2122,9 @@ impl App {
             }
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
             Operation::DisableAgent { .. } => None,
-            Operation::RequeueTask { task_id, .. } => Some(*task_id),
+            Operation::RequeueTask { task_id, .. } | Operation::EditTask { task_id, .. } => {
+                Some(*task_id)
+            }
             Operation::RetryDeadLetter { .. } | Operation::CreateTask { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
@@ -3213,6 +3216,8 @@ mod tests {
             [&Operation::CreateTask {
                 repository_id: repository,
                 title: "Fix the login".to_owned(),
+                description: None,
+                priority: None,
                 base_sha: "c".repeat(40),
                 issue: None,
             }]
@@ -3456,7 +3461,7 @@ mod tests {
             panic!("an edit is confirmed");
         };
         assert_eq!(
-            operation,
+            &**operation,
             &Operation::EditRepository {
                 repository_id: catalog().repositories[0].id,
                 git_remote_url: None,

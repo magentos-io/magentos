@@ -361,6 +361,19 @@ magentos agents disable --agent-id "$agent_id"
 MAGENTOS_TOKEN="$agent_token" magentos tasks claim --task-id "$task_id"
 ```
 
+`magentos agents enroll <name>` does the usual sequence in one command, with
+the operator token. It reuses the project's agent of that name, or creates it
+(`--harness`, `--model`), issues a token that expires (`--ttl`, `8h` by default;
+`30m`, `2d`, or seconds), and writes into the working copy (`--dir`, default
+`.`): `MAGENTOS_TOKEN` and `MAGENTOS_API_URL` in `.env`, which it adds to
+`.gitignore` if missing, and the `magentos` server in `.mcp.json`, which
+reads `${MAGENTOS_TOKEN}` and so can be committed. The project comes from
+`--project-id`, or from `.magentos/project.json` written by `magentos init`.
+Each run issues a new token; revoke the old ones with `agents tokens revoke`.
+It refuses, before issuing anything, when Git tracks `.env`: ignoring a tracked
+file does not keep it out of the next commit.
+The web console's Agents page offers the same as **Enroll agent**.
+
 The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
 break a shell may add, and sends `X-Magentos-User` only with the operator token.
 
@@ -677,6 +690,7 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
 ```json
 {
   "id": "...", "status": "claimed", "base_sha": "...", "version": 2,
+  "title": "Fix login", "description": "The form loses the password...", "priority": 5,
   "attempts": 1, "max_attempts": 3,
   "project_id": "...",
   "owner": {"owner_type": "organization", "owner_id": "..."},
@@ -689,9 +703,27 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
     "holder_harness": "opencode", "holder_model": "qwen3-coder-30b",
     "renewed_at": "..."
   },
-  "external_link": null
+  "external_link": null,
+  "history": [
+    {
+      "change_id": "...", "lease_epoch": 1, "agent_model": "qwen3-coder-30b",
+      "branch": "magentos/task-1", "result_sha": "b2...", "status": "rejected",
+      "created_at": "...", "outcome": null,
+      "failed_checks": [{"name": "test", "conclusion": "failure"}],
+      "rejection_notes": ["keeps the old API"]
+    }
+  ]
 }
 ```
+
+`description` is what to do, in full (empty when the task has only a title),
+and `priority` its urgency from -100 to 100, higher is more urgent (nothing orders by it yet). Task lists carry both, but
+only the first 280 characters of `description`, the last one `…` when it was
+cut, so a page stays small; read the task for the whole text. `history` holds the changes proposed for the task, oldest first, so a new
+attempt knows why the previous ones stopped: `status` (`stale` and `rejected`
+did not land), the worker's `outcome`, the checks on the result commit that
+completed without `success`, `neutral`, or `skipped`, and the notes of the
+operators who rejected it. Leases that ended without a change leave no entry.
 
 Credential material is never returned. `lease` is `null` until the first claim;
 after a release or expiry it still shows the last holder, with a past
@@ -704,11 +736,14 @@ stopped. `attempts` counts the claims made so far, out of `max_attempts`
 (see [retry budget](#task-leases)). Task lists carry the same fields.
 
 `POST /v1/tasks` fails with `404 NOT_FOUND` when the repository does not exist.
-It accepts an optional tracker link:
+It accepts an optional `description` (at most 65,536 characters, the size of a
+GitHub issue body), an optional `priority` (-100 to 100, default 0), and an
+optional tracker link:
 
 ```json
 {
   "repository_id": "...", "title": "Fix login", "base_sha": "...",
+  "description": "The form loses the password after a failed attempt.", "priority": 5,
   "external_link": {
     "connection_id": "...", "external_id": "PROJ-1",
     "url": "https://tracker.example.com/PROJ-1"
@@ -721,6 +756,20 @@ direct user or organization owner; otherwise the request fails with
 `409 CONFLICT`. A ticket (provider, connection, `external_id`) can be linked to
 one task only. Magentos stays authoritative for execution state; the link only
 identifies the ticket.
+
+`PATCH /v1/tasks/{task_id}` changes what a task asks for: any of `title`,
+`description` (an empty string removes it), and `priority`, at least one. It is
+operator-only, needs an `Idempotency-Key`, works in any state, and returns the
+task with its `version` raised; an agent holding the task reads the new text at
+its next `GET /v1/tasks/{task_id}`. Unknown fields, a blank title, or a value out
+of bounds fail with `400 VALIDATION_FAILED`, an unknown task with `404 NOT_FOUND`.
+The change log records it as `tasks.update`, and `io.magentos.task.updated.v1`
+carries the task.
+
+```bash
+magentos tasks create --repository-id "$repository_id" --title "Fix login"   --base-sha "$base_sha" --description-file issue.md --priority 5
+magentos tasks update --task-id "$task_id" --priority -10
+```
 
 `GET /v1/tasks` accepts `project_id`, `repository_id`, `status` (`ready`,
 `claimed`, `running`, `blocked`, `change_proposed`, `completed`, `failed`,

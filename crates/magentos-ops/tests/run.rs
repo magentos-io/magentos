@@ -55,8 +55,15 @@ async fn each_operation_calls_its_route_with_the_key() {
             "/v1/tasks".to_owned(),
             Some(json!({
                 "repository_id": repository, "title": "Fix the login", "base_sha": "b".repeat(40),
+                "description": "The form loses the password.", "priority": 5,
                 "external_link": {"connection_id": connection, "external_id": "acme/app#42"},
             })),
+            task_json.clone(),
+        ),
+        (
+            "PATCH",
+            format!("/v1/tasks/{task}"),
+            Some(json!({"priority": -3})),
             task_json.clone(),
         ),
     ] {
@@ -95,12 +102,20 @@ async fn each_operation_calls_its_route_with_the_key() {
         Operation::CreateTask {
             repository_id: RepositoryId(repository),
             title: "Fix the login".to_owned(),
+            description: Some("The form loses the password.".to_owned()),
+            priority: Some(5),
             base_sha: "b".repeat(40),
             issue: Some(IssueLink {
                 connection_id: ConnectionId(connection),
                 external_id: "acme/app#42".to_owned(),
                 url: None,
             }),
+        },
+        Operation::EditTask {
+            task_id: TaskId(task),
+            title: None,
+            description: None,
+            priority: Some(-3),
         },
     ] {
         let result = operation.run(&api, "key-1").await;

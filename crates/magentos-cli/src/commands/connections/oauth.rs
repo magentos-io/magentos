@@ -173,7 +173,7 @@ async fn callback(
     Html("<h1>Magentos authorization received</h1><p>You can close this window.</p>")
 }
 
-fn open_browser(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = Command::new("open");
     #[cfg(target_os = "windows")]

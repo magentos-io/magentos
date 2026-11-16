@@ -163,6 +163,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/tags/{resource}/{id}/{key}",
             put(tags::set).delete(tags::remove),
         )
+        .route("/tasks/next", post(tasks::next::handler))
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/release", post(tasks::release::handler))

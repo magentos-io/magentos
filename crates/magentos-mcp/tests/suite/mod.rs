@@ -53,6 +53,7 @@ pub struct World {
     http: reqwest::Client,
     git_host: MockServer,
     pub task_id: String,
+    repository_id: String,
     pub agent_a: String,
     pub token_a: String,
     pub agent_b: String,
@@ -83,6 +84,7 @@ impl World {
             http: reqwest::Client::new(),
             git_host: MockServer::start().await,
             task_id: String::new(),
+            repository_id: String::new(),
             agent_a: String::new(),
             token_a: String::new(),
             agent_b: String::new(),
@@ -127,6 +129,7 @@ impl World {
             )
             .await;
         world.task_id = task["id"].as_str().unwrap().to_owned();
+        world.repository_id = repository["id"].as_str().unwrap().to_owned();
         let project_id = project["id"].as_str().unwrap();
         (world.agent_a, world.token_a) = world.agent_token(project_id, "agent-a").await;
         (world.agent_b, world.token_b) = world.agent_token(project_id, "agent-b").await;
@@ -148,6 +151,17 @@ impl World {
         let body: Value = response.json().await.unwrap();
         assert!(status.is_success(), "{route}: {status} {body}");
         body
+    }
+
+    /// Another ready task in the world's repository; returns its ID.
+    async fn add_task(&self, title: &str) -> String {
+        let task = self
+            .operator(
+                "/v1/tasks",
+                json!({"repository_id": self.repository_id, "title": title, "base_sha": BASE_SHA}),
+            )
+            .await;
+        task["id"].as_str().unwrap().to_owned()
     }
 
     /// A new agent of the project: its ID and its token.
@@ -505,7 +519,7 @@ async fn read_response(response: reqwest::Response, id: i64) -> Value {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn the_tool_list_is_exactly_the_eight_agent_tools(pool: PgPool) {
+async fn the_tool_list_is_exactly_the_nine_agent_tools(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
 
@@ -527,10 +541,61 @@ async fn the_tool_list_is_exactly_the_eight_agent_tools(pool: PgPool) {
             "task_claim",
             "task_get",
             "task_list",
+            "task_next",
             "task_release",
             "task_renew",
         ]
     );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn task_next_claims_a_task_then_says_to_wait_on_an_empty_queue(pool: PgPool) {
+    let world = World::new(pool).await;
+    let mut agent = world.agent(&world.token_a).await;
+
+    let claimed = agent.call("task_next", json!({})).await.ok();
+    assert_eq!(
+        claimed["claimed"]["lease"]["task_id"],
+        world.task_id.as_str()
+    );
+    assert_eq!(claimed["claimed"]["task"]["id"], world.task_id.as_str());
+    assert_eq!(claimed["next"]["tool"], "task_renew");
+    assert_eq!(
+        claimed["next"]["arguments"]["lease_epoch"],
+        claimed["claimed"]["lease"]["lease_epoch"]
+    );
+
+    let empty = agent.call("task_next", json!({})).await.ok();
+    assert_eq!(empty["claimed"], Value::Null);
+    assert_eq!(empty["next"]["tool"], "task_next");
+    assert!(empty["next"]["after_seconds"].as_u64().unwrap() > 0);
+    assert!(empty["idempotency_key"].is_string());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn two_agents_racing_on_task_next_get_different_tasks(pool: PgPool) {
+    let world = World::new(pool).await;
+    let second = world.add_task("second").await;
+    let (mut a, mut b) = (
+        world.agent(&world.token_a).await,
+        world.agent(&world.token_b).await,
+    );
+
+    let (first, other) = tokio::join!(
+        a.call("task_next", json!({})),
+        b.call("task_next", json!({}))
+    );
+    let mut claimed = [first.ok(), other.ok()].map(|outcome| {
+        outcome["claimed"]["lease"]["task_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    claimed.sort();
+
+    let mut expected = [world.task_id.clone(), second];
+    expected.sort();
+    assert_eq!(claimed, expected);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

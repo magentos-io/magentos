@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
-    ACTOR_HEADER, AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, ProjectId,
-    ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
+    ACTOR_HEADER, AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest,
+    NextTaskRequest, ProjectId, ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
@@ -139,6 +139,31 @@ async fn a_claim_that_names_no_duration_sends_none_and_asks_for_the_project_cap(
         lease.renew_before.unwrap().to_rfc3339(),
         "2026-11-11T12:10:00+00:00"
     );
+}
+
+#[tokio::test]
+async fn next_task_sends_its_key_and_reads_a_claim_or_an_empty_queue() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/tasks/next"))
+        .and(header("idempotency-key", "next-1"))
+        .and(body_json(json!({"requested_lease_seconds": 120})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"claimed": null})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let next = client(&server.uri())
+        .next_task(
+            &NextTaskRequest {
+                requested_lease_seconds: Some(120),
+            },
+            "next-1",
+        )
+        .await
+        .unwrap();
+
+    assert!(next.claimed.is_none());
 }
 
 #[tokio::test]

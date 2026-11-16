@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ProjectId, RepositoryId, ResourceKind, TaskId, ValidationError};
+use crate::{AgentId, ProjectId, RepositoryId, ResourceKind, TaskId, ValidationError};
 
 const MAX_TAG_KEY_LENGTH: usize = 63;
 const MAX_TAG_VALUE_LENGTH: usize = 255;
@@ -19,6 +19,8 @@ pub enum TagTarget {
     Repository(RepositoryId),
     /// A tagged task.
     Task(TaskId),
+    /// A tagged agent: its `requires.*` tags say which tasks it may take.
+    Agent(AgentId),
 }
 
 impl TagTarget {
@@ -28,6 +30,7 @@ impl TagTarget {
             ResourceKind::Project => Ok(Self::Project(ProjectId(id))),
             ResourceKind::Repository => Ok(Self::Repository(RepositoryId(id))),
             ResourceKind::Task => Ok(Self::Task(TaskId(id))),
+            ResourceKind::Agent => Ok(Self::Agent(AgentId(id))),
             _ => Err(ValidationError::ResourceNotTaggable),
         }
     }
@@ -38,6 +41,7 @@ impl TagTarget {
             Self::Project(_) => ResourceKind::Project,
             Self::Repository(_) => ResourceKind::Repository,
             Self::Task(_) => ResourceKind::Task,
+            Self::Agent(_) => ResourceKind::Agent,
         }
     }
 
@@ -47,6 +51,7 @@ impl TagTarget {
             Self::Project(id) => id.0,
             Self::Repository(id) => id.0,
             Self::Task(id) => id.0,
+            Self::Agent(id) => id.0,
         }
     }
 }
@@ -200,12 +205,13 @@ mod tests {
     }
 
     #[test]
-    fn only_projects_repositories_and_tasks_are_taggable() {
+    fn only_projects_repositories_tasks_and_agents_are_taggable() {
         let id = uuid::Uuid::nil();
         for resource in [
             ResourceKind::Project,
             ResourceKind::Repository,
             ResourceKind::Task,
+            ResourceKind::Agent,
         ] {
             assert_eq!(TagTarget::new(resource, id).unwrap().resource(), resource);
         }

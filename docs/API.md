@@ -47,6 +47,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `GET` | `/v1/tasks` | List tasks with their current lease, optionally filtered by repository and state |
 | `GET` | `/v1/tasks/{task_id}` | Read a task with its owner, repository, Git connection, and lease |
 | `POST` | `/v1/projects/{project_id}/agents` | Register an agent (see [Authentication](#authentication)) |
+| `POST` | `/v1/tasks/next` | Claim the best eligible task of the agent's project (see [Choosing the next task](#choosing-the-next-task)) |
 | `POST` | `/v1/tasks/{task_id}/claim` | Acquire or replay a task lease |
 | `POST` | `/v1/tasks/{task_id}/renew` | Extend a lease the caller holds |
 | `POST` | `/v1/tasks/{task_id}/release` | Give a claimed task back, as its holder or as the operator |
@@ -235,7 +236,7 @@ magentos groups members --group-id <group-id> --include-descendants
 
 ## Tags
 
-Projects, repositories, and tasks carry key/value tags. A key is unique on its resource, and setting it again replaces its value. Keys are at most 63 lower-case letters, digits, `_`, `.`, or `-`, starting with a letter or digit. Values are at most 255 characters without control characters, and may be empty for a bare tag.
+Projects, repositories, tasks, and agents carry key/value tags. A key is unique on its resource, and setting it again replaces its value. Keys are at most 63 lower-case letters, digits, `_`, `.`, or `-`, starting with a letter or digit. Values are at most 255 characters without control characters, and may be empty for a bare tag.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -243,12 +244,19 @@ Projects, repositories, and tasks carry key/value tags. A key is unique on its r
 | `PUT /v1/tags/{resource}/{id}/{key}` | Set a tag from a `{"value": "..."}` body |
 | `DELETE /v1/tags/{resource}/{id}/{key}` | Remove a tag |
 
-`{resource}` is `project`, `repository`, or `task`. `GET /v1/projects`, `/v1/repositories`, and `/v1/tasks` accept one `tag` filter: `tag=key` matches any value and `tag=key=value` matches exactly. URL-encode the inner `=` if your client requires it. Tags never block deleting their resource and are removed with it. Setting a tag does not change a task's `version`.
+`{resource}` is `project`, `repository`, `task`, or `agent`. Only the operator sets and removes tags; an agent token gets `403 FORBIDDEN`, so an agent cannot grant itself requirements. `GET /v1/projects`, `/v1/repositories`, and `/v1/tasks` accept one `tag` filter: `tag=key` matches any value and `tag=key=value` matches exactly. URL-encode the inner `=` if your client requires it. Tags never block deleting their resource and are removed with it. Setting a tag does not change a task's `version`.
 
 ```bash
 magentos tags set task <task-id> team=payments
 magentos tags remove task <task-id> team
 magentos get tasks --tag team=payments
+```
+
+**Requirements.** A task tag whose key starts with `requires.` is a requirement: `POST /v1/tasks/next` hands the task only to an agent that carries a tag with the same key and, when the task tag has a value, the same value. A bare requirement (`requires.gpu`) accepts any value. Every other task tag is ignored when choosing a task. `task_claim` by ID does not check requirements.
+
+```bash
+magentos tags set task <task-id> requires.lang=rust
+magentos tags set agent <agent-id> requires.lang=rust
 ```
 
 ## Authentication
@@ -267,16 +275,16 @@ There are two kinds of token:
   `openssl rand -base64 32`.
 - **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
   agent belongs to one project and may only read and work on that project's
-  tasks: `GET /v1/me`, `GET /v1/tasks` and `GET /v1/tasks/{task_id}`, claim,
-  renew, release, propose a change, `GET /v1/changes`, and
+  tasks: `GET /v1/me`, `GET /v1/tasks` and `GET /v1/tasks/{task_id}`,
+  `POST /v1/tasks/next`, claim, renew, release, propose a change, `GET /v1/changes`, and
   `GET /v1/changes/{change_id}`. A task or change of another project is
   reported as `404 NOT_FOUND`, as if it did not exist. Agents usually reach
   these routes through the [MCP server](MCP.md).
 
-The agent is the token: claim, renew, release, and propose take no `agent_id`,
+The agent is the token: next, claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
 outdated client fails instead of acting as someone else. The agent becomes the
-lease holder and the change's `proposed_by`. Claim, renew, and propose need an
+lease holder and the change's `proposed_by`. Next, claim, renew, and propose need an
 agent token; the operator, who holds no lease, gets `403 FORBIDDEN`. Release is
 the exception: the operator may release a stuck lease (see
 [Task leases](#task-leases)).
@@ -358,6 +366,7 @@ magentos agents tokens issue --agent-id "$agent_id"     # prints the token once
 magentos agents tokens list --agent-id "$agent_id"
 magentos agents tokens revoke --token-id "$token_id"
 magentos agents disable --agent-id "$agent_id"
+MAGENTOS_TOKEN="$agent_token" magentos tasks next
 MAGENTOS_TOKEN="$agent_token" magentos tasks claim --task-id "$task_id"
 ```
 
@@ -594,9 +603,9 @@ Reading through a connection needs the operator token; agent tokens cannot.
 
 ## Idempotent mutations
 
-Every mutation requires an `Idempotency-Key` header of at most 255 characters: creating organizations, users, connections, projects, repositories, tasks, and agents; changing a repository's connection; claim, renew, release, and propose; tags, group members, agents and tokens, and deletes. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours. Completing an OAuth authorization is the exception: the authorization it consumes can be used once.
+Every mutation requires an `Idempotency-Key` header of at most 255 characters: creating organizations, users, connections, projects, repositories, tasks, and agents; changing a repository's connection; next, claim, renew, release, and propose; tags, group members, agents and tokens, and deletes. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours. Completing an OAuth authorization is the exception: the authorization it consumes can be used once.
 
-- Keys are scoped per operation (`projects.create`, `repositories.create`, `repositories.set_connection`, `tasks.create`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`, `agents.tokens.issue`, and so on), so the same key may be used for a project and a task without conflict.
+- Keys are scoped per operation (`projects.create`, `repositories.create`, `repositories.set_connection`, `tasks.create`, `tasks.next`, `tasks.claim`, `tasks.renew`, `tasks.release`, `changes.propose`, `agents.tokens.issue`, and so on), so the same key may be used for a project and a task without conflict.
 - Keys are also scoped per caller: the operator, and each agent, has its own. An agent that reuses another agent's key runs a new command and never receives the other agent's stored response.
 - A connection's credential is not part of the comparison, so that no digest of it is stored: reuse a key only to retry the same connection.
 - Repeating the same operation, input, and key returns the original response and creates nothing new.
@@ -717,7 +726,7 @@ Git connection (see [Connections](CONNECTIONS.md#tasks-and-connections)).
 ```
 
 `description` is what to do, in full (empty when the task has only a title),
-and `priority` its urgency from -100 to 100, higher is more urgent (nothing orders by it yet). Task lists carry both, but
+and `priority` its urgency from -100 to 100, higher is more urgent: [`POST /v1/tasks/next`](#choosing-the-next-task) takes the highest first. Task lists carry both, but
 only the first 280 characters of `description`, the last one `…` when it was
 cut, so a page stays small; read the task for the whole text. `history` holds the changes proposed for the task, oldest first, so a new
 attempt knows why the previous ones stopped: `status` (`stale` and `rejected`
@@ -825,11 +834,49 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/$task_id/renew" \
   --data '{"lease_epoch": 1, "requested_lease_seconds": 120}'
 ```
 
-The equivalent CLI commands are `tasks create|get|list|claim|renew|release`;
+The equivalent CLI commands are `tasks create|get|list|next|claim|renew|release`;
 `release` with the operator token is the operator release.
 Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
 `io.magentos.task.released.v1`.
+
+### Choosing the next task
+
+`POST /v1/tasks/next` lets the server pick: in one transaction it chooses the
+best eligible task of the agent's project and claims it. It needs an agent
+token and an `Idempotency-Key`; the body may only carry
+`requested_lease_seconds`, as for a claim. A task is eligible when:
+
+1. its status is `ready`, or `claimed` with a lease that expired;
+2. every task it depends on is `completed`;
+3. it has attempts left (`attempts < max_attempts`);
+4. the agent's tags meet its `requires.*` tags (see [Tags](#tags)).
+
+Among eligible tasks it takes the highest `priority`, then the oldest, then the
+lowest ID, so old tasks of equal priority are not starved. Rows another
+transaction is claiming are skipped (`FOR UPDATE SKIP LOCKED`): concurrent
+agents never receive the same task, and never wait on each other. The chosen
+task still passes every check of a claim.
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/next" \
+  -H "Authorization: Bearer $agent_token" \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: next-001' \
+  --data '{}'
+# {"claimed": {"lease": {"task_id": "...", "status": "claimed", "lease_epoch": 1,
+#   "expires_at": "...", "max_lease_seconds": 300, "renew_before": "..."},
+#   "task": {"id": "...", "title": "Fix login", "description": "...", "history": [], ...}}}
+```
+
+`claimed.lease` is the claim response and `claimed.task` the task as
+`GET /v1/tasks/{task_id}` returns it, with its repository and attempt
+`history`. When no task is eligible the answer is `200` with
+`{"claimed": null}`: wait, then ask again with a new key. That outcome is
+stored under the key like any other, so a retry with the same key answers
+`null` again even if a task became ready meanwhile. A replay returns the same
+lease, with the task read again. The claim emits `io.magentos.task.claimed.v1`.
+The CLI is `magentos tasks next [--lease-seconds N]`.
 
 ## Task dependencies
 

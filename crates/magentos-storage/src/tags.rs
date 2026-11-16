@@ -1,4 +1,4 @@
-//! Key/value tags on projects, repositories, and tasks.
+//! Key/value tags on projects, repositories, tasks, and agents.
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{TagKey, TagResponse, TagTarget, UserId};
@@ -124,6 +124,7 @@ fn target_column(target: TagTarget) -> &'static str {
         TagTarget::Project(_) => "project_id",
         TagTarget::Repository(_) => "repository_id",
         TagTarget::Task(_) => "task_id",
+        TagTarget::Agent(_) => "agent_id",
     }
 }
 

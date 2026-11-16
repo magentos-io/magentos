@@ -86,6 +86,8 @@ pub enum ResourceKind {
     Task,
     /// Groups.
     Group,
+    /// Agents.
+    Agent,
 }
 
 impl ResourceKind {
@@ -99,6 +101,7 @@ impl ResourceKind {
             Self::Connection => "connections",
             Self::Task => "tasks",
             Self::Group => "groups",
+            Self::Agent => "agents",
         }
     }
 
@@ -112,6 +115,7 @@ impl ResourceKind {
             Self::Connection => "connection",
             Self::Task => "task",
             Self::Group => "group",
+            Self::Agent => "agent",
         }
     }
 }
@@ -814,13 +818,47 @@ fn default_max_attempts() -> u32 {
 ///
 /// The claimant is the authenticated agent, never a field of the request:
 /// unknown fields such as a leftover `agent_id` are refused.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimTaskRequest {
     /// Requested lease duration, clamped to the project's cap. Omitted, it
     /// asks for the cap itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_lease_seconds: Option<u32>,
+}
+
+/// Request for claiming the next eligible task of the agent's project.
+///
+/// The server picks the task: highest priority, then oldest, among the tasks
+/// whose prerequisites are completed, that have attempts left, and whose
+/// `requires.*` tags the agent's own tags meet.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NextTaskRequest {
+    /// Requested lease duration, clamped to the project's cap. Omitted, it
+    /// asks for the cap itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_lease_seconds: Option<u32>,
+}
+
+/// Outcome of asking for the next task.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct NextTaskResponse {
+    /// The task now leased to the agent, or `null` when no task is eligible:
+    /// wait, then ask again.
+    pub claimed: Option<ClaimedTask>,
+}
+
+/// A task claimed by `tasks/next`: its lease and everything needed to work on
+/// it.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ClaimedTask {
+    /// The lease granted, with the `lease_epoch` every later call needs.
+    pub lease: ClaimTaskResponse,
+    /// The task, its repository, and the history of its earlier attempts.
+    pub task: TaskDetailResponse,
 }
 
 /// Lease result returned after a successful or idempotently replayed claim or
@@ -1144,7 +1182,7 @@ pub enum ValidationError {
     #[error("a change log position must be a non-negative integer")]
     InvalidChangeLogPosition,
     /// The resource kind cannot carry tags.
-    #[error("only projects, repositories, and tasks can carry tags")]
+    #[error("only projects, repositories, tasks, and agents can carry tags")]
     ResourceNotTaggable,
     /// A tag key was empty, too long, or used unsupported characters.
     #[error(
@@ -1170,9 +1208,10 @@ mod tests {
 
     use super::{
         ClaimTaskRequest, ConnectionAuthMethod, ConnectionProvider, CreateTaskRequest, Mrn,
-        RenewTaskRequest, SetRepositoryConnectionRequest, TaskCursor, TaskId, UpdateProjectRequest,
-        ValidationError, renew_before, validate_connection_credential, validate_git_sha,
-        validate_lease_epoch, validate_list_limit, validate_max_lease_seconds,
+        NextTaskRequest, NextTaskResponse, RenewTaskRequest, SetRepositoryConnectionRequest,
+        TaskCursor, TaskId, UpdateProjectRequest, ValidationError, renew_before,
+        validate_connection_credential, validate_git_sha, validate_lease_epoch,
+        validate_list_limit, validate_max_lease_seconds,
     };
 
     #[test]
@@ -1219,6 +1258,28 @@ mod tests {
             })
             .unwrap(),
             r#"{"requested_lease_seconds":120}"#
+        );
+    }
+
+    #[test]
+    fn a_next_task_request_names_no_task_and_no_agent() {
+        let empty: NextTaskRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.requested_lease_seconds, None);
+        assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");
+        for unknown in [r#"{"task_id":"x"}"#, r#"{"agent_id":"x"}"#] {
+            assert!(
+                serde_json::from_str::<NextTaskRequest>(unknown).is_err(),
+                "{unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_queue_answers_a_null_claim() {
+        let response = NextTaskResponse { claimed: None };
+        assert_eq!(
+            serde_json::to_string(&response).unwrap(),
+            r#"{"claimed":null}"#
         );
     }
 

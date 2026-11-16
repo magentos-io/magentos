@@ -1,4 +1,4 @@
-//! The Streamable HTTP transport: the same eight tools for harnesses and remote
+//! The Streamable HTTP transport: the same nine tools for harnesses and remote
 //! sandboxes that cannot start a local process.
 //!
 //! One server process serves many agents, so identity cannot come from the

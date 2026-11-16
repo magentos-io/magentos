@@ -1,4 +1,4 @@
-//! The eight MCP tools and the server that exposes them.
+//! The nine MCP tools and the server that exposes them.
 //!
 //! Each tool maps to one agent route of the API and nothing else: there is no
 //! shell, SQL, credential, URL, or ref tool, and no tool takes a token.
@@ -11,8 +11,8 @@
 
 use magentos_contracts::{
     ChangeId, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, ListChangesResponse,
-    ListTasksResponse, ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    TaskDetailResponse, TaskId, TaskResponse,
+    ListTasksResponse, NextTaskRequest, NextTaskResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, TaskResponse,
 };
 use rmcp::{
     ErrorData as McpError, Json, RoleServer, ServerHandler,
@@ -73,6 +73,18 @@ pub struct TaskListArgs {
 pub struct TaskGetArgs {
     /// Task to read.
     pub task_id: TaskId,
+}
+
+/// Arguments of `task_next`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskNextArgs {
+    /// Lease length in seconds; omit it for the longest the project allows.
+    #[serde(default)]
+    pub requested_lease_seconds: Option<u32>,
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 /// Arguments of `task_claim`.
@@ -160,7 +172,7 @@ enum Identity {
     Request,
 }
 
-/// The MCP server: the eight tools over one API client.
+/// The MCP server: the nine tools over one API client.
 #[derive(Clone)]
 pub struct MagentosTools {
     api: ApiClient,
@@ -265,6 +277,41 @@ impl MagentosTools {
         let api = self.client(&context)?;
         let args: TaskGetArgs = decode(raw)?;
         answer("task_get", api.get_task(args.task_id).await)
+    }
+
+    /// Claims the best ready task for you (priority, dependencies, tags) and
+    /// returns its lease and detail, or `claimed: null`. Call this to start
+    /// work, then keep `lease_epoch`.
+    #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
+        input_schema = input::<TaskNextArgs>()
+    )]
+    async fn task_next(
+        &self,
+        Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<Mutation<NextTaskResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
+        let args: TaskNextArgs = decode(raw)?;
+        let key = key_for("task_next", args.idempotency_key);
+        let request = NextTaskRequest {
+            requested_lease_seconds: args.requested_lease_seconds,
+        };
+        mutation(
+            "task_next",
+            key.clone(),
+            api.next_task(&request, &key).await,
+            |next| {
+                Some(match &next.claimed {
+                    Some(claimed) => Next::renew(
+                        claimed.lease.task_id,
+                        claimed.lease.lease_epoch,
+                        claimed.lease.renew_before,
+                    ),
+                    None => Next::wait_then_retry(),
+                })
+            },
+        )
     }
 
     /// Claims a ready task. Returns `lease_epoch`, `expires_at`, `renew_before`
@@ -659,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_eight_agent_tools_are_listed() {
+    fn exactly_the_nine_agent_tools_are_listed() {
         let mut names: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
         names.sort();
 
@@ -672,6 +719,7 @@ mod tests {
                 "task_claim",
                 "task_get",
                 "task_list",
+                "task_next",
                 "task_release",
                 "task_renew",
             ]
@@ -705,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn every_mutation_but_claim_is_fenced_by_task_and_epoch() {
+    fn every_mutation_but_claim_and_next_is_fenced_by_task_and_epoch() {
         for name in ["task_renew", "task_release", "change_propose"] {
             let required = required(&tool(name));
             assert!(required.contains(&"task_id".to_owned()), "{name}");
@@ -714,6 +762,9 @@ mod tests {
         let claim = tool("task_claim");
         assert_eq!(required(&claim), ["task_id"], "a claim has no epoch yet");
         assert!(!properties(&claim).contains(&"lease_epoch".to_owned()));
+        let next = tool("task_next");
+        assert!(required(&next).is_empty(), "the server picks the task");
+        assert!(!properties(&next).contains(&"task_id".to_owned()));
     }
 
     #[test]

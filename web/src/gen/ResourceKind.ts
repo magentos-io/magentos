@@ -3,4 +3,4 @@
 /**
  * Public resource kinds supported by destructive and context operations.
  */
-export type ResourceKind = "organization" | "user" | "project" | "repository" | "connection" | "task" | "group";
+export type ResourceKind = "organization" | "user" | "project" | "repository" | "connection" | "task" | "group" | "agent";

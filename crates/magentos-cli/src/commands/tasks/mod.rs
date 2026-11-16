@@ -5,6 +5,7 @@ pub(crate) mod create;
 pub(crate) mod depend;
 pub(crate) mod get;
 pub(crate) mod list;
+pub(crate) mod next;
 pub(crate) mod release;
 pub(crate) mod renew;
 pub(crate) mod requeue;
@@ -58,6 +59,9 @@ pub(crate) enum Command {
     Get(get::Args),
     /// List tasks.
     List(list::Args),
+    /// Claim the best eligible task of the agent's project: highest
+    /// priority, then oldest (agent token required).
+    Next(next::Args),
     /// Acquire a task lease.
     Claim(claim::Args),
     /// Extend a task lease.
@@ -84,6 +88,7 @@ impl Command {
             Self::Update(args) => update::run(client, args).await,
             Self::Get(args) => get::run(client, args).await,
             Self::List(args) => list::run(client, args).await,
+            Self::Next(args) => next::run(client, args).await,
             Self::Claim(args) => claim::run(client, args).await,
             Self::Renew(args) => renew::run(client, args).await,
             Self::Release(args) => release::run(client, args).await,

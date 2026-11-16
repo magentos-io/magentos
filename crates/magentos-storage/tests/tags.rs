@@ -4,7 +4,8 @@
 //! databases; each test runs in its own freshly migrated database.
 
 use magentos_contracts::{
-    OrganizationId, ProjectId, RepositoryId, TagKey, TagSelector, TagTarget, TaskId, UserId,
+    AgentId, OrganizationId, ProjectId, RepositoryId, TagKey, TagSelector, TagTarget, TaskId,
+    UserId,
 };
 use magentos_storage::{StorageError, Store, TaskListFilter};
 use sqlx::PgPool;
@@ -105,10 +106,12 @@ async fn setting_a_key_again_replaces_its_value(pool: PgPool) {
 async fn each_resource_kind_has_its_own_tags(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
+    let agent = insert_agent(&pool, fixture.project).await;
     let targets = [
         TagTarget::Project(fixture.project),
         TagTarget::Repository(fixture.repository),
         TagTarget::Task(fixture.task),
+        TagTarget::Agent(AgentId(agent)),
     ];
 
     for (index, target) in targets.into_iter().enumerate() {
@@ -142,10 +145,12 @@ async fn missing_targets_report_their_own_kind(pool: PgPool) {
     let task = store
         .remove_tag(TagTarget::Task(TaskId(id)), key("team"), None, "task")
         .await;
+    let agent = store.list_tags(TagTarget::Agent(AgentId(id))).await;
 
     assert!(matches!(project, Err(StorageError::ProjectNotFound)));
     assert!(matches!(repository, Err(StorageError::RepositoryNotFound)));
     assert!(matches!(task, Err(StorageError::TaskNotFound)));
+    assert!(matches!(agent, Err(StorageError::AgentNotFound)));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -340,4 +345,70 @@ async fn the_selected_user_is_recorded_on_tag_events(pool: PgPool) {
     .unwrap();
     assert_eq!(payload["actor"], actor.0.to_string());
     assert_eq!(payload["key"], "team");
+}
+
+async fn insert_agent(pool: &PgPool, project: ProjectId) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO agents (id, project_id, name) VALUES ($1, $2, 'agent')")
+        .bind(id)
+        .bind(project.0)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn insert_agent_tag(pool: &PgPool, agent: Uuid, key: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO resource_tags (id, agent_id, key) VALUES ($1, $2, $3)")
+        .bind(Uuid::new_v4())
+        .bind(agent)
+        .bind(key)
+        .execute(pool)
+        .await
+        .map(drop)
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_schema_gives_an_agent_tag_one_target_and_one_key(pool: PgPool) {
+    let fixture = fixture(&pool).await;
+    let agent = insert_agent(&pool, fixture.project).await;
+
+    insert_agent_tag(&pool, agent, "requires.lang")
+        .await
+        .unwrap();
+    assert!(
+        insert_agent_tag(&pool, agent, "requires.lang")
+            .await
+            .is_err(),
+        "a key is unique on its agent"
+    );
+    let both = sqlx::query(
+        "INSERT INTO resource_tags (id, agent_id, task_id, key) VALUES ($1, $2, $3, 'team')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(agent)
+    .bind(fixture.task.0)
+    .execute(&pool)
+    .await;
+    assert!(both.is_err(), "a tag has exactly one target");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_agent_tag_change_is_filed_under_its_agent(pool: PgPool) {
+    let fixture = fixture(&pool).await;
+    let agent = insert_agent(&pool, fixture.project).await;
+
+    insert_agent_tag(&pool, agent, "requires.lang")
+        .await
+        .unwrap();
+
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM change_log
+         WHERE table_name = 'resource_tags' AND $1 = ANY(resources)",
+    )
+    .bind(agent)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(logged, 1);
 }

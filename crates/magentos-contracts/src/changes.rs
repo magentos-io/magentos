@@ -79,7 +79,6 @@ pub struct ReviewChangeRequest {
     pub note: Option<String>,
 }
 
-/// Verifies a review request.
 pub fn validate_review_change(request: &ReviewChangeRequest) -> Result<(), ValidationError> {
     if request
         .note

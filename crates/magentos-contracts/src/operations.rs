@@ -24,7 +24,6 @@ pub struct RequeueTaskRequest {
     pub extra_attempts: u32,
 }
 
-/// Verifies a requeue request.
 pub fn validate_requeue_task(request: &RequeueTaskRequest) -> Result<(), ValidationError> {
     if (1..=MAX_EXTRA_ATTEMPTS).contains(&request.extra_attempts) {
         Ok(())

@@ -228,9 +228,13 @@ pub const CATALOG: [&Spec; 18] = [
 pub enum Operation {
     /// Release the lease of `task_id` whose epoch is `lease_epoch`. The epoch
     /// fences the release, so a stale view cannot release a newer holder.
-    ReleaseTask { task_id: TaskId, lease_epoch: i64 },
-    /// Delete a task.
-    DeleteTask { task_id: TaskId },
+    ReleaseTask {
+        task_id: TaskId,
+        lease_epoch: i64,
+    },
+    DeleteTask {
+        task_id: TaskId,
+    },
     /// Set `key` to `value` on a resource; an empty value sets a bare tag.
     SetTag {
         resource: ResourceKind,
@@ -238,14 +242,15 @@ pub enum Operation {
         key: String,
         value: String,
     },
-    /// Remove `key` from a resource.
     RemoveTag {
         resource: ResourceKind,
         id: Uuid,
         key: String,
     },
     /// Disable an agent and every token it holds.
-    DisableAgent { agent_id: AgentId },
+    DisableAgent {
+        agent_id: AgentId,
+    },
     /// Approve a change, with an optional note for the record.
     ApproveChange {
         change_id: ChangeId,
@@ -263,11 +268,19 @@ pub enum Operation {
         extra_attempts: u32,
     },
     /// Send a dead letter back to the worker.
-    RetryDeadLetter { delivery_id: Uuid },
+    RetryDeadLetter {
+        delivery_id: Uuid,
+    },
     /// Make `task_id` wait until `depends_on` completes.
-    AddDependency { task_id: TaskId, depends_on: TaskId },
+    AddDependency {
+        task_id: TaskId,
+        depends_on: TaskId,
+    },
     /// Stop `task_id` waiting on `depends_on`.
-    RemoveDependency { task_id: TaskId, depends_on: TaskId },
+    RemoveDependency {
+        task_id: TaskId,
+        depends_on: TaskId,
+    },
     /// Create a task on `base_sha` of a repository, mirroring `issue` if any.
     CreateTask {
         repository_id: RepositoryId,
@@ -363,7 +376,6 @@ impl NewResource {
         }
     }
 
-    /// Its name.
     pub fn name(&self) -> &str {
         match self {
             Self::Organization { name }
@@ -382,7 +394,6 @@ pub struct IssueLink {
     pub connection_id: ConnectionId,
     /// The issue's identifier in the tracker, such as `acme/app#42`.
     pub external_id: String,
-    /// The issue's page.
     pub url: Option<Url>,
 }
 

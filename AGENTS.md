@@ -54,6 +54,8 @@ Many rules above are enforced by checks, hooks, or the schema. [docs/AGENT_HARNE
 
 Do not create a commit unless the user explicitly requests one. Do not add a `Co-authored-by` trailer unless the user explicitly requests it.
 
+Always pass the message with `-m`, including when concluding a merge. Never use `git commit --no-edit`: it keeps the `#` comment lines of Git's message template in the commit message.
+
 Before creating a requested commit, ensure user-facing or developer-facing documentation is added or updated for the change. If no documentation is necessary, state why before committing.
 
 Use Conventional Commits:

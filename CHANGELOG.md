@@ -1,3 +1,10 @@
+# [1.18.0](https://github.com/magentos-io/magentos/compare/v1.17.1...v1.18.0) (2026-11-16)
+
+
+### Features
+
+* **api:** describe tasks, show attempt history, and add init and enroll ([b562af1](https://github.com/magentos-io/magentos/commit/b562af1140479d5643bd62eddff156ae99389726))
+
 ## [1.17.1](https://github.com/magentos-io/magentos/compare/v1.17.0...v1.17.1) (2026-11-16)
 
 

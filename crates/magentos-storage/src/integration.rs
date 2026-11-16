@@ -472,7 +472,7 @@ impl Store {
         change_id: ChangeId,
         project: Option<ProjectId>,
     ) -> Result<ChangeIntegrationResponse, StorageError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_read().await?;
         ensure_change_in_project(&mut transaction, change_id, project).await?;
         let response = read_integration(&mut transaction, change_id).await?;
         transaction.commit().await?;

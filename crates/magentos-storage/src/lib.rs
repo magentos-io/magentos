@@ -951,7 +951,7 @@ impl Store {
             .secret_cipher
             .as_ref()
             .ok_or(StorageError::SecretCipherNotConfigured)?;
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.begin_read().await?;
         let secret = load_encrypted_secret(&mut transaction, secret_id).await?;
         transaction.commit().await?;
         let client_secret = String::from_utf8(secret_cipher.decrypt(&secret)?)

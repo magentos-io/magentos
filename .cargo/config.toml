@@ -4,3 +4,7 @@
 TS_RS_EXPORT_DIR = { value = "web/src/gen", relative = true }
 # JSON numbers, not bigint: every i64 the API sends fits in a double.
 TS_RS_LARGE_INT = "number"
+
+# `cargo xtask check` runs every check AGENTS.md asks for before a commit.
+[alias]
+xtask = "run --quiet --package xtask --"

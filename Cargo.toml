@@ -11,6 +11,7 @@ members = [
   "crates/magentos-storage",
   "crates/magentos-tui",
   "crates/magentos-worker",
+  "crates/xtask",
 ]
 resolver = "3"
 
@@ -52,3 +53,17 @@ ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings", "serde
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 wiremock = "0.6"
+
+# Lints every crate inherits with `[lints] workspace = true`, which the
+# architecture test in crates/xtask requires. Rules that only need a path are
+# in clippy.toml.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# A suppression says why, so the next reader can tell an intended exception
+# from a shortcut. Prefer `#[expect]`: it fails once the exception is gone.
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

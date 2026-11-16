@@ -6,7 +6,10 @@
 //! Requires `DATABASE_URL` (see `docs/LOCAL_DEVELOPMENT.md`); each test runs in
 //! its own freshly migrated database. The Git host is a mock server.
 
-#![allow(dead_code)] // each test binary uses the part of the harness for its transport
+#![allow(
+    dead_code,
+    reason = "each test binary uses the part of the harness for its transport"
+)]
 
 use std::{process::Stdio, sync::Arc, time::Duration};
 

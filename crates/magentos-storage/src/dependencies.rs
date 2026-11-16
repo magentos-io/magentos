@@ -196,20 +196,30 @@ impl Store {
     }
 }
 
+/// A query that returns a row for each prerequisite of the task `{task}`
+/// that has not completed: the one definition of a task that waits, shared by
+/// the claim check and the `tasks/next` pick so they cannot drift apart.
+///
+/// `{task}` is an SQL expression for the task's ID, such as `$1` or `task.id`.
+pub(crate) fn unfinished_prerequisites(task: &str) -> String {
+    format!(
+        "SELECT 1 FROM task_dependencies dependency
+         JOIN tasks prerequisite ON prerequisite.id = dependency.depends_on_task_id
+         WHERE dependency.task_id = {task} AND prerequisite.status <> '{completed}'",
+        completed = TaskStatus::Completed.as_str(),
+    )
+}
+
 /// Whether a task depends on a task that has not completed.
 pub(crate) async fn waits(
     transaction: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
 ) -> Result<bool, StorageError> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (
-             SELECT 1 FROM task_dependencies dependency
-             JOIN tasks prerequisite ON prerequisite.id = dependency.depends_on_task_id
-             WHERE dependency.task_id = $1 AND prerequisite.status <> $2
-         )",
-    )
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS ({})",
+        unfinished_prerequisites("$1")
+    ))
     .bind(task_id.0)
-    .bind(TaskStatus::Completed.as_str())
     .fetch_one(&mut **transaction)
     .await?)
 }

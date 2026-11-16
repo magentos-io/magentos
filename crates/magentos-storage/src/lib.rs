@@ -14,6 +14,7 @@ mod dependencies;
 mod groups;
 mod integration;
 mod interventions;
+mod next;
 mod outbox;
 mod tags;
 mod tasks;
@@ -1577,95 +1578,9 @@ impl Store {
             &hash,
             200,
             async |transaction| {
-                ensure_task_in_project(transaction, task_id, agent.project_id).await?;
-                let task = lock_task(transaction, task_id).await?;
-                let now = database_now(transaction).await?;
-                let current_lease = current_lease(transaction, task_id).await?;
-
-                if !task.status.can_claim() {
-                    return Err(StorageError::TaskNotClaimable);
-                }
-                if dependencies::waits(transaction, task_id).await? {
-                    return Err(StorageError::TaskWaitsOnDependencies);
-                }
-
-                // An unexpired lease excludes every claimant, its holder
-                // included: the holder extends it through `renew_task`.
-                if let Some(lease) = current_lease.as_ref()
-                    && lease.expires_at > now
-                {
-                    return Err(StorageError::TaskAlreadyClaimed);
-                }
-
-                if task.attempts >= task.max_attempts {
-                    return Err(StorageError::RetryBudgetExhausted);
-                }
-
-                let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
-                let max_lease_seconds = project_lease_cap(transaction, agent.project_id).await?;
-                let lease_seconds =
-                    granted_lease_seconds(request.requested_lease_seconds, max_lease_seconds);
-                let expires_at = now + Duration::seconds(i64::from(lease_seconds));
-
-                // The holder's profile is copied now: a later profile update
-                // must not rewrite who produced this lease's work.
-                let (holder_harness, holder_model) =
-                    sqlx::query_as::<_, (Option<String>, Option<String>)>(
-                        "INSERT INTO leases
-                        (resource_type, resource_id, holder_id, epoch, expires_at,
-                         holder_harness, holder_model, renewed_at)
-                     VALUES ($1, $2, $3, $4, $5,
-                             (SELECT harness FROM agents WHERE id = $3),
-                             (SELECT model FROM agents WHERE id = $3), $6)
-                     ON CONFLICT (resource_type, resource_id) DO UPDATE
-                     SET holder_id = EXCLUDED.holder_id,
-                         epoch = EXCLUDED.epoch,
-                         expires_at = EXCLUDED.expires_at,
-                         holder_harness = EXCLUDED.holder_harness,
-                         holder_model = EXCLUDED.holder_model,
-                         renewed_at = EXCLUDED.renewed_at
-                     RETURNING holder_harness, holder_model",
-                    )
-                    .bind(TASK_LEASE_RESOURCE_TYPE)
-                    .bind(task_id.0)
-                    .bind(agent.agent_id.0)
-                    .bind(epoch)
-                    .bind(expires_at)
-                    .bind(now)
-                    .fetch_one(&mut **transaction)
-                    .await?;
-
-                sqlx::query(
-                    "UPDATE tasks
-                     SET status = $1, version = version + 1, attempts = attempts + 1
-                     WHERE id = $2",
-                )
-                .bind(TaskStatus::Claimed.as_str())
-                .bind(task_id.0)
-                .execute(&mut **transaction)
-                .await?;
-
-                let response = ClaimTaskResponse {
-                    task_id,
-                    status: TaskStatus::Claimed.as_str().to_owned(),
-                    lease_epoch: epoch,
-                    expires_at,
-                    max_lease_seconds,
-                    renew_before: Some(renew_before(expires_at, lease_seconds)),
-                };
-                let event = NewEvent::new(
-                    "task",
-                    task_id.0,
-                    "io.magentos.task.claimed.v1",
-                    &serde_json::json!({
-                        "task_id": task_id,
-                        "agent_id": agent.agent_id,
-                        "harness": holder_harness,
-                        "model": holder_model,
-                        "lease_epoch": epoch,
-                        "expires_at": expires_at,
-                    }),
-                )?;
+                let (response, event) =
+                    claim_locked(transaction, task_id, agent, request.requested_lease_seconds)
+                        .await?;
                 Ok(Executed {
                     response,
                     events: vec![event],
@@ -2520,6 +2435,107 @@ struct LockedTask {
     base_sha: String,
     attempts: i32,
     max_attempts: i32,
+}
+
+/// Claims `task_id` for `agent` inside the caller's transaction, after every
+/// check a claim makes: the task is in the agent's project, claimable, not
+/// waiting on a prerequisite, not under a live lease, and has attempts left.
+///
+/// Returns the lease and the `claimed` event, for the caller to record.
+pub(crate) async fn claim_locked(
+    transaction: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    agent: AgentPrincipal,
+    requested_lease_seconds: Option<u32>,
+) -> Result<(ClaimTaskResponse, NewEvent), StorageError> {
+    ensure_task_in_project(transaction, task_id, agent.project_id).await?;
+    let task = lock_task(transaction, task_id).await?;
+    let now = database_now(transaction).await?;
+    let current_lease = current_lease(transaction, task_id).await?;
+
+    if !task.status.can_claim() {
+        return Err(StorageError::TaskNotClaimable);
+    }
+    if dependencies::waits(transaction, task_id).await? {
+        return Err(StorageError::TaskWaitsOnDependencies);
+    }
+
+    // An unexpired lease excludes every claimant, its holder
+    // included: the holder extends it through `renew_task`.
+    if let Some(lease) = current_lease.as_ref()
+        && lease.expires_at > now
+    {
+        return Err(StorageError::TaskAlreadyClaimed);
+    }
+
+    if task.attempts >= task.max_attempts {
+        return Err(StorageError::RetryBudgetExhausted);
+    }
+
+    let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
+    let max_lease_seconds = project_lease_cap(transaction, agent.project_id).await?;
+    let lease_seconds = granted_lease_seconds(requested_lease_seconds, max_lease_seconds);
+    let expires_at = now + Duration::seconds(i64::from(lease_seconds));
+
+    // The holder's profile is copied now: a later profile update
+    // must not rewrite who produced this lease's work.
+    let (holder_harness, holder_model) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        "INSERT INTO leases
+                (resource_type, resource_id, holder_id, epoch, expires_at,
+                 holder_harness, holder_model, renewed_at)
+             VALUES ($1, $2, $3, $4, $5,
+                     (SELECT harness FROM agents WHERE id = $3),
+                     (SELECT model FROM agents WHERE id = $3), $6)
+             ON CONFLICT (resource_type, resource_id) DO UPDATE
+             SET holder_id = EXCLUDED.holder_id,
+                 epoch = EXCLUDED.epoch,
+                 expires_at = EXCLUDED.expires_at,
+                 holder_harness = EXCLUDED.holder_harness,
+                 holder_model = EXCLUDED.holder_model,
+                 renewed_at = EXCLUDED.renewed_at
+             RETURNING holder_harness, holder_model",
+    )
+    .bind(TASK_LEASE_RESOURCE_TYPE)
+    .bind(task_id.0)
+    .bind(agent.agent_id.0)
+    .bind(epoch)
+    .bind(expires_at)
+    .bind(now)
+    .fetch_one(&mut **transaction)
+    .await?;
+
+    sqlx::query(
+        "UPDATE tasks
+             SET status = $1, version = version + 1, attempts = attempts + 1
+             WHERE id = $2",
+    )
+    .bind(TaskStatus::Claimed.as_str())
+    .bind(task_id.0)
+    .execute(&mut **transaction)
+    .await?;
+
+    let response = ClaimTaskResponse {
+        task_id,
+        status: TaskStatus::Claimed.as_str().to_owned(),
+        lease_epoch: epoch,
+        expires_at,
+        max_lease_seconds,
+        renew_before: Some(renew_before(expires_at, lease_seconds)),
+    };
+    let event = NewEvent::new(
+        "task",
+        task_id.0,
+        "io.magentos.task.claimed.v1",
+        &serde_json::json!({
+            "task_id": task_id,
+            "agent_id": agent.agent_id,
+            "harness": holder_harness,
+            "model": holder_model,
+            "lease_epoch": epoch,
+            "expires_at": expires_at,
+        }),
+    )?;
+    Ok((response, event))
 }
 
 /// Refuses a task outside `project_id` as if it did not exist, so an agent

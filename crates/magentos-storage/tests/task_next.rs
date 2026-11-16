@@ -1,0 +1,537 @@
+//! `tasks/next` against a real PostgreSQL: the server picks the eligible task
+//! with the highest priority, then the oldest, and concurrent agents never get
+//! the same one.
+//!
+//! Requires `DATABASE_URL` to point at a server where the role may create
+//! databases; each test runs in its own freshly migrated database.
+
+use std::collections::HashSet;
+
+use magentos_contracts::{
+    AgentPrincipal, ClaimTaskRequest, CreateAgentRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, NextTaskRequest, OrganizationId, ProjectId,
+    ProjectOwner, RepositoryId, TagKey, TagTarget, TaskId,
+};
+use magentos_domain::{TaskStatus, requirements_met};
+use magentos_storage::{StorageError, Store};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn store(pool: &PgPool) -> Store {
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'org') ON CONFLICT DO NOTHING")
+        .bind(Uuid::nil())
+        .execute(pool)
+        .await
+        .unwrap();
+    Store::new(pool.clone())
+}
+
+/// A project with one repository.
+async fn project(store: &Store, name: &str) -> (ProjectId, RepositoryId) {
+    let project_id = store
+        .create_project(
+            CreateProjectRequest {
+                name: name.to_owned(),
+                owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
+            },
+            &format!("project-{name}"),
+        )
+        .await
+        .unwrap()
+        .id;
+    let repository = store
+        .create_repository(
+            CreateRepositoryRequest {
+                project_id,
+                name: format!("repo-{name}"),
+                git_remote_url: "https://example.com/repo.git".parse().unwrap(),
+                default_ref: None,
+                connection_id: None,
+            },
+            &format!("repository-{name}"),
+        )
+        .await
+        .unwrap();
+    (project_id, repository.id)
+}
+
+async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i32) -> TaskId {
+    store
+        .create_task(
+            CreateTaskRequest {
+                repository_id,
+                title: format!("task {key}"),
+                base_sha: "a".repeat(40),
+                description: None,
+                priority: Some(priority),
+                external_link: None,
+            },
+            &format!("task-{key}"),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+async fn agent(store: &Store, project_id: ProjectId, name: &str) -> AgentPrincipal {
+    let agent = store
+        .create_agent(
+            project_id,
+            CreateAgentRequest {
+                name: name.to_owned(),
+                ..CreateAgentRequest::default()
+            },
+            None,
+            &format!("agent-{name}"),
+        )
+        .await
+        .unwrap();
+    AgentPrincipal {
+        agent_id: agent.id,
+        project_id,
+    }
+}
+
+async fn tag(store: &Store, target: TagTarget, key: &str, value: &str) {
+    store
+        .set_tag(
+            target,
+            TagKey::new(key).unwrap(),
+            value.to_owned(),
+            None,
+            &Uuid::new_v4().to_string(),
+        )
+        .await
+        .unwrap();
+}
+
+/// Asks for the next task under `key` and returns the one claimed.
+async fn next(store: &Store, agent: AgentPrincipal, key: &str) -> Option<TaskId> {
+    store
+        .next_task(agent, NextTaskRequest::default(), key)
+        .await
+        .unwrap()
+        .claimed
+        .map(|claimed| claimed.lease.task_id)
+}
+
+async fn set(pool: &PgPool, assignment: &str, task: TaskId) {
+    sqlx::query(&format!("UPDATE tasks SET {assignment} WHERE id = $1"))
+        .bind(task.0)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_highest_priority_goes_first_then_the_oldest(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let low = task(&store, repository, "low", 0).await;
+    let newer = task(&store, repository, "newer", 10).await;
+    let older = task(&store, repository, "older", 10).await;
+    set(&pool, "created_at = now() - interval '1 hour'", older).await;
+    let runner = agent(&store, project, "runner").await;
+
+    assert_eq!(next(&store, runner, "1").await, Some(older));
+    assert_eq!(next(&store, runner, "2").await, Some(newer));
+    assert_eq!(next(&store, runner, "3").await, Some(low));
+    assert_eq!(next(&store, runner, "4").await, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_claim_returns_the_lease_and_the_task_detail(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let id = task(&store, repository, "one", 0).await;
+    let runner = agent(&store, project, "runner").await;
+
+    let claimed = store
+        .next_task(
+            runner,
+            NextTaskRequest {
+                requested_lease_seconds: Some(120),
+            },
+            "next",
+        )
+        .await
+        .unwrap()
+        .claimed
+        .unwrap();
+
+    assert_eq!(claimed.lease.task_id, id);
+    assert_eq!(claimed.lease.lease_epoch, 1);
+    assert_eq!(claimed.task.task.id, id);
+    assert_eq!(claimed.task.task.status, "claimed");
+    assert_eq!(claimed.task.task.attempts, 1);
+    assert_eq!(claimed.task.lease.unwrap().holder_id, runner.agent_id);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_waiting_on_a_prerequisite_is_skipped_until_it_completed(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let schema = task(&store, repository, "schema", 0).await;
+    let api = task(&store, repository, "api", 10).await;
+    store
+        .add_dependency(api, schema, None, "depend")
+        .await
+        .unwrap();
+    let runner = agent(&store, project, "runner").await;
+
+    assert_eq!(next(&store, runner, "1").await, Some(schema));
+    assert_eq!(next(&store, runner, "2").await, None);
+
+    set(&pool, "status = 'completed'", schema).await;
+    assert_eq!(next(&store, runner, "3").await, Some(api));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn exhausted_leased_and_foreign_tasks_are_skipped(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let (_, foreign_repository) = self::project(&store, "other").await;
+    let exhausted = task(&store, repository, "exhausted", 30).await;
+    set(&pool, "attempts = max_attempts", exhausted).await;
+    task(&store, foreign_repository, "foreign", 20).await;
+    let leased = task(&store, repository, "leased", 10).await;
+    let first = agent(&store, project, "first").await;
+    let second = agent(&store, project, "second").await;
+    store
+        .claim_task(leased, first, ClaimTaskRequest::default(), "claim")
+        .await
+        .unwrap();
+
+    assert_eq!(next(&store, second, "next").await, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_task_whose_lease_expired_is_taken_with_the_next_epoch(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let id = task(&store, repository, "one", 0).await;
+    let first = agent(&store, project, "first").await;
+    let second = agent(&store, project, "second").await;
+    assert_eq!(next(&store, first, "first").await, Some(id));
+    sqlx::query(
+        "UPDATE leases SET expires_at = now() - interval '1 second' WHERE resource_id = $1",
+    )
+    .bind(id.0)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let claimed = store
+        .next_task(second, NextTaskRequest::default(), "second")
+        .await
+        .unwrap()
+        .claimed
+        .unwrap();
+
+    assert_eq!(claimed.lease.task_id, id);
+    assert_eq!(claimed.lease.lease_epoch, 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn requirement_tags_must_be_met_by_the_agent_tags(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let rust = task(&store, repository, "rust", 10).await;
+    tag(&store, TagTarget::Task(rust), "requires.lang", "rust").await;
+    let gpu = task(&store, repository, "gpu", 5).await;
+    tag(&store, TagTarget::Task(gpu), "requires.gpu", "").await;
+    let plain = task(&store, repository, "plain", 0).await;
+    tag(&store, TagTarget::Task(plain), "team", "core").await;
+    let go = agent(&store, project, "go").await;
+    tag(&store, TagTarget::Agent(go.agent_id), "requires.lang", "go").await;
+    let rustacean = agent(&store, project, "rustacean").await;
+    tag(
+        &store,
+        TagTarget::Agent(rustacean.agent_id),
+        "requires.lang",
+        "rust",
+    )
+    .await;
+    tag(
+        &store,
+        TagTarget::Agent(rustacean.agent_id),
+        "requires.gpu",
+        "a100",
+    )
+    .await;
+
+    assert_eq!(next(&store, go, "go-1").await, Some(plain));
+    assert_eq!(next(&store, go, "go-2").await, None);
+    assert_eq!(next(&store, rustacean, "rust-1").await, Some(rust));
+    assert_eq!(next(&store, rustacean, "rust-2").await, Some(gpu));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_empty_answer_is_stored_and_replayed(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let runner = agent(&store, project, "runner").await;
+
+    assert_eq!(next(&store, runner, "next").await, None);
+    task(&store, repository, "late", 0).await;
+
+    assert_eq!(next(&store, runner, "next").await, None, "replayed");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_replay_returns_the_same_task_and_another_body_is_refused(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let first = task(&store, repository, "first", 10).await;
+    task(&store, repository, "second", 0).await;
+    let runner = agent(&store, project, "runner").await;
+
+    let original = store
+        .next_task(runner, NextTaskRequest::default(), "next")
+        .await
+        .unwrap()
+        .claimed
+        .unwrap();
+    let replay = store
+        .next_task(runner, NextTaskRequest::default(), "next")
+        .await
+        .unwrap()
+        .claimed
+        .unwrap();
+    let reused = store
+        .next_task(
+            runner,
+            NextTaskRequest {
+                requested_lease_seconds: Some(60),
+            },
+            "next",
+        )
+        .await;
+
+    assert_eq!(original.lease.task_id, first);
+    assert_eq!(replay.lease.task_id, first);
+    assert_eq!(replay.lease.lease_epoch, original.lease.lease_epoch);
+    assert_eq!(replay.task.task.attempts, 1, "the replay claimed nothing");
+    assert!(matches!(reused, Err(StorageError::IdempotencyKeyReused)));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_zero_lease_is_refused(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, _) = project(&store, "acme").await;
+    let runner = agent(&store, project, "runner").await;
+
+    let result = store
+        .next_task(
+            runner,
+            NextTaskRequest {
+                requested_lease_seconds: Some(0),
+            },
+            "next",
+        )
+        .await;
+
+    assert!(matches!(result, Err(StorageError::InvalidLeaseDuration)));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn concurrent_agents_never_get_the_same_task(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let mut tasks = HashSet::new();
+    for index in 0..5 {
+        tasks.insert(task(&store, repository, &index.to_string(), index % 2).await);
+    }
+    let mut runners = Vec::new();
+    for index in 0..8 {
+        runners.push(agent(&store, project, &format!("runner-{index}")).await);
+    }
+
+    let handles: Vec<_> = runners
+        .into_iter()
+        .enumerate()
+        .map(|(index, runner)| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                store
+                    .next_task(runner, NextTaskRequest::default(), &format!("next-{index}"))
+                    .await
+            })
+        })
+        .collect();
+    let mut claimed = Vec::new();
+    for handle in handles {
+        let response = handle.await.unwrap().expect("no pick fails");
+        claimed.extend(response.claimed.map(|claimed| claimed.lease.task_id));
+    }
+
+    assert_eq!(claimed.len(), tasks.len(), "every task went out");
+    assert_eq!(claimed.into_iter().collect::<HashSet<_>>(), tasks);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn concurrent_agents_get_only_the_prerequisite(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let prerequisite = task(&store, repository, "b", 0).await;
+    let dependent = task(&store, repository, "a", 10).await;
+    store
+        .add_dependency(dependent, prerequisite, None, "depend")
+        .await
+        .unwrap();
+    let runners = [
+        agent(&store, project, "one").await,
+        agent(&store, project, "two").await,
+    ];
+
+    let handles: Vec<_> = runners
+        .into_iter()
+        .enumerate()
+        .map(|(index, runner)| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                store
+                    .next_task(runner, NextTaskRequest::default(), &format!("next-{index}"))
+                    .await
+            })
+        })
+        .collect();
+    let mut claimed = Vec::new();
+    for handle in handles {
+        let response = handle.await.unwrap().expect("no pick fails");
+        claimed.extend(response.claimed.map(|claimed| claimed.lease.task_id));
+    }
+
+    assert_eq!(claimed, vec![prerequisite]);
+}
+
+/// One seeded task of the matrix: what it is, and what the domain says.
+struct Case {
+    id: TaskId,
+    priority: i32,
+    age_minutes: i32,
+    eligible: bool,
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_pick_agrees_with_the_domain_rules(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let runner = agent(&store, project, "runner").await;
+    let other = agent(&store, project, "other").await;
+    let agent_tags = [("requires.lang", "rust"), ("requires.gpu", "")];
+    for (key, value) in agent_tags {
+        tag(&store, TagTarget::Agent(runner.agent_id), key, value).await;
+    }
+    let done = task(&store, repository, "done", 0).await;
+    set(&pool, "status = 'completed'", done).await;
+    let open = task(&store, repository, "open", 0).await;
+    set(&pool, "status = 'blocked'", open).await;
+
+    let statuses = ["ready", "claimed", "blocked", "failed"];
+    let leases = ["none", "live", "expired"];
+    let prerequisites = [None, Some(done), Some(open)];
+    let requirements: [&[(&str, &str)]; 4] = [
+        &[],
+        &[("requires.lang", "rust")],
+        &[("requires.lang", "go")],
+        &[("requires.gpu", ""), ("team", "core")],
+    ];
+    let mut cases = Vec::new();
+    let mut index = 0;
+    for status in statuses {
+        for lease in leases {
+            for prerequisite in prerequisites {
+                for tags in requirements {
+                    index += 1;
+                    let exhausted = index % 5 == 0;
+                    let priority = index % 3;
+                    let age_minutes = index * 7 % 11;
+                    let id = task(&store, repository, &format!("case-{index}"), priority).await;
+                    if lease != "none" {
+                        store
+                            .claim_task(
+                                id,
+                                other,
+                                ClaimTaskRequest::default(),
+                                &format!("lease-{index}"),
+                            )
+                            .await
+                            .unwrap();
+                    }
+                    if lease == "expired" {
+                        sqlx::query(
+                            "UPDATE leases SET expires_at = now() - interval '1 second'
+                             WHERE resource_id = $1",
+                        )
+                        .bind(id.0)
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                    }
+                    set(
+                        &pool,
+                        &format!(
+                            "status = '{status}',
+                             created_at = now() - interval '{age_minutes} minutes',
+                             attempts = {}",
+                            if exhausted { 3 } else { 0 }
+                        ),
+                        id,
+                    )
+                    .await;
+                    if let Some(prerequisite) = prerequisite {
+                        store
+                            .add_dependency(id, prerequisite, None, &format!("depend-{index}"))
+                            .await
+                            .unwrap();
+                    }
+                    for (key, value) in tags {
+                        tag(&store, TagTarget::Task(id), key, value).await;
+                    }
+                    let eligible = TaskStatus::parse(status).unwrap().can_claim()
+                        && lease != "live"
+                        && prerequisite != Some(open)
+                        && !exhausted
+                        && requirements_met(tags, &agent_tags);
+                    cases.push(Case {
+                        id,
+                        priority,
+                        age_minutes,
+                        eligible,
+                    });
+                }
+            }
+        }
+    }
+    let mut expected: Vec<&Case> = cases.iter().filter(|case| case.eligible).collect();
+    expected.sort_by_key(|case| {
+        (
+            std::cmp::Reverse(case.priority),
+            std::cmp::Reverse(case.age_minutes),
+        )
+    });
+
+    let mut picked = Vec::new();
+    while let Some(id) = next(&store, runner, &format!("drain-{}", picked.len())).await {
+        picked.push(id);
+    }
+
+    assert!(!expected.is_empty());
+    assert_eq!(
+        picked.iter().collect::<HashSet<_>>(),
+        expected.iter().map(|case| &case.id).collect::<HashSet<_>>(),
+        "the SQL picks exactly the tasks the domain calls eligible"
+    );
+    let order: Vec<_> = picked
+        .iter()
+        .map(|id| {
+            let case = cases.iter().find(|case| case.id == *id).unwrap();
+            (
+                std::cmp::Reverse(case.priority),
+                std::cmp::Reverse(case.age_minutes),
+            )
+        })
+        .collect();
+    assert!(order.is_sorted(), "highest priority, then oldest");
+}

@@ -818,7 +818,7 @@ fn default_max_attempts() -> u32 {
 ///
 /// The claimant is the authenticated agent, never a field of the request:
 /// unknown fields such as a leftover `agent_id` are refused.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimTaskRequest {
     /// Requested lease duration, clamped to the project's cap. Omitted, it

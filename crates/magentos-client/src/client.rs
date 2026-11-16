@@ -16,14 +16,15 @@ use magentos_contracts::{
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
     ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
-    MoveRepositoryRequest, OrganizationResponse, PollDeviceAuthorizationRequest, ProjectId,
-    ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest, RenameRequest,
-    RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest,
-    ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SetTagRequest,
-    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
-    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserResponse,
+    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse,
+    PollDeviceAuthorizationRequest, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId,
+    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, SetTagRequest, StartDeviceAuthorizationRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, UserResponse,
 };
 use reqwest::{
     RequestBuilder,
@@ -247,6 +248,16 @@ impl ApiClient {
     pub async fn get_task(&self, task_id: TaskId) -> Result<TaskDetailResponse, ApiError> {
         self.send(self.http.get(self.route(&format!("tasks/{}", task_id.0))))
             .await
+    }
+
+    /// `POST /v1/tasks/next`: claims the next eligible task of the agent's
+    /// project, or answers `claimed: null` when none is.
+    pub async fn next_task(
+        &self,
+        request: &NextTaskRequest,
+        key: &str,
+    ) -> Result<NextTaskResponse, ApiError> {
+        self.mutate("tasks/next", request, key).await
     }
 
     /// `POST /v1/tasks/{task_id}/claim`.

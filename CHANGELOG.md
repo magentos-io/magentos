@@ -1,3 +1,10 @@
+## [1.17.1](https://github.com/magentos-io/magentos/compare/v1.17.0...v1.17.1) (2026-11-16)
+
+
+### Bug Fixes
+
+* **infra:** detect a commit without message in linear time in the guard ([68b2943](https://github.com/magentos-io/magentos/commit/68b2943663ad49dce8eb26ebf939d6b2cac021f8))
+
 # [1.17.0](https://github.com/magentos-io/magentos/compare/v1.16.0...v1.17.0) (2026-11-12)
 
 

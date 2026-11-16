@@ -18,6 +18,8 @@ pub enum Scope {
     Changes,
     /// The catalog view, whose keys come before the others.
     Catalog,
+    /// The connections view, whose keys come before the others.
+    Connections,
 }
 
 impl Scope {
@@ -149,6 +151,13 @@ pub const NORMAL: &[Binding] = &[
         "organisations, users, projects, repositories",
         Everywhere,
     ),
+    key(
+        Char('0'),
+        Action::Show(View::Connections),
+        "0",
+        "connections to GitHub",
+        Everywhere,
+    ),
     key(Char('R'), Action::Release, "R", "release the lease", Tasks),
     key(
         Char('w'),
@@ -278,6 +287,40 @@ pub const CATALOG_KEYS: &[Binding] = &[
         "show its tasks",
         Scope::Catalog,
     ),
+    key(
+        Char('c'),
+        Action::Connect,
+        "c",
+        "connect GitHub here, by code",
+        Scope::Catalog,
+    ),
+    key(
+        Char('C'),
+        Action::ConnectInBrowser,
+        "C",
+        "connect GitHub here, in the browser",
+        Scope::Catalog,
+    ),
+];
+
+/// Bindings of the connections view, which win over [`NORMAL`] there.
+pub const CONNECTIONS_KEYS: &[Binding] = &[
+    key(
+        Char('c'),
+        Action::Connect,
+        "c",
+        "connect GitHub by code",
+        Scope::Connections,
+    ),
+    key(
+        Char('C'),
+        Action::ConnectInBrowser,
+        "C",
+        "connect GitHub in the browser",
+        Scope::Connections,
+    ),
+    key(Char('r'), Action::Rename, "r", "rename", Scope::Connections),
+    key(Char('X'), Action::Delete, "X", "delete", Scope::Connections),
 ];
 
 /// Whether running `action` counts as an intervention, as the key bar marks
@@ -310,11 +353,11 @@ pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
             Char(c) if !control => Some(Action::Input(c)),
             _ => None,
         },
-        Mode::Normal | Mode::Catalog => {
-            let first: &[Binding] = if mode == Mode::Catalog {
-                CATALOG_KEYS
-            } else {
-                &[]
+        Mode::Normal | Mode::Catalog | Mode::Connections => {
+            let first: &[Binding] = match mode {
+                Mode::Catalog => CATALOG_KEYS,
+                Mode::Connections => CONNECTIONS_KEYS,
+                _ => &[],
             };
             first
                 .iter()
@@ -332,7 +375,7 @@ pub fn action(mode: Mode, event: KeyEvent) -> Option<Action> {
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use super::{CATALOG_KEYS, NORMAL, action};
+    use super::{CATALOG_KEYS, CONNECTIONS_KEYS, NORMAL, action};
     use crate::core::action::{Action, Mode, View};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -375,7 +418,7 @@ mod tests {
 
     #[test]
     fn no_key_is_bound_twice() {
-        for table in [NORMAL, CATALOG_KEYS] {
+        for table in [NORMAL, CATALOG_KEYS, CONNECTIONS_KEYS] {
             for (index, binding) in table.iter().enumerate() {
                 let twin = table[index + 1..].iter().find(|other| {
                     other.code == binding.code && other.modifiers == binding.modifiers
@@ -393,5 +436,26 @@ mod tests {
         assert_eq!(action(Mode::Catalog, r), Some(Action::Rename));
         assert_eq!(action(Mode::Normal, r), Some(Action::Retry));
         assert_eq!(action(Mode::Catalog, j), Some(Action::Down));
+    }
+
+    #[test]
+    fn c_connects_in_the_catalog_and_connections_and_copies_checkouts_elsewhere() {
+        let c = press(KeyCode::Char('c'), KeyModifiers::NONE);
+        let shift_c = press(KeyCode::Char('C'), KeyModifiers::SHIFT);
+        let r = press(KeyCode::Char('r'), KeyModifiers::NONE);
+        let zero = press(KeyCode::Char('0'), KeyModifiers::NONE);
+
+        assert_eq!(action(Mode::Catalog, c), Some(Action::Connect));
+        assert_eq!(action(Mode::Connections, c), Some(Action::Connect));
+        assert_eq!(
+            action(Mode::Connections, shift_c),
+            Some(Action::ConnectInBrowser)
+        );
+        assert_eq!(action(Mode::Connections, r), Some(Action::Rename));
+        assert_eq!(action(Mode::Normal, c), Some(Action::CopyCheckout));
+        assert_eq!(
+            action(Mode::Normal, zero),
+            Some(Action::Show(View::Connections))
+        );
     }
 }

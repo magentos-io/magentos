@@ -11,7 +11,7 @@ use ratatui::{
 use magentos_ops::CATALOG;
 
 use super::{
-    keymap::{CATALOG_KEYS, NORMAL},
+    keymap::{CATALOG_KEYS, CONNECTIONS_KEYS, NORMAL, Scope},
     theme::Theme,
 };
 use crate::core::app::App;
@@ -22,12 +22,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let rows = NORMAL
         .iter()
         .chain(CATALOG_KEYS)
+        .chain(CONNECTIONS_KEYS)
         .filter(|binding| !binding.keys.is_empty())
         .map(|binding| {
-            let help = if binding.scope == super::keymap::Scope::Catalog {
-                format!("{} (catalog)", binding.help)
-            } else {
-                binding.help.to_owned()
+            let help = match binding.scope {
+                Scope::Catalog => format!("{} (catalog)", binding.help),
+                Scope::Connections => format!("{} (connections)", binding.help),
+                _ => binding.help.to_owned(),
             };
             Row::new([
                 Cell::from(Span::styled(binding.keys, theme.accent)),

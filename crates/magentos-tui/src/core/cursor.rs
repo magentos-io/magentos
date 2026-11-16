@@ -42,6 +42,11 @@ impl<K: Clone + PartialEq> Cursor<K> {
         self.key = keys.get(self.row).cloned();
     }
 
+    /// Selects the item `key`, wherever it is in the list.
+    pub fn select(&mut self, key: K) {
+        self.key = Some(key);
+    }
+
     /// Moves the selection by `delta` rows, stopping at either end.
     pub fn move_by(&mut self, delta: isize, keys: &[K]) {
         let current = self.index(keys.iter().cloned());

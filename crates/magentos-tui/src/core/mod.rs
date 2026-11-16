@@ -8,6 +8,7 @@ pub mod action;
 pub mod app;
 pub mod attention;
 pub mod catalog;
+pub mod connect;
 pub mod cursor;
 pub mod diff;
 pub mod filter;

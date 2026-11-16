@@ -95,6 +95,12 @@ pub enum Action {
     Edit,
     /// Move the selected group, project, or repository.
     Move,
+    /// Connect a provider account by device code.
+    Connect,
+    /// Connect a provider account in the browser on this machine.
+    ConnectInBrowser,
+    /// Open the authorization page again.
+    OpenPage,
 }
 
 /// The top-level views, one key each.
@@ -119,11 +125,13 @@ pub enum View {
     Graph,
     /// Organisations, users, groups, projects, and repositories, as a tree.
     Catalog,
+    /// The provider accounts Magentos reads and pushes through.
+    Connections,
 }
 
 impl View {
     /// Every view, in the order of their keys.
-    pub const ALL: [View; 9] = [
+    pub const ALL: [View; 10] = [
         View::Home,
         View::Tasks,
         View::Changes,
@@ -133,6 +141,7 @@ impl View {
         View::Queues,
         View::Graph,
         View::Catalog,
+        View::Connections,
     ];
 
     /// The view's name in the tab bar and the palette.
@@ -147,6 +156,7 @@ impl View {
             View::Queues => "Queues",
             View::Graph => "Graph",
             View::Catalog => "Catalog",
+            View::Connections => "Connections",
         }
     }
 }
@@ -158,6 +168,8 @@ pub enum Mode {
     Normal,
     /// The catalog view's keys come first, then the others.
     Catalog,
+    /// The connections view's keys come first, then the others.
+    Connections,
     /// Keys type into a prompt.
     Prompt,
 }

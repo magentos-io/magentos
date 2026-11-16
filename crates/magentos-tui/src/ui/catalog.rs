@@ -41,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &The
         title.push_str("  loading…");
     }
     let block = super::home::pane(title, focused, theme).title_bottom(Line::styled(
-        " connections are made with magentos connections create, for their credentials ",
+        " c connect GitHub here by code · C in the browser · 0 lists connections ",
         theme.dim,
     ));
     let rows = app.catalog_rows();

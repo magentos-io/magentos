@@ -9,8 +9,15 @@ use crossterm::{
     execute,
 };
 use futures_util::StreamExt;
-use magentos_client::{ApiClient, ApiError, StreamItem};
-use magentos_contracts::{ChangeLogStreamQuery, Principal};
+use magentos_client::{
+    ApiClient, ApiError, StreamItem,
+    oauth::{DEFAULT_CALLBACK_PORT, Loopback, open_browser},
+};
+use magentos_contracts::{
+    ChangeLogStreamQuery, CompleteOAuthConnectionRequest, ConnectionOwner, ConnectionProvider,
+    ConnectionResponse, OAuthClient, PollDeviceAuthorizationRequest, Principal,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+};
 use ratatui::DefaultTerminal;
 use thiserror::Error;
 use tokio::{
@@ -20,7 +27,10 @@ use tokio::{
 };
 
 use crate::{
-    core::app::{App, Effect, Msg, StreamEvent},
+    core::{
+        app::{App, Effect, Msg, StreamEvent},
+        connect::{self, Method},
+    },
     ui::{self, Chrome, keymap, theme::Theme},
 };
 
@@ -68,6 +78,7 @@ async fn event_loop(
         api,
         sender,
         follower: None,
+        browser: None,
     };
     let mut app = App::new(Utc::now());
     let mut keys = EventStream::new();
@@ -106,6 +117,8 @@ struct Runtime {
     api: ApiClient,
     sender: UnboundedSender<Msg>,
     follower: Option<JoinHandle<()>>,
+    /// The browser flow waiting for its redirect, holding the port.
+    browser: Option<JoinHandle<()>>,
 }
 
 impl Runtime {
@@ -139,7 +152,58 @@ impl Runtime {
                     // A terminal that does not support it ignores the sequence.
                     let _ = execute!(std::io::stdout(), CopyToClipboard::to_clipboard_from(text));
                 }
+                Effect::Authorize {
+                    method: Method::Device,
+                    owner,
+                    name,
+                } => {
+                    tokio::spawn(async move {
+                        let result = match provider() {
+                            Ok(provider) => {
+                                let request = StartDeviceAuthorizationRequest {
+                                    owner,
+                                    provider,
+                                    name,
+                                    provider_config: serde_json::json!({}),
+                                };
+                                api.start_device_authorization(&request).await
+                            }
+                            Err(error) => Err(ApiError::validation(error)),
+                        };
+                        let _ = sender.send(Msg::DeviceStarted(result));
+                    });
+                }
+                Effect::Authorize {
+                    method: Method::Browser,
+                    owner,
+                    name,
+                } => {
+                    self.cancel_browser();
+                    self.browser = Some(tokio::spawn(async move {
+                        let result = browse(&api, &sender, owner, name).await;
+                        let _ = sender.send(Msg::Connected(result));
+                    }));
+                }
+                Effect::PollDevice(id) => {
+                    tokio::spawn(async move {
+                        let request = PollDeviceAuthorizationRequest { id };
+                        let result = api.poll_device_authorization(&request).await;
+                        let _ = sender.send(Msg::DevicePolled { id, result });
+                    });
+                }
+                Effect::CancelBrowser => self.cancel_browser(),
+                Effect::Open(url) => {
+                    // The dialog shows the URL to open by hand when no
+                    // browser starts, as over SSH.
+                    let _ = open_browser(url.as_str());
+                }
             }
+        }
+    }
+
+    fn cancel_browser(&mut self) {
+        if let Some(browser) = self.browser.take() {
+            browser.abort();
         }
     }
 
@@ -147,7 +211,52 @@ impl Runtime {
         if let Some(follower) = self.follower.take() {
             follower.abort();
         }
+        self.cancel_browser();
     }
+}
+
+fn provider() -> Result<ConnectionProvider, String> {
+    ConnectionProvider::new(connect::PROVIDER).map_err(|error| error.to_string())
+}
+
+/// The browser flow: listens on localhost, asks the API for the provider's
+/// page, waits for the redirect, and has the API exchange its code.
+async fn browse(
+    api: &ApiClient,
+    sender: &UnboundedSender<Msg>,
+    owner: ConnectionOwner,
+    name: String,
+) -> Result<ConnectionResponse, String> {
+    // Listening first: the redirect may come back as soon as the page opens.
+    let loopback = Loopback::bind(DEFAULT_CALLBACK_PORT)
+        .await
+        .map_err(|error| {
+            format!("cannot listen on 127.0.0.1:{DEFAULT_CALLBACK_PORT} for the redirect: {error}")
+        })?;
+    let request = StartOAuthConnectionRequest {
+        owner,
+        provider: provider()?,
+        name,
+        provider_config: serde_json::json!({}),
+        client: OAuthClient::Cli,
+    };
+    let started = api
+        .start_oauth(&request)
+        .await
+        .map_err(|error| error.message)?;
+    let _ = sender.send(Msg::BrowserStarted(started.authorization_url));
+    let wait = Duration::from_secs(connect::BROWSER_WAIT_SECONDS.unsigned_abs());
+    let callback = loopback
+        .wait(wait)
+        .await
+        .map_err(|error| error.to_string())?;
+    let request = CompleteOAuthConnectionRequest {
+        state: callback.state,
+        code: callback.code,
+    };
+    api.complete_oauth(&request)
+        .await
+        .map_err(|error| error.message)
 }
 
 /// Follows the change log from the next commit, reporting it as messages

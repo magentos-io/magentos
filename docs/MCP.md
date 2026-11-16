@@ -117,7 +117,7 @@ with a git-ignored dotenv file instead.
 ## Streamable HTTP
 
 Harnesses that run in a remote sandbox, or that cannot start a local process,
-reach the same eight tools over
+reach the same nine tools over
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
 
 ```bash
@@ -209,6 +209,7 @@ releases, so check them against your client's version.
 |---|---|---|
 | `task_list` | `GET /v1/tasks` | `repository_id`, `status`, `tag`, `limit` |
 | `task_get` | `GET /v1/tasks/{task_id}` | **`task_id`** |
+| `task_next` | `POST /v1/tasks/next` | `requested_lease_seconds`, `idempotency_key` |
 | `task_claim` | `POST /v1/tasks/{task_id}/claim` | **`task_id`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_renew` | `POST /v1/tasks/{task_id}/renew` | **`task_id`**, **`lease_epoch`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_release` | `POST /v1/tasks/{task_id}/release` | **`task_id`**, **`lease_epoch`**, `idempotency_key` |
@@ -230,7 +231,7 @@ does not list.
 
 A model reads `tools/list` at the start of every session, so it has a budget:
 about 2,500 tokens, counted pessimistically at one token per three bytes. It is
-about 1,700 today, and a unit test and a wire test fail if it grows past the
+about 1,940 today, and a unit test and a wire test fail if it grows past the
 budget. To stay inside it:
 
 - Each description says what the tool is for and **when to call it** ("Call
@@ -253,8 +254,11 @@ runs local models should raise the cap instead of renewing more often.
 
 The server's MCP instructions tell the agent the working loop:
 
-1. Find a ready task (`task_list` or `task_get`) and `task_claim` it. Keep the
-   returned `lease_epoch`.
+1. `task_next` claims the best ready task for the agent (highest priority, then
+   oldest, prerequisites completed, `requires.*` tags met; see
+   [Choosing the next task](API.md#choosing-the-next-task)) and returns its
+   lease and full detail in one call. Or find one with `task_list` or
+   `task_get` and `task_claim` it. Keep the returned `lease_epoch`.
 2. `task_renew` before `renew_before` while working.
 3. Push the result commit to a branch, then `change_propose` it with the same
    `lease_epoch`. Or `task_release` the task to give up.
@@ -286,6 +290,8 @@ model can send as they are:
 
 | After | `next.tool` | Fields |
 |---|---|---|
+| `task_next` with a task | `task_renew` | as after `task_claim`, from `claimed.lease` |
+| `task_next` with `claimed: null` | `task_next` | `after_seconds` says how long to wait before asking again |
 | `task_claim`, `task_renew` | `task_renew` | `arguments` carry the `lease_epoch`; `before` is `renew_before`; `then` is `change_propose` |
 | `task_release` | `task_list` | `arguments` select `ready` tasks |
 | `change_propose` | `change_get` | `arguments` carry the `change_id` |
@@ -329,7 +335,8 @@ that tell a model what to do:
   call. A `STALE_LEASE` says to stop and call `task_list`; a `CONFLICT` on
   `task_renew` says the lease expired or was released, so call `task_get` and, if
   the task is `ready`, `task_claim` again; a `CONFLICT` on `change_propose` says
-  to call `change_list` and never to retry under a new key.
+  to call `change_list` and never to retry under a new key; a `CONFLICT` on
+  `task_next` says to call it again without a key.
 - **`field`, `expected`, `received`** (`VALIDATION_FAILED` from the server's own
   argument check): the first argument that does not fit, what it should be
   (with the schema's description of it), and what it was.
@@ -394,7 +401,8 @@ defaults:
   in-process and the same scenarios (`tests/suite`), driven over stdio against
   one server process per agent, and over HTTP against one server shared by every
   agent. They include the conformance transcripts of
-  the mistakes a weaker tool-caller makes (an epoch sent as a string, a missing
+  `task_next` (a claim, an empty queue, two agents racing for different
+  tasks), and the mistakes a weaker tool-caller makes (an epoch sent as a string, a missing
   epoch, a smuggled argument, a proposal before a claim, a new key after an
   uncertain proposal, a renewal after expiry, a stale epoch). Each must end in a
   structured error naming the argument or the tool to call, and none may change

@@ -1,7 +1,8 @@
 // PreToolUse hook: keeps agents away from what they must not change, and asks
 // the developer before anything weakens the checks that make agents trustworthy.
 //
-//   deny  generated files and published migrations: the right change is elsewhere
+//   deny  generated files, published migrations, and `git commit --no-edit`:
+//         the right change is elsewhere
 //   ask   the verification layer (lint, CI, hooks, xtask) and new suppressions
 //
 // Each reason is written for the agent: it says what to do instead.
@@ -136,8 +137,20 @@ function guardFile(tool, input) {
   }
 }
 
+const NO_EDIT_COMMIT =
+  "`git commit --no-edit` keeps the `#` comment lines of Git's message template in the commit message. " +
+  'Pass the message with `-m` instead, for a merge too: `git commit -m "Merge branch \'x\' into y"`. See AGENTS.md.';
+
+/** `git commit ... --no-edit`, in any one command of a chain (`&&`, `;`, `|`). */
+function isNoEditCommit(command) {
+  return command
+    .split(/&&|\|\||[;|\n]/)
+    .some((part) => /^\s*git(\s+-\S+(\s+\S+)?)*\s+commit\b/.test(part) && /\s--no-edit\b/.test(part));
+}
+
 /** Shell commands: a heuristic, since a command can write files many ways. */
 function guardCommand(command) {
+  if (isNoEditCommit(command)) deny(NO_EDIT_COMMIT);
   const text = command.replaceAll("\\", "/");
   const writes =
     /(\bsed\s+(-[a-zA-Z]*i|--in-place)|\btee\b|>{1,2}\s*["']?[\w./-]|\b(rm|mv|cp|truncate)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|\bgit\s+(checkout|restore)\s)/;

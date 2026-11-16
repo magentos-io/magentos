@@ -22,7 +22,14 @@ will go. Adding a line to `AGENTS.md` is the last resort, not the default.
 cargo xtask check             # everything AGENTS.md asks before a commit
 cargo xtask check --no-test   # without the tests that need PostgreSQL
 cargo xtask check --web       # also check web/ when this branch did not change it
+cargo xtask check --verbose   # print each step's full output
 ```
+
+Each step prints only its warnings, errors, failed tests, and panics, each
+with the six lines after it, where the file and line sit, and at most 100
+lines a step. A coding agent reads every line it is shown and resends it on
+each later turn, so a full build log would cost it more than the fix. When
+the excerpt is not enough, run the failing step on its own.
 
 It runs, in CI's order and stopping at the first failure: `cargo fmt --check`,
 clippy for the workspace and for the `tui` and `console` features, the

@@ -104,7 +104,6 @@ impl ClientBuilder {
         self
     }
 
-    /// Builds the client.
     pub fn build(self) -> Result<ApiClient, ClientError> {
         let mut base_url = self.base_url;
         if !matches!(base_url.scheme(), "http" | "https") || base_url.cannot_be_a_base() {

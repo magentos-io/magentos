@@ -15,7 +15,6 @@ use url::Url;
 
 use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError};
 
-/// Dependencies required by API handlers.
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) store: Store,

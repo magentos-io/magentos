@@ -143,9 +143,11 @@ const NO_EDIT_COMMIT =
 
 /** `git commit ... --no-edit`, in any one command of a chain (`&&`, `;`, `|`). */
 function isNoEditCommit(command) {
-  return command
-    .split(/&&|\|\||[;|\n]/)
-    .some((part) => /^\s*git(\s+-\S+(\s+\S+)?)*\s+commit\b/.test(part) && /\s--no-edit\b/.test(part));
+  // Words, not a regex: nested quantifiers on `git -a -a -a ...` could backtrack for ages.
+  return command.split(/&&|\|\||[;|\n]/).some((part) => {
+    const words = part.trim().split(/\s+/);
+    return words[0] === "git" && words.slice(1, 6).includes("commit") && words.includes("--no-edit");
+  });
 }
 
 /** Shell commands: a heuristic, since a command can write files many ways. */

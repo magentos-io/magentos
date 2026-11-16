@@ -21,3 +21,6 @@ uuid.workspace = true
 [dev-dependencies]
 # `cargo test` exports the types the web console reads to web/src/gen.
 ts-rs.workspace = true
+
+[lints]
+workspace = true

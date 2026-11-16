@@ -7,3 +7,6 @@ node_modules
 
 # Web console build output; magentos-api embeds it with --features console.
 web/dist
+
+# Personal Claude Code settings; .claude/settings.json is shared.
+.claude/settings.local.json

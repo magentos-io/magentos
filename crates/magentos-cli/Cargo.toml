@@ -24,3 +24,6 @@ uuid.workspace = true
 # The operator console, `magentos tui`. Off by default, so agent hosts and
 # scripts build without a terminal UI.
 tui = ["dep:magentos-tui"]
+
+[lints]
+workspace = true

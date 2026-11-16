@@ -152,13 +152,13 @@ The storage integration tests run against a real PostgreSQL. Point `DATABASE_URL
 
 ```bash
 export DATABASE_URL='postgres://magentos:magentos@127.0.0.1:5432/magentos'
-cargo fmt --check
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-docker compose config --quiet
+cargo xtask check
 ```
 
-Without `DATABASE_URL`, `cargo test --workspace` fails in `magentos-storage`.
+`cargo xtask check` runs what CI runs, in the same order. Without
+`DATABASE_URL`, the tests fail in `magentos-storage`: `cargo xtask check --no-test`
+runs the rest. See [working with coding agents](AGENT_HARNESS.md) for every
+step and what each one enforces.
 
 ## End-to-end run
 

@@ -21,11 +21,13 @@
 ## Before opening a pull request
 
 ```bash
-cargo fmt --check
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-docker compose config --quiet
+cargo xtask check
 ```
+
+It runs fmt, clippy (with the `tui` and `console` features), the architecture
+test, the workspace tests, `docker compose config`, and the web console's checks
+when `web/` changed. [Working with coding agents](docs/AGENT_HARNESS.md) lists
+what it enforces, along with the Claude Code hooks and skills of this repository.
 
 Every commit in a pull request follows Conventional Commits (`feat(scope): summary`); releases are cut automatically from them. See [docs/CI_AND_RELEASES.md](docs/CI_AND_RELEASES.md).
 

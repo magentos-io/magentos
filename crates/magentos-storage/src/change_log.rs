@@ -69,6 +69,10 @@ impl Store {
         let context = CHANGE_CONTEXT
             .try_with(ChangeContext::clone)
             .unwrap_or_default();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a writing transaction is opened"
+        )]
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "SELECT set_config('magentos.actor', $1, TRUE),
@@ -91,6 +95,23 @@ impl Store {
         )
         .execute(&mut *transaction)
         .await?;
+        Ok(transaction)
+    }
+
+    /// Opens a read-only transaction, for reads that take several queries.
+    ///
+    /// PostgreSQL refuses any write inside it, so a read cannot turn into a
+    /// mutation the change log would record without attribution. Writes open
+    /// their transaction with [`Store::begin_change`].
+    pub(crate) async fn begin_read(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a read-only transaction is opened"
+        )]
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION READ ONLY")
+            .execute(&mut *transaction)
+            .await?;
         Ok(transaction)
     }
 
@@ -367,5 +388,33 @@ impl TryFrom<ChangeRow> for ChangeLogEntry {
             before,
             after,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::PgPool;
+
+    use crate::Store;
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn a_read_transaction_refuses_writes(pool: PgPool) {
+        let store = Store::new(pool);
+        let mut transaction = store.begin_read().await.unwrap();
+
+        let write =
+            sqlx::query("INSERT INTO organizations (id, name) VALUES (gen_random_uuid(), 'x')")
+                .execute(&mut *transaction)
+                .await;
+
+        let error = write.unwrap_err();
+        assert_eq!(
+            error
+                .as_database_error()
+                .and_then(|error| error.code())
+                .as_deref(),
+            Some("25006"),
+            "expected read_only_sql_transaction, got {error}"
+        );
     }
 }

@@ -47,10 +47,8 @@ cargo run --package magentos-cli -- health
 ## Validation
 
 ```bash
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-(cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build)
+(cd web && npm ci)   # once, for the web console's checks
+cargo xtask check    # fmt, clippy, architecture, tests, Compose, and web/ when it changed
 ```
 
 See [local development](docs/LOCAL_DEVELOPMENT.md), [API conventions](docs/API.md), [MCP](docs/MCP.md), [console](docs/TUI.md), [web console](docs/WEB.md), and [contributor guidance](CONTRIBUTING.md) for setup and implementation rules.

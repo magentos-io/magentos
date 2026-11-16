@@ -2,6 +2,10 @@
 //!
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "raw transactions stand in for manual SQL sessions the log must still record"
+)]
 
 use magentos_contracts::{
     ActorKind, ChangeKind, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeLogPosition,

@@ -1,0 +1,210 @@
+//! The crate layering AGENTS.md describes, checked against Cargo's view of
+//! the workspace so that a new dependency cannot quietly break it.
+//!
+//! Only normal and build dependencies count: a test may start the whole
+//! server, as the MCP end-to-end tests do.
+
+use std::{collections::BTreeMap, path::PathBuf, process::Command};
+
+use serde_json::Value;
+
+/// Every workspace crate, by layer. A new crate must be placed here.
+const FRONT_ENDS: [&str; 5] = [
+    "magentos-cli",
+    "magentos-client",
+    "magentos-mcp",
+    "magentos-ops",
+    "magentos-tui",
+];
+const CORE: [&str; 2] = ["magentos-contracts", "magentos-domain"];
+const SERVER: [&str; 4] = [
+    "magentos-api",
+    "magentos-providers",
+    "magentos-storage",
+    "magentos-worker",
+];
+const TOOLING: [&str; 1] = ["xtask"];
+
+/// Crates that do I/O. The core is pure: contracts and domain rules run
+/// anywhere, front ends included.
+const IO: [&str; 5] = ["axum", "hyper", "reqwest", "sqlx", "tokio"];
+
+struct Workspace {
+    /// Crate name to its normal and build dependencies.
+    dependencies: BTreeMap<String, Vec<String>>,
+    /// Crate name to its manifest path.
+    manifests: BTreeMap<String, PathBuf>,
+}
+
+impl Workspace {
+    fn load() -> Self {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+        let output = Command::new(cargo)
+            .args([
+                "metadata",
+                "--format-version",
+                "1",
+                "--no-deps",
+                "--offline",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("cargo metadata runs");
+        assert!(
+            output.status.success(),
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let mut dependencies = BTreeMap::new();
+        let mut manifests = BTreeMap::new();
+        for package in metadata["packages"].as_array().unwrap() {
+            let name = package["name"].as_str().unwrap().to_owned();
+            let names = package["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|dependency| dependency["kind"].as_str() != Some("dev"))
+                .map(|dependency| dependency["name"].as_str().unwrap().to_owned())
+                .collect();
+            manifests.insert(
+                name.clone(),
+                PathBuf::from(package["manifest_path"].as_str().unwrap()),
+            );
+            dependencies.insert(name, names);
+        }
+        Self {
+            dependencies,
+            manifests,
+        }
+    }
+
+    /// Every `(crate, dependency)` pair among `crates` that uses one of `forbidden`.
+    fn violations(&self, crates: &[&str], forbidden: &[&str]) -> Vec<String> {
+        crates
+            .iter()
+            .flat_map(|name| {
+                self.dependencies[*name]
+                    .iter()
+                    .filter(|dependency| forbidden.contains(&dependency.as_str()))
+                    .map(move |dependency| format!("{name} -> {dependency}"))
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn every_crate_has_a_layer() {
+    let workspace = Workspace::load();
+    let unplaced: Vec<&String> = workspace
+        .dependencies
+        .keys()
+        .filter(|name| {
+            ![&FRONT_ENDS[..], &CORE, &SERVER, &TOOLING]
+                .iter()
+                .any(|layer| layer.contains(&name.as_str()))
+        })
+        .collect();
+    assert!(
+        unplaced.is_empty(),
+        "place {unplaced:?} in a layer of crates/xtask/tests/architecture.rs: \
+         a front end (talks to the REST API only), the core (pure contracts and \
+         rules), or the server (owns the database)"
+    );
+}
+
+#[test]
+fn front_ends_never_touch_the_database() {
+    let violations = Workspace::load().violations(
+        &FRONT_ENDS,
+        &[
+            "sqlx",
+            "magentos-api",
+            "magentos-providers",
+            "magentos-storage",
+            "magentos-worker",
+        ],
+    );
+    assert!(
+        violations.is_empty(),
+        "front ends call the REST API through magentos-client and never reach \
+         the database or the server crates: {violations:?}"
+    );
+}
+
+#[test]
+fn the_core_does_no_io() {
+    let workspace = Workspace::load();
+    let mut violations = workspace.violations(&CORE, &IO);
+    violations.extend(workspace.violations(&CORE, &FRONT_ENDS));
+    violations.extend(workspace.violations(&CORE, &SERVER));
+    violations.extend(workspace.violations(&["magentos-contracts"], &["magentos-domain"]));
+    assert!(
+        violations.is_empty(),
+        "contracts and domain rules stay pure so every crate can use them; put \
+         persistence in magentos-storage and HTTP in magentos-api or \
+         magentos-client. Contracts depend on nothing in the workspace: \
+         {violations:?}"
+    );
+}
+
+#[test]
+fn only_the_server_owns_the_database() {
+    let workspace = Workspace::load();
+    let owners = ["magentos-api", "magentos-storage", "magentos-worker"];
+    let others: Vec<&str> = workspace
+        .dependencies
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !owners.contains(name))
+        .collect();
+    let violations = workspace.violations(&others, &["sqlx"]);
+    assert!(
+        violations.is_empty(),
+        "SQL lives in magentos-storage (the API and the worker only open the \
+         pool and run migrations): {violations:?}"
+    );
+}
+
+#[test]
+fn storage_knows_nothing_of_http_or_the_worker() {
+    let violations = Workspace::load().violations(
+        &["magentos-storage"],
+        &["axum", "magentos-api", "magentos-worker"],
+    );
+    assert!(
+        violations.is_empty(),
+        "storage is called by the API and the worker, never the reverse: {violations:?}"
+    );
+}
+
+#[test]
+fn nothing_depends_on_the_api() {
+    let workspace = Workspace::load();
+    let all: Vec<&str> = workspace.dependencies.keys().map(String::as_str).collect();
+    let violations = workspace.violations(&all, &["magentos-api"]);
+    assert!(
+        violations.is_empty(),
+        "magentos-api is the top of the server; share code through contracts, \
+         domain, or storage instead: {violations:?}"
+    );
+}
+
+#[test]
+fn every_crate_inherits_the_workspace_lints() {
+    let workspace = Workspace::load();
+    let missing: Vec<&String> = workspace
+        .manifests
+        .iter()
+        .filter(|(_, manifest)| {
+            let text = std::fs::read_to_string(manifest).unwrap();
+            !text.contains("[lints]\nworkspace = true")
+                && !text.contains("[lints]\r\nworkspace = true")
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add `[lints]\\nworkspace = true` to the Cargo.toml of {missing:?}"
+    );
+}

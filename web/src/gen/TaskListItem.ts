@@ -31,6 +31,16 @@ repository_id: RepositoryId,
  */
 title: string, 
 /**
+ * What to do; empty when the task has only a title. Complete when the task
+ * is read, created, or edited alone; a task list carries its first
+ * [`TASK_LIST_DESCRIPTION_LENGTH`] characters, the last one `…` when cut.
+ */
+description: string, 
+/**
+ * Urgency from -100 to 100; higher is more urgent.
+ */
+priority: number, 
+/**
  * Immutable Git baseline for the task.
  */
 base_sha: string, 

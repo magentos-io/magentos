@@ -208,6 +208,7 @@ mod tests {
         for (method, route) in [
             (Method::POST, "/v1/tasks"),
             (Method::DELETE, "/v1/tasks/{task_id}"),
+            (Method::PATCH, "/v1/tasks/{task_id}"),
             (Method::GET, "/v1/connections/{connection_id}"),
             (Method::PUT, "/v1/repositories/{repository_id}/connection"),
             (Method::POST, "/v1/agents/{agent_id}/tokens"),

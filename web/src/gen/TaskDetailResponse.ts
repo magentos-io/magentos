@@ -4,6 +4,7 @@ import type { Mrn } from "./Mrn";
 import type { ProjectId } from "./ProjectId";
 import type { ProjectOwner } from "./ProjectOwner";
 import type { RepositoryId } from "./RepositoryId";
+import type { TaskAttemptResponse } from "./TaskAttemptResponse";
 import type { TaskExternalLinkResponse } from "./TaskExternalLinkResponse";
 import type { TaskId } from "./TaskId";
 import type { TaskRepositoryResponse } from "./TaskRepositoryResponse";
@@ -36,6 +37,11 @@ lease: LeaseResponse | null,
  */
 external_link: TaskExternalLinkResponse | null, 
 /**
+ * Changes proposed for the task, oldest first, with why each one that
+ * did not land stopped: what a new attempt should not repeat.
+ */
+history: Array<TaskAttemptResponse>, 
+/**
  * Stable task identifier.
  */
 id: TaskId, 
@@ -51,6 +57,16 @@ repository_id: RepositoryId,
  * Concise work description.
  */
 title: string, 
+/**
+ * What to do; empty when the task has only a title. Complete when the task
+ * is read, created, or edited alone; a task list carries its first
+ * [`TASK_LIST_DESCRIPTION_LENGTH`] characters, the last one `…` when cut.
+ */
+description: string, 
+/**
+ * Urgency from -100 to 100; higher is more urgent.
+ */
+priority: number, 
 /**
  * Immutable Git baseline for the task.
  */

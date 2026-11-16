@@ -16,7 +16,7 @@ use magentos_contracts::{
     MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
     ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
     ReviewChangeRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, capability,
+    UpdateRepositoryRequest, UpdateTaskRequest, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -126,6 +126,14 @@ pub const CREATE_TASK: Spec = Spec {
     danger: Danger::Confirm,
     intervention: false,
 };
+/// Changes a task's title, description, or priority.
+pub const EDIT_TASK: Spec = Spec {
+    id: "io.magentos.task.update",
+    title: "Edit task",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Safe,
+    intervention: false,
+};
 /// Makes a task wait on another of its project.
 pub const ADD_DEPENDENCY: Spec = Spec {
     id: "io.magentos.task.depend",
@@ -202,8 +210,9 @@ pub const DELETE_RESOURCE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 18] = [
+pub const CATALOG: [&Spec; 19] = [
     &CREATE_TASK,
+    &EDIT_TASK,
     &ADD_DEPENDENCY,
     &REMOVE_DEPENDENCY,
     &RELEASE_TASK,
@@ -285,8 +294,18 @@ pub enum Operation {
     CreateTask {
         repository_id: RepositoryId,
         title: String,
+        /// What to do, in full; an issue's body when created from one.
+        description: Option<String>,
+        priority: Option<i32>,
         base_sha: String,
         issue: Option<IssueLink>,
+    },
+    /// Change what of a task's title, description, and priority is `Some`.
+    EditTask {
+        task_id: TaskId,
+        title: Option<String>,
+        description: Option<String>,
+        priority: Option<i32>,
     },
     /// Create an organisation, user, group, project, or repository.
     Create(NewResource),
@@ -411,6 +430,7 @@ impl Operation {
             Self::RequeueTask { .. } => &REQUEUE_TASK,
             Self::RetryDeadLetter { .. } => &RETRY_DEAD_LETTER,
             Self::CreateTask { .. } => &CREATE_TASK,
+            Self::EditTask { .. } => &EDIT_TASK,
             Self::AddDependency { .. } => &ADD_DEPENDENCY,
             Self::RemoveDependency { .. } => &REMOVE_DEPENDENCY,
             Self::Create(_) => &CREATE_RESOURCE,
@@ -490,6 +510,8 @@ impl Operation {
             Self::CreateTask {
                 repository_id,
                 title,
+                description,
+                priority,
                 base_sha,
                 issue,
             } => {
@@ -498,6 +520,12 @@ impl Operation {
                     repository_id.0,
                     quoted(title)
                 );
+                if let Some(description) = description {
+                    command.push_str(&format!(" --description {}", quoted(description)));
+                }
+                if let Some(priority) = priority {
+                    command.push_str(&format!(" --priority {priority}"));
+                }
                 if let Some(issue) = issue {
                     command.push_str(&format!(
                         " --external-connection-id {} --external-id {}",
@@ -507,6 +535,24 @@ impl Operation {
                     if let Some(url) = &issue.url {
                         command.push_str(&format!(" --external-url {}", quoted(url.as_str())));
                     }
+                }
+                Some(command)
+            }
+            Self::EditTask {
+                task_id,
+                title,
+                description,
+                priority,
+            } => {
+                let mut command = format!("magentos tasks update --task-id {}", task_id.0);
+                if let Some(title) = title {
+                    command.push_str(&format!(" --title {}", quoted(title)));
+                }
+                if let Some(description) = description {
+                    command.push_str(&format!(" --description {}", quoted(description)));
+                }
+                if let Some(priority) = priority {
+                    command.push_str(&format!(" --priority {priority}"));
                 }
                 Some(command)
             }
@@ -653,6 +699,8 @@ impl Operation {
             Self::CreateTask {
                 repository_id,
                 title,
+                description,
+                priority,
                 base_sha,
                 issue,
             } => {
@@ -660,6 +708,8 @@ impl Operation {
                     repository_id: *repository_id,
                     title: title.clone(),
                     base_sha: base_sha.clone(),
+                    description: description.clone(),
+                    priority: *priority,
                     external_link: issue.as_ref().map(|issue| TaskExternalLinkRequest {
                         connection_id: issue.connection_id,
                         external_id: issue.external_id.clone(),
@@ -667,6 +717,19 @@ impl Operation {
                     }),
                 };
                 json(api.create_task(&request, key).await)
+            }
+            Self::EditTask {
+                task_id,
+                title,
+                description,
+                priority,
+            } => {
+                let request = UpdateTaskRequest {
+                    title: title.clone(),
+                    description: description.clone(),
+                    priority: *priority,
+                };
+                json(api.update_task(*task_id, &request, key).await)
             }
             Self::Create(resource) => create(api, resource, key).await,
             Self::Rename { resource, id, name } => api.rename(*resource, *id, name, key).await,
@@ -920,6 +983,7 @@ impl fmt::Display for Operation {
                 ),
                 None => write!(formatter, "create task {title:?}"),
             },
+            Self::EditTask { task_id, .. } => write!(formatter, "edit task {}", task_id.0),
             Self::Create(resource) => write!(
                 formatter,
                 "create {} {:?}",
@@ -1215,6 +1279,8 @@ mod tests {
         let create = Operation::CreateTask {
             repository_id: RepositoryId(Uuid::nil()),
             title: "Fix the login".to_owned(),
+            description: None,
+            priority: None,
             base_sha: "a".repeat(40),
             issue: Some(super::IssueLink {
                 connection_id: ConnectionId(Uuid::nil()),

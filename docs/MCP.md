@@ -216,6 +216,12 @@ releases, so check them against your client's version.
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |
 | `change_list` | `GET /v1/changes?task_id=` | **`task_id`** |
 
+`task_get` returns what to do in full (`description`), the task's `priority`,
+and the `history` of earlier changes with why each stopped (see
+[Tasks](API.md#tasks-and-the-authority-chain)), so an agent retrying a task
+reads why the last attempt failed without another call. `task_list` carries
+only the first 280 characters of each description.
+
 There is no shell, SQL, credential, URL, or ref tool. Input schemas are
 generated from the argument types, and every tool refuses arguments its schema
 does not list.

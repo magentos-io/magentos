@@ -33,6 +33,8 @@ pub fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListIt
             mrn: Mrn::new("task", task_id),
             repository_id: RepositoryId(Uuid::new_v4()),
             title: title.to_owned(),
+            description: String::new(),
+            priority: 0,
             base_sha: "a".repeat(40),
             status: status.to_owned(),
             version: 1,

@@ -16,6 +16,7 @@ mod integration;
 mod interventions;
 mod outbox;
 mod tags;
+mod tasks;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget};
 use chrono::{DateTime, Duration, Utc};
@@ -32,7 +33,7 @@ use magentos_contracts::{
     ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
     StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagSelector, TaskCursor,
     TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem, TaskRepositoryResponse,
-    TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
+    TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before, validate_create_task,
     validate_update_project,
 };
 use magentos_domain::TaskStatus;
@@ -1482,6 +1483,7 @@ impl Store {
         request: CreateTaskRequest,
         idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
+        validate_create_task(&request).map_err(StorageError::InvalidRequest)?;
         let project_id = repository_project_id(&self.pool, request.repository_id.0)
             .await?
             .ok_or(StorageError::RepositoryNotFound)?;
@@ -1499,16 +1501,19 @@ impl Store {
             async |transaction| {
                 let task_id = Uuid::new_v4();
                 let row = sqlx::query_as::<_, TaskRow>(
-                    "INSERT INTO tasks (id, repository_id, title, base_sha, status)
-                     VALUES ($1, $2, $3, $4, $5)
+                    "INSERT INTO tasks
+                        (id, repository_id, title, base_sha, status, description, priority)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
-                               attempts, max_attempts",
+                               attempts, max_attempts, description, priority",
                 )
                 .bind(task_id)
                 .bind(request.repository_id.0)
                 .bind(request.title)
                 .bind(request.base_sha)
                 .bind(TaskStatus::Ready.as_str())
+                .bind(request.description.unwrap_or_default())
+                .bind(request.priority.unwrap_or_default())
                 .fetch_one(&mut **transaction)
                 .await?;
 
@@ -1829,7 +1834,7 @@ impl Store {
                 let row = sqlx::query_as::<_, TaskRow>(
                     "UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
-                               attempts, max_attempts",
+                               attempts, max_attempts, description, priority",
                 )
                 .bind(TaskStatus::Ready.as_str())
                 .bind(task_id.0)
@@ -1868,9 +1873,10 @@ impl Store {
         task_id: TaskId,
         project: Option<ProjectId>,
     ) -> Result<TaskDetailResponse, StorageError> {
-        sqlx::query_as::<_, TaskDetailRow>(
+        let row = sqlx::query_as::<_, TaskDetailRow>(
             "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
                     task.version, task.created_at, task.attempts, task.max_attempts,
+                    task.description, task.priority,
                     project.id AS project_id,
                     project.organization_id, project.user_id,
                     repository.git_remote_url, repository.default_ref,
@@ -1898,8 +1904,10 @@ impl Store {
         .bind(project.map(|id| id.0))
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(StorageError::TaskNotFound)?
-        .try_into()
+        .ok_or(StorageError::TaskNotFound)?;
+        let mut detail = TaskDetailResponse::try_from(row)?;
+        detail.history = tasks::task_history(&self.pool, task_id).await?;
+        Ok(detail)
     }
 
     /// Lists tasks oldest first, optionally filtered by project, repository,
@@ -1917,9 +1925,9 @@ impl Store {
             .clamp(1, MAX_TASK_LIST_LIMIT);
         let tag = filter.tag.as_ref();
         // One row more than the page tells whether another page follows.
-        let mut rows = sqlx::query_as::<_, TaskListRow>(
+        let mut rows = sqlx::query_as::<_, TaskListRow>(&format!(
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
-                    attempts, max_attempts,
+                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
@@ -1945,7 +1953,7 @@ impl Store {
                AND ($9::timestamptz IS NULL OR (created_at, tasks.id) > ($9, $10::uuid))
              ORDER BY created_at, tasks.id
              LIMIT $5",
-        )
+        ))
         .bind(filter.repository_id.map(|id| id.0))
         .bind(filter.status.map(TaskStatus::as_str))
         .bind(tag.map(|tag| tag.key.as_str()))
@@ -2899,6 +2907,13 @@ struct RepositoryConnectionChanged<'a> {
 }
 
 /// Columns of a [`RepositoryRow`], in order.
+/// A task's description as lists carry it: its first
+/// [`magentos_contracts::TASK_LIST_DESCRIPTION_LENGTH`] characters, the last
+/// one `…` when cut.
+/// A page of tasks stays small even when each task holds a whole issue body.
+pub(crate) const TASK_DESCRIPTION_EXCERPT: &str = "CASE WHEN char_length(description) > 280
+         THEN left(description, 279) || '…' ELSE description END AS description";
+
 const REPOSITORY_COLUMNS: &str = "id, project_id, name, git_remote_url, default_ref, connection_id, \
      created_at, required_approvals, merge_method";
 
@@ -2945,6 +2960,8 @@ struct TaskRow {
     created_at: DateTime<Utc>,
     attempts: i32,
     max_attempts: i32,
+    description: String,
+    priority: i32,
 }
 
 /// Filters for [`Store::list_tasks`]; the caller's project scope is separate.
@@ -3030,6 +3047,8 @@ impl From<TaskRow> for TaskResponse {
             mrn: magentos_contracts::Mrn::new("task", row.id),
             repository_id: RepositoryId(row.repository_id),
             title: row.title,
+            description: row.description,
+            priority: row.priority,
             base_sha: row.base_sha,
             status: row.status,
             version: row.version,
@@ -3056,6 +3075,8 @@ struct TaskDetailRow {
     created_at: DateTime<Utc>,
     attempts: i32,
     max_attempts: i32,
+    description: String,
+    priority: i32,
     project_id: Uuid,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
@@ -3113,6 +3134,8 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
                 mrn: magentos_contracts::Mrn::new("task", row.id),
                 repository_id: RepositoryId(row.repository_id),
                 title: row.title,
+                description: row.description,
+                priority: row.priority,
                 base_sha: row.base_sha,
                 status: row.status,
                 version: row.version,
@@ -3130,6 +3153,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             },
             lease,
             external_link,
+            history: Vec::new(),
         })
     }
 }
@@ -3283,6 +3307,8 @@ mod tests {
             created_at: Utc::now(),
             attempts: 0,
             max_attempts: 3,
+            description: String::new(),
+            priority: 0,
         });
 
         assert_eq!(task.mrn.as_str(), format!("mrn:io.magentos:task:{id}"));

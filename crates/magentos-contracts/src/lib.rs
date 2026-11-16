@@ -18,6 +18,7 @@ mod oauth;
 mod operations;
 mod session;
 mod tags;
+mod tasks;
 mod tracker;
 
 pub use agents::*;
@@ -31,6 +32,7 @@ pub use oauth::*;
 pub use operations::*;
 pub use session::*;
 pub use tags::*;
+pub use tasks::*;
 pub use tracker::{
     DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,
     MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_REFERENCE_LENGTH,
@@ -724,6 +726,12 @@ pub struct CreateTaskRequest {
     pub title: String,
     /// SHA-1 or SHA-256 Git object ID used as the immutable baseline.
     pub base_sha: String,
+    /// What to do, in full: the agent reads it with the task. Empty when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Urgency from -100 to 100; higher is more urgent. 0 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
     /// Optional ticket in an external tracker that this task mirrors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_link: Option<TaskExternalLinkRequest>,
@@ -772,6 +780,14 @@ pub struct TaskResponse {
     pub repository_id: RepositoryId,
     /// Concise work description.
     pub title: String,
+    /// What to do; empty when the task has only a title. Complete when the task
+    /// is read, created, or edited alone; a task list carries its first
+    /// [`TASK_LIST_DESCRIPTION_LENGTH`] characters, the last one `…` when cut.
+    #[serde(default)]
+    pub description: String,
+    /// Urgency from -100 to 100; higher is more urgent.
+    #[serde(default)]
+    pub priority: i32,
     /// Immutable Git baseline for the task.
     pub base_sha: String,
     /// Current task lifecycle state.
@@ -910,6 +926,10 @@ pub struct TaskDetailResponse {
     pub lease: Option<LeaseResponse>,
     /// Tracker ticket mirrored by the task, if any.
     pub external_link: Option<TaskExternalLinkResponse>,
+    /// Changes proposed for the task, oldest first, with why each one that
+    /// did not land stopped: what a new attempt should not repeat.
+    #[serde(default)]
+    pub history: Vec<TaskAttemptResponse>,
 }
 
 /// Filters for listing tasks.
@@ -1072,6 +1092,9 @@ pub enum ValidationError {
     /// A name was too long or held control characters.
     #[error("a name must be at most 200 printable characters")]
     InvalidName,
+    /// A task priority was outside the allowed range.
+    #[error("priority must be between -100 and 100")]
+    InvalidTaskPriority,
     /// A requeue asked for no attempts, or too many.
     #[error("extra_attempts must be between 1 and 10")]
     InvalidExtraAttempts,

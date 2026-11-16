@@ -336,7 +336,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                 ]),
                 Danger::Confirm | Danger::Safe => {
                     let mut keys = vec![Span::styled(" y ", theme.badge), Span::raw(" confirm   ")];
-                    if matches!(operation, Operation::ReleaseTask { .. }) {
+                    if matches!(&**operation, Operation::ReleaseTask { .. }) {
                         keys.extend([
                             Span::styled(" w ", theme.badge),
                             Span::raw(" wait instead   "),
@@ -360,7 +360,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
             // included once the preview says it detaches something.
             let resolved = app
                 .resolved(operation)
-                .unwrap_or_else(|_| operation.clone());
+                .unwrap_or_else(|_| (**operation).clone());
             if let Some(command) = resolved.command() {
                 // Wrapped here so the box is tall enough for every row.
                 let width = usize::from(frame.area().width.min(PROMPT_WIDTH).saturating_sub(2));
@@ -703,7 +703,8 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
         Operation::SetTag { .. }
         | Operation::RemoveTag { .. }
         | Operation::Create(_)
-        | Operation::Rename { .. } => Vec::new(),
+        | Operation::Rename { .. }
+        | Operation::EditTask { .. } => Vec::new(),
         Operation::EditProject {
             project_id,
             max_lease_seconds,

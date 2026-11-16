@@ -10,7 +10,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    StorageError, Store, TaskRow,
+    StorageError, Store, TASK_DESCRIPTION_EXCERPT, TaskRow,
     command::{Audited, Executed, NewEvent, request_hash},
 };
 
@@ -175,11 +175,11 @@ impl Store {
         let mut ids: Vec<Uuid> = edges.iter().flat_map(|(a, b)| [*a, *b]).collect();
         ids.sort_unstable();
         ids.dedup();
-        let tasks = sqlx::query_as::<_, TaskRow>(
+        let tasks = sqlx::query_as::<_, TaskRow>(&format!(
             "SELECT id, repository_id, title, base_sha, status, version, created_at,
-                    attempts, max_attempts
+                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority
              FROM tasks WHERE id = ANY($1) ORDER BY created_at, id",
-        )
+        ))
         .bind(&ids)
         .fetch_all(&self.pool)
         .await?;

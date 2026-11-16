@@ -1,4 +1,5 @@
-//! One task: its chain, lease, changes, and history.
+//! One task: what it asks, its chain, lease, changes and why each stopped,
+//! and its history.
 
 use ratatui::{
     Frame,
@@ -7,7 +8,9 @@ use ratatui::{
     widgets::{Block, Cell, Paragraph, Row, Table, TableState},
 };
 
-use magentos_contracts::{ActorKind, AgentId, ChangeLogEntry, TaskDetailResponse};
+use magentos_contracts::{
+    ActorKind, AgentId, ChangeLogEntry, TaskAttemptResponse, TaskDetailResponse,
+};
 
 use super::{format, theme::Theme};
 use crate::core::{
@@ -17,7 +20,7 @@ use crate::core::{
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
     let [detail, lists] =
-        Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(area);
+        Layout::vertical([Constraint::Length(10), Constraint::Fill(1)]).areas(area);
     match app.store.task(view.id) {
         Some(task) => details(frame, detail, app, task, theme),
         None => {
@@ -89,6 +92,18 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
             Span::styled(task.title.clone(), theme.accent),
             Span::raw("  "),
             Span::styled(task.status.clone(), theme.status(&task.status)),
+            Span::styled(format!("  priority {}", task.priority), theme.dim),
+        ]),
+        Line::from(vec![
+            label("asks"),
+            match task
+                .description
+                .lines()
+                .find(|line| !line.trim().is_empty())
+            {
+                Some(first) => Span::raw(first.trim().to_owned()),
+                None => Span::styled("only its title", theme.dim),
+            },
         ]),
         Line::from(vec![label("id"), Span::raw(task.id.0.to_string())]),
         Line::from(vec![
@@ -131,9 +146,36 @@ fn tabs(app: &App, view: &TaskView, theme: &Theme) -> Line<'static> {
     ])
 }
 
+/// Why an attempt stopped, in a few words: the operator's note, else the
+/// checks that failed, else the worker's outcome.
+pub(super) fn attempt_reason(attempt: &TaskAttemptResponse) -> Option<String> {
+    if let Some(note) = attempt.rejection_notes.last() {
+        return Some(format!("rejected: {note}"));
+    }
+    if !attempt.failed_checks.is_empty() {
+        let checks: Vec<String> = attempt
+            .failed_checks
+            .iter()
+            .map(|check| format!("{} {}", check.name, check.conclusion))
+            .collect();
+        return Some(checks.join(", "));
+    }
+    attempt.outcome.clone()
+}
+
 fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
     let changes = app.store.changes(view.id);
+    let history = app
+        .store
+        .task(view.id)
+        .map(|detail| detail.history.as_slice())
+        .unwrap_or_default();
     let rows = changes.iter().map(|change| {
+        let reason = history
+            .iter()
+            .find(|attempt| attempt.change_id == change.id)
+            .and_then(attempt_reason)
+            .unwrap_or_default();
         Row::new([
             Cell::from(Span::styled(
                 format::short(&change.id.0.to_string()).to_owned(),
@@ -159,6 +201,7 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
                 format::ago(app.now, change.created_at),
                 theme.dim,
             )),
+            Cell::from(Span::styled(reason, theme.warn)),
         ])
     });
     let table = Table::new(
@@ -171,9 +214,15 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
             Constraint::Length(24),
             Constraint::Length(4),
             Constraint::Length(14),
+            Constraint::Fill(1),
         ],
     )
-    .header(Row::new(["ID", "STATE", "BRANCH", "RESULT", "BY", "", "PROPOSED"]).style(theme.dim))
+    .header(
+        Row::new([
+            "ID", "STATE", "BRANCH", "RESULT", "BY", "", "PROPOSED", "WHY",
+        ])
+        .style(theme.dim),
+    )
     .block(
         Block::bordered()
             .title(tabs(app, view, theme))
@@ -239,4 +288,47 @@ pub(super) fn history_table<'a>(
     )
     .header(Row::new(["WHEN", "BY", "OPERATION", "ROW", "FIELDS"]).style(theme.dim))
     .row_highlight_style(theme.selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use magentos_contracts::{ChangeId, FailedCheckResponse, TaskAttemptResponse};
+    use uuid::Uuid;
+
+    use super::attempt_reason;
+
+    fn attempt() -> TaskAttemptResponse {
+        TaskAttemptResponse {
+            change_id: ChangeId(Uuid::nil()),
+            lease_epoch: 1,
+            agent_model: None,
+            branch: "magentos/t-e1".to_owned(),
+            result_sha: "b".repeat(40),
+            status: "rejected".to_owned(),
+            created_at: Utc::now(),
+            outcome: Some("check test failed".to_owned()),
+            failed_checks: Vec::new(),
+            rejection_notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_note_beats_the_checks_and_the_checks_beat_the_outcome() {
+        let mut attempt = attempt();
+        assert_eq!(
+            attempt_reason(&attempt).as_deref(),
+            Some("check test failed")
+        );
+        attempt.failed_checks.push(FailedCheckResponse {
+            name: "test".to_owned(),
+            conclusion: "failure".to_owned(),
+        });
+        assert_eq!(attempt_reason(&attempt).as_deref(), Some("test failure"));
+        attempt.rejection_notes.push("keeps the old API".to_owned());
+        assert_eq!(
+            attempt_reason(&attempt).as_deref(),
+            Some("rejected: keeps the old API")
+        );
+    }
 }

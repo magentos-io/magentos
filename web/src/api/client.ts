@@ -162,6 +162,8 @@ export const api = {
     request<T>("POST", path, { body, idempotencyKey }),
   put: <T>(path: string, body: unknown, idempotencyKey: string) =>
     request<T>("PUT", path, { body, idempotencyKey }),
+  patch: <T>(path: string, body: unknown, idempotencyKey: string) =>
+    request<T>("PATCH", path, { body, idempotencyKey }),
   delete: <T>(path: string, idempotencyKey: string, query?: Query) =>
     request<T>("DELETE", path, { idempotencyKey, query }),
 };

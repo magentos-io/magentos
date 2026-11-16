@@ -83,8 +83,11 @@ Deeper screens replace the tab bar with where they are, such as
   task) answers "release, or wait?": the lease from its claim to its lapse,
   each renewal on one line, the holder's renewal rhythm, the agent with its
   token, what the task produced so far, and the task's timeline.
-- **Task** shows the task, its repository, base, lease, tracker link, and
-  tags, then its changes and its change-log history (`tab` switches). History
+- **Task** shows the task with its priority, the first line of its
+  description (*asks*), its repository, base, lease, tracker link, and tags,
+  then its changes and its change-log history (`tab` switches). Each change
+  says in *Why* why it stopped: the rejection note, the failed checks, or the
+  worker's outcome. History
   rows show short values as `status claimed→ready` and agents by name. The
   lease line and each change show the harness and model the agent declared
   at the claim, not what the agent runs on today (see

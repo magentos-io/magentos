@@ -20,6 +20,9 @@ pub(crate) enum Command {
     List(ProjectArgs),
     /// Disable an agent; all of its tokens stop working.
     Disable(AgentArgs),
+    /// Make an agent ready to work here: find or create it, issue a token
+    /// that expires, and write `.env` and `.mcp.json`.
+    Enroll(crate::commands::enroll::Args),
     /// Issue, list, and revoke an agent's API tokens.
     #[command(subcommand)]
     Tokens(TokenCommand),
@@ -44,6 +47,7 @@ impl Command {
             Self::Update(args) => update(client, args).await,
             Self::List(args) => list(client, args).await,
             Self::Disable(args) => disable(client, args).await,
+            Self::Enroll(args) => crate::commands::enroll::run(client, args).await,
             Self::Tokens(TokenCommand::Issue(args)) => issue(client, args).await,
             Self::Tokens(TokenCommand::List(args)) => list_tokens(client, args).await,
             Self::Tokens(TokenCommand::Revoke(args)) => revoke(client, args).await,

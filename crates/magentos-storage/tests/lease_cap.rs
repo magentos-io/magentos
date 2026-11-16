@@ -55,6 +55,8 @@ async fn task(store: &Store, project_id: ProjectId, key: &str) -> TaskId {
                 repository_id: repository.id,
                 title: "task".to_owned(),
                 base_sha: "a".repeat(40),
+                description: None,
+                priority: None,
                 external_link: None,
             },
             &format!("task-{key}"),

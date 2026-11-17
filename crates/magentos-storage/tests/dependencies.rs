@@ -4,87 +4,12 @@
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
 
-use magentos_contracts::{
-    AgentPrincipal, ClaimTaskRequest, CreateAgentRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, ListDependenciesQuery, OrganizationId, ProjectId,
-    ProjectOwner, TaskId,
-};
-use magentos_storage::{StorageError, Store};
+mod common;
+
+use common::{agent, project, store, task};
+use magentos_contracts::{ClaimTaskRequest, ListDependenciesQuery};
+use magentos_storage::StorageError;
 use sqlx::PgPool;
-use uuid::Uuid;
-
-async fn store(pool: &PgPool) -> Store {
-    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'org') ON CONFLICT DO NOTHING")
-        .bind(Uuid::nil())
-        .execute(pool)
-        .await
-        .unwrap();
-    Store::new(pool.clone())
-}
-
-async fn project(store: &Store, name: &str) -> ProjectId {
-    store
-        .create_project(
-            CreateProjectRequest {
-                name: name.to_owned(),
-                owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
-            },
-            &format!("project-{name}"),
-        )
-        .await
-        .unwrap()
-        .id
-}
-
-async fn task(store: &Store, project_id: ProjectId, key: &str) -> TaskId {
-    let repository = store
-        .create_repository(
-            CreateRepositoryRequest {
-                project_id,
-                name: format!("repo-{key}"),
-                git_remote_url: "https://example.com/repo.git".parse().unwrap(),
-                default_ref: None,
-                connection_id: None,
-            },
-            &format!("repository-{key}"),
-        )
-        .await
-        .unwrap();
-    store
-        .create_task(
-            CreateTaskRequest {
-                repository_id: repository.id,
-                title: format!("task {key}"),
-                base_sha: "a".repeat(40),
-                description: None,
-                priority: None,
-                external_link: None,
-            },
-            &format!("task-{key}"),
-        )
-        .await
-        .unwrap()
-        .id
-}
-
-async fn agent(store: &Store, project_id: ProjectId) -> AgentPrincipal {
-    let agent = store
-        .create_agent(
-            project_id,
-            CreateAgentRequest {
-                name: "builder".to_owned(),
-                ..CreateAgentRequest::default()
-            },
-            None,
-            "agent",
-        )
-        .await
-        .unwrap();
-    AgentPrincipal {
-        agent_id: agent.id,
-        project_id,
-    }
-}
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_task_cannot_be_claimed_until_what_it_depends_on_completed(pool: PgPool) {
@@ -94,7 +19,7 @@ async fn a_task_cannot_be_claimed_until_what_it_depends_on_completed(pool: PgPoo
         task(&store, project, "schema").await,
         task(&store, project, "api").await,
     );
-    let holder = agent(&store, project).await;
+    let holder = agent(&store, project, "builder").await;
     store
         .add_dependency(api, schema, None, "depend")
         .await

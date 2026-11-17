@@ -3,17 +3,17 @@
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
 
+mod common;
+
+use common::BASE_SHA;
 use magentos_contracts::{
-    AgentId, AgentPrincipal, ChangeId, ClaimTaskRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, OrganizationId, ProjectId, ProjectOwner,
+    AgentId, AgentPrincipal, ChangeId, ClaimTaskRequest, CreateTaskRequest, ProjectId,
     ProposeChangeRequest, TaskId, ValidationError,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-const BASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn sha(index: u32) -> String {
     format!("{index:040x}")
@@ -51,51 +51,8 @@ fn proposal(lease_epoch: i64, result_sha: &str) -> ProposeChangeRequest {
 
 /// A store with one ready task whose baseline is [`BASE_SHA`].
 async fn setup(pool: &PgPool) -> (Store, TaskId) {
-    let store = Store::new(pool.clone());
-    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
-        .bind(Uuid::nil())
-        .bind("test-organization")
-        .execute(pool)
-        .await
-        .unwrap();
-    let project = store
-        .create_project(
-            CreateProjectRequest {
-                name: "seed".to_owned(),
-                owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
-            },
-            "seed-project",
-        )
-        .await
-        .unwrap();
-    let repository = store
-        .create_repository(
-            CreateRepositoryRequest {
-                project_id: project.id,
-                name: "repo".to_owned(),
-                git_remote_url: "https://example.com/repo.git".parse().unwrap(),
-                default_ref: None,
-                connection_id: None,
-            },
-            "seed-repository",
-        )
-        .await
-        .unwrap();
-    let task = store
-        .create_task(
-            CreateTaskRequest {
-                repository_id: repository.id,
-                title: "seed task".to_owned(),
-                base_sha: BASE_SHA.to_owned(),
-                description: None,
-                priority: None,
-                external_link: None,
-            },
-            "seed-task",
-        )
-        .await
-        .unwrap();
-    (store, task.id)
+    let (store, seeded) = common::seed(pool).await;
+    (store, seeded.task)
 }
 
 /// A store with a task already claimed by the returned agent at epoch 1.

@@ -7,52 +7,25 @@
 
 use std::collections::HashSet;
 
+mod common;
+
+use common::{agent, store};
 use magentos_contracts::{
-    AgentPrincipal, ClaimTaskRequest, CreateAgentRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, NextTaskRequest, OrganizationId, ProjectId,
-    ProjectOwner, RepositoryId, TagKey, TagTarget, TaskId,
+    AgentPrincipal, ClaimTaskRequest, CreateTaskRequest, NextTaskRequest, ProjectId, RepositoryId,
+    TagKey, TagTarget, TaskId,
 };
 use magentos_domain::{TaskStatus, requirements_met};
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn store(pool: &PgPool) -> Store {
-    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'org') ON CONFLICT DO NOTHING")
-        .bind(Uuid::nil())
-        .execute(pool)
-        .await
-        .unwrap();
-    Store::new(pool.clone())
-}
-
 /// A project with one repository.
 async fn project(store: &Store, name: &str) -> (ProjectId, RepositoryId) {
-    let project_id = store
-        .create_project(
-            CreateProjectRequest {
-                name: name.to_owned(),
-                owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
-            },
-            &format!("project-{name}"),
-        )
-        .await
-        .unwrap()
-        .id;
-    let repository = store
-        .create_repository(
-            CreateRepositoryRequest {
-                project_id,
-                name: format!("repo-{name}"),
-                git_remote_url: "https://example.com/repo.git".parse().unwrap(),
-                default_ref: None,
-                connection_id: None,
-            },
-            &format!("repository-{name}"),
-        )
-        .await
-        .unwrap();
-    (project_id, repository.id)
+    let project_id = common::project(store, name).await;
+    (
+        project_id,
+        common::repository(store, project_id, name).await,
+    )
 }
 
 async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i32) -> TaskId {
@@ -71,25 +44,6 @@ async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i
         .await
         .unwrap()
         .id
-}
-
-async fn agent(store: &Store, project_id: ProjectId, name: &str) -> AgentPrincipal {
-    let agent = store
-        .create_agent(
-            project_id,
-            CreateAgentRequest {
-                name: name.to_owned(),
-                ..CreateAgentRequest::default()
-            },
-            None,
-            &format!("agent-{name}"),
-        )
-        .await
-        .unwrap();
-    AgentPrincipal {
-        agent_id: agent.id,
-        project_id,
-    }
 }
 
 async fn tag(store: &Store, target: TagTarget, key: &str, value: &str) {

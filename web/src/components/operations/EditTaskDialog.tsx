@@ -9,25 +9,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, scopes } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
 import { updateTaskCommand } from "@/domain/commands";
 import { taskLabel } from "@/domain/format";
 import { TASK_UPDATE } from "@/gen/ops";
 import type { TaskResponse } from "@/gen/TaskResponse";
 import type { UpdateTaskRequest } from "@/gen/UpdateTaskRequest";
+import { CommandLine, OperationError, OperationFooter } from "./OperationDialog";
 
 type TaskRef = Pick<TaskResponse, "id" | "title" | "description" | "priority">;
 
@@ -92,7 +84,6 @@ function EditTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
       onDone();
     },
   });
-  const retry = edit.error instanceof ApiError && edit.error.retryable;
   // A retry repeats the same request under the same key: it cannot change.
   const frozen = edit.isPending || edit.isError;
 
@@ -143,30 +134,18 @@ function EditTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
         />
       </label>
 
-      <p className="m-0 break-all font-mono text-[11px] leading-[17px] text-faint">
-        $ {updateTaskCommand(task.id, change)}
-      </p>
+      <CommandLine>{updateTaskCommand(task.id, change)}</CommandLine>
 
-      {(problem || edit.error) && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {problem ?? describeError(edit.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </DialogClose>
-        <Button
-          size="lg"
-          variant="primary"
-          disabled={!changed || problem !== null || edit.isPending || (edit.isError && !retry)}
-          onClick={() => edit.mutate()}
-        >
-          {retry ? "Retry edit" : "Save"}
-        </Button>
-      </DialogFooter>
+      <OperationError call={edit} problem={problem} />
+      <OperationFooter
+        call={edit}
+        onConfirm={() => edit.mutate()}
+        label="Save"
+        retryLabel="Retry edit"
+        variant="primary"
+        disabled={!changed || problem !== null}
+        plain
+      />
     </>
   );
 }

@@ -9,24 +9,20 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, scopes, useTags, useTaskChanges, useTree } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
+import { AlertDialogDescription, AlertDialogTitle } from "@/components/ui/dialog";
 import { taskLabel } from "@/domain/format";
 import type { DeleteResourceResponse } from "@/gen/DeleteResourceResponse";
 import type { LeaseResponse } from "@/gen/LeaseResponse";
 import { TASK_DELETE } from "@/gen/ops";
+import {
+  OperationDialog,
+  OperationError,
+  OperationFooter,
+  TypedConfirmation,
+} from "./OperationDialog";
 
 type TaskRef = { id: string; title: string; lease: LeaseResponse | null };
 
@@ -41,11 +37,9 @@ export function DeleteTaskDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="border-destructive-border">
-        <DeleteTask task={task} onDone={() => onOpenChange(false)} />
-      </AlertDialogContent>
-    </AlertDialog>
+    <OperationDialog open={open} onOpenChange={onOpenChange} destructive>
+      {(done) => <DeleteTask task={task} onDone={done} />}
+    </OperationDialog>
   );
 }
 
@@ -84,7 +78,6 @@ function DeleteTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
     },
   });
   const loading = tree.isPending || changes.isPending || tags.isPending;
-  const retry = remove.error instanceof ApiError && remove.error.retryable;
 
   return (
     <>
@@ -107,39 +100,16 @@ function DeleteTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
           ))
         )}
       </ul>
-      <label className="flex flex-col gap-1.5 text-xs text-soft">
-        <span>
-          Type <span className="font-mono text-foreground">{label}</span> to confirm
-        </span>
-        <Input
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          aria-invalid={typed.length > 0 && typed !== label}
-          autoComplete="off"
-          spellCheck={false}
-          className="h-[34px] bg-panel font-mono text-[13px]"
-        />
-      </label>
-      {remove.error && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {describeError(remove.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <AlertDialogCancel asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </AlertDialogCancel>
-        <Button
-          size="lg"
-          variant="danger-solid"
-          disabled={loading || typed !== label || remove.isPending || (remove.isError && !retry)}
-          onClick={() => remove.mutate()}
-        >
-          {retry ? "Retry delete" : "Delete task"}
-        </Button>
-      </DialogFooter>
+      <TypedConfirmation expected={label} value={typed} onChange={setTyped} />
+      <OperationError call={remove} />
+      <OperationFooter
+        call={remove}
+        onConfirm={() => remove.mutate()}
+        label="Delete task"
+        retryLabel="Retry delete"
+        variant="danger-solid"
+        disabled={loading || typed !== label}
+      />
     </>
   );
 }

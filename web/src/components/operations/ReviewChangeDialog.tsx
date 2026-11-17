@@ -8,27 +8,24 @@
  * API's answer is the change's new integration, which replaces the one shown.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Gavel } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, scopes, useChangeIntegration } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
+import { AlertDialogDescription, AlertDialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
 import { changeLabel } from "@/domain/format";
 import { approvalOutlook, reviewCommand } from "@/domain/integration";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import { CHANGE_APPROVE, CHANGE_REJECT } from "@/gen/ops";
+import {
+  CommandLine,
+  InterventionNotice,
+  OperationDialog,
+  OperationError,
+  OperationFooter,
+} from "./OperationDialog";
 
 export type Verdict = "approve" | "reject";
 
@@ -51,13 +48,10 @@ export function ReviewChangeDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  // The content mounts on every opening, so each opening is a new intent.
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-[460px]">
-        <ReviewChange change={change} verdict={verdict} onDone={() => onOpenChange(false)} />
-      </AlertDialogContent>
-    </AlertDialog>
+    <OperationDialog open={open} onOpenChange={onOpenChange} className="max-w-[460px]">
+      {(done) => <ReviewChange change={change} verdict={verdict} onDone={done} />}
+    </OperationDialog>
   );
 }
 
@@ -101,7 +95,6 @@ function ReviewChange({
       onDone();
     },
   });
-  const retry = review.error instanceof ApiError && review.error.retryable;
   const outlook = integration.data ? approvalOutlook(integration.data) : null;
 
   return (
@@ -154,40 +147,18 @@ function ReviewChange({
         />
       </label>
 
-      {spec.intervention && (
-        <div className="flex gap-2 rounded-lg border border-border bg-panel px-2.5 py-2 text-xs leading-[18px] text-muted-foreground">
-          <Gavel className="mt-px size-4 text-status-validating" aria-hidden />
-          <span>
-            Counts as an intervention: the pilot measures how often an operator steps in per change
-            merged.
-          </span>
-        </div>
-      )}
+      {spec.intervention && <InterventionNotice />}
 
-      <p className="m-0 break-all font-mono text-[11px] leading-[17px] text-faint">
-        $ {reviewCommand(verdict, change.id, text)}
-      </p>
+      <CommandLine>{reviewCommand(verdict, change.id, text)}</CommandLine>
 
-      {review.error && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {describeError(review.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <AlertDialogCancel asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </AlertDialogCancel>
-        <Button
-          size="lg"
-          variant={approving ? "primary" : "warning-solid"}
-          disabled={review.isPending || (review.isError && !retry)}
-          onClick={() => review.mutate()}
-        >
-          {retry ? `Retry ${verdict}` : approving ? "Approve change" : "Reject change"}
-        </Button>
-      </DialogFooter>
+      <OperationError call={review} />
+      <OperationFooter
+        call={review}
+        onConfirm={() => review.mutate()}
+        label={approving ? "Approve change" : "Reject change"}
+        retryLabel={`Retry ${verdict}`}
+        variant={approving ? "primary" : "warning-solid"}
+      />
     </>
   );
 }

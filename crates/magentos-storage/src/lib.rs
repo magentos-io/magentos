@@ -19,7 +19,7 @@ mod outbox;
 mod tags;
 mod tasks;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
-pub use changes::{ChangeFilter, ChangeProposalTarget};
+pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, request_hash};
 pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};

@@ -8,6 +8,7 @@ members = [
   "crates/magentos-mcp",
   "crates/magentos-ops",
   "crates/magentos-providers",
+  "crates/magentos-runner",
   "crates/magentos-storage",
   "crates/magentos-tui",
   "crates/magentos-worker",
@@ -43,6 +44,7 @@ sha2 = "0.10"
 subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio-rustls", "uuid"] }
 thiserror = "2"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = "0.1"
 tower-http = { version = "0.6", features = ["cors", "request-id", "trace"] }

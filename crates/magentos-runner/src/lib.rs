@@ -1,0 +1,15 @@
+//! The runner behind `magentos run`: it starts coding-agent harnesses in Git
+//! worktrees and keeps the Magentos protocol for them.
+//!
+//! A model only reads, codes, tests, and commits. The runner claims a task
+//! with the agent's token, renews the lease while the session shows activity,
+//! runs the local checks, pushes the branch, and proposes the change, or
+//! releases the task when the harness dies, idles, or runs out of time. The
+//! harness never receives a Magentos token.
+//!
+//! It talks to Magentos only through [`magentos_client`] and never touches the
+//! database.
+
+pub mod config;
+pub mod presets;
+pub mod prompt;

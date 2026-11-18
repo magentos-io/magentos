@@ -1,0 +1,23 @@
+[package]
+name = "magentos-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+magentos-client = { path = "../magentos-client" }
+magentos-contracts = { path = "../magentos-contracts" }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "process"] }
+toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+uuid.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

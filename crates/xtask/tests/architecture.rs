@@ -9,11 +9,12 @@ use std::{collections::BTreeMap, path::PathBuf, process::Command};
 use serde_json::Value;
 
 /// Every workspace crate, by layer. A new crate must be placed here.
-const FRONT_ENDS: [&str; 5] = [
+const FRONT_ENDS: [&str; 6] = [
     "magentos-cli",
     "magentos-client",
     "magentos-mcp",
     "magentos-ops",
+    "magentos-runner",
     "magentos-tui",
 ];
 const CORE: [&str; 2] = ["magentos-contracts", "magentos-domain"];

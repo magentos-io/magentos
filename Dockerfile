@@ -33,7 +33,13 @@ CMD ["--transport", "http", "--listen", "0.0.0.0:8090"]
 
 FROM debian:bookworm-slim AS api
 LABEL io.magentos.component="api"
-RUN useradd --create-home --uid 10001 magentos
+# Git serves the Git proxy's mirrors (MAGENTOS_GIT_MIRROR_DIR); the directory
+# is created here so a named volume mounted on it belongs to the API's user.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 magentos \
+    && install --directory --owner magentos --group magentos /var/lib/magentos/git
 COPY --from=builder /workspace/target/release/magentos-api /usr/local/bin/magentos-api
 USER magentos
 EXPOSE 8080

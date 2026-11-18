@@ -61,6 +61,11 @@ services:
       MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET: ${MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET:-}
       MAGENTOS_OAUTH_GITHUB_WEB_REDIRECT_URI: ${MAGENTOS_OAUTH_GITHUB_WEB_REDIRECT_URI:-}
       RUST_LOG: magentos_api=debug,tower_http=info
+      # Agents clone and push through /git/<repository_id>.git; the mirrors are
+      # a cache, rebuilt from the host (see docs/GIT_PROXY.md). Empty disables it.
+      MAGENTOS_GIT_MIRROR_DIR: ${MAGENTOS_GIT_MIRROR_DIR-/var/lib/magentos/git}
+    volumes:
+      - git-mirrors:/var/lib/magentos/git
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,5 +110,6 @@ services:
       - "127.0.0.1:8090:8090"
 
 volumes:
+  git-mirrors:
   minio-data:
   postgres-data:

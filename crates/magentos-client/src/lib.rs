@@ -16,7 +16,8 @@ pub mod sse;
 mod stream;
 
 pub use client::{
-    ApiClient, ClientBuilder, ClientError, TaskFilter, derived_key, idempotency_key, parse_lifetime,
+    ApiClient, ClientBuilder, ClientError, TaskFilter, derived_key, git_proxy_repository,
+    git_remote_url, idempotency_key, parse_lifetime,
 };
 pub use error::{API_UNREACHABLE, ApiError, INTERNAL_ERROR, VALIDATION_FAILED};
 pub use stream::{ChangeLogStream, Commit, StreamItem};

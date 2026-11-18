@@ -35,7 +35,7 @@ impl OperatorToken {
         Self(Sha256::digest(token.as_bytes()).into())
     }
 
-    fn matches(&self, presented: &str) -> bool {
+    pub(crate) fn matches(&self, presented: &str) -> bool {
         let presented: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
         presented.ct_eq(&self.0).into()
     }

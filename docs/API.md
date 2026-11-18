@@ -389,6 +389,12 @@ Each run issues a new token; revoke the old ones with `agents tokens revoke`.
 It refuses, before issuing anything, when Git tracks `.env` or
 `.magentos/agents/`: ignoring a tracked file does not keep it out of the next
 commit.
+When the working copy is a Git repository, `enroll` also points its
+`magentos` remote at the [Git proxy](GIT_PROXY.md),
+`<api>/git/<repository_id>.git`. The repository is the one `--repository-id`
+names, or the one in `.magentos/project.json`. For a single agent, it makes Git
+read the token from `magentos git-credential`, so no secret goes to
+`.git/config`.
 The web console's Agents page offers the same as **Enroll agent**.
 
 The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
@@ -943,7 +949,11 @@ magentos changes list --task-id "$task_id"
 `branch` is a short branch name without `refs/heads/`. It may not start with
 `-` or `refs/`, and it follows the core rules of `git check-ref-format` (no
 spaces, `..`, `@{`, `//`, trailing `.` or `/`, or `.lock` suffix). A malformed
-value returns `400 VALIDATION_FAILED`.
+value returns `400 VALIDATION_FAILED`. The branch of a task lease is
+`magentos/<task_id>-e<lease_epoch>`, the only one the [Git proxy](GIT_PROXY.md)
+accepts. A branch of that form naming another task or another epoch is refused
+with `400 VALIDATION_FAILED`, since only the holder of that lease writes it.
+Other names are still accepted.
 
 The agent's word is not evidence, so Magentos checks the branch itself, with the
 credential of the repository's connection, before it records anything. The

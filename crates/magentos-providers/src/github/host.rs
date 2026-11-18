@@ -21,8 +21,8 @@ use super::{
 use crate::{
     BaseRelation, BranchInspection, ChangedFile, CheckConclusion, CheckRun, CheckStatus,
     ComparedCommit, Comparison, Directory, DirectoryEntry, FileContent, GitHostAdapter,
-    MergeMethod, MergeOutcome, NewPullRequest, ProviderError, PullRequest, PullRequestState,
-    TrackerContext,
+    GitHttpAuthorization, MergeMethod, MergeOutcome, NewPullRequest, ProviderError, PullRequest,
+    PullRequestState, TrackerContext,
 };
 
 const CHECK_RUNS_PER_PAGE: u32 = 100;
@@ -39,6 +39,23 @@ const MAX_DIRECTORY_ENTRIES: usize = 1000;
 impl GitHostAdapter for GithubAdapter {
     fn kind(&self) -> &str {
         "github"
+    }
+
+    fn git_http_authorization(
+        &self,
+        context: &TrackerContext,
+    ) -> Result<GitHttpAuthorization, ProviderError> {
+        // GitHub's Git endpoint takes a token as the password of Basic
+        // authentication; the user name is ignored.
+        let secret = context.require_secret()?;
+        if secret.chars().any(char::is_control) {
+            return Err(ProviderError::InvalidRequest(
+                "the connection's stored credential is not a usable token;                  reconnect it with a valid one"
+                    .into(),
+            ));
+        }
+        let pair = STANDARD.encode(format!("x-access-token:{secret}"));
+        Ok(GitHttpAuthorization::new(format!("Basic {pair}")))
     }
 
     fn repository_target(&self, remote: &Url) -> Result<String, ProviderError> {
@@ -851,6 +868,48 @@ mod tests {
             "the secret must not leak"
         );
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn git_authenticates_with_the_token_as_a_basic_password() {
+        let server_less = TrackerContext::new(
+            ConnectionAuthMethod::PersonalAccessToken,
+            json!({}),
+            Some("ghp_secret".to_owned()),
+        );
+
+        let authorization = adapter().git_http_authorization(&server_less).unwrap();
+
+        // base64("x-access-token:ghp_secret")
+        assert_eq!(
+            authorization.expose(),
+            "Basic eC1hY2Nlc3MtdG9rZW46Z2hwX3NlY3JldA=="
+        );
+        assert!(!format!("{authorization:?}").contains("eC1h"));
+    }
+
+    #[test]
+    fn git_needs_a_usable_credential() {
+        let with = |secret: Option<&str>| {
+            TrackerContext::new(
+                ConnectionAuthMethod::PersonalAccessToken,
+                json!({}),
+                secret.map(str::to_owned),
+            )
+        };
+
+        for context in [
+            with(None),
+            with(Some(
+                "ghp_x
+",
+            )),
+        ] {
+            assert!(matches!(
+                adapter().git_http_authorization(&context),
+                Err(ProviderError::InvalidRequest(_))
+            ));
+        }
     }
 
     #[tokio::test]

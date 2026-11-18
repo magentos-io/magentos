@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args as ClapArgs;
 use magentos_contracts::{
-    AgentResponse, CreateAgentRequest, IssueAgentTokenRequest, ProjectId, UpdateAgentRequest,
-    validate_create_agent,
+    AgentResponse, CreateAgentRequest, IssueAgentTokenRequest, ProjectId, RepositoryId,
+    UpdateAgentRequest, validate_create_agent,
 };
 use url::Url;
 use uuid::Uuid;
@@ -16,13 +16,15 @@ use crate::{
     client::{ApiClient, derived_key, idempotency_key, parse_lifetime},
     error::CliError,
     workspace::{
-        AGENTS_DIR, AgentFile, IGNORED_DIRS, ProjectFile, TOKEN_VARIABLE, ensure_git_ignored,
-        is_tracked, set_env_variable, write_mcp_config,
+        AGENTS_DIR, AgentFile, IGNORED_DIRS, ProjectFile, TOKEN_VARIABLE, configure_git_remote,
+        ensure_git_ignored, is_tracked, set_env_variable, write_mcp_config,
     },
 };
 
 /// Lifetime of an enrolment token unless `--ttl` says otherwise: one working day.
 const DEFAULT_TTL: &str = "8h";
+/// The remote `enroll` points at the Magentos Git proxy.
+const PROXY_REMOTE: &str = "magentos";
 
 /// Arguments for enrolling an agent.
 #[derive(ClapArgs)]
@@ -48,6 +50,10 @@ pub(crate) struct Args {
     /// How long the token works, such as `8h`, `30m`, or `2d`.
     #[arg(long, default_value = DEFAULT_TTL, value_parser = parse_lifetime)]
     ttl: u32,
+    /// Repository whose Git proxy remote, `magentos`, is added to the working
+    /// copy; defaults to the one `magentos init` recorded.
+    #[arg(long)]
+    repository_id: Option<Uuid>,
     /// Working copy to write the agent files, `.env`, and `.mcp.json` into.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
@@ -56,15 +62,18 @@ pub(crate) struct Args {
 /// Finds or creates the agents, issues each a token that expires, and writes
 /// the files the runner and a harness need.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
+    let project_file = ProjectFile::read(&args.dir)?;
+    let repository_id = args
+        .repository_id
+        .map(RepositoryId)
+        .or_else(|| project_file.as_ref().map(|file| file.repository_id));
     let project_id = match args.project_id {
         Some(id) => ProjectId(id),
-        None => ProjectFile::read(&args.dir)?
-            .map(|file| file.project_id)
-            .ok_or_else(|| {
-                CliError::Context(
-                    "no project: pass --project-id or run `magentos init` first".to_owned(),
-                )
-            })?,
+        None => project_file.map(|file| file.project_id).ok_or_else(|| {
+            CliError::Context(
+                "no project: pass --project-id or run `magentos init` first".to_owned(),
+            )
+        })?,
     };
     let names = match args.count {
         None => vec![args.name],
@@ -150,7 +159,38 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
     for entry in ignored {
         println!("Added {entry} to .gitignore.");
     }
+    if let Some(repository_id) = repository_id {
+        add_proxy_remote(&args.dir, &api.git_remote_url(repository_id), manual)?;
+    }
     Ok(())
+}
+
+/// Adds the `magentos` remote, the repository through the Git proxy. A
+/// harness started by hand gets the token from `magentos git-credential`;
+/// `magentos run` passes each session's token itself.
+fn add_proxy_remote(dir: &Path, url: &Url, manual: bool) -> Result<(), CliError> {
+    let helper = manual.then(credential_helper);
+    if !configure_git_remote(dir, PROXY_REMOTE, url, helper.as_deref())? {
+        return Ok(());
+    }
+    println!(
+        "Remote {PROXY_REMOTE} is {url}: push the task branch there, without GitHub credentials."
+    );
+    if manual {
+        println!(
+            "Git reads the token through `magentos git-credential`; none is written to .git/config."
+        );
+    }
+    Ok(())
+}
+
+/// The helper Git runs: this very binary, so it works without `magentos` on
+/// the `PATH`.
+fn credential_helper() -> String {
+    let program = std::env::current_exe()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| "magentos".to_owned());
+    format!("!\"{program}\" git-credential")
 }
 
 /// Writes the token to `.env` and the MCP configuration to `.mcp.json`, for a

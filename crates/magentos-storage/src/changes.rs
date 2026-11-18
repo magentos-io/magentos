@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AgentId, AgentPrincipal, ChangeId, ChangeResponse, ConnectionId, ProjectId,
     ProposeChangeRequest, RepositoryId, TaskId, normalize_result_sha,
-    validate_change_advances_base, validate_propose_change,
+    validate_change_advances_base, validate_propose_change, validate_proposed_branch,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use sqlx::FromRow;
@@ -73,9 +73,69 @@ impl Store {
         request: &ProposeChangeRequest,
     ) -> Result<ChangeProposalTarget, StorageError> {
         validate_propose_change(request).map_err(StorageError::InvalidChange)?;
+        validate_proposed_branch(task_id, request).map_err(StorageError::InvalidChange)?;
 
+        let snapshot = self.lease_snapshot(task_id, agent.project_id).await?;
+        ensure_can_propose(
+            snapshot.status,
+            snapshot.lease,
+            snapshot.now,
+            agent.agent_id,
+            request,
+        )?;
+        validate_change_advances_base(&snapshot.base_sha, &request.result_sha)
+            .map_err(StorageError::InvalidChange)?;
+
+        Ok(ChangeProposalTarget {
+            base_sha: snapshot.base_sha,
+            git_remote_url: snapshot.git_remote_url,
+            default_ref: snapshot.default_ref,
+            connection_id: snapshot.connection_id,
+        })
+    }
+
+    /// Checks, without locking or writing anything, that `agent` holds lease
+    /// `lease_epoch` of a task of `repository_id`, and returns what the Git
+    /// proxy needs to accept a push to that lease's branch.
+    ///
+    /// Like [`prepare_change_proposal`](Self::prepare_change_proposal), the
+    /// answer is a snapshot taken before any Git command runs: the lease can
+    /// still expire during the push, and the proposal checks it again.
+    pub async fn prepare_push(
+        &self,
+        repository_id: RepositoryId,
+        task_id: TaskId,
+        agent: AgentPrincipal,
+        lease_epoch: i64,
+    ) -> Result<PushTarget, StorageError> {
+        let snapshot = self.lease_snapshot(task_id, agent.project_id).await?;
+        if snapshot.repository_id != repository_id {
+            return Err(StorageError::TaskNotFound);
+        }
+        ensure_lease_usable(
+            snapshot.status,
+            snapshot.lease,
+            snapshot.now,
+            agent.agent_id,
+            lease_epoch,
+        )?;
+
+        Ok(PushTarget {
+            base_sha: snapshot.base_sha,
+            git_remote_url: snapshot.git_remote_url,
+            connection_id: snapshot.connection_id,
+        })
+    }
+
+    /// Reads a task of `project_id` with its repository and lease, without
+    /// locking anything.
+    async fn lease_snapshot(
+        &self,
+        task_id: TaskId,
+        project_id: ProjectId,
+    ) -> Result<LeaseSnapshot, StorageError> {
         let row = sqlx::query_as::<_, ProposalRow>(
-            "SELECT task.status, task.base_sha,
+            "SELECT task.status, task.base_sha, task.repository_id,
                     repository.git_remote_url, repository.default_ref, repository.connection_id,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
@@ -90,7 +150,7 @@ impl Store {
              WHERE task.id = $1 AND repository.project_id = $2",
         )
         .bind(task_id.0)
-        .bind(agent.project_id.0)
+        .bind(project_id.0)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(StorageError::TaskNotFound)?;
@@ -107,12 +167,12 @@ impl Store {
             }),
             _ => None,
         };
-        ensure_can_propose(status, lease, row.now, agent.agent_id, request)?;
-        validate_change_advances_base(&row.base_sha, &request.result_sha)
-            .map_err(StorageError::InvalidChange)?;
-
-        Ok(ChangeProposalTarget {
+        Ok(LeaseSnapshot {
+            status,
+            lease,
+            now: row.now,
             base_sha: row.base_sha,
+            repository_id: RepositoryId(row.repository_id),
             git_remote_url: row.git_remote_url.parse()?,
             default_ref: row.default_ref,
             connection_id: row.connection_id.map(ConnectionId),
@@ -157,6 +217,7 @@ impl Store {
         idempotency_key: &str,
     ) -> Result<ChangeResponse, StorageError> {
         validate_propose_change(&request).map_err(StorageError::InvalidChange)?;
+        validate_proposed_branch(task_id, &request).map_err(StorageError::InvalidChange)?;
         let result_sha =
             normalize_result_sha(&request.result_sha).map_err(StorageError::InvalidChange)?;
 
@@ -379,7 +440,19 @@ fn ensure_can_propose(
     agent_id: AgentId,
     request: &ProposeChangeRequest,
 ) -> Result<LeaseRow, StorageError> {
-    let lease = verify_lease_holder(lease, agent_id.0, request.lease_epoch)?;
+    ensure_lease_usable(status, lease, now, agent_id, request.lease_epoch)
+}
+
+/// Whether `agent_id` holds lease `lease_epoch` of a task it may still work
+/// on: what both a proposal and a push to the lease's branch require.
+fn ensure_lease_usable(
+    status: TaskStatus,
+    lease: Option<LeaseRow>,
+    now: DateTime<Utc>,
+    agent_id: AgentId,
+    lease_epoch: i64,
+) -> Result<LeaseRow, StorageError> {
+    let lease = verify_lease_holder(lease, agent_id.0, lease_epoch)?;
     if !status.can_propose() {
         return Err(StorageError::TaskNotProposable);
     }
@@ -389,10 +462,33 @@ fn ensure_can_propose(
     Ok(lease)
 }
 
+/// What the Git proxy needs to accept a push to a task branch.
+#[derive(Debug)]
+pub struct PushTarget {
+    /// The task's immutable baseline, which the pushed commit must descend from.
+    pub base_sha: String,
+    /// Remote of the task's repository, where the push is forwarded.
+    pub git_remote_url: Url,
+    /// Connection that reaches the repository, if it has one.
+    pub connection_id: Option<ConnectionId>,
+}
+
+struct LeaseSnapshot {
+    status: TaskStatus,
+    lease: Option<LeaseRow>,
+    now: DateTime<Utc>,
+    base_sha: String,
+    repository_id: RepositoryId,
+    git_remote_url: Url,
+    default_ref: String,
+    connection_id: Option<ConnectionId>,
+}
+
 #[derive(FromRow)]
 struct ProposalRow {
     status: String,
     base_sha: String,
+    repository_id: Uuid,
     git_remote_url: String,
     default_ref: String,
     connection_id: Option<Uuid>,

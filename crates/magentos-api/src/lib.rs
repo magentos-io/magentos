@@ -7,17 +7,25 @@ mod change_feed;
 mod console;
 mod cors;
 mod error;
+mod git;
 mod idempotency;
 mod json;
 mod routes;
 mod state;
 
-use std::net::SocketAddr;
+use std::{io, net::SocketAddr, sync::Arc};
 
 pub use auth::MIN_OPERATOR_TOKEN_LENGTH;
 use auth::OperatorToken;
 use cors::cors_layer;
 pub use cors::{InvalidOrigin, parse_allowed_origins};
+pub use git::GitProxySettings;
+
+/// Runs a hook of the Git proxy's mirrors, as `magentos-api git-hook <hook>`,
+/// and returns the exit code. `args` are the words after `git-hook`.
+pub fn run_git_hook(args: &[String]) -> i32 {
+    git::hook::run(args)
+}
 
 use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
@@ -50,6 +58,13 @@ use tower_http::{
 /// its requests, and the worker lets its handlers in flight finish.
 ///
 /// Browsers on `cors_origins` (see [`parse_allowed_origins`]) may call the API.
+///
+/// With `git_proxy` settings, agents also clone, fetch, and push through
+/// `/git/<repository_id>.git`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the server's settings, each read from its own environment variable by main"
+)]
 pub async fn serve(
     database_url: &str,
     bind_address: SocketAddr,
@@ -58,7 +73,12 @@ pub async fn serve(
     operator_token: &str,
     worker: Option<WorkerSettings>,
     cors_origins: Vec<HeaderValue>,
+    git_proxy: Option<GitProxySettings>,
 ) -> Result<(), sqlx::Error> {
+    let git_mirrors = git_proxy
+        .map(git_mirrors)
+        .transpose()
+        .map_err(sqlx::Error::Io)?;
     let pool = PgPoolOptions::new()
         .max_connections(10)
         .connect(database_url)
@@ -84,6 +104,10 @@ pub async fn serve(
         OperatorToken::new(operator_token),
         shutdown.clone(),
     );
+    let state = match git_mirrors {
+        Some(mirrors) => state.with_git_mirrors(mirrors),
+        None => state,
+    };
     let app = compose(state, cors_layer(cors_origins));
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!(%bind_address, "Magentos API listening");
@@ -123,6 +147,30 @@ pub fn app(
         watch::channel(false).1,
     );
     compose(state, None)
+}
+
+/// [`app`] with the Git proxy enabled, for tests that drive a real Git client.
+pub fn app_with_git_proxy(
+    pool: PgPool,
+    secret_cipher: SecretCipher,
+    tracker_policy: BaseUrlPolicy,
+    operator_token: &str,
+    git_proxy: GitProxySettings,
+) -> io::Result<Router> {
+    let state = AppState::with_policy(
+        pool,
+        secret_cipher,
+        tracker_policy,
+        OperatorToken::new(operator_token),
+        watch::channel(false).1,
+    )
+    .with_git_mirrors(git_mirrors(git_proxy)?);
+    Ok(compose(state, None))
+}
+
+fn git_mirrors(settings: GitProxySettings) -> io::Result<Arc<git::Mirrors>> {
+    tracing::info!(mirror_dir = %settings.mirror_dir.display(), "the Git proxy is enabled");
+    git::Mirrors::new(settings).map(Arc::new)
 }
 
 /// Wraps the routes in the layers every request passes through. CORS is

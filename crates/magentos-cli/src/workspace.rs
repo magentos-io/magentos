@@ -235,6 +235,77 @@ pub(crate) fn ensure_git_ignored(dir: &Path, entry: &str) -> Result<bool, CliErr
     Ok(true)
 }
 
+/// The value `name` is assigned in the dotenv file at `path`, if any: the
+/// first assignment, as [`set_env_variable`] writes it, without quotes.
+pub(crate) fn env_variable(path: &Path, name: &str) -> Result<Option<String>, CliError> {
+    Ok(read_optional(path)?.lines().find_map(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == name).then(|| {
+            let value = value.trim();
+            value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .or_else(|| {
+                    value
+                        .strip_prefix('\'')
+                        .and_then(|value| value.strip_suffix('\''))
+                })
+                .unwrap_or(value)
+                .to_owned()
+        })
+    }))
+}
+
+/// Points remote `name` of the working copy `dir` at `url`, the Git proxy's
+/// remote of the repository, and, with `helper`, makes Git ask `helper` for
+/// the token whenever it talks to the API's origin. Nothing secret is written:
+/// the helper reads the token when Git runs.
+///
+/// Returns `false`, changing nothing, when `dir` is not a Git working copy.
+pub(crate) fn configure_git_remote(
+    dir: &Path,
+    name: &str,
+    url: &Url,
+    helper: Option<&str>,
+) -> Result<bool, CliError> {
+    if git_in(dir, &["rev-parse", "--git-dir"]).is_err() {
+        return Ok(false);
+    }
+    let verb = if git_in(dir, &["remote", "get-url", name]).is_ok() {
+        "set-url"
+    } else {
+        "add"
+    };
+    git_in(dir, &["remote", verb, name, url.as_str()])?;
+    if let Some(helper) = helper {
+        let key = format!("credential.{}.helper", url.origin().ascii_serialization());
+        // An empty helper first clears those configured globally, such as a
+        // desktop credential manager that would prompt for the API.
+        git_in(dir, &["config", "--replace-all", &key, ""])?;
+        git_in(dir, &["config", "--add", &key, helper])?;
+    }
+    Ok(true)
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> Result<String, CliError> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    Err(CliError::Context(format!(
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
 /// Whether Git tracks `file` in the working copy `dir`. A directory outside
 /// Git, or no Git at all, tracks nothing.
 pub(crate) fn is_tracked(dir: &Path, file: &str) -> bool {
@@ -330,6 +401,64 @@ mod tests {
             with_env_variable("MAGENTOS_TOKEN_OLD=x", TOKEN_VARIABLE, "t"),
             "MAGENTOS_TOKEN_OLD=x\nMAGENTOS_TOKEN=t\n"
         );
+    }
+
+    #[test]
+    fn a_dotenv_variable_is_read_back_without_quotes() {
+        let dir = dir();
+        let path = dir.join(".env");
+        fs::write(
+            &path,
+            "# x\nOTHER=1\nexport MAGENTOS_TOKEN=\"mag_a\"\nMAGENTOS_TOKEN=mag_b\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            env_variable(&path, TOKEN_VARIABLE).unwrap().as_deref(),
+            Some("mag_a")
+        );
+        assert_eq!(env_variable(&path, "MISSING").unwrap(), None);
+        assert_eq!(
+            env_variable(&dir.join("none"), TOKEN_VARIABLE).unwrap(),
+            None
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_proxy_remote_is_configured_without_a_secret() {
+        let dir = dir();
+        let url: Url = "http://127.0.0.1:8080/git/00000000-0000-0000-0000-000000000000.git"
+            .parse()
+            .unwrap();
+        assert!(!configure_git_remote(&dir, "magentos", &url, None).unwrap());
+        git_in(&dir, &["init", "--quiet"]).unwrap();
+
+        for _ in 0..2 {
+            assert!(
+                configure_git_remote(&dir, "magentos", &url, Some("!magentos git-credential"))
+                    .unwrap()
+            );
+        }
+
+        assert_eq!(
+            git_in(&dir, &["remote", "get-url", "magentos"]).unwrap(),
+            url.as_str()
+        );
+        let helpers = git_in(
+            &dir,
+            &[
+                "config",
+                "--null",
+                "--get-all",
+                "credential.http://127.0.0.1:8080.helper",
+            ],
+        )
+        .unwrap();
+        // The global helpers cleared, then this one: running it twice does
+        // not stack helpers.
+        assert_eq!(helpers, "\0!magentos git-credential\0");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

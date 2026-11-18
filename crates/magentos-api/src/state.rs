@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError};
+use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -24,6 +24,8 @@ pub(crate) struct AppState {
     pub(crate) http: reqwest::Client,
     pub(crate) operator_token: OperatorToken,
     pub(crate) change_feed: ChangeFeed,
+    /// The Git proxy's mirrors, when the proxy is enabled.
+    pub(crate) git_mirrors: Option<Arc<Mirrors>>,
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -74,7 +76,14 @@ impl AppState {
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
             operator_token,
+            git_mirrors: None,
         }
+    }
+
+    /// Enables the Git proxy, serving the mirrors of `mirrors`.
+    pub(crate) fn with_git_mirrors(mut self, mirrors: Arc<Mirrors>) -> Self {
+        self.git_mirrors = Some(mirrors);
+        self
     }
 
     /// Loads a connection's credentials and the adapter that serves its provider.

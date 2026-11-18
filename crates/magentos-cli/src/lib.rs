@@ -113,6 +113,14 @@ mod tests {
         ]));
         assert!(!parses(&["agents", "enroll", "claude-1", "--ttl", "0h"]));
         assert!(parses(&["agents", "enroll", "claude", "--count", "3"]));
+        assert!(parses(&[
+            "agents",
+            "enroll",
+            "claude",
+            "--repository-id",
+            id
+        ]));
+        assert!(parses(&["git-credential", "get"]));
         assert!(!parses(&["agents", "enroll", "claude", "--count", "0"]));
         assert!(parses(&[
             "tasks",

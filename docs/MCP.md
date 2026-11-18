@@ -227,6 +227,13 @@ and the `history` of earlier changes with why each stopped (see
 reads why the last attempt failed without another call. `task_list` carries
 only the first 280 characters of each description.
 
+The server's instructions tell the model to push its result to
+`magentos/<task_id>-e<lease_epoch>`, the branch of the lease it holds. That is
+the only branch the [Git proxy](GIT_PROXY.md) accepts, and `change_propose`
+refuses a branch of that form that names another lease. Through the proxy, the
+agent pushes with the same token the MCP server uses and needs no GitHub
+credential.
+
 There is no shell, SQL, credential, URL, or ref tool. Input schemas are
 generated from the argument types, and every tool refuses arguments its schema
 does not list.

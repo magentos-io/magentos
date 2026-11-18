@@ -1202,3 +1202,151 @@ async fn an_expired_record_is_not_replayed(pool: PgPool) {
 
     assert!(replayed.is_none());
 }
+
+async fn repository_of(store: &Store, task_id: TaskId) -> magentos_contracts::RepositoryId {
+    store
+        .get_task(task_id, None)
+        .await
+        .unwrap()
+        .task
+        .repository_id
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_push_is_prepared_for_the_holder_of_the_lease(pool: PgPool) {
+    let (store, task_id, holder) = claimed(&pool).await;
+    let log_before = count(&pool, "SELECT count(*) FROM change_log").await;
+
+    let target = store
+        .prepare_push(
+            repository_of(&store, task_id).await,
+            task_id,
+            principal(&store, task_id, holder).await,
+            1,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(target.base_sha, BASE_SHA);
+    assert_eq!(
+        target.git_remote_url.as_str(),
+        "https://example.com/repo.git"
+    );
+    assert!(target.connection_id.is_none());
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM change_log").await,
+        log_before,
+        "preparing a push writes nothing"
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_push_is_refused_without_the_lease(pool: PgPool) {
+    let (store, task_id, holder) = claimed(&pool).await;
+    let repository_id = repository_of(&store, task_id).await;
+    let push = async |repository_id, task_id, agent, epoch| {
+        store
+            .prepare_push(repository_id, task_id, agent, epoch)
+            .await
+            .unwrap_err()
+    };
+
+    let stranger = push(
+        repository_id,
+        task_id,
+        principal(&store, task_id, Uuid::new_v4()).await,
+        1,
+    )
+    .await;
+    let other_epoch = push(
+        repository_id,
+        task_id,
+        principal(&store, task_id, holder).await,
+        2,
+    )
+    .await;
+    let other_repository = push(
+        magentos_contracts::RepositoryId(Uuid::new_v4()),
+        task_id,
+        principal(&store, task_id, holder).await,
+        1,
+    )
+    .await;
+    let other_project = push(repository_id, task_id, elsewhere(holder), 1).await;
+    expire_lease(&pool, task_id).await;
+    let expired = push(
+        repository_id,
+        task_id,
+        principal(&store, task_id, holder).await,
+        1,
+    )
+    .await;
+
+    assert!(matches!(stranger, StorageError::LeaseNotHeld));
+    assert!(matches!(other_epoch, StorageError::StaleLeaseEpoch));
+    assert!(matches!(other_repository, StorageError::TaskNotFound));
+    assert!(matches!(other_project, StorageError::TaskNotFound));
+    assert!(matches!(expired, StorageError::LeaseExpired));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_push_is_refused_once_the_lease_is_taken_over(pool: PgPool) {
+    let (store, task_id, holder) = claimed(&pool).await;
+    expire_lease(&pool, task_id).await;
+    let successor = Uuid::new_v4();
+    store
+        .claim_task(
+            task_id,
+            principal(&store, task_id, successor).await,
+            claim(),
+            "claim-2",
+        )
+        .await
+        .unwrap();
+    let repository_id = repository_of(&store, task_id).await;
+
+    let former = store
+        .prepare_push(
+            repository_id,
+            task_id,
+            principal(&store, task_id, holder).await,
+            1,
+        )
+        .await
+        .unwrap_err();
+    let current = store
+        .prepare_push(
+            repository_id,
+            task_id,
+            principal(&store, task_id, successor).await,
+            2,
+        )
+        .await;
+
+    assert!(matches!(former, StorageError::StaleLeaseEpoch));
+    assert!(current.is_ok());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_change_cannot_name_the_branch_of_another_lease(pool: PgPool) {
+    let (store, task_id, holder) = claimed(&pool).await;
+    let request = ProposeChangeRequest {
+        branch: magentos_contracts::task_branch(task_id, 2),
+        ..proposal(1, &sha(1))
+    };
+
+    let error = store
+        .propose_change(
+            task_id,
+            principal(&store, task_id, holder).await,
+            request,
+            "propose-foreign",
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        StorageError::InvalidChange(ValidationError::ForeignTaskBranch(_))
+    ));
+}

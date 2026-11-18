@@ -319,11 +319,39 @@ pub fn task_branch(task_id: TaskId, lease_epoch: i64) -> String {
     format!("magentos/{}-e{lease_epoch}", task_id.0)
 }
 
+/// The task and lease epoch a [`task_branch`] names, or `None` for any other
+/// branch. Only the exact form `task_branch` writes is accepted, so a branch
+/// parses back to one lease and is written the same way again.
+pub fn parse_task_branch(branch: &str) -> Option<(TaskId, i64)> {
+    let rest = branch.strip_prefix("magentos/")?;
+    let (task, epoch) = rest.rsplit_once("-e")?;
+    let task_id = TaskId(uuid::Uuid::parse_str(task).ok()?);
+    let lease_epoch = epoch.parse::<i64>().ok().filter(|epoch| *epoch > 0)?;
+    (task_branch(task_id, lease_epoch) == branch).then_some((task_id, lease_epoch))
+}
+
+/// Checks that a proposed branch is not the [`task_branch`] of another task
+/// or lease: a branch of that form is written only by the holder of its lease,
+/// so a change proposed from it must come from that same lease. Other names
+/// are left to [`validate_branch_name`].
+pub fn validate_proposed_branch(
+    task_id: TaskId,
+    request: &ProposeChangeRequest,
+) -> Result<(), ValidationError> {
+    match parse_task_branch(&request.branch) {
+        Some(lease) if lease != (task_id, request.lease_epoch) => Err(
+            ValidationError::ForeignTaskBranch(task_branch(task_id, request.lease_epoch)),
+        ),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_BRANCH_LENGTH, ProposeChangeRequest, normalize_result_sha, task_branch,
-        validate_branch_name, validate_change_advances_base, validate_propose_change,
+        MAX_BRANCH_LENGTH, ProposeChangeRequest, normalize_result_sha, parse_task_branch,
+        task_branch, validate_branch_name, validate_change_advances_base, validate_propose_change,
+        validate_proposed_branch,
     };
     use crate::{TaskId, ValidationError};
 
@@ -335,6 +363,63 @@ mod tests {
         assert_eq!(branch, "magentos/00000000-0000-0000-0000-000000000000-e3");
         assert_eq!(validate_branch_name(&branch), Ok(()));
         assert_ne!(task_branch(task_id, 3), task_branch(task_id, 4));
+    }
+
+    #[test]
+    fn a_task_branch_parses_back_to_its_lease() {
+        let task_id = TaskId(uuid::Uuid::new_v4());
+
+        assert_eq!(
+            parse_task_branch(&task_branch(task_id, 7)),
+            Some((task_id, 7))
+        );
+    }
+
+    #[test]
+    fn a_change_comes_from_the_branch_of_its_own_lease() {
+        let task_id = TaskId(uuid::Uuid::new_v4());
+        let other_task = TaskId(uuid::Uuid::new_v4());
+        let with_branch = |branch: String| ProposeChangeRequest {
+            branch,
+            ..request()
+        };
+        let own = task_branch(task_id, 1);
+
+        assert_eq!(
+            validate_proposed_branch(task_id, &with_branch(own.clone())),
+            Ok(())
+        );
+        assert_eq!(
+            validate_proposed_branch(task_id, &with_branch("feature/x".to_owned())),
+            Ok(())
+        );
+        for foreign in [task_branch(task_id, 2), task_branch(other_task, 1)] {
+            assert_eq!(
+                validate_proposed_branch(task_id, &with_branch(foreign)),
+                Err(ValidationError::ForeignTaskBranch(own.clone()))
+            );
+        }
+    }
+
+    #[test]
+    fn other_branches_name_no_lease() {
+        let task = uuid::Uuid::from_u128(0xabcd_ef01_2345_6789_abcd_ef01_2345_6789);
+        for branch in [
+            "main".to_owned(),
+            "magentos/task-1".to_owned(),
+            format!("magentos/{task}"),
+            format!("magentos/{task}-e"),
+            format!("magentos/{task}-e0"),
+            format!("magentos/{task}-e-1"),
+            format!("magentos/{task}-e01"),
+            format!("magentos/{task}-e+1"),
+            format!("magentos/{}-e1", task.simple()),
+            format!("magentos/{}-e1", task.to_string().to_uppercase()),
+            format!("other/{task}-e1"),
+            format!("magentos/{task}-e1/x"),
+        ] {
+            assert_eq!(parse_task_branch(&branch), None, "{branch}");
+        }
     }
 
     fn request() -> ProposeChangeRequest {

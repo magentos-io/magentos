@@ -216,6 +216,12 @@ impl ApiClient {
         &self.base_url
     }
 
+    /// The Git proxy's remote for a repository, `<base>/git/<id>.git`: Git
+    /// clones, fetches, and pushes there with an agent token.
+    pub fn git_remote_url(&self, repository_id: RepositoryId) -> Url {
+        git_remote_url(&self.base_url, repository_id)
+    }
+
     /// Resolves a path under the base URL, such as `healthz` or `v1/tasks`.
     pub fn endpoint(&self, path: &str) -> Result<Url, url::ParseError> {
         self.base_url.join(path)
@@ -1128,9 +1134,68 @@ pub fn parse_lifetime(text: &str) -> Result<u32, String> {
     }
 }
 
+/// The Git proxy's remote for a repository of the API at `base_url`, which
+/// ends in `/`.
+pub fn git_remote_url(base_url: &Url, repository_id: RepositoryId) -> Url {
+    let mut url = base_url.clone();
+    let path = format!("{}git/{}.git", url.path(), repository_id.0);
+    url.set_path(&path);
+    url
+}
+
+/// The repository a Git proxy remote of the API at `base_url` names, or `None`
+/// for any other remote, such as the repository's own host.
+pub fn git_proxy_repository(base_url: &Url, remote: &str) -> Option<RepositoryId> {
+    let remote = Url::parse(remote).ok()?;
+    if remote.origin() != base_url.origin() {
+        return None;
+    }
+    let id = remote
+        .path()
+        .strip_prefix(base_url.path())?
+        .strip_prefix("git/")?
+        .strip_suffix(".git")?;
+    uuid::Uuid::parse_str(id).ok().map(RepositoryId)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{derived_key, idempotency_key, parse_lifetime};
+    use magentos_contracts::RepositoryId;
+    use url::Url;
+
+    use super::{
+        derived_key, git_proxy_repository, git_remote_url, idempotency_key, parse_lifetime,
+    };
+
+    #[test]
+    fn a_git_proxy_remote_names_its_repository() {
+        let id = RepositoryId(uuid::Uuid::new_v4());
+        for base in ["http://127.0.0.1:8080/", "https://magentos.example/api/"] {
+            let base: Url = base.parse().unwrap();
+            let remote = git_remote_url(&base, id);
+
+            assert!(
+                remote.as_str().ends_with(&format!("git/{}.git", id.0)),
+                "{remote}"
+            );
+            assert_eq!(git_proxy_repository(&base, remote.as_str()), Some(id));
+        }
+    }
+
+    #[test]
+    fn other_remotes_name_no_proxied_repository() {
+        let base: Url = "http://127.0.0.1:8080/".parse().unwrap();
+        let id = uuid::Uuid::new_v4();
+        for remote in [
+            "https://github.com/acme/app.git".to_owned(),
+            format!("http://127.0.0.1:9090/git/{id}.git"),
+            format!("http://127.0.0.1:8080/git/{id}"),
+            "http://127.0.0.1:8080/git/not-an-id.git".to_owned(),
+            "git@github.com:acme/app.git".to_owned(),
+        ] {
+            assert_eq!(git_proxy_repository(&base, &remote), None, "{remote}");
+        }
+    }
 
     #[test]
     fn keeps_a_caller_supplied_key() {

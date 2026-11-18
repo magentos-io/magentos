@@ -839,6 +839,12 @@ pub struct NextTaskRequest {
     /// asks for the cap itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_lease_seconds: Option<u32>,
+    /// Only consider the tasks of this repository, such as the one a runner
+    /// has checked out: a claim spends one of the task's attempts, so a caller
+    /// that cannot work on other repositories should never claim their tasks.
+    /// Omitted, every repository of the agent's project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<RepositoryId>,
 }
 
 /// Outcome of asking for the next task.

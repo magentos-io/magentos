@@ -105,6 +105,7 @@ async fn the_claim_returns_the_lease_and_the_task_detail(pool: PgPool) {
             runner,
             NextTaskRequest {
                 requested_lease_seconds: Some(120),
+                ..NextTaskRequest::default()
             },
             "next",
         )
@@ -157,6 +158,36 @@ async fn exhausted_leased_and_foreign_tasks_are_skipped(pool: PgPool) {
         .unwrap();
 
     assert_eq!(next(&store, second, "next").await, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_repository_filter_skips_the_tasks_of_other_repositories(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, app) = project(&store, "acme").await;
+    let docs = common::repository(&store, project, "docs").await;
+    let urgent_docs = task(&store, docs, "urgent-docs", 50).await;
+    let app_task = task(&store, app, "app", 0).await;
+    let runner = agent(&store, project, "runner").await;
+    let next_in = async |repository_id, key: &str| {
+        store
+            .next_task(
+                runner,
+                NextTaskRequest {
+                    repository_id: Some(repository_id),
+                    ..NextTaskRequest::default()
+                },
+                key,
+            )
+            .await
+            .unwrap()
+            .claimed
+            .map(|claimed| claimed.lease.task_id)
+    };
+
+    assert_eq!(next_in(app, "app-1").await, Some(app_task));
+    assert_eq!(next_in(app, "app-2").await, None);
+    // The docs task outranks the app task but was never offered for `app`.
+    assert_eq!(next_in(docs, "docs-1").await, Some(urgent_docs));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -257,6 +288,7 @@ async fn a_replay_returns_the_same_task_and_another_body_is_refused(pool: PgPool
             runner,
             NextTaskRequest {
                 requested_lease_seconds: Some(60),
+                ..NextTaskRequest::default()
             },
             "next",
         )
@@ -280,6 +312,7 @@ async fn a_zero_lease_is_refused(pool: PgPool) {
             runner,
             NextTaskRequest {
                 requested_lease_seconds: Some(0),
+                ..NextTaskRequest::default()
             },
             "next",
         )

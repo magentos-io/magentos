@@ -1,0 +1,390 @@
+//! A session against a fake Magentos API, a real Git repository with a bare
+//! `origin`, and a shell script as the harness.
+
+#![cfg(unix)]
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use chrono::Utc;
+use magentos_contracts::RepositoryId;
+use magentos_runner::{
+    agents::{AGENTS_DIR, AgentCredentials},
+    config::Config,
+    events::{Event, EventSink, SessionEvent},
+    session::{Retired, Shutdown},
+    supervisor::{Settings, run},
+};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use uuid::Uuid;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path},
+};
+
+const TOKEN: &str = "mag_runner_test_0123456789";
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Event>>);
+
+impl EventSink for Recorder {
+    fn emit(&self, event: Event) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Recorder {
+    fn kinds(&self) -> Vec<&'static str> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.event.kind())
+            .collect()
+    }
+
+    fn has(&self, wanted: impl Fn(&SessionEvent) -> bool) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| wanted(&event.event))
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// A working copy cloned from a bare `origin`, with one commit.
+struct Fixture {
+    root: PathBuf,
+    work: PathBuf,
+    origin_url: String,
+    base_sha: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("magentos-runner-{}", Uuid::new_v4()));
+        let origin = root.join("origin.git");
+        let work = root.join("work");
+        std::fs::create_dir_all(&origin).unwrap();
+        git(
+            &origin,
+            &["init", "--quiet", "--bare", "--initial-branch=main"],
+        );
+        let origin_url = format!("file://{}", origin.display());
+        git(&root, &["clone", "--quiet", &origin_url, "work"]);
+        git(&work, &["config", "user.name", "Runner Test"]);
+        git(&work, &["config", "user.email", "runner@example.com"]);
+        std::fs::write(work.join("README.md"), "hello\n").unwrap();
+        git(&work, &["add", "README.md"]);
+        git(&work, &["commit", "--quiet", "-m", "Start"]);
+        git(
+            &work,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+        );
+        let base_sha = git(&work, &["rev-parse", "HEAD"]);
+        Self {
+            root,
+            work,
+            origin_url,
+            base_sha,
+        }
+    }
+
+    /// The harness: a shell script run in the worktree.
+    fn harness(&self, script: &str) -> PathBuf {
+        let file = self.root.join(format!("harness-{}.sh", Uuid::new_v4()));
+        std::fs::write(&file, script).unwrap();
+        file
+    }
+
+    fn agent(&self, api: &MockServer) -> AgentCredentials {
+        let dir = self.work.join(AGENTS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fake-1.env");
+        std::fs::write(
+            &file,
+            format!(
+                "MAGENTOS_API_URL={}\nMAGENTOS_AGENT_ID={}\nMAGENTOS_AGENT_NAME=fake-1\n\
+                 MAGENTOS_AGENT_HARNESS=fake\nMAGENTOS_TOKEN={TOKEN}\n",
+                api.uri(),
+                Uuid::new_v4()
+            ),
+        )
+        .unwrap();
+        AgentCredentials::read(&file).unwrap()
+    }
+
+    /// A claim as the server answers it: renewal is due after two thirds of
+    /// the lease.
+    fn claim(&self, task_id: Uuid, lease_seconds: i64) -> Value {
+        let now = Utc::now();
+        json!({
+            "claimed": {
+                "lease": {
+                    "task_id": task_id,
+                    "status": "claimed",
+                    "lease_epoch": 1,
+                    "expires_at": now + chrono::Duration::seconds(lease_seconds),
+                    "max_lease_seconds": 300,
+                    "renew_before": now + chrono::Duration::seconds(lease_seconds - lease_seconds / 3),
+                },
+                "task": {
+                    "id": task_id,
+                    "mrn": format!("mrn:io.magentos:task:{task_id}"),
+                    "repository_id": Uuid::nil(),
+                    "title": "Say hello",
+                    "description": "Add hello.txt.",
+                    "priority": 0,
+                    "base_sha": self.base_sha,
+                    "status": "claimed",
+                    "version": 2,
+                    "created_at": now,
+                    "project_id": Uuid::nil(),
+                    "owner": null,
+                    "repository": {
+                        "id": Uuid::nil(),
+                        "git_remote_url": self.origin_url,
+                        "default_ref": "refs/heads/main",
+                        "connection_id": null
+                    },
+                    "lease": null,
+                    "external_link": null
+                }
+            }
+        })
+    }
+}
+
+async fn api(fixture: &Fixture, task_id: Uuid, claim: Value) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tasks": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/tasks/next"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(claim))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/tasks/next"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"claimed": null})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{task_id}/release")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": task_id,
+            "mrn": format!("mrn:io.magentos:task:{task_id}"),
+            "repository_id": Uuid::nil(),
+            "title": "Say hello",
+            "priority": 0,
+            "base_sha": fixture.base_sha,
+            "status": "ready",
+            "version": 3,
+            "created_at": Utc::now(),
+        })))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn run_one(
+    fixture: &Fixture,
+    server: &MockServer,
+    config: &str,
+) -> (Vec<(String, Retired)>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let (_stop, shutdown) = watch::channel(Shutdown::Run);
+    let settings = Settings {
+        root: fixture.work.clone(),
+        repository_id: RepositoryId(Uuid::nil()),
+        agents: vec![fixture.agent(server)],
+        config: Config::parse(config).unwrap(),
+        max_tasks: Some(1),
+        user_agent: "magentos-runner-test".to_owned(),
+    };
+    let retired = tokio::time::timeout(
+        Duration::from_secs(60),
+        run(settings, recorder.clone(), shutdown),
+    )
+    .await
+    .expect("the session ends")
+    .unwrap();
+    (retired, recorder)
+}
+
+fn config(harness: &Path, extra: &str) -> String {
+    format!(
+        "[harness.fake]\ncommand = [\"sh\", \"{}\"]\n\n{extra}",
+        harness.display()
+    )
+}
+
+async fn requests_to(server: &MockServer, suffix: &str) -> Vec<wiremock::Request> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path().ends_with(suffix))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_task_is_worked_checked_pushed_and_proposed() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{task_id}/changes")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            ResponseTemplate::new(201).set_body_json(json!({
+                "id": Uuid::new_v4(),
+                "mrn": format!("mrn:io.magentos:change:{}", Uuid::new_v4()),
+                "task_id": task_id,
+                "proposed_by": Uuid::new_v4(),
+                "lease_epoch": body["lease_epoch"],
+                "base_sha": "a".repeat(40),
+                "result_sha": body["result_sha"],
+                "branch": body["branch"],
+                "status": "proposed",
+                "version": 1,
+                "created_at": Utc::now(),
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let harness = fixture.harness(
+        "test -z \"$MAGENTOS_TOKEN\" || exit 9\n\
+         echo working\n\
+         echo hello > hello.txt\n\
+         git add hello.txt\n\
+         git commit --quiet -m 'Add hello'\n\
+         echo left over > notes.txt\n",
+    );
+    let checks = "[[checks]]\nname = \"hello\"\nrun = \"test -f hello.txt\"\n";
+
+    let (retired, events) = run_one(&fixture, &server, &config(&harness, checks)).await;
+
+    assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
+    let branch = format!("magentos/{task_id}-e1");
+    let pushed = git(&fixture.root.join("origin.git"), &["rev-parse", &branch]);
+    let proposals = requests_to(&server, "/changes").await;
+    let body: Value = serde_json::from_slice(&proposals[0].body).unwrap();
+    assert_eq!(body["branch"], branch);
+    assert_eq!(body["result_sha"], pushed);
+    assert_eq!(body["lease_epoch"], 1);
+    assert_eq!(
+        proposals[0].headers["idempotency-key"],
+        format!("runner-propose:{task_id}:1:{pushed}").as_str()
+    );
+    // The runner committed what the harness left, on top of its commit.
+    let files = git(
+        &fixture.root.join("origin.git"),
+        &["ls-tree", "--name-only", &branch],
+    );
+    assert_eq!(
+        files.lines().collect::<Vec<_>>(),
+        ["README.md", "hello.txt", "notes.txt"]
+    );
+    assert_eq!(git(&fixture.work, &["worktree", "list"]).lines().count(), 1);
+    assert!(requests_to(&server, "/release").await.is_empty());
+    let next: Value = serde_json::from_slice(&requests_to(&server, "/next").await[0].body).unwrap();
+    assert_eq!(next["repository_id"], Uuid::nil().to_string());
+    assert!(events.kinds().contains(&"checks"));
+}
+
+#[tokio::test]
+async fn a_harness_that_dies_gives_its_task_back() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    let harness = fixture.harness("echo nope >&2\nexit 3\n");
+
+    let (retired, events) = run_one(&fixture, &server, &config(&harness, "")).await;
+
+    assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
+    let releases = requests_to(&server, "/release").await;
+    assert_eq!(releases.len(), 1);
+    assert_eq!(
+        releases[0].headers["idempotency-key"],
+        format!("runner-release:{task_id}:1").as_str()
+    );
+    assert!(requests_to(&server, "/changes").await.is_empty());
+    assert!(events.has(|event| matches!(event, SessionEvent::HarnessExited { code: Some(3) })));
+    assert!(events.has(|event| matches!(event, SessionEvent::Kept { .. })));
+}
+
+#[tokio::test]
+async fn an_idle_harness_is_stopped_and_its_task_given_back() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    let harness = fixture.harness("sleep 30\n");
+    let lease = "[lease]\nheartbeat = 1\nidle_timeout = 2\n";
+    let started = std::time::Instant::now();
+
+    let (_, events) = run_one(&fixture, &server, &config(&harness, lease)).await;
+
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(requests_to(&server, "/release").await.len(), 1);
+    assert!(events.has(|event| matches!(
+        event,
+        SessionEvent::Released { reason, .. } if reason.contains("no activity")
+    )));
+}
+
+#[tokio::test]
+async fn an_active_harness_renews_and_a_lost_lease_is_not_released() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 3)).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{task_id}/renew")))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "STALE_LEASE", "message": "the lease moved on", "retryable": false,
+        })))
+        .mount(&server)
+        .await;
+    let harness = fixture.harness("while true; do echo thinking; sleep 0.2; done\n");
+    let lease = "[lease]\nheartbeat = 1\n";
+
+    let (_, events) = run_one(&fixture, &server, &config(&harness, lease)).await;
+
+    let renewals = requests_to(&server, "/renew").await;
+    assert_eq!(renewals.len(), 1);
+    assert_eq!(
+        renewals[0].headers["idempotency-key"],
+        format!("runner-renew:{task_id}:1:0").as_str()
+    );
+    assert!(requests_to(&server, "/release").await.is_empty());
+    assert!(requests_to(&server, "/changes").await.is_empty());
+    assert!(events.has(|event| matches!(event, SessionEvent::LeaseLost { .. })));
+}

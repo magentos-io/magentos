@@ -6,7 +6,8 @@ use std::time::Duration;
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
     ACTOR_HEADER, AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest,
-    NextTaskRequest, ProjectId, ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
+    NextTaskRequest, ProjectId, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest,
+    UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
@@ -147,7 +148,10 @@ async fn next_task_sends_its_key_and_reads_a_claim_or_an_empty_queue() {
     Mock::given(method("POST"))
         .and(path("/v1/tasks/next"))
         .and(header("idempotency-key", "next-1"))
-        .and(body_json(json!({"requested_lease_seconds": 120})))
+        .and(body_json(json!({
+            "requested_lease_seconds": 120,
+            "repository_id": "00000000-0000-0000-0000-000000000000",
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"claimed": null})))
         .expect(1)
         .mount(&server)
@@ -157,6 +161,7 @@ async fn next_task_sends_its_key_and_reads_a_claim_or_an_empty_queue() {
         .next_task(
             &NextTaskRequest {
                 requested_lease_seconds: Some(120),
+                repository_id: Some(RepositoryId(uuid::Uuid::nil())),
             },
             "next-1",
         )

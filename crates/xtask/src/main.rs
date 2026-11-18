@@ -15,7 +15,7 @@ use std::{
 
 const USAGE: &str = "usage: cargo xtask check [--no-test] [--web | --no-web] [--verbose]
 
-  check      fmt, clippy (with the tui and console features), the
+  check      fmt, clippy (with the tui, runner, and console features), the
              architecture test, the workspace tests, the Compose file, and
              the web console when web/ changed on this branch
   --no-test  skip the tests that need PostgreSQL (DATABASE_URL)
@@ -78,7 +78,7 @@ fn check(options: &Options) -> ExitCode {
             "--package",
             "magentos-cli",
             "--features",
-            "tui",
+            "tui,runner",
             "--all-targets",
             "--locked",
             "--",
@@ -107,7 +107,7 @@ fn check(options: &Options) -> ExitCode {
                 "--package",
                 "magentos-cli",
                 "--features",
-                "tui",
+                "tui,runner",
                 "--locked",
             ]),
             cargo(&[

@@ -112,6 +112,8 @@ mod tests {
             "30m"
         ]));
         assert!(!parses(&["agents", "enroll", "claude-1", "--ttl", "0h"]));
+        assert!(parses(&["agents", "enroll", "claude", "--count", "3"]));
+        assert!(!parses(&["agents", "enroll", "claude", "--count", "0"]));
         assert!(parses(&[
             "tasks",
             "update",
@@ -266,6 +268,7 @@ mod tests {
             vec!["agents", "tokens", "revoke", "--token-id", id],
             vec!["--token", "mag_x", "tasks", "claim", "--task-id", id],
             vec!["--token", "mag_x", "tasks", "next"],
+            vec!["tasks", "next", "--repository-id", id],
             vec![
                 "tasks",
                 "next",
@@ -337,6 +340,38 @@ mod tests {
         for invalid in [["--after", "-1"], ["--after", "abc"], ["--limit", "0"]] {
             let command = ["magentos", "logs", "watch"].into_iter().chain(invalid);
             assert!(Cli::try_parse_from(command).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn the_runner_exists_only_with_the_runner_feature() {
+        let parsed = Cli::try_parse_from(["magentos", "run", "--agents", "3"]);
+        assert_eq!(parsed.is_ok(), cfg!(feature = "runner"));
+    }
+
+    #[cfg(feature = "runner")]
+    #[test]
+    fn parses_run_commands() {
+        for args in [
+            vec!["magentos", "run"],
+            vec!["magentos", "run", "--agents", "3", "--max-tasks", "1"],
+            vec!["magentos", "run", "--agent", "a", "--agent", "b", "--check"],
+            vec![
+                "magentos",
+                "run",
+                "--config",
+                "other.toml",
+                "--dir",
+                "/repo",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_ok(), "{args:?}");
+        }
+        for args in [
+            vec!["magentos", "run", "--agents", "0"],
+            vec!["magentos", "run", "--agents", "2", "--agent", "a"],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
     }
 

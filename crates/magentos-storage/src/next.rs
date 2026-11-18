@@ -2,7 +2,8 @@
 //! agents never queue behind each other on the same row.
 
 use magentos_contracts::{
-    AgentPrincipal, ClaimTaskResponse, ClaimedTask, NextTaskRequest, NextTaskResponse, TaskId,
+    AgentPrincipal, ClaimTaskResponse, ClaimedTask, NextTaskRequest, NextTaskResponse,
+    RepositoryId, TaskId,
 };
 use magentos_domain::{REQUIREMENT_TAG_PREFIX, TaskStatus};
 use sqlx::{Postgres, Transaction};
@@ -45,7 +46,9 @@ impl Store {
                 200,
                 async |transaction| {
                     let mut refused = Vec::new();
-                    while let Some(task_id) = pick(transaction, agent, &refused).await? {
+                    while let Some(task_id) =
+                        pick(transaction, agent, request.repository_id, &refused).await?
+                    {
                         match claim_locked(
                             transaction,
                             task_id,
@@ -90,11 +93,13 @@ impl Store {
     }
 }
 
-/// Locks and returns the first task eligible for `agent`, skipping the rows
-/// another transaction holds and the tasks in `refused`.
+/// Locks and returns the first task eligible for `agent`, in `repository_id`
+/// when set, skipping the rows another transaction holds and the tasks in
+/// `refused`.
 async fn pick(
     transaction: &mut Transaction<'_, Postgres>,
     agent: AgentPrincipal,
+    repository_id: Option<RepositoryId>,
     refused: &[Uuid],
 ) -> Result<Option<TaskId>, StorageError> {
     let claimable: Vec<&str> = TaskStatus::claimable()
@@ -108,6 +113,7 @@ async fn pick(
            AND task.status = ANY($2)
            AND task.attempts < task.max_attempts
            AND task.id <> ALL($3)
+           AND ($7::uuid IS NULL OR task.repository_id = $7)
            AND NOT EXISTS (
                SELECT 1 FROM leases lease
                WHERE lease.resource_type = $4 AND lease.resource_id = task.id
@@ -135,6 +141,7 @@ async fn pick(
     .bind(TASK_LEASE_RESOURCE_TYPE)
     .bind(REQUIREMENT_TAG_PREFIX)
     .bind(agent.agent_id.0)
+    .bind(repository_id.map(|id| id.0))
     .fetch_optional(&mut **transaction)
     .await?;
     Ok(id.map(TaskId))

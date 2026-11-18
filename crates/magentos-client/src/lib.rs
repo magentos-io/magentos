@@ -15,6 +15,8 @@ pub mod oauth;
 pub mod sse;
 mod stream;
 
-pub use client::{ApiClient, ClientBuilder, ClientError, TaskFilter, idempotency_key};
+pub use client::{
+    ApiClient, ClientBuilder, ClientError, TaskFilter, derived_key, idempotency_key, parse_lifetime,
+};
 pub use error::{API_UNREACHABLE, ApiError, INTERNAL_ERROR, VALIDATION_FAILED};
 pub use stream::{ChangeLogStream, Commit, StreamItem};

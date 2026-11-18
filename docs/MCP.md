@@ -6,6 +6,10 @@ over stdio or Streamable HTTP. With stdio, the agent's client starts the binary
 as a child process; with HTTP, the client connects to a running server. Either
 way, the server calls the Magentos API with the agent's own token.
 
+To run several harnesses without writing the protocol into their prompts, use
+[`magentos run`](RUNNER.md) instead: it keeps the lease, pushes, and proposes
+for them, and the harness gets no Magentos token.
+
 The server is only a translator. Every tool calls one agent route of the
 [HTTP API](API.md), and every rule (leases, epochs, idempotency, project scope,
 Git host verification) stays in the API.

@@ -32,7 +32,7 @@ each later turn, so a full build log would cost it more than the fix. When
 the excerpt is not enough, run the failing step on its own.
 
 It runs, in CI's order and stopping at the first failure: `cargo fmt --check`,
-clippy for the workspace and for the `tui` and `console` features, the
+clippy for the workspace and for the `tui`, `runner`, and `console` features, the
 architecture test, the workspace tests (they need `DATABASE_URL`, see
 [local development](LOCAL_DEVELOPMENT.md)), `docker compose config --quiet`
 when Docker is installed, and the web console's lint, typecheck, test, and
@@ -88,7 +88,7 @@ They need Node.js on the `PATH`.
 **Stop checks** (`stop-checks.mjs`, when the agent ends its turn): checks only
 the files changed during the session, so your own pending work is not blamed
 on the agent. Rust changes run `cargo fmt --check` and clippy on the touched
-crates, with the `tui` or `console` feature when relevant. `web/` changes run
+crates, with the `tui`, `runner`, or `console` feature when relevant. `web/` changes run
 the web console's lint and typecheck. On failure the agent receives the error
 and keeps working. After three refusals in a row it may stop, with a warning.
 Tests are left to `cargo xtask check` and CI. Set `MAGENTOS_SKIP_STOP_CHECKS=1`

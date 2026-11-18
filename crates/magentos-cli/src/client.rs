@@ -5,7 +5,7 @@ use reqwest::Response;
 use url::Url;
 use uuid::Uuid;
 
-pub(crate) use magentos_client::idempotency_key;
+pub(crate) use magentos_client::{derived_key, idempotency_key, parse_lifetime};
 
 use crate::{ApiVersion, error::CliError};
 

@@ -3,12 +3,14 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
+    style::Modifier,
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
 use std::collections::BTreeMap;
 
+use magentos_client::oauth::DEFAULT_CALLBACK_PORT;
 use magentos_contracts::{MoveReport, Principal, ResourceTreeNode};
 use magentos_ops::Danger;
 
@@ -16,13 +18,14 @@ use magentos_ops::Operation;
 
 use super::{
     Chrome, format,
-    keymap::{self, CATALOG_KEYS, NORMAL, Scope},
+    keymap::{self, CATALOG_KEYS, CONNECTIONS_KEYS, NORMAL, Scope},
     theme::Theme,
 };
 use crate::core::{
     action::{Action, View},
     app::{App, Prompt, Purpose, Screen, StreamStatus, confirm_word, new_kinds},
     catalog::{self, Node},
+    connect::{Authorization, Method, Stage},
     query::PlannedMove,
 };
 
@@ -105,7 +108,8 @@ pub fn tabs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
                 } else {
                     theme.dim
                 };
-                spans.push(Span::styled(format!("{} ", key + 1), theme.dim));
+                // The tenth view is on 0.
+                spans.push(Span::styled(format!("{} ", (key + 1) % 10), theme.dim));
                 spans.push(Span::styled(format!("{}   ", view.name()), style));
             }
             spans.push(Span::styled("◆", theme.mark));
@@ -194,7 +198,12 @@ pub fn footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 fn hints(app: &App, theme: &Theme) -> Line<'static> {
     // The keys worth a reminder on each screen; help lists them all.
     let (place, shown): (Scope, &[Action]) = match app.screen() {
-        Screen::Home(home) if home.view == View::Catalog => {
+        Screen::Home(home) if matches!(home.view, View::Catalog | View::Connections) => {
+            let first = if home.view == View::Catalog {
+                CATALOG_KEYS
+            } else {
+                CONNECTIONS_KEYS
+            };
             let mut spans = vec![Span::raw(" ")];
             let reminders = NORMAL.iter().filter(|binding| {
                 matches!(
@@ -202,7 +211,7 @@ fn hints(app: &App, theme: &Theme) -> Line<'static> {
                     Action::Palette | Action::Help | Action::Quit
                 ) && !binding.keys.is_empty()
             });
-            for binding in CATALOG_KEYS.iter().chain(reminders) {
+            for binding in first.iter().chain(reminders) {
                 spans.push(Span::styled(format!(" {} ", binding.keys), theme.badge));
                 spans.push(Span::styled(format!(" {}  ", binding.help), theme.dim));
             }
@@ -373,6 +382,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
             lines.push(Line::styled(format!("key {key}"), theme.dim));
             (spec.title, lines)
         }
+        Prompt::Authorize(authorization) => authorize(frame, authorization, app, theme),
         Prompt::Input { purpose, text } => {
             let kinds: String;
             let (title, help) = match purpose {
@@ -407,6 +417,14 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                     "an organisation or user, by name or ID prefix; org <name> or user <name> when both match",
                 ),
                 Purpose::Move(_) => ("Move repository", "a project, by name or ID prefix"),
+                Purpose::Connect(Method::Device, _) => (
+                    "Connect GitHub by code",
+                    "the connection's name, then optionally in <org, user, or project>; a code to type on github.com comes next",
+                ),
+                Purpose::Connect(Method::Browser, _) => (
+                    "Connect GitHub in the browser",
+                    "the connection's name, then optionally in <org, user, or project>; this machine's browser opens next",
+                ),
                 Purpose::Filter => (
                     "Filter tasks",
                     "words in the title or ID, status:failed, tag:team=payments; empty clears",
@@ -427,7 +445,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                 ),
                 Purpose::Command => (
                     "Command",
-                    "home, tasks, changes, agents, log, report, queues, graph, catalog, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
+                    "home, tasks, changes, agents, log, report, queues, graph, catalog, connections, connect [<name> [in <owner>]], connect-browser, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
                 ),
             };
             let lines = vec![
@@ -455,6 +473,126 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
 
 /// Widest a prompt gets.
 const PROMPT_WIDTH: u16 = 100;
+
+/// The authorization dialog: what to do at the provider, how long is left,
+/// and the keys that help.
+fn authorize(
+    frame: &Frame,
+    authorization: &Authorization,
+    app: &App,
+    theme: &Theme,
+) -> (&'static str, Vec<Line<'static>>) {
+    let width = usize::from(frame.area().width.min(PROMPT_WIDTH).saturating_sub(2));
+    let whose = app.store.catalog().map_or_else(
+        || "…".to_owned(),
+        |catalog| catalog.owner_name(&authorization.owner),
+    );
+    let keys = |pairs: &[(&str, &str)]| {
+        Line::from(
+            pairs
+                .iter()
+                .flat_map(|(key, what)| {
+                    [
+                        Span::styled(format!(" {key} "), theme.badge),
+                        Span::raw(format!(" {what}   ")),
+                    ]
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let wrapped = |text: &str, style| {
+        format::wrap(text, width)
+            .into_iter()
+            .map(move |row| Line::styled(row, style))
+    };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                authorization.name.clone(),
+                theme.text.add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("  for {whose}"), theme.dim),
+        ]),
+        Line::raw(""),
+    ];
+    match &authorization.stage {
+        Stage::Starting => lines.push(Line::styled(
+            match authorization.method {
+                Method::Device => "asking the API for a code…".to_owned(),
+                Method::Browser => format!(
+                    "listening on 127.0.0.1:{DEFAULT_CALLBACK_PORT} and asking the API for GitHub's page…"
+                ),
+            },
+            theme.dim,
+        )),
+        Stage::Device {
+            user_code,
+            verification_uri,
+            expires_at,
+            interval,
+            ..
+        } => {
+            lines.extend(wrapped(
+                &format!("Open {verification_uri} on any device and enter this code:"),
+                theme.text,
+            ));
+            lines.extend([
+                Line::raw(""),
+                Line::styled(
+                    format!("    {user_code}"),
+                    theme.accent.add_modifier(Modifier::BOLD),
+                ),
+                Line::raw(""),
+                Line::styled(
+                    format!(
+                        "copied to the clipboard · waiting for GitHub, asking every {interval}s · expires in {}",
+                        format::countdown(*expires_at - app.now)
+                    ),
+                    theme.dim,
+                ),
+                Line::raw(""),
+                keys(&[("o", "open the page"), ("y", "copy the code"), ("esc", "stop")]),
+            ]);
+        }
+        Stage::Browser {
+            authorization_url,
+            expires_at,
+        } => {
+            lines.extend(wrapped(
+                &format!(
+                    "Agree in the browser that opened; GitHub sends it back to 127.0.0.1:{DEFAULT_CALLBACK_PORT}. If none opened, open this page on this machine:"
+                ),
+                theme.text,
+            ));
+            lines.push(Line::raw(""));
+            lines.extend(wrapped(authorization_url.as_str(), theme.dim));
+            lines.extend([
+                Line::raw(""),
+                Line::styled(
+                    format!(
+                        "waiting for the browser · gives up in {}",
+                        format::countdown(*expires_at - app.now)
+                    ),
+                    theme.dim,
+                ),
+                Line::raw(""),
+                keys(&[("o", "open it again"), ("y", "copy the page"), ("esc", "stop")]),
+            ]);
+        }
+        Stage::Failed(reason) => {
+            lines.extend(wrapped(reason, theme.danger));
+            lines.extend([
+                Line::raw(""),
+                keys(&[("r", "start again"), ("esc", "close")]),
+            ]);
+        }
+    }
+    let title = match authorization.method {
+        Method::Device => "Connect GitHub by code",
+        Method::Browser => "Connect GitHub in the browser",
+    };
+    (title, lines)
+}
 
 /// What running `operation` changes, said before the operator confirms.
 fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'static>> {

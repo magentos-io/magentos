@@ -3,6 +3,7 @@
 mod catalog;
 mod change;
 mod chrome;
+mod connections;
 pub mod format;
 mod graph;
 mod help;
@@ -59,8 +60,8 @@ pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
 mod tests {
     use chrono::{TimeZone, Utc};
     use magentos_contracts::{
-        ChangeKind, Detachment, MeResponse, MoveReport, Principal, ProjectOwner, ResourceKind,
-        capability,
+        ChangeKind, ConnectionOwner, Detachment, DeviceAuthorizationResponse, MeResponse,
+        MoveReport, Principal, ProjectOwner, ResourceKind, capability,
     };
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
@@ -69,6 +70,7 @@ mod tests {
     use crate::core::{
         action::{Action, View},
         app::{App, ChangeView, Msg, Prompt, Screen},
+        connect::{Authorization, Method, Stage},
         fixtures::{
             catalog, change, dead_letter, diff, entry, head, integration, issue, project, report,
             repository, task,
@@ -629,5 +631,73 @@ mod tests {
 
         assert!(shown.contains("(opencode/qwen3-coder-30b)"), "{shown}");
         assert!(shown.contains("goose/llama-3.3-70b"), "{shown}");
+    }
+
+    #[test]
+    fn the_connections_view_lists_them_beside_the_selected_one() {
+        let mut app = app();
+        app.store
+            .seed(Query::Catalog, Answer::Catalog(Box::new(catalog())));
+        app.update(Msg::Action(Action::Show(View::Connections)));
+
+        for (width, height) in [(80, 30), (140, 30)] {
+            let shown = screen(&app, width, height);
+
+            assert!(shown.contains("Connections  1"), "{shown}");
+            assert!(shown.contains("github-acme"), "{shown}");
+            assert!(shown.contains("org acme"), "{shown}");
+            assert!(shown.contains("github · oauth"), "{shown}");
+            assert!(shown.contains("⎇ web"), "{shown}");
+            assert!(shown.contains("r rename · X delete"), "{shown}");
+        }
+        assert!(screen(&app, 140, 30).contains("0 Connections"));
+    }
+
+    #[test]
+    fn the_device_dialog_shows_the_code_and_where_to_type_it() {
+        let mut app = app();
+        app.store
+            .seed(Query::Catalog, Answer::Catalog(Box::new(catalog())));
+        let owner = ConnectionOwner::Organization(catalog().organizations[0].id);
+        let mut authorization = Authorization::new(Method::Device, owner, "github".to_owned());
+        authorization.device_started(
+            DeviceAuthorizationResponse {
+                id: uuid::Uuid::from_u128(77),
+                user_code: "WDJB-MJHT".to_owned(),
+                verification_uri: "https://github.com/login/device".parse().unwrap(),
+                expires_in: 900,
+                interval: 5,
+            },
+            app.now,
+        );
+        app.prompt = Some(Prompt::Authorize(Box::new(authorization)));
+
+        let shown = screen(&app, 120, 30);
+
+        assert!(shown.contains("Connect GitHub by code"), "{shown}");
+        assert!(shown.contains("for org acme"), "{shown}");
+        assert!(shown.contains("WDJB-MJHT"), "{shown}");
+        assert!(shown.contains("https://github.com/login/device"), "{shown}");
+        assert!(shown.contains("expires in 15:00"), "{shown}");
+    }
+
+    #[test]
+    fn the_browser_dialog_names_the_port_the_redirect_comes_back_to() {
+        let mut app = app();
+        let owner = ConnectionOwner::Organization(catalog().organizations[0].id);
+        let mut authorization = Authorization::new(Method::Browser, owner, "github".to_owned());
+        authorization.stage = Stage::Browser {
+            authorization_url: "https://github.com/login/oauth/authorize?state=s"
+                .parse()
+                .unwrap(),
+            expires_at: app.now + chrono::Duration::seconds(300),
+        };
+        app.prompt = Some(Prompt::Authorize(Box::new(authorization)));
+
+        let shown = screen(&app, 120, 30);
+
+        assert!(shown.contains("Connect GitHub in the browser"), "{shown}");
+        assert!(shown.contains("127.0.0.1:50209"), "{shown}");
+        assert!(shown.contains("gives up in 05:00"), "{shown}");
     }
 }

@@ -9,7 +9,7 @@ license.workspace = true
 chrono.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
-magentos-client = { path = "../magentos-client" }
+magentos-client = { path = "../magentos-client", features = ["loopback"] }
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
 magentos-ops = { path = "../magentos-ops" }

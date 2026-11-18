@@ -291,6 +291,90 @@ impl Catalog {
             }
         }
     }
+
+    /// The organisation, user, or project named `wanted` or whose ID starts
+    /// with it, to own a connection; `org`, `user`, or `project` before the
+    /// name tells them apart.
+    pub fn owner(&self, wanted: &str) -> Result<ConnectionOwner, String> {
+        let (kind, name) = match wanted.split_once(' ') {
+            Some(("org" | "organisation" | "organization", name)) => (Some("org"), name),
+            Some((kind @ ("user" | "project"), name)) => (Some(kind), name),
+            _ => (None, wanted),
+        };
+        let wants = |candidate: &str| kind.is_none_or(|kind| kind == candidate);
+        let organizations =
+            self.organizations
+                .iter()
+                .filter(|_| wants("org"))
+                .map(|organization| {
+                    (
+                        organization.id.0,
+                        organization.name.as_str(),
+                        ConnectionOwner::Organization(organization.id),
+                    )
+                });
+        let users = self.users.iter().filter(|_| wants("user")).map(|user| {
+            (
+                user.id.0,
+                user.name.as_str(),
+                ConnectionOwner::User(user.id),
+            )
+        });
+        let projects = self
+            .projects
+            .iter()
+            .filter(|_| wants("project"))
+            .map(|project| {
+                (
+                    project.id.0,
+                    project.name.as_str(),
+                    ConnectionOwner::Project(project.id),
+                )
+            });
+        one(
+            organizations.chain(users).chain(projects),
+            name.trim(),
+            "organisation, user, or project; prefix org, user, or project to tell them apart",
+        )
+    }
+
+    /// The connections, by name.
+    pub fn connections_by_name(&self) -> Vec<&ConnectionResponse> {
+        let mut connections: Vec<_> = self.connections.iter().collect();
+        connections.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.0.cmp(&b.id.0)));
+        connections
+    }
+
+    /// How an owner reads: its kind and name, or its short ID until read.
+    pub fn owner_name(&self, owner: &ConnectionOwner) -> String {
+        let (kind, name, id) = match owner {
+            ConnectionOwner::Organization(id) => (
+                "org",
+                self.organization(*id).map(|found| found.name.as_str()),
+                id.0,
+            ),
+            ConnectionOwner::User(id) => (
+                "user",
+                self.user(*id).map(|found| found.name.as_str()),
+                id.0,
+            ),
+            ConnectionOwner::Project(id) => (
+                "project",
+                self.project(*id).map(|found| found.name.as_str()),
+                id.0,
+            ),
+        };
+        let name = name.map_or_else(|| id.to_string()[..8].to_owned(), str::to_owned);
+        format!("{kind} {name}")
+    }
+
+    /// The repositories that read through connection `id`.
+    pub fn repositories_via(&self, id: ConnectionId) -> Vec<&RepositoryResponse> {
+        self.repositories
+            .iter()
+            .filter(|repository| repository.connection_id == Some(id))
+            .collect()
+    }
 }
 
 /// Where a move takes a node.

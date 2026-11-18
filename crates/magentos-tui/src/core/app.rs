@@ -6,18 +6,22 @@ use chrono::{DateTime, Duration, Utc};
 use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
-    ChangeResponse, DeadLetterResponse, Principal, RepositoryId, ResourceKind, TagKey, TagSelector,
-    TaskId, TaskListItem, TrackerIssue, capability,
+    ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse, DeadLetterResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, Principal,
+    RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue,
+    capability,
 };
 use magentos_contracts::{ProjectOwner, validate_max_lease_seconds, validate_name};
 use magentos_ops::{Danger, IssueLink, NewResource, Operation};
 use serde_json::Value;
+use url::Url;
 use uuid::Uuid;
 
 use super::{
     action::{Action, Mode, View},
     attention::{self, Item, ItemKey, Kind, short_id},
     catalog::{self, Destination, Node},
+    connect::{self, Authorization, Method, Stage},
     cursor::Cursor,
     diff::{self, LineKind},
     filter::Filter,
@@ -51,6 +55,18 @@ pub enum Msg {
     },
     Stream(StreamEvent),
     Tick(DateTime<Utc>),
+    /// The API began a device authorization, or refused to.
+    DeviceStarted(Result<DeviceAuthorizationResponse, ApiError>),
+    /// The API answered a poll of device authorization `id`.
+    DevicePolled {
+        id: Uuid,
+        result: Result<DeviceAuthorizationPollResponse, ApiError>,
+    },
+    /// The browser flow listens for the redirect and has the page to open.
+    BrowserStarted(Url),
+    /// The authorization ended: the connection it made, or why the browser
+    /// flow made none.
+    Connected(Result<ConnectionResponse, String>),
 }
 
 /// What the change log stream reported.
@@ -81,6 +97,19 @@ pub enum Effect {
     Follow,
     /// Put text on the clipboard of the operator's terminal.
     Copy(String),
+    /// Begin authorizing a connection named `name` for `owner`. The browser
+    /// flow then runs to its end on its own, replacing any earlier one.
+    Authorize {
+        method: Method,
+        owner: ConnectionOwner,
+        name: String,
+    },
+    /// Ask whether the operator agreed to device authorization `id`.
+    PollDevice(Uuid),
+    /// Stop the browser flow and free its port.
+    CancelBrowser,
+    /// Open a page in the operator's browser.
+    Open(Url),
 }
 
 /// Where the live updates stand.
@@ -129,6 +158,10 @@ pub struct Home {
     pub dead_letters: Cursor<Uuid>,
     /// Selection in the catalog tree.
     pub catalog: Cursor<Node>,
+    /// Selection in the connections.
+    pub connections: Cursor<ConnectionId>,
+    /// A connection just made, to select once it is listed.
+    pub arriving: Option<ConnectionId>,
     /// What the task list is filtered by.
     pub filter: Filter,
     /// Pages of the task list to load beyond the first.
@@ -150,6 +183,7 @@ pub enum Pane {
     Queues,
     Graph,
     Catalog,
+    Connections,
 }
 
 impl Pane {
@@ -165,6 +199,7 @@ impl Pane {
             View::Queues => &[Pane::Queues],
             View::Graph => &[Pane::Graph],
             View::Catalog => &[Pane::Catalog],
+            View::Connections => &[Pane::Connections],
         }
     }
 }
@@ -303,6 +338,9 @@ pub enum Prompt {
     },
     /// Read a line of text.
     Input { purpose: Purpose, text: String },
+    /// Wait while the operator authorizes a connection at the provider.
+    /// Boxed: it is far larger than the other prompts.
+    Authorize(Box<Authorization>),
 }
 
 /// What a line of text is for.
@@ -326,6 +364,9 @@ pub enum Purpose {
     Edit(Node),
     /// Where a catalog row moves.
     Move(Node),
+    /// The name of a connection to make, and whose it is: the owner of this
+    /// row unless the text names one.
+    Connect(Method, Option<Node>),
 }
 
 /// A message in the status line.
@@ -402,8 +443,19 @@ impl App {
                 if self.toast.as_ref().is_some_and(|toast| toast.until <= now) {
                     self.toast = None;
                 }
-                Vec::new()
+                match &mut self.prompt {
+                    Some(Prompt::Authorize(authorization)) => authorization
+                        .due(now)
+                        .map(Effect::PollDevice)
+                        .into_iter()
+                        .collect(),
+                    _ => Vec::new(),
+                }
             }
+            Msg::DeviceStarted(result) => self.device_started(result),
+            Msg::DevicePolled { id, result } => self.device_polled(id, result),
+            Msg::BrowserStarted(url) => self.browser_started(url),
+            Msg::Connected(result) => self.connected(result),
         };
         self.remember_shown();
         self.settle();
@@ -416,6 +468,7 @@ impl App {
         match self.screen() {
             _ if self.prompt.is_some() => Mode::Prompt,
             Screen::Home(home) if home.view == View::Catalog => Mode::Catalog,
+            Screen::Home(home) if home.view == View::Connections => Mode::Connections,
             _ => Mode::Normal,
         }
     }
@@ -658,7 +711,7 @@ impl App {
                     let ids = self.graph_ids();
                     ids.get(home.graph.index(ids.iter().copied())).copied()
                 }
-                Pane::Log | Pane::DeadLetters | Pane::Catalog => None,
+                Pane::Log | Pane::DeadLetters | Pane::Catalog | Pane::Connections => None,
             },
             Screen::Task(view) => Some(view.id),
             Screen::Lease(view) => Some(view.task),
@@ -945,6 +998,9 @@ impl App {
             }
             // The whole catalog, whatever the scope, with each project's agents.
             View::Catalog => wanted.extend([Query::Catalog, Query::Agents(Scope::default())]),
+            View::Connections => {
+                wanted.insert(Query::Catalog);
+            }
             View::Home | View::Tasks | View::Changes | View::Agents => {}
         }
         // The header shows the interventions trend.
@@ -999,6 +1055,14 @@ impl App {
         }
         if let Some(Prompt::Confirm { operation, .. }) = &self.prompt {
             wanted.extend(preview_of(operation));
+        }
+        // A connection's owner is found in the catalog, from any view.
+        if let Some(Prompt::Input {
+            purpose: Purpose::Connect(..),
+            ..
+        }) = &self.prompt
+        {
+            wanted.insert(Query::Catalog);
         }
         wanted
     }
@@ -1102,7 +1166,9 @@ impl App {
                     self.screens.push(Screen::Task(view));
                 }
             }
-            Action::Delete if self.home().view == View::Catalog => self.ask_delete(),
+            Action::Delete if matches!(self.home().view, View::Catalog | View::Connections) => {
+                self.ask_delete();
+            }
             Action::Delete => {
                 if let Some(task_id) = self.selected_task() {
                     self.ask(Operation::DeleteTask { task_id });
@@ -1117,6 +1183,19 @@ impl App {
                 }
             }
             Action::Rename | Action::Edit | Action::Move => self.ask_catalog(action),
+            Action::Connect | Action::ConnectInBrowser => {
+                if self.offered(capability::CATALOG_MANAGE) {
+                    let method = if action == Action::Connect {
+                        Method::Device
+                    } else {
+                        Method::Browser
+                    };
+                    self.prompt = Some(Prompt::Input {
+                        purpose: Purpose::Connect(method, self.connect_owner()),
+                        text: connect::PROVIDER.to_owned(),
+                    });
+                }
+            }
             Action::NewTask | Action::Import => {
                 let Some(repository) = self.target_repository() else {
                     self.say("narrow to one repository first: :repo <name>", true);
@@ -1250,22 +1329,54 @@ impl App {
                     return vec![Effect::Follow];
                 }
             }
-            Action::Input(_) | Action::Erase | Action::Submit | Action::Complete => {}
+            Action::Input(_)
+            | Action::Erase
+            | Action::Submit
+            | Action::Complete
+            | Action::OpenPage => {}
         }
         Vec::new()
     }
 
-    /// The catalog row selected, if the catalog shows.
+    /// The catalog row selected, if the catalog shows, or the selected
+    /// connection's.
     pub fn selected_node(&self) -> Option<Node> {
         let Screen::Home(home) = self.screen() else {
             return None;
         };
-        if home.view != View::Catalog {
+        match home.view {
+            View::Catalog => {
+                let rows = self.catalog_rows();
+                let at = home.catalog.index(rows.iter().map(|row| row.node));
+                rows.get(at).map(|row| row.node)
+            }
+            View::Connections => self
+                .selected_connection()
+                .map(|connection| Node::Connection(connection.id)),
+            _ => None,
+        }
+    }
+
+    /// The connection selected, if the connections show.
+    pub fn selected_connection(&self) -> Option<&ConnectionResponse> {
+        let Screen::Home(home) = self.screen() else {
+            return None;
+        };
+        if home.view != View::Connections {
             return None;
         }
-        let rows = self.catalog_rows();
-        let at = home.catalog.index(rows.iter().map(|row| row.node));
-        rows.get(at).map(|row| row.node)
+        let connections = self.store.catalog()?.connections_by_name();
+        let at = home
+            .connections
+            .index(connections.iter().map(|connection| connection.id));
+        connections.get(at).copied()
+    }
+
+    /// Whose a new connection is unless the operator names an owner: the
+    /// selected row's, else the project in scope.
+    fn connect_owner(&self) -> Option<Node> {
+        self.selected_node()
+            .or_else(|| self.scope.project.map(Node::Project))
     }
 
     /// The catalog's rows, as shown.
@@ -1415,6 +1526,9 @@ impl App {
     }
 
     fn prompted(&mut self, action: Action) -> Vec<Effect> {
+        if matches!(self.prompt, Some(Prompt::Authorize(_))) {
+            return self.authorizing(action);
+        }
         if action == Action::Complete {
             self.complete_command();
             return Vec::new();
@@ -1659,6 +1773,18 @@ impl App {
                     _ => {}
                 }
             }
+            Purpose::Connect(method, owner) => {
+                let parsed = match self.store.catalog() {
+                    Some(catalog) => connect::parse(text, owner, catalog),
+                    None => Err("the catalog is still loading".to_owned()),
+                };
+                match parsed {
+                    Ok((name, owner)) => {
+                        return self.authorize(Authorization::new(method, owner, name));
+                    }
+                    Err(error) => self.say(&error, true),
+                }
+            }
             Purpose::Approve(change_id) | Purpose::Reject(change_id) => {
                 let note = (!text.is_empty()).then(|| text.to_owned());
                 self.ask(if matches!(purpose, Purpose::Approve(_)) {
@@ -1692,6 +1818,25 @@ impl App {
             "log" if argument == "task" => Action::FullLog,
             "retry" => Action::Retry,
             "reconnect" => Action::Reconnect,
+            "connect" | "connect-browser" => {
+                let action = if name == "connect" {
+                    Action::Connect
+                } else {
+                    Action::ConnectInBrowser
+                };
+                if argument.is_empty() {
+                    return self.act(action);
+                }
+                if !self.offered(capability::CATALOG_MANAGE) {
+                    return Vec::new();
+                }
+                let method = if name == "connect" {
+                    Method::Device
+                } else {
+                    Method::Browser
+                };
+                return self.submitted(Purpose::Connect(method, self.connect_owner()), argument);
+            }
             "filter" => {
                 return self.submitted(Purpose::Filter, argument);
             }
@@ -1801,7 +1946,7 @@ impl App {
                     .selected_task()
                     .map(|id| Screen::Task(TaskView::new(id))),
                 // The catalog scopes instead; see `Action::Open`.
-                Pane::Catalog => None,
+                Pane::Catalog | Pane::Connections => None,
                 // A dead letter about a change opens the change, if known.
                 Pane::DeadLetters => {
                     let dead = self.selected_dead_letter_row(home)?;
@@ -1831,6 +1976,10 @@ impl App {
     /// selected task's, or the change's on a change screen.
     fn copyable(&self, commit: bool) -> Option<String> {
         match self.screen() {
+            Screen::Home(home) if home.pane == Pane::Connections => self
+                .selected_connection()
+                .filter(|_| !commit)
+                .map(|connection| connection.id.0.to_string()),
             Screen::Home(_) | Screen::Task(_) | Screen::Lease(_) => {
                 let id = self.selected_task()?;
                 if !commit {
@@ -2252,6 +2401,7 @@ impl App {
                 Pane::Log => home.log.move_by(delta, &keys.log),
                 Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
                 Pane::Catalog => home.catalog.move_by(delta, &keys.catalog),
+                Pane::Connections => home.connections.move_by(delta, &keys.connections),
                 Pane::Tasks => {
                     home.tasks.move_by(delta, tasks);
                     // Reaching the end of the loaded tasks loads the next page.
@@ -2312,6 +2462,13 @@ impl App {
                     home.log.settle(&keys.log);
                     home.dead_letters.settle(&keys.dead_letters);
                     home.catalog.settle(&keys.catalog);
+                    if let Some(id) = home.arriving
+                        && keys.connections.contains(&id)
+                    {
+                        home.connections.select(id);
+                        home.arriving = None;
+                    }
+                    home.connections.settle(&keys.connections);
                 }
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
@@ -2358,7 +2515,181 @@ impl App {
                 .map(|dead| dead.id)
                 .collect(),
             catalog: self.catalog_rows().iter().map(|row| row.node).collect(),
+            connections: self
+                .store
+                .catalog()
+                .map(|catalog| {
+                    catalog
+                        .connections_by_name()
+                        .iter()
+                        .map(|connection| connection.id)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
+    }
+
+    /// Shows the authorization dialog and asks the runtime to begin.
+    fn authorize(&mut self, authorization: Authorization) -> Vec<Effect> {
+        let effect = Effect::Authorize {
+            method: authorization.method,
+            owner: authorization.owner.clone(),
+            name: authorization.name.clone(),
+        };
+        self.prompt = Some(Prompt::Authorize(Box::new(authorization)));
+        vec![effect]
+    }
+
+    /// The keys of the authorization dialog: open the page again, copy the
+    /// code, start again after a failure, or stop.
+    fn authorizing(&mut self, action: Action) -> Vec<Effect> {
+        let Some(Prompt::Authorize(authorization)) = &self.prompt else {
+            return Vec::new();
+        };
+        match action {
+            Action::Cancel => {
+                let browser = authorization.method == Method::Browser;
+                self.prompt = None;
+                self.say("stopped connecting", false);
+                // A device authorization just expires on the API.
+                if browser {
+                    return vec![Effect::CancelBrowser];
+                }
+            }
+            Action::Input('o') | Action::OpenPage => {
+                if let Some(url) = authorization.url() {
+                    return vec![Effect::Open(url.clone())];
+                }
+            }
+            Action::Input('y') => {
+                if let Some(text) = authorization.copyable() {
+                    self.say(&format!("copied {text}"), false);
+                    return vec![Effect::Copy(text)];
+                }
+            }
+            Action::Input('r') if matches!(authorization.stage, Stage::Failed(_)) => {
+                let again = Authorization::new(
+                    authorization.method,
+                    authorization.owner.clone(),
+                    authorization.name.clone(),
+                );
+                return self.authorize(again);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// The authorization in progress, if it uses `method`.
+    fn authorization(&mut self, method: Method) -> Option<&mut Authorization> {
+        match &mut self.prompt {
+            Some(Prompt::Authorize(authorization)) if authorization.method == method => {
+                Some(authorization)
+            }
+            _ => None,
+        }
+    }
+
+    /// Shows the code, copies it, and opens the page to type it on.
+    fn device_started(
+        &mut self,
+        result: Result<DeviceAuthorizationResponse, ApiError>,
+    ) -> Vec<Effect> {
+        let now = self.now;
+        let Some(authorization) = self
+            .authorization(Method::Device)
+            .filter(|authorization| authorization.stage == Stage::Starting)
+        else {
+            return Vec::new();
+        };
+        match result {
+            Ok(device) => {
+                let effects = vec![
+                    Effect::Copy(device.user_code.clone()),
+                    Effect::Open(device.verification_uri.clone()),
+                ];
+                authorization.device_started(device, now);
+                effects
+            }
+            Err(error) => {
+                authorization.stage = Stage::Failed(error.message);
+                Vec::new()
+            }
+        }
+    }
+
+    fn device_polled(
+        &mut self,
+        id: Uuid,
+        result: Result<DeviceAuthorizationPollResponse, ApiError>,
+    ) -> Vec<Effect> {
+        let now = self.now;
+        let Some(authorization) = self
+            .authorization(Method::Device)
+            .filter(|authorization| authorization.device_id() == Some(id))
+        else {
+            return Vec::new();
+        };
+        match result {
+            Ok(poll) if poll.status == DevicePollStatus::Completed => {
+                return match poll.connection {
+                    Some(connection) => self.connected(Ok(connection)),
+                    None => {
+                        authorization.stage = Stage::Failed(
+                            "the authorization completed without a connection".to_owned(),
+                        );
+                        Vec::new()
+                    }
+                };
+            }
+            Ok(poll) => authorization.polled(Some(poll.interval), now),
+            // The API was out of reach: ask again later, the code still runs.
+            Err(error) if error.retryable => authorization.polled(None, now),
+            Err(error) => authorization.stage = Stage::Failed(error.message),
+        }
+        Vec::new()
+    }
+
+    /// Waits for the browser to come back, and opens the provider's page.
+    fn browser_started(&mut self, authorization_url: Url) -> Vec<Effect> {
+        let expires_at = self.now + Duration::seconds(connect::BROWSER_WAIT_SECONDS);
+        let Some(authorization) = self
+            .authorization(Method::Browser)
+            .filter(|authorization| authorization.stage == Stage::Starting)
+        else {
+            return Vec::new();
+        };
+        authorization.stage = Stage::Browser {
+            authorization_url: authorization_url.clone(),
+            expires_at,
+        };
+        vec![Effect::Open(authorization_url)]
+    }
+
+    /// Closes the dialog on the connection made, and selects it once listed.
+    fn connected(&mut self, result: Result<ConnectionResponse, String>) -> Vec<Effect> {
+        match result {
+            Ok(connection) => {
+                if matches!(self.prompt, Some(Prompt::Authorize(_))) {
+                    self.prompt = None;
+                }
+                self.say(
+                    &format!(
+                        "connected {} ({})",
+                        connection.name,
+                        connection.provider.as_str()
+                    ),
+                    false,
+                );
+                self.store.invalidate([Query::Catalog]);
+                self.home_mut().arriving = Some(connection.id);
+            }
+            Err(error) => match self.authorization(Method::Browser) {
+                Some(authorization) => authorization.stage = Stage::Failed(error),
+                None => self.say(&error, true),
+            },
+        }
+        Vec::new()
     }
 
     fn say(&mut self, text: &str, error: bool) {
@@ -2381,6 +2712,7 @@ struct HomeKeys {
     log: Vec<ChangeLogEntryId>,
     dead_letters: Vec<Uuid>,
     catalog: Vec<Node>,
+    connections: Vec<ConnectionId>,
 }
 
 /// The reads the confirm dialog of `operation` shows.
@@ -2577,19 +2909,22 @@ mod tests {
     use chrono::{Duration, TimeZone, Utc};
     use magentos_client::ApiError;
     use magentos_contracts::{
-        ChangeKind, Detachment, MeResponse, MoveReport, Principal, ProjectOwner, ResourceKind,
-        ResourceTreeNode, ResourceTreeResponse, TaskListItem, capability,
+        ChangeKind, ConnectionOwner, Detachment, MeResponse, MoveReport, Mrn, Principal,
+        ProjectOwner, ResourceKind, ResourceTreeNode, ResourceTreeResponse, TaskListItem,
+        capability,
     };
     use magentos_ops::{NewResource, Operation};
+    use url::Url;
     use uuid::Uuid;
 
     use super::{
-        App, ChangeFocus, ChangeView, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Screen, StreamEvent,
-        StreamStatus,
+        App, ChangeFocus, ChangeView, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Purpose, Screen,
+        StreamEvent, StreamStatus,
     };
     use crate::core::{
         action::{Action, Mode, View},
         catalog::Node,
+        connect::{Authorization, Method, Stage},
         fixtures::{
             catalog, change, dead_letter, diff, entry, head, integration, issue, project,
             project_agent, repository, task,
@@ -3790,5 +4125,218 @@ mod tests {
             ))
             .as_deref()
         );
+    }
+
+    fn in_connections() -> App {
+        let mut app = in_catalog();
+        press(&mut app, &[Action::Show(View::Connections)]);
+        app
+    }
+
+    fn authorizing(app: &App) -> &Authorization {
+        match &app.prompt {
+            Some(Prompt::Authorize(authorization)) => authorization,
+            other => panic!("no authorization dialog: {other:?}"),
+        }
+    }
+
+    fn device_code() -> magentos_contracts::DeviceAuthorizationResponse {
+        magentos_contracts::DeviceAuthorizationResponse {
+            id: Uuid::from_u128(77),
+            user_code: "WDJB-MJHT".to_owned(),
+            verification_uri: "https://github.com/login/device".parse().unwrap(),
+            expires_in: 900,
+            interval: 5,
+        }
+    }
+
+    /// A connection named `name` of organisation `acme`, as the API returns it.
+    fn made(name: &str) -> magentos_contracts::ConnectionResponse {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(70), "mrn": Mrn::new("connection", Uuid::from_u128(70)),
+            "owner": {"owner_type": "organization", "owner_id": catalog().organizations[0].id},
+            "provider": "github", "auth_method": "o_auth", "provider_config": {},
+            "name": name, "status": "active", "created_at": app(&[], Vec::new()).now,
+        }))
+        .unwrap()
+    }
+
+    fn polls(effects: &[Effect]) -> usize {
+        effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::PollDevice(_)))
+            .count()
+    }
+
+    #[test]
+    fn c_on_a_catalog_row_connects_its_owner_by_device_code() {
+        let mut app = in_catalog();
+        let app_project = catalog().projects[0].id;
+        select(&mut app, "app");
+
+        let effects = type_in(&mut app, Action::Connect, "gh-web");
+
+        assert!(effects.contains(&Effect::Authorize {
+            method: Method::Device,
+            owner: ConnectionOwner::Project(app_project),
+            name: "gh-web".to_owned(),
+        }));
+        assert_eq!(authorizing(&app).stage, Stage::Starting);
+        assert_eq!(app.mode(), Mode::Prompt);
+    }
+
+    #[test]
+    fn connecting_needs_the_catalog_capability() {
+        let mut app = in_catalog();
+        app.store.seed(
+            Query::Me,
+            Answer::Me(MeResponse {
+                principal: Principal::Operator { label: None },
+                server_version: "1.7.0".to_owned(),
+                capabilities: Vec::new(),
+            }),
+        );
+
+        press(&mut app, &[Action::Connect]);
+
+        assert!(app.prompt.is_none());
+        assert!(app.toast.as_ref().unwrap().error);
+    }
+
+    #[test]
+    fn the_device_code_is_copied_its_page_opened_and_polled_on_the_clock() {
+        let mut app = in_connections();
+        type_in(&mut app, Action::Connect, "github in user alice");
+        assert_eq!(
+            authorizing(&app).owner,
+            ConnectionOwner::User(catalog().users[0].id)
+        );
+        let start = app.now;
+        let at = |seconds| Msg::Tick(start + Duration::seconds(seconds));
+
+        let effects = app.update(Msg::DeviceStarted(Ok(device_code())));
+        assert!(effects.contains(&Effect::Copy("WDJB-MJHT".to_owned())));
+        assert!(effects.contains(&Effect::Open(
+            "https://github.com/login/device".parse().unwrap()
+        )));
+
+        assert_eq!(polls(&app.update(at(4))), 0, "not before the interval");
+        assert_eq!(polls(&app.update(at(5))), 1);
+        assert_eq!(polls(&app.update(at(6))), 0, "one poll at a time");
+
+        app.update(Msg::DevicePolled {
+            id: Uuid::from_u128(77),
+            result: Ok(magentos_contracts::DeviceAuthorizationPollResponse {
+                status: magentos_contracts::DevicePollStatus::SlowDown,
+                interval: 10,
+                connection: None,
+            }),
+        });
+        assert_eq!(polls(&app.update(at(15))), 0, "slowed down");
+        assert_eq!(polls(&app.update(at(16))), 1);
+    }
+
+    #[test]
+    fn a_completed_authorization_closes_the_dialog_and_selects_the_connection() {
+        let mut app = in_connections();
+        type_in(&mut app, Action::Connect, "zeta");
+        app.update(Msg::DeviceStarted(Ok(device_code())));
+
+        let effects = app.update(Msg::DevicePolled {
+            id: Uuid::from_u128(77),
+            result: Ok(magentos_contracts::DeviceAuthorizationPollResponse {
+                status: magentos_contracts::DevicePollStatus::Completed,
+                interval: 5,
+                connection: Some(made("zeta")),
+            }),
+        });
+
+        assert!(app.prompt.is_none());
+        assert_eq!(app.toast.as_ref().unwrap().text, "connected zeta (github)");
+        assert!(fetched(&effects).contains(&Query::Catalog));
+
+        let mut listed = catalog();
+        listed.connections.push(made("zeta"));
+        app.store
+            .seed(Query::Catalog, Answer::Catalog(Box::new(listed)));
+        app.update(Msg::Tick(app.now));
+        assert_eq!(
+            app.selected_connection()
+                .map(|connection| connection.name.as_str()),
+            Some("zeta")
+        );
+    }
+
+    #[test]
+    fn a_refused_authorization_can_start_again() {
+        let mut app = in_connections();
+        type_in(&mut app, Action::Connect, "zeta");
+
+        app.update(Msg::DeviceStarted(Err(ApiError::validation(
+            "Device Flow is disabled for this OAuth App",
+        ))));
+        assert_eq!(
+            authorizing(&app).stage,
+            Stage::Failed("Device Flow is disabled for this OAuth App".to_owned())
+        );
+
+        let effects = press(&mut app, &[Action::Input('r')]);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Authorize { name, .. }, ..] if name == "zeta"
+        ));
+        assert_eq!(authorizing(&app).stage, Stage::Starting);
+    }
+
+    #[test]
+    fn the_browser_flow_opens_its_page_and_stopping_it_frees_the_port() {
+        let mut app = in_connections();
+        let acme = catalog().organizations[0].id;
+
+        // The selected connection's owner, under the name offered.
+        let effects = press(&mut app, &[Action::ConnectInBrowser, Action::Submit]);
+        assert!(effects.contains(&Effect::Authorize {
+            method: Method::Browser,
+            owner: ConnectionOwner::Organization(acme),
+            name: "github".to_owned(),
+        }));
+
+        let page: Url = "https://github.com/login/oauth/authorize?state=s"
+            .parse()
+            .unwrap();
+        let effects = app.update(Msg::BrowserStarted(page.clone()));
+        assert!(effects.contains(&Effect::Open(page.clone())));
+        assert_eq!(
+            press(&mut app, &[Action::Input('y')]).first(),
+            Some(&Effect::Copy(page.to_string()))
+        );
+
+        let effects = press(&mut app, &[Action::Cancel]);
+        assert!(effects.contains(&Effect::CancelBrowser));
+        assert!(app.prompt.is_none());
+    }
+
+    #[test]
+    fn the_connections_view_renames_and_deletes_the_selected_connection() {
+        let mut app = in_connections();
+        let id = catalog().connections[0].id;
+
+        press(&mut app, &[Action::Rename]);
+        assert!(matches!(
+            app.prompt,
+            Some(Prompt::Input {
+                purpose: Purpose::Rename(Node::Connection(renamed)),
+                ..
+            }) if renamed == id
+        ));
+
+        press(&mut app, &[Action::Cancel, Action::Delete]);
+        assert!(matches!(
+            app.prompt.as_ref(),
+            Some(Prompt::Confirm { operation, .. }) if matches!(
+                **operation,
+                Operation::Delete { resource: ResourceKind::Connection, .. }
+            )
+        ));
     }
 }

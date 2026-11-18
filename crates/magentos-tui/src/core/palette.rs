@@ -1,9 +1,11 @@
 //! What the command line understands, and how `tab` completes it.
 
 /// The palette's commands; each view is also a command, by its name.
-pub const COMMANDS: [&str; 26] = [
+pub const COMMANDS: [&str; 28] = [
     "all",
     "approve",
+    "connect",
+    "connect-browser",
     "delete",
     "depend",
     "disable",

@@ -1,21 +1,23 @@
 //! `magentos agents enroll`: an agent ready to work in this working copy, in
-//! one command. It composes existing routes and needs the operator token.
+//! one command, or a numbered pool of them for `magentos run`. It composes
+//! existing routes and needs the operator token.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args as ClapArgs;
 use magentos_contracts::{
     AgentResponse, CreateAgentRequest, IssueAgentTokenRequest, ProjectId, UpdateAgentRequest,
     validate_create_agent,
 };
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
     client::{ApiClient, derived_key, idempotency_key, parse_lifetime},
     error::CliError,
     workspace::{
-        ProjectFile, TOKEN_VARIABLE, ensure_git_ignored, is_tracked, set_env_variable,
-        write_mcp_config,
+        AGENTS_DIR, AgentFile, IGNORED_DIRS, ProjectFile, TOKEN_VARIABLE, ensure_git_ignored,
+        is_tracked, set_env_variable, write_mcp_config,
     },
 };
 
@@ -26,8 +28,13 @@ const DEFAULT_TTL: &str = "8h";
 #[derive(ClapArgs)]
 pub(crate) struct Args {
     /// Agent name, unique within the project, such as `claude-1`. An agent
-    /// of that name is reused; otherwise it is created.
+    /// of that name is reused; otherwise it is created. With `--count`, the
+    /// prefix of the numbered names.
     name: String,
+    /// Enrol `<name>-1` to `<name>-N` for `magentos run`, leaving `.env` and
+    /// `.mcp.json` alone.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=32))]
+    count: Option<u32>,
     /// Project the agent works in; defaults to the one `magentos init`
     /// recorded in `.magentos/project.json`.
     #[arg(long)]
@@ -41,13 +48,13 @@ pub(crate) struct Args {
     /// How long the token works, such as `8h`, `30m`, or `2d`.
     #[arg(long, default_value = DEFAULT_TTL, value_parser = parse_lifetime)]
     ttl: u32,
-    /// Working copy to write `.env` and `.mcp.json` into.
+    /// Working copy to write the agent files, `.env`, and `.mcp.json` into.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
 }
 
-/// Finds or creates the agent, issues it a token that expires, and writes the
-/// files a harness needs.
+/// Finds or creates the agents, issues each a token that expires, and writes
+/// the files the runner and a harness need.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
     let project_id = match args.project_id {
         Some(id) => ProjectId(id),
@@ -59,58 +66,106 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
                 )
             })?,
     };
-    let request = CreateAgentRequest {
-        name: args.name,
-        harness: args.harness,
-        model: args.model,
+    let names = match args.count {
+        None => vec![args.name],
+        Some(count) => (1..=count).map(|n| format!("{}-{n}", args.name)).collect(),
     };
-    validate_create_agent(&request)?;
+    let requests = names
+        .into_iter()
+        .map(|name| CreateAgentRequest {
+            name,
+            harness: args.harness.clone(),
+            model: args.model.clone(),
+        })
+        .collect::<Vec<_>>();
+    for request in &requests {
+        validate_create_agent(request)?;
+    }
+    // A single agent is also the one a harness started by hand uses, through
+    // `.env` and `.mcp.json`; a pool of agents is for `magentos run` only.
+    let manual = args.count.is_none();
     // Checked before a token exists: ignoring a tracked file does not stop
     // Git from committing it, so the token would leave with the next push.
-    if is_tracked(&args.dir, ".env") {
-        return Err(CliError::Context(
-            ".env is tracked by Git, so the token would be committed; run              `git rm --cached .env`, commit that, then enroll again"
-                .to_owned(),
-        ));
+    for file in [".env", AGENTS_DIR] {
+        if (file != ".env" || manual) && is_tracked(&args.dir, file) {
+            return Err(CliError::Context(format!(
+                "{file} is tracked by Git, so a token would be committed; run \
+                 `git rm -r --cached {file}`, commit that, then enroll again"
+            )));
+        }
+    }
+    // Ignored before a token lands in them, so a failed write cannot leave a
+    // secret in a file Git would pick up.
+    let mut ignored = Vec::new();
+    for entry in IGNORED_DIRS.into_iter().chain(manual.then_some(".env")) {
+        if ensure_git_ignored(&args.dir, entry)? {
+            ignored.push(entry);
+        }
     }
     let api = client.api();
-
-    let agent = agent(client, project_id, request).await?;
-    let token = api
-        .issue_agent_token(
-            agent.id,
-            &IssueAgentTokenRequest {
-                expires_in_seconds: Some(args.ttl),
-            },
-            // A fresh key: a replay would not carry the secret again.
-            &idempotency_key(None, "agent-enroll-token"),
-        )
-        .await?;
-    let secret = token.token.ok_or_else(|| {
-        CliError::Context("the API returned the token without its secret".to_owned())
-    })?;
-
     let api_url = api.base_url().clone();
-    let env_file = args.dir.join(".env");
-    // Ignored before the token lands in it, so a failed write cannot leave
-    // the secret in a file Git would pick up.
-    let ignored = ensure_git_ignored(&args.dir, ".env")?;
-    set_env_variable(&env_file, TOKEN_VARIABLE, &secret)?;
+
+    for request in requests {
+        let agent = agent(client, project_id, request).await?;
+        let token = api
+            .issue_agent_token(
+                agent.id,
+                &IssueAgentTokenRequest {
+                    expires_in_seconds: Some(args.ttl),
+                },
+                // A fresh key: a replay would not carry the secret again.
+                &idempotency_key(None, "agent-enroll-token"),
+            )
+            .await?;
+        let secret = token.token.ok_or_else(|| {
+            CliError::Context("the API returned the token without its secret".to_owned())
+        })?;
+
+        println!("Agent {} ({}) is enrolled.", agent.name, agent.id.0);
+        if let Some(expires_at) = token.expires_at {
+            println!("Its token {}… works until {expires_at}.", token.prefix);
+        }
+        if AgentFile::path(&args.dir, &agent.name).is_some() {
+            let file = AgentFile {
+                api_url: api_url.clone(),
+                agent_id: agent.id,
+                name: agent.name.clone(),
+                harness: agent.harness.clone(),
+                model: agent.model.clone(),
+                token: secret.clone(),
+                token_expires_at: token.expires_at.map(|at| at.to_rfc3339()),
+            };
+            let path = file.write(&args.dir)?;
+            println!("Wrote it to {} for `magentos run`.", path.display());
+        } else {
+            println!(
+                "Its name is not a plain file name (letters, digits, `.`, `_`, `-`), \
+                 so `magentos run` cannot start it."
+            );
+        }
+        if manual {
+            write_manual_files(&args.dir, &api_url, &secret)?;
+        }
+    }
+    for entry in ignored {
+        println!("Added {entry} to .gitignore.");
+    }
+    Ok(())
+}
+
+/// Writes the token to `.env` and the MCP configuration to `.mcp.json`, for a
+/// harness started by hand.
+fn write_manual_files(dir: &Path, api_url: &Url, secret: &str) -> Result<(), CliError> {
+    let env_file = dir.join(".env");
+    set_env_variable(&env_file, TOKEN_VARIABLE, secret)?;
     set_env_variable(
         &env_file,
         "MAGENTOS_API_URL",
         api_url.as_str().trim_end_matches('/'),
     )?;
-    let mcp = write_mcp_config(&args.dir, &api_url)?;
+    let mcp = write_mcp_config(dir, api_url)?;
 
-    println!("Agent {} ({}) is enrolled.", agent.name, agent.id.0);
-    if let Some(expires_at) = token.expires_at {
-        println!("Its token {}… works until {expires_at}.", token.prefix);
-    }
     println!("Wrote {TOKEN_VARIABLE} to {}.", env_file.display());
-    if ignored {
-        println!("Added .env to .gitignore.");
-    }
     println!(
         "Wrote the magentos server to {}; it reads ${{{TOKEN_VARIABLE}}}, so it can be committed.",
         mcp.display()

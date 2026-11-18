@@ -378,9 +378,17 @@ the operator token. It reuses the project's agent of that name, or creates it
 `.gitignore` if missing, and the `magentos` server in `.mcp.json`, which
 reads `${MAGENTOS_TOKEN}` and so can be committed. The project comes from
 `--project-id`, or from `.magentos/project.json` written by `magentos init`.
+It also writes `.magentos/agents/<name>.env` (mode 0600 on Unix): the API URL,
+the agent's ID, name, harness, and model, its token, and the token's expiry,
+which is what `magentos run` reads to start that agent. `--count N` enrols
+`<name>-1` to `<name>-N` for the runner and leaves `.env` and `.mcp.json`
+alone. Names that are not plain file names (letters, digits, `.`, `_`, `-`) get
+no agent file. `.magentos/agents/`, `.magentos/runs/`, and
+`.magentos/worktrees/` are added to `.gitignore`.
 Each run issues a new token; revoke the old ones with `agents tokens revoke`.
-It refuses, before issuing anything, when Git tracks `.env`: ignoring a tracked
-file does not keep it out of the next commit.
+It refuses, before issuing anything, when Git tracks `.env` or
+`.magentos/agents/`: ignoring a tracked file does not keep it out of the next
+commit.
 The web console's Agents page offers the same as **Enroll agent**.
 
 The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line

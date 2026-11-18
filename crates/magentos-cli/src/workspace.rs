@@ -3,14 +3,16 @@
 //! configuration a harness reads.
 //!
 //! `.magentos/project.json` and `.mcp.json` hold no secret and can be
-//! committed. The token lives only in `.env`, which is kept git-ignored.
+//! committed. Tokens live only in `.env` and in the agent files of
+//! `.magentos/agents/`, which are kept git-ignored with the runner's own
+//! directories.
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-use magentos_contracts::{ConnectionId, OrganizationId, ProjectId, RepositoryId};
+use magentos_contracts::{AgentId, ConnectionId, OrganizationId, ProjectId, RepositoryId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -21,6 +23,85 @@ use crate::error::CliError;
 pub(crate) const PROJECT_FILE: &str = ".magentos/project.json";
 /// Variable of `.env` that carries the agent token.
 pub(crate) const TOKEN_VARIABLE: &str = "MAGENTOS_TOKEN";
+/// Directory, relative to the working copy, of one credentials file per
+/// enrolled agent: the agents `magentos run` can start.
+pub(crate) const AGENTS_DIR: &str = ".magentos/agents";
+/// Directories of the working copy that hold secrets or runner state, never
+/// to be committed.
+pub(crate) const IGNORED_DIRS: [&str; 3] = [
+    ".magentos/agents/",
+    ".magentos/runs/",
+    ".magentos/worktrees/",
+];
+
+/// One enrolled agent and its token, as `magentos run` reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AgentFile {
+    /// API the agent belongs to.
+    pub(crate) api_url: Url,
+    /// The agent, so a runner can recognise the leases it holds.
+    pub(crate) agent_id: AgentId,
+    /// Its name, also the file's name.
+    pub(crate) name: String,
+    /// Program that drives its model, which selects the runner's harness.
+    pub(crate) harness: Option<String>,
+    /// Model the harness runs.
+    pub(crate) model: Option<String>,
+    /// The agent token.
+    pub(crate) token: String,
+    /// When the token stops working, as RFC 3339; absent when it never expires.
+    pub(crate) token_expires_at: Option<String>,
+}
+
+impl AgentFile {
+    /// Where the file of agent `name` lives in `dir`, or `None` when the name
+    /// is not a safe file name.
+    pub(crate) fn path(dir: &Path, name: &str) -> Option<PathBuf> {
+        is_file_name(name).then(|| dir.join(AGENTS_DIR).join(format!("{name}.env")))
+    }
+
+    /// Writes the file, readable by its owner only, and returns its path.
+    pub(crate) fn write(&self, dir: &Path) -> Result<PathBuf, CliError> {
+        let path = Self::path(dir, &self.name)
+            .ok_or_else(|| CliError::Context(format!("{:?} cannot name a file", self.name)))?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut contents = String::new();
+        for (name, value) in self.variables() {
+            if let Some(value) = value {
+                contents.push_str(&format!("{name}={value}\n"));
+            }
+        }
+        write_private(&path, &contents)?;
+        Ok(path)
+    }
+
+    fn variables(&self) -> [(&'static str, Option<String>); 7] {
+        [
+            (
+                "MAGENTOS_API_URL",
+                Some(self.api_url.as_str().trim_end_matches('/').to_owned()),
+            ),
+            ("MAGENTOS_AGENT_ID", Some(self.agent_id.0.to_string())),
+            ("MAGENTOS_AGENT_NAME", Some(self.name.clone())),
+            ("MAGENTOS_AGENT_HARNESS", self.harness.clone()),
+            ("MAGENTOS_AGENT_MODEL", self.model.clone()),
+            (TOKEN_VARIABLE, Some(self.token.clone())),
+            ("MAGENTOS_TOKEN_EXPIRES_AT", self.token_expires_at.clone()),
+        ]
+    }
+}
+
+/// Whether `name` can be a file name on every platform without escaping:
+/// letters, digits, `.`, `_`, and `-`, not starting with `.`.
+pub(crate) fn is_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character))
+}
 
 /// The Magentos resources a working copy is bound to.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -291,6 +372,51 @@ mod tests {
         assert_eq!(env["MAGENTOS_API_URL"], "http://localhost:8080");
         assert!(with_magentos_server("[1]", &url).is_err());
         assert!(with_magentos_server(r#"{"mcpServers":[]}"#, &url).is_err());
+    }
+
+    #[test]
+    fn an_agent_file_is_private_and_skips_absent_values() {
+        let dir = dir();
+        let file = AgentFile {
+            api_url: "http://localhost:8080/".parse().unwrap(),
+            agent_id: AgentId(uuid::Uuid::nil()),
+            name: "claude-1".to_owned(),
+            harness: Some("claude-code".to_owned()),
+            model: None,
+            token: "mag_x".to_owned(),
+            token_expires_at: None,
+        };
+
+        let path = file.write(&dir).unwrap();
+
+        assert_eq!(path, dir.join(".magentos/agents/claude-1.env"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "MAGENTOS_API_URL=http://localhost:8080\n\
+             MAGENTOS_AGENT_ID=00000000-0000-0000-0000-000000000000\n\
+             MAGENTOS_AGENT_NAME=claude-1\n\
+             MAGENTOS_AGENT_HARNESS=claude-code\n\
+             MAGENTOS_TOKEN=mag_x\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn only_plain_names_make_agent_files() {
+        for name in ["claude-1", "qwen3.coder_30b"] {
+            assert!(is_file_name(name), "{name}");
+        }
+        for name in ["", ".hidden", "a/b", "a b", "..", "é"] {
+            assert!(!is_file_name(name), "{name}");
+        }
+        assert_eq!(AgentFile::path(Path::new("."), "a/b"), None);
     }
 
     #[test]

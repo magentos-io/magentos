@@ -1758,6 +1758,7 @@ dependencies = [
  "chrono",
  "magentos-client",
  "magentos-contracts",
+ "nix 0.31.3",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

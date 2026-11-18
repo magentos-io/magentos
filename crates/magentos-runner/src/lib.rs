@@ -10,8 +10,13 @@
 //! It talks to Magentos only through [`magentos_client`] and never touches the
 //! database.
 
+pub mod activity;
+pub mod checks;
 pub mod config;
+pub mod git;
+pub mod harness;
 pub mod lease;
 pub mod presets;
+pub mod process;
 pub mod prompt;
 pub mod retry;

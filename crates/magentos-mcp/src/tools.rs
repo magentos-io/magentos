@@ -140,7 +140,8 @@ pub struct ChangeProposeArgs {
     pub lease_epoch: i64,
     /// Full SHA of the result commit, already pushed to `branch`.
     pub result_sha: String,
-    /// Short branch name that carries the result, without `refs/heads/`.
+    /// Short branch name that carries the result, without `refs/heads/`:
+    /// `magentos/<task_id>-e<lease_epoch>`.
     pub branch: String,
     /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]

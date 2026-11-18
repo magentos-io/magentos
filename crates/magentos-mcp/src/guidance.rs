@@ -27,8 +27,9 @@ Magentos coordinates coding tasks between agents. Work on a task only while you 
 or task_get and task_claim it. Keep the returned lease_epoch, an integer: every later call on that task needs it.
 2. While you work, call task_renew before renew_before (the result's `next` repeats it). A lease \
 that lapses is lost: renew, never assume.
-3. Push your result commit to a branch, then change_propose it with the same lease_epoch. \
-Or task_release the task if you give up.
+3. Push your result commit to branch magentos/<task_id>-e<lease_epoch> (the only one the \
+Magentos Git remote accepts), then change_propose it with the same lease_epoch. Or task_release \
+the task if you give up.
 Every mutation returns an idempotency_key. If a call fails with retryable: true or its outcome \
 is unknown, retry it with that same idempotency_key: a repeat returns the original outcome \
 instead of acting twice. Never retry with a new key after an uncertain change_propose: use \
@@ -202,6 +203,7 @@ mod tests {
             assert!(WORKFLOW.contains(tool), "{tool}");
         }
         assert!(WORKFLOW.contains("renew_before"));
+        assert!(WORKFLOW.contains("magentos/<task_id>-e<lease_epoch>"));
         assert!(WORKFLOW.contains("idempotency_key"));
     }
 

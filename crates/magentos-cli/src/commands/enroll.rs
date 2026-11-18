@@ -11,11 +11,11 @@ use magentos_contracts::{
 use uuid::Uuid;
 
 use crate::{
-    client::{ApiClient, idempotency_key},
+    client::{ApiClient, derived_key, idempotency_key, parse_lifetime},
     error::CliError,
     workspace::{
-        ProjectFile, TOKEN_VARIABLE, derived_key, ensure_git_ignored, is_tracked, parse_lifetime,
-        set_env_variable, write_mcp_config,
+        ProjectFile, TOKEN_VARIABLE, ensure_git_ignored, is_tracked, set_env_variable,
+        write_mcp_config,
     },
 };
 

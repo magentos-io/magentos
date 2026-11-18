@@ -22,9 +22,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    client::{ApiClient, ensure_success, idempotency_key},
+    client::{ApiClient, derived_key, ensure_success, idempotency_key},
     error::CliError,
-    workspace::{ProjectFile, derived_key},
+    workspace::ProjectFile,
 };
 
 /// Most resources of one kind read when looking one up by name: the API's cap.

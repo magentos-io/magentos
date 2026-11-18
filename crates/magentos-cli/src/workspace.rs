@@ -223,42 +223,6 @@ fn read_optional(path: &Path) -> Result<String, CliError> {
     }
 }
 
-/// The idempotency key a setup step creates `what` under, the same on every
-/// run: two runs racing on one resource create it once.
-pub(crate) fn derived_key(operation: &str, parts: &[&str]) -> String {
-    let mut key = format!("{operation}:{}", parts.join(":"));
-    // Keys are capped at 255 bytes; names are at most 200 characters, so this
-    // only trims pathological input, on a character boundary.
-    while key.len() > 255 {
-        key.pop();
-    }
-    key
-}
-
-/// Reads a lifetime such as `8h`, `30m`, `2d`, or `3600` (seconds).
-pub(crate) fn parse_lifetime(text: &str) -> Result<u32, String> {
-    let text = text.trim();
-    let (number, unit) = match text.char_indices().last() {
-        Some((index, unit)) if unit.is_ascii_alphabetic() => (&text[..index], unit),
-        _ => (text, 's'),
-    };
-    let factor = match unit {
-        's' => 1,
-        'm' => 60,
-        'h' => 3600,
-        'd' => 86_400,
-        _ => return Err(format!("unknown unit {unit:?}; use s, m, h, or d")),
-    };
-    let number: u32 = number
-        .parse()
-        .map_err(|_| format!("{text:?} is not a lifetime such as 8h, 30m, or 3600"))?;
-    match number.checked_mul(factor) {
-        Some(0) => Err("a token lifetime must be longer than zero".to_owned()),
-        Some(seconds) => Ok(seconds),
-        None => Err(format!("{text:?} is too long")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,26 +308,5 @@ mod tests {
         assert_eq!(ProjectFile::read(&dir).unwrap(), None);
         file.write(&dir).unwrap();
         assert_eq!(ProjectFile::read(&dir).unwrap(), Some(file));
-    }
-
-    #[test]
-    fn a_lifetime_reads_units_and_refuses_zero() {
-        assert_eq!(parse_lifetime("8h"), Ok(8 * 3600));
-        assert_eq!(parse_lifetime("30m"), Ok(1800));
-        assert_eq!(parse_lifetime("2d"), Ok(172_800));
-        assert_eq!(parse_lifetime("3600"), Ok(3600));
-        assert!(parse_lifetime("0h").is_err());
-        assert!(parse_lifetime("8w").is_err());
-        assert!(parse_lifetime("h").is_err());
-        assert!(parse_lifetime("99999999d").is_err());
-    }
-
-    #[test]
-    fn a_derived_key_is_stable_and_bounded() {
-        assert_eq!(
-            derived_key("init-project", &["org", "app"]),
-            derived_key("init-project", &["org", "app"])
-        );
-        assert!(derived_key("x", &[&"é".repeat(300)]).len() <= 255);
     }
 }

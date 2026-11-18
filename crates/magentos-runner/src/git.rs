@@ -31,9 +31,53 @@ pub enum GitError {
     },
 }
 
+/// The agent token a fetch or push presents to the Magentos Git proxy.
+///
+/// Each session pushes with the token of the agent that holds its lease, so
+/// the token travels with the command, through the environment: never in the
+/// command line, which other users can read, nor in `.git/config`.
+#[derive(Clone)]
+pub struct GitCredential(String);
+
+impl GitCredential {
+    /// The credential of an agent token.
+    pub fn agent_token(token: &str) -> Self {
+        Self(token.trim().to_owned())
+    }
+
+    fn apply(&self, command: &mut Command) {
+        command
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                format!("Authorization: Bearer {}", self.0),
+            );
+    }
+}
+
+impl std::fmt::Debug for GitCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("GitCredential(<redacted>)")
+    }
+}
+
 /// Runs `git args` in `dir` and returns its standard output.
 pub async fn git(dir: &Path, args: &[&str]) -> Result<String, GitError> {
-    let output = Command::new("git")
+    git_as(dir, args, None).await
+}
+
+/// [`git`], presenting `credential` to the remote when there is one.
+pub async fn git_as(
+    dir: &Path,
+    args: &[&str],
+    credential: Option<&GitCredential>,
+) -> Result<String, GitError> {
+    let mut command = Command::new("git");
+    if let Some(credential) = credential {
+        credential.apply(&mut command);
+    }
+    let output = command
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -59,7 +103,8 @@ pub struct GitRepo {
 }
 
 impl GitRepo {
-    /// The repository at `root`, pushing to and fetching from `remote`.
+    /// The repository at `root`, pushing to and fetching from `remote`, the
+    /// name of a remote or a URL.
     pub fn new(root: PathBuf, remote: String) -> Self {
         Self {
             root,
@@ -80,6 +125,9 @@ impl GitRepo {
 
     /// The remote's URL.
     pub async fn remote_url(&self) -> Result<String, GitError> {
+        if self.remote.contains("://") {
+            return Ok(self.remote.clone());
+        }
         Ok(git(&self.root, &["remote", "get-url", &self.remote])
             .await?
             .trim()
@@ -97,17 +145,26 @@ impl GitRepo {
     }
 
     /// Fetches commit `sha`, or, when the host refuses to serve a commit by
-    /// its ID, every branch of the remote.
-    pub async fn fetch_commit(&self, sha: &str) -> Result<(), GitError> {
+    /// its ID, every branch of the remote. `credential` is the session's
+    /// agent token, for the Magentos Git proxy.
+    pub async fn fetch_commit(
+        &self,
+        sha: &str,
+        credential: Option<&GitCredential>,
+    ) -> Result<(), GitError> {
         if self.has_commit(sha).await {
             return Ok(());
         }
         let _guard = self.lock.lock().await;
-        if git(&self.root, &["fetch", "--quiet", &self.remote, sha])
-            .await
-            .is_err()
+        if git_as(
+            &self.root,
+            &["fetch", "--quiet", &self.remote, sha],
+            credential,
+        )
+        .await
+        .is_err()
         {
-            git(&self.root, &["fetch", "--quiet", &self.remote]).await?;
+            git_as(&self.root, &["fetch", "--quiet", &self.remote], credential).await?;
         }
         if self.has_commit(sha).await {
             Ok(())
@@ -120,9 +177,18 @@ impl GitRepo {
     }
 
     /// Fetches branch `branch` of the remote and returns the commit it points at.
-    pub async fn fetch_branch(&self, branch: &str) -> Result<String, GitError> {
+    pub async fn fetch_branch(
+        &self,
+        branch: &str,
+        credential: Option<&GitCredential>,
+    ) -> Result<String, GitError> {
         let _guard = self.lock.lock().await;
-        git(&self.root, &["fetch", "--quiet", &self.remote, branch]).await?;
+        git_as(
+            &self.root,
+            &["fetch", "--quiet", &self.remote, branch],
+            credential,
+        )
+        .await?;
         Ok(git(&self.root, &["rev-parse", "FETCH_HEAD"])
             .await?
             .trim()
@@ -191,11 +257,16 @@ impl GitRepo {
 
     /// Pushes the worktree's head to its branch on the remote. The branch
     /// belongs to one lease, so the push replaces what an earlier run of the
-    /// same lease pushed.
-    pub async fn push(&self, worktree: &Worktree) -> Result<String, GitError> {
+    /// same lease pushed. Through the Magentos Git proxy, `credential` is the
+    /// token of the agent holding that lease, the only one allowed to push it.
+    pub async fn push(
+        &self,
+        worktree: &Worktree,
+        credential: Option<&GitCredential>,
+    ) -> Result<String, GitError> {
         let head = worktree.head().await?;
         let _guard = self.lock.lock().await;
-        git(
+        git_as(
             &worktree.path,
             &[
                 "push",
@@ -204,6 +275,7 @@ impl GitRepo {
                 &self.remote,
                 &format!("HEAD:refs/heads/{}", worktree.branch),
             ],
+            credential,
         )
         .await?;
         Ok(head)
@@ -294,6 +366,26 @@ fn normalize_remote(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_credential_is_redacted_and_travels_in_the_environment() {
+        let credential = GitCredential::agent_token(
+            " mag_secret
+",
+        );
+        let mut command = Command::new("git");
+        credential.apply(&mut command);
+
+        assert!(!format!("{credential:?}").contains("mag_secret"));
+        let std = command.as_std();
+        assert_eq!(std.get_args().count(), 0, "nothing in the command line");
+        let value = std
+            .get_envs()
+            .find(|(name, _)| *name == "GIT_CONFIG_VALUE_0")
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(value, "Authorization: Bearer mag_secret");
+    }
 
     #[test]
     fn remote_urls_of_one_repository_match() {

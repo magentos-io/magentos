@@ -66,8 +66,10 @@ impl Default for Config {
 pub struct RunnerConfig {
     /// Sessions `magentos run` starts without `--agents`.
     pub agents: Option<u32>,
-    /// Remote the runner fetches from and pushes to.
+    /// Remote the runner fetches from and pushes to, with `git = "direct"`.
     pub remote: String,
+    /// How sessions reach the repository's Git host.
+    pub git: GitTransport,
     /// Directory of the worktrees, relative to the working copy.
     pub worktree_dir: PathBuf,
     /// Wait before asking again when no task is eligible.
@@ -86,6 +88,7 @@ impl Default for RunnerConfig {
         Self {
             agents: None,
             remote: "origin".to_owned(),
+            git: GitTransport::Direct,
             worktree_dir: PathBuf::from(".magentos/worktrees"),
             poll_interval: Span::seconds(30),
             max_parallel_checks: 1,
@@ -93,6 +96,19 @@ impl Default for RunnerConfig {
             commit_leftovers: true,
         }
     }
+}
+
+/// How the runner's sessions fetch and push.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitTransport {
+    /// Through `runner.remote`, with the developer's own Git credentials.
+    #[default]
+    Direct,
+    /// Through the Magentos Git proxy, `<api>/git/<repository_id>.git`, each
+    /// session with its agent's token: no Git host credential is needed, and
+    /// a session can push only the branch of the lease it holds.
+    Proxy,
 }
 
 /// Which worktrees the runner keeps after their task.
@@ -409,6 +425,7 @@ mod tests {
 
         assert_eq!(config, Config::default());
         assert_eq!(config.runner.remote, "origin");
+        assert_eq!(config.runner.git, GitTransport::Direct);
         assert_eq!(config.lease.idle_timeout, Span::seconds(600));
         assert_eq!(config.prompt.fix_rounds, 1);
     }
@@ -420,6 +437,7 @@ mod tests {
             version = 1
             [runner]
             agents = 3
+            git = "proxy"
             poll_interval = "1m"
             keep_worktree = "always"
             [lease]
@@ -447,6 +465,7 @@ mod tests {
         assert_eq!(config.runner.agents, Some(3));
         assert_eq!(config.runner.poll_interval, Span::seconds(60));
         assert_eq!(config.runner.keep_worktree, KeepWorktree::Always);
+        assert_eq!(config.runner.git, GitTransport::Proxy);
         assert_eq!(config.lease.heartbeat, Span::seconds(5));
         assert_eq!(config.harness["mine"].prompt_via, PromptVia::Stdin);
         assert_eq!(

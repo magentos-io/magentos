@@ -36,23 +36,44 @@ pub enum GitError {
 /// Each session pushes with the token of the agent that holds its lease, so
 /// the token travels with the command, through the environment: never in the
 /// command line, which other users can read, nor in `.git/config`.
+///
+/// The harnesses can write the shared `.git`, so a command carrying a token
+/// runs no hook and no fsmonitor, which would inherit that environment, and
+/// sends the header to the proxy URL only, so a `url.*.insteadOf` cannot
+/// redirect it elsewhere. A harness running as the same user can still read
+/// the agent files themselves: only separate users or containers isolate
+/// sessions from one another.
 #[derive(Clone)]
-pub struct GitCredential(String);
+pub struct GitCredential {
+    proxy_url: String,
+    token: String,
+}
 
 impl GitCredential {
-    /// The credential of an agent token.
-    pub fn agent_token(token: &str) -> Self {
-        Self(token.trim().to_owned())
+    /// The token of an agent, for the Git proxy remote `proxy_url`.
+    pub fn agent_token(proxy_url: &str, token: &str) -> Self {
+        Self {
+            proxy_url: proxy_url.trim().to_owned(),
+            token: token.trim().to_owned(),
+        }
     }
 
     fn apply(&self, command: &mut Command) {
-        command
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
-            .env(
-                "GIT_CONFIG_VALUE_0",
-                format!("Authorization: Bearer {}", self.0),
-            );
+        let settings = [
+            (
+                format!("http.{}.extraHeader", self.proxy_url),
+                format!("Authorization: Bearer {}", self.token),
+            ),
+            // Not a directory, so no hook is found.
+            ("core.hooksPath".to_owned(), "/dev/null".to_owned()),
+            ("core.fsmonitor".to_owned(), "false".to_owned()),
+        ];
+        command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (index, (key, value)) in settings.into_iter().enumerate() {
+            command
+                .env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
     }
 }
 
@@ -369,22 +390,29 @@ mod tests {
 
     #[test]
     fn a_credential_is_redacted_and_travels_in_the_environment() {
-        let credential = GitCredential::agent_token(
-            " mag_secret
-",
-        );
+        let proxy = "http://127.0.0.1:8080/git/00000000-0000-0000-0000-000000000000.git";
+        let credential = GitCredential::agent_token(proxy, " mag_secret\n");
         let mut command = Command::new("git");
         credential.apply(&mut command);
 
         assert!(!format!("{credential:?}").contains("mag_secret"));
         let std = command.as_std();
         assert_eq!(std.get_args().count(), 0, "nothing in the command line");
-        let value = std
-            .get_envs()
-            .find(|(name, _)| *name == "GIT_CONFIG_VALUE_0")
-            .and_then(|(_, value)| value)
-            .unwrap();
-        assert_eq!(value, "Authorization: Bearer mag_secret");
+        let env = |name: &str| {
+            std.get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value)
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap()
+        };
+        assert_eq!(env("GIT_CONFIG_COUNT"), "3");
+        assert_eq!(env("GIT_CONFIG_KEY_0"), format!("http.{proxy}.extraHeader"));
+        assert_eq!(
+            env("GIT_CONFIG_VALUE_0"),
+            "Authorization: Bearer mag_secret"
+        );
+        assert_eq!(env("GIT_CONFIG_KEY_1"), "core.hooksPath");
+        assert_eq!(env("GIT_CONFIG_KEY_2"), "core.fsmonitor");
     }
 
     #[test]

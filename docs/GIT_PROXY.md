@@ -94,6 +94,12 @@ optional.
 - **Only agents without host credentials are confined.** An agent that still
   has the developer's Git credentials can push to GitHub directly. Run agents
   without them, for example in a container.
+- **Sessions of one runner share a user.** `magentos run` passes each
+  session's token to Git with hooks and fsmonitor disabled, and only for the
+  proxy URL, so a harness that edits the shared `.git` cannot capture it that
+  way. A harness running as the same OS user can still read
+  `.magentos/agents/*.env`, so only separate users or containers isolate
+  agents from one another.
 - **Workflows are not filtered yet.** Until tasks carry a scope, a change to
   `.github/workflows/` passes the proxy. GitHub itself refuses such a push when
   the connection's token lacks the `workflow` scope, and the default OAuth

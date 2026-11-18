@@ -296,6 +296,8 @@ impl MagentosTools {
         let key = key_for("task_next", args.idempotency_key);
         let request = NextTaskRequest {
             requested_lease_seconds: args.requested_lease_seconds,
+            // An MCP agent works wherever its project's tasks are.
+            repository_id: None,
         };
         mutation(
             "task_next",

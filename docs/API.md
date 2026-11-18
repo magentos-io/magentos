@@ -845,7 +845,11 @@ Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `POST /v1/tasks/next` lets the server pick: in one transaction it chooses the
 best eligible task of the agent's project and claims it. It needs an agent
 token and an `Idempotency-Key`; the body may only carry
-`requested_lease_seconds`, as for a claim. A task is eligible when:
+`requested_lease_seconds`, as for a claim, and `repository_id`, which limits
+the choice to one repository of the project. A caller that can only work in one
+repository, such as `magentos run` in a working copy, sends it: a claim spends
+one of the task's attempts, so it should never claim a task it cannot do. A task
+is eligible when:
 
 1. its status is `ready`, or `claimed` with a lease that expired;
 2. every task it depends on is `completed`;
@@ -876,7 +880,7 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/tasks/next" \
 stored under the key like any other, so a retry with the same key answers
 `null` again even if a task became ready meanwhile. A replay returns the same
 lease, with the task read again. The claim emits `io.magentos.task.claimed.v1`.
-The CLI is `magentos tasks next [--lease-seconds N]`.
+The CLI is `magentos tasks next [--lease-seconds N] [--repository-id ID]`.
 
 ## Task dependencies
 

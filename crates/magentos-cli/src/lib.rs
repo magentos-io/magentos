@@ -266,6 +266,7 @@ mod tests {
             vec!["agents", "tokens", "revoke", "--token-id", id],
             vec!["--token", "mag_x", "tasks", "claim", "--task-id", id],
             vec!["--token", "mag_x", "tasks", "next"],
+            vec!["tasks", "next", "--repository-id", id],
             vec![
                 "tasks",
                 "next",

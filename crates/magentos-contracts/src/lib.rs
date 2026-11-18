@@ -1172,6 +1172,9 @@ pub enum ValidationError {
     /// A branch name was empty, too long, or not a safe short Git branch name.
     #[error("branch must be a short Git branch name without spaces or special characters")]
     InvalidBranchName,
+    /// A change named the task branch of another task or lease.
+    #[error("branch is the task branch of another lease; use {0}")]
+    ForeignTaskBranch(String),
     /// A repository path was empty-segmented, relative, or otherwise unsafe.
     #[error("path must stay inside the repository, without empty, `.` or `..` segments")]
     InvalidRepositoryPath,

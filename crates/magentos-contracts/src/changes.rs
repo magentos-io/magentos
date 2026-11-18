@@ -310,13 +310,32 @@ pub fn validate_branch_name(value: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The branch that carries the work done under one lease of a task:
+/// `magentos/<task_id>-e<lease_epoch>`.
+///
+/// Every lease gets its own branch, so an agent whose lease was taken over can
+/// never write the branch of the agent after it.
+pub fn task_branch(task_id: TaskId, lease_epoch: i64) -> String {
+    format!("magentos/{}-e{lease_epoch}", task_id.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_BRANCH_LENGTH, ProposeChangeRequest, normalize_result_sha, validate_branch_name,
-        validate_change_advances_base, validate_propose_change,
+        MAX_BRANCH_LENGTH, ProposeChangeRequest, normalize_result_sha, task_branch,
+        validate_branch_name, validate_change_advances_base, validate_propose_change,
     };
-    use crate::ValidationError;
+    use crate::{TaskId, ValidationError};
+
+    #[test]
+    fn a_task_branch_names_the_task_and_the_epoch() {
+        let task_id = TaskId(uuid::Uuid::nil());
+        let branch = task_branch(task_id, 3);
+
+        assert_eq!(branch, "magentos/00000000-0000-0000-0000-000000000000-e3");
+        assert_eq!(validate_branch_name(&branch), Ok(()));
+        assert_ne!(task_branch(task_id, 3), task_branch(task_id, 4));
+    }
 
     fn request() -> ProposeChangeRequest {
         ProposeChangeRequest {

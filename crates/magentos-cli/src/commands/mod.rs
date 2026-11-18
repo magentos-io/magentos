@@ -7,6 +7,7 @@ pub(crate) mod dead_letters;
 pub(crate) mod delete;
 pub(crate) mod enroll;
 pub(crate) mod get;
+pub(crate) mod git_credential;
 pub(crate) mod groups;
 pub(crate) mod health;
 pub(crate) mod init;
@@ -94,6 +95,9 @@ pub(crate) enum Command {
     /// Deliveries the worker gave up on (operator token required).
     #[command(subcommand)]
     DeadLetters(dead_letters::Command),
+    /// Git credential helper for the Magentos Git proxy: prints the agent
+    /// token of MAGENTOS_TOKEN or `.env` (configured by `agents enroll`).
+    GitCredential(git_credential::Args),
     /// Open the operator console (operator token required).
     #[cfg(feature = "tui")]
     Tui,
@@ -125,6 +129,7 @@ impl Command {
             Self::Tags(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,
             Self::DeadLetters(command) => command.run(client).await,
+            Self::GitCredential(args) => git_credential::run(args),
             #[cfg(feature = "tui")]
             Self::Tui => tui::run(client).await,
         }

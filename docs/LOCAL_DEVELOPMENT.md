@@ -146,6 +146,15 @@ Each committed transaction prints as one line of JSON. See
 [Streaming the change log](API.md#streaming-the-change-log) for resuming,
 filtering, and reading the stream with `curl`.
 
+## Git proxy
+
+With `MAGENTOS_GIT_MIRROR_DIR` set, as in `compose.yaml`, agents clone and push
+through `http://localhost:8080/git/<repository_id>.git` with their agent token.
+`magentos agents enroll` adds that remote as `magentos`. Without Docker, set the
+variable to any writable directory, such as `.magentos/git-mirrors`, and keep
+`git` on the `PATH`. See [GIT_PROXY.md](GIT_PROXY.md) for the rules a push must
+satisfy and the other `MAGENTOS_GIT_*` variables.
+
 ## Quality checks
 
 The storage integration tests run against a real PostgreSQL. Point `DATABASE_URL` at a server whose role may create databases (the local PostgreSQL above qualifies); each test creates and migrates its own temporary database, so it never touches your development data.

@@ -28,15 +28,6 @@ export const TASK_STATUSES = [
   "cancelled",
 ] as const;
 
-export const CHANGE_STATUSES = [
-  "proposed",
-  "validating",
-  "validated",
-  "integrated",
-  "stale",
-  "rejected",
-] as const;
-
 const TASK_LABELS: Record<string, string> = {
   ready: "Ready",
   claimed: "Claimed",

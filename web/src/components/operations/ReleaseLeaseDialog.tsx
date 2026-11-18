@@ -9,23 +9,15 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, scopes } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
+import { AlertDialogDescription, AlertDialogTitle } from "@/components/ui/dialog";
 import { taskLabel } from "@/domain/format";
 import type { LeaseResponse } from "@/gen/LeaseResponse";
 import { TASK_RELEASE } from "@/gen/ops";
 import { useWorkspace } from "@/workspace/context";
+import { Notice, OperationDialog, OperationError, OperationFooter } from "./OperationDialog";
 
 type TaskRef = { id: string; title: string; lease: LeaseResponse | null };
 
@@ -39,13 +31,10 @@ export function ReleaseLeaseDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  // The content mounts on every opening, so each opening is a new intent.
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <ReleaseLease task={task} onDone={() => onOpenChange(false)} />
-      </AlertDialogContent>
-    </AlertDialog>
+    <OperationDialog open={open} onOpenChange={onOpenChange}>
+      {(done) => <ReleaseLease task={task} onDone={done} />}
+    </OperationDialog>
   );
 }
 
@@ -66,7 +55,6 @@ function ReleaseLease({ task, onDone }: { task: TaskRef; onDone: () => void }) {
       onDone();
     },
   });
-  const retry = release.error instanceof ApiError && release.error.retryable;
 
   return (
     <>
@@ -76,33 +64,18 @@ function ReleaseLease({ task, onDone }: { task: TaskRef; onDone: () => void }) {
         next call with epoch {epoch} fails with <span className="font-mono">STALE_LEASE</span>; its
         pushed branch stays where it is. The task goes back to Ready.
       </AlertDialogDescription>
-      <div className="flex gap-2 rounded-lg border border-border bg-panel px-2.5 py-2 text-xs leading-[18px] text-muted-foreground">
-        <ShieldCheck className="mt-px size-4 text-status-claimed" aria-hidden />
-        <span>
-          Fenced by epoch {epoch}. If someone else claimed the task since this page loaded, nothing
-          is released.
-        </span>
-      </div>
-      {release.error && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {describeError(release.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <AlertDialogCancel asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </AlertDialogCancel>
-        <Button
-          size="lg"
-          variant="warning-solid"
-          disabled={release.isPending || (release.isError && !retry)}
-          onClick={() => release.mutate()}
-        >
-          {retry ? "Retry release" : "Release lease"}
-        </Button>
-      </DialogFooter>
+      <Notice icon={ShieldCheck} iconClassName="text-status-claimed">
+        Fenced by epoch {epoch}. If someone else claimed the task since this page loaded, nothing is
+        released.
+      </Notice>
+      <OperationError call={release} />
+      <OperationFooter
+        call={release}
+        onConfirm={() => release.mutate()}
+        label="Release lease"
+        retryLabel="Retry release"
+        variant="warning-solid"
+      />
     </>
   );
 }

@@ -7,27 +7,24 @@
  * on every retry, so a retry after a lost answer cannot requeue twice.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Gavel } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, scopes } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
+import { AlertDialogDescription, AlertDialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
 import { requeueCommand } from "@/domain/commands";
 import { taskLabel } from "@/domain/format";
 import { TASK_REQUEUE } from "@/gen/ops";
 import type { TaskResponse } from "@/gen/TaskResponse";
+import {
+  CommandLine,
+  InterventionNotice,
+  OperationDialog,
+  OperationError,
+  OperationFooter,
+} from "./OperationDialog";
 
 type TaskRef = {
   id: string;
@@ -50,13 +47,10 @@ export function RequeueTaskDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  // The content mounts on every opening, so each opening is a new intent.
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <RequeueTask task={task} onDone={() => onOpenChange(false)} />
-      </AlertDialogContent>
-    </AlertDialog>
+    <OperationDialog open={open} onOpenChange={onOpenChange}>
+      {(done) => <RequeueTask task={task} onDone={done} />}
+    </OperationDialog>
   );
 }
 
@@ -81,7 +75,6 @@ function RequeueTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
       onDone();
     },
   });
-  const retry = requeue.error instanceof ApiError && requeue.error.retryable;
 
   return (
     <>
@@ -120,40 +113,19 @@ function RequeueTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
         </span>
       </p>
 
-      {TASK_REQUEUE.intervention && (
-        <div className="flex gap-2 rounded-lg border border-border bg-panel px-2.5 py-2 text-xs leading-[18px] text-muted-foreground">
-          <Gavel className="mt-px size-4 text-status-validating" aria-hidden />
-          <span>
-            Counts as an intervention: the pilot measures how often an operator steps in per change
-            merged.
-          </span>
-        </div>
-      )}
+      {TASK_REQUEUE.intervention && <InterventionNotice />}
 
-      <p className="m-0 break-all font-mono text-[11px] leading-[17px] text-faint">
-        $ {requeueCommand(task.id, valid ? count : 1)}
-      </p>
+      <CommandLine>{requeueCommand(task.id, valid ? count : 1)}</CommandLine>
 
-      {requeue.error && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {describeError(requeue.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <AlertDialogCancel asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </AlertDialogCancel>
-        <Button
-          size="lg"
-          variant="warning-solid"
-          disabled={!valid || requeue.isPending || (requeue.isError && !retry)}
-          onClick={() => requeue.mutate()}
-        >
-          {retry ? "Retry requeue" : "Requeue task"}
-        </Button>
-      </DialogFooter>
+      <OperationError call={requeue} />
+      <OperationFooter
+        call={requeue}
+        onConfirm={() => requeue.mutate()}
+        label="Requeue task"
+        retryLabel="Retry requeue"
+        variant="warning-solid"
+        disabled={!valid}
+      />
     </>
   );
 }

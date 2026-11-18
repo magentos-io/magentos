@@ -16,14 +16,14 @@ import { buildHeaders, decodeError } from "./client";
 import { keys, scopes } from "./queries";
 import { getToken, getUserLabel } from "./session";
 
-export const COMMITTED_EVENT = "io.magentos.change_log.committed.v1";
+const COMMITTED_EVENT = "io.magentos.change_log.committed.v1";
 /** Commits kept for the live panels; older ones are read over REST. */
 const BUFFER = 500;
 const MAX_BACKOFF_MS = 15_000;
 
-export type LiveStatus = "off" | "connecting" | "live" | "reconnecting" | "refused";
+type LiveStatus = "off" | "connecting" | "live" | "reconnecting" | "refused";
 
-export type Reconnect = {
+type Reconnect = {
   /** How long the stream was down, in milliseconds. */
   downForMs: number;
   /** Commits the API replayed from the last position received. */

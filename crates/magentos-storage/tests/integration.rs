@@ -5,9 +5,10 @@
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
 
+mod common;
+
 use magentos_contracts::{
-    AgentId, AgentPrincipal, ChangeId, ChangeResponse, ClaimTaskRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, OrganizationId, ProjectId, ProjectOwner,
+    AgentId, AgentPrincipal, ChangeId, ChangeResponse, ClaimTaskRequest, ProjectId,
     ProposeChangeRequest, PullRequestResponse, RepositoryId, ReviewChangeRequest, TaskId,
     UpdateRepositoryRequest, ValidationError,
 };
@@ -15,8 +16,6 @@ use magentos_domain::ChangeStatus;
 use magentos_storage::{Ending, ObservedCheck, StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-const BASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const RESULT_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const MERGE_SHA: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
@@ -32,57 +31,15 @@ struct Proposed {
 
 impl Proposed {
     async fn new(pool: PgPool) -> Self {
-        let store = Store::new(pool.clone());
-        sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
-            .bind(Uuid::nil())
-            .bind("test-organization")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let project = store
-            .create_project(
-                CreateProjectRequest {
-                    name: "seed".to_owned(),
-                    owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
-                },
-                "seed-project",
-            )
-            .await
-            .unwrap();
-        let repository = store
-            .create_repository(
-                CreateRepositoryRequest {
-                    project_id: project.id,
-                    name: "repo".to_owned(),
-                    git_remote_url: "https://github.com/acme/repo.git".parse().unwrap(),
-                    default_ref: None,
-                    connection_id: None,
-                },
-                "seed-repository",
-            )
-            .await
-            .unwrap();
-        let task = store
-            .create_task(
-                CreateTaskRequest {
-                    repository_id: repository.id,
-                    title: "seed task".to_owned(),
-                    base_sha: BASE_SHA.to_owned(),
-                    description: None,
-                    priority: None,
-                    external_link: None,
-                },
-                "seed-task",
-            )
-            .await
-            .unwrap();
+        let (store, seeded) = common::seed(&pool).await;
+        let (project, repository, task) = (seeded.project, seeded.repository, seeded.task);
         let agent = AgentPrincipal {
             agent_id: AgentId(Uuid::new_v4()),
-            project_id: project.id,
+            project_id: project,
         };
         store
             .claim_task(
-                task.id,
+                task,
                 agent,
                 ClaimTaskRequest {
                     requested_lease_seconds: Some(60),
@@ -93,7 +50,7 @@ impl Proposed {
             .unwrap();
         let change = store
             .propose_change(
-                task.id,
+                task,
                 agent,
                 ProposeChangeRequest {
                     lease_epoch: 1,
@@ -107,9 +64,9 @@ impl Proposed {
         Self {
             pool,
             store,
-            repository: repository.id,
-            project: project.id,
-            task: task.id,
+            repository,
+            project,
+            task,
             change,
         }
     }

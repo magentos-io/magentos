@@ -3,38 +3,17 @@
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
 
+mod common;
+
+use common::{project, store};
 use magentos_contracts::{
     ActorKind, AgentPrincipal, ChangeLogQuery, ClaimTaskRequest, CreateAgentRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, IssueAgentTokenRequest,
-    OrganizationId, Principal, ProjectId, ProjectOwner, ProposeChangeRequest, ReleaseTaskRequest,
-    TaskId, UpdateAgentRequest,
+    CreateRepositoryRequest, CreateTaskRequest, IssueAgentTokenRequest, Principal, ProjectId,
+    ProposeChangeRequest, ReleaseTaskRequest, TaskId, UpdateAgentRequest,
 };
 use magentos_storage::{ChangeContext, StorageError, Store, TaskListFilter, with_change_context};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-async fn store(pool: &PgPool) -> Store {
-    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'org') ON CONFLICT DO NOTHING")
-        .bind(Uuid::nil())
-        .execute(pool)
-        .await
-        .unwrap();
-    Store::new(pool.clone())
-}
-
-async fn project(store: &Store, name: &str) -> ProjectId {
-    store
-        .create_project(
-            CreateProjectRequest {
-                name: name.to_owned(),
-                owner: ProjectOwner::Organization(OrganizationId(Uuid::nil())),
-            },
-            &format!("project-{name}"),
-        )
-        .await
-        .unwrap()
-        .id
-}
 
 async fn task(store: &Store, project_id: ProjectId) -> TaskId {
     let repository = store

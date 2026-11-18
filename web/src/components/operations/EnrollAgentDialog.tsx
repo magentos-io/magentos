@@ -12,7 +12,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -25,13 +25,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
 import { enrollCommand } from "@/domain/commands";
 import { envFile, mcpConfig, TOKEN_LIFETIMES } from "@/domain/enroll";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import type { AgentTokenResponse } from "@/gen/AgentTokenResponse";
 import { copy } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+import { CommandLine, OperationError, OperationFooter } from "./OperationDialog";
 
 /** Longest agent name, harness, or model the API accepts. */
 const LONGEST = 100;
@@ -109,7 +109,6 @@ function EnrollAgent({ projectId, agents }: { projectId: string; agents: AgentRe
       void queryClient.invalidateQueries({ queryKey: keys.agentTokens(agent.id) });
     },
   });
-  const retry = enroll.error instanceof ApiError && enroll.error.retryable;
   // A retry repeats the same requests under the same keys: they cannot change.
   const frozen = enroll.isPending || enroll.isError || enroll.isSuccess;
 
@@ -160,36 +159,25 @@ function EnrollAgent({ projectId, agents }: { projectId: string; agents: AgentRe
         </p>
       )}
 
-      <p className="m-0 break-all font-mono text-[11px] leading-[17px] text-faint">
-        ${" "}
+      <CommandLine>
         {enrollCommand(projectId, {
           name: trimmed || "<name>",
           harness: existing ? undefined : harness.trim() || undefined,
           model: existing ? undefined : model.trim() || undefined,
           ttl: lifetime.ttl,
         })}
-      </p>
+      </CommandLine>
 
-      {(problem || enroll.error) && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {problem ?? describeError(enroll.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </DialogClose>
-        <Button
-          size="lg"
-          variant="primary"
-          disabled={problem !== null || enroll.isPending || (enroll.isError && !retry)}
-          onClick={() => enroll.mutate()}
-        >
-          {retry ? "Retry enrolment" : "Enroll"}
-        </Button>
-      </DialogFooter>
+      <OperationError call={enroll} problem={problem} />
+      <OperationFooter
+        call={enroll}
+        onConfirm={() => enroll.mutate()}
+        label="Enroll"
+        retryLabel="Retry enrolment"
+        variant="primary"
+        disabled={problem !== null}
+        plain
+      />
     </>
   );
 }

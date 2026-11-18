@@ -8,24 +8,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ApiError, api, describeError } from "@/api/client";
+import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { scopes, useAgentTokens } from "@/api/queries";
-import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
+import { AlertDialogDescription, AlertDialogTitle } from "@/components/ui/dialog";
 import { disableAgentCommand } from "@/domain/commands";
 import { taskLabel } from "@/domain/format";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import { AGENT_DISABLE } from "@/gen/ops";
+import {
+  CommandLine,
+  OperationDialog,
+  OperationError,
+  OperationFooter,
+  TypedConfirmation,
+} from "./OperationDialog";
 
 /** Destructive: disables an agent, and with it every token it holds, once its name is typed. */
 export function DisableAgentDialog({
@@ -41,11 +38,9 @@ export function DisableAgentDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="border-destructive-border">
-        <DisableAgent agent={agent} holding={holding} onDone={() => onOpenChange(false)} />
-      </AlertDialogContent>
-    </AlertDialog>
+    <OperationDialog open={open} onOpenChange={onOpenChange} destructive>
+      {(done) => <DisableAgent agent={agent} holding={holding} onDone={done} />}
+    </OperationDialog>
   );
 }
 
@@ -79,7 +74,6 @@ function DisableAgent({
       onDone();
     },
   });
-  const retry = disable.error instanceof ApiError && disable.error.retryable;
 
   return (
     <>
@@ -109,42 +103,17 @@ function DisableAgent({
           sooner.
         </p>
       )}
-      <label className="flex flex-col gap-1.5 text-xs text-soft">
-        <span>
-          Type <span className="font-mono text-foreground">{agent.name}</span> to confirm
-        </span>
-        <Input
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          aria-invalid={typed.length > 0 && typed !== agent.name}
-          autoComplete="off"
-          spellCheck={false}
-          className="h-[34px] bg-panel font-mono text-[13px]"
-        />
-      </label>
-      <p className="m-0 break-all font-mono text-[11px] leading-[17px] text-faint">
-        $ {disableAgentCommand(agent.id)}
-      </p>
-      {disable.error && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {describeError(disable.error)}
-        </p>
-      )}
-      <DialogFooter>
-        <AlertDialogCancel asChild>
-          <Button size="lg">
-            Cancel <Kbd>Esc</Kbd>
-          </Button>
-        </AlertDialogCancel>
-        <Button
-          size="lg"
-          variant="danger-solid"
-          disabled={typed !== agent.name || disable.isPending || (disable.isError && !retry)}
-          onClick={() => disable.mutate()}
-        >
-          {retry ? "Retry disable" : "Disable agent"}
-        </Button>
-      </DialogFooter>
+      <TypedConfirmation expected={agent.name} value={typed} onChange={setTyped} />
+      <CommandLine>{disableAgentCommand(agent.id)}</CommandLine>
+      <OperationError call={disable} />
+      <OperationFooter
+        call={disable}
+        onConfirm={() => disable.mutate()}
+        label="Disable agent"
+        retryLabel="Retry disable"
+        variant="danger-solid"
+        disabled={typed !== agent.name}
+      />
     </>
   );
 }

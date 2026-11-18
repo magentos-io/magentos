@@ -31,7 +31,7 @@ src/
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage
 ├── components/         Parts shared by several screens
-│   ├── operations/     The catalog's actions: ReleaseLeaseDialog, ReviewChangeDialog, RequeueTaskDialog, DisableAgentDialog, DeleteTaskDialog, TagEditor
+│   ├── operations/     The catalog's actions: ReleaseLeaseDialog, ReviewChangeDialog, RequeueTaskDialog, DisableAgentDialog, DeleteTaskDialog, TagEditor; OperationDialog holds what they share (frame, error line, footer with the retry rule, notices)
 │   ├── ui/             Generic primitives (shadcn/ui style), one per file, no Magentos knowledge
 │   ├── TaskTable.tsx   The task list of Overview and Tasks
 │   ├── DiffView.tsx    A change's commits and per-file patches, for Changes and Task
@@ -69,16 +69,16 @@ any import that breaks these rules, and says which file and why.
 
 **Where a new file goes:**
 
-| You are adding                                     | Put it in                                                              |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| A screen                                           | `features/<screen>/<Screen>Page.tsx`, plus a route in `app/router.tsx` |
-| A part only one screen uses                        | That screen's folder                                                   |
-| A part two screens use                             | `components/`                                                          |
-| A button, input, or other primitive                | `components/ui/`, kebab-case, as the shadcn CLI writes it              |
-| A new API read                                     | `api/queries.ts`, with its key in `keys`                               |
-| A value a screen keeps in the URL (`?tab=`)        | `features/<screen>/search-params.ts`, which the router validates with  |
-| An action from the operations catalog              | `components/operations/`, asking as its danger level says              |
-| A rule for showing API data (label, tone, summary) | `domain/`, with a test beside it                                       |
+| You are adding                                     | Put it in                                                                                       |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| A screen                                           | `features/<screen>/<Screen>Page.tsx`, plus a route in `app/router.tsx`                          |
+| A part only one screen uses                        | That screen's folder                                                                            |
+| A part two screens use                             | `components/`                                                                                   |
+| A button, input, or other primitive                | `components/ui/`, kebab-case, as the shadcn CLI writes it                                       |
+| A new API read                                     | `api/queries.ts`, with its key in `keys`                                                        |
+| A value a screen keeps in the URL (`?tab=`)        | `features/<screen>/search-params.ts`, which the router validates with                           |
+| An action from the operations catalog              | `components/operations/`, built from `OperationDialog`'s parts, asking as its danger level says |
+| A rule for showing API data (label, tone, summary) | `domain/`, with a test beside it                                                                |
 
 **Conventions:**
 

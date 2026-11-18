@@ -10,7 +10,6 @@ import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
-import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
@@ -182,14 +181,6 @@ export function useTaskChanges(task: string) {
   });
 }
 
-export function useChange(id: string | null) {
-  return useQuery({
-    queryKey: keys.change(id),
-    queryFn: ({ signal }) => api.get<ChangeResponse>(`/v1/changes/${id}`, undefined, signal),
-    enabled: id !== null,
-  });
-}
-
 /** A change's pull request, checks, verdicts, and the policy they meet. */
 export function useChangeIntegration(id: string | null) {
   return useQuery({
@@ -257,7 +248,7 @@ export function useLogs(filters: LogFilters, enabled: boolean) {
 /** The history of one resource. The API files history by ID alone: the kind
  * in the path must be a resource kind but does not narrow the result, and a
  * change, which has no kind of its own, is read the same way. */
-export function resourceLogPath(id: string, resource: ResourceKind = "task"): string {
+function resourceLogPath(id: string, resource: ResourceKind = "task"): string {
   return `/v1/logs/${resource}/${id}`;
 }
 

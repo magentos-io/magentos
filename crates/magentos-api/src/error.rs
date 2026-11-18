@@ -325,18 +325,24 @@ mod tests {
         assert_eq!(body["code"], "VALIDATION_FAILED");
     }
 
-    #[tokio::test]
-    async fn lease_conflicts_are_not_retryable() {
-        for error in [
-            StorageError::TaskAlreadyClaimed,
-            StorageError::TaskNotClaimable,
-        ] {
+    /// Each error is a `409 CONFLICT` that retrying cannot fix.
+    async fn assert_conflicts(errors: impl IntoIterator<Item = StorageError>) {
+        for error in errors {
             let (status, body) = render(error.into()).await;
 
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(body["code"], "CONFLICT");
             assert_eq!(body["retryable"], false);
         }
+    }
+
+    #[tokio::test]
+    async fn lease_conflicts_are_not_retryable() {
+        assert_conflicts([
+            StorageError::TaskAlreadyClaimed,
+            StorageError::TaskNotClaimable,
+        ])
+        .await;
     }
 
     #[tokio::test]
@@ -350,7 +356,7 @@ mod tests {
 
     #[tokio::test]
     async fn lease_and_budget_failures_conflict() {
-        for error in [
+        assert_conflicts([
             StorageError::LeaseNotHeld,
             StorageError::LeaseExpired,
             StorageError::RetryBudgetExhausted,
@@ -360,28 +366,18 @@ mod tests {
             StorageError::GroupCycle,
             StorageError::MoveBlocked("a task is leased".to_owned()),
             StorageError::MoveDetaches(2),
-        ] {
-            let (status, body) = render(error.into()).await;
-
-            assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(body["code"], "CONFLICT");
-            assert_eq!(body["retryable"], false);
-        }
+        ])
+        .await;
     }
 
     #[tokio::test]
     async fn change_proposal_conflicts_are_not_retryable() {
-        for error in [
+        assert_conflicts([
             StorageError::TaskNotProposable,
             StorageError::ChangeAlreadyProposed,
             StorageError::TaskHasOpenChange,
-        ] {
-            let (status, body) = render(error.into()).await;
-
-            assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(body["code"], "CONFLICT");
-            assert_eq!(body["retryable"], false);
-        }
+        ])
+        .await;
     }
 
     #[tokio::test]

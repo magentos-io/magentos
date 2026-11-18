@@ -1,0 +1,239 @@
+# Agent runner
+
+`magentos run` starts coding-agent harnesses (Claude Code, Codex, opencode, or
+any command) on the tasks of a working copy and keeps the Magentos protocol for
+them. The model only reads, codes, tests, and commits. The runner claims the
+task, renews the lease while the session shows activity, runs the local checks,
+pushes the branch, and proposes the change, or gives the task back when the
+harness dies, idles, or runs out of time.
+
+It is behind the `runner` cargo feature of `magentos-cli`. Released binaries
+include it.
+
+```bash
+magentos init --github acme/app
+magentos agents enroll claude --count 3 --harness claude-code --model claude-sonnet-5-5
+magentos run --check
+magentos run --agents 3
+```
+
+The manual mode, where a harness drives the [MCP tools](MCP.md) itself, stays
+available: `magentos agents enroll <name>` without `--count` writes `.env` and
+`.mcp.json` as before.
+
+## Sessions
+
+`enroll --count 3` enrols `claude-1` to `claude-3` and writes one credentials
+file per agent to the git-ignored `.magentos/agents/<name>.env` (mode 0600).
+`magentos run` starts one session per agent file, all of them by default,
+`--agents N` for the first N, or `--agent NAME` (repeatable) for named ones.
+The global `--token` and `MAGENTOS_TOKEN` are not used: each session calls the
+API with its own agent's token, re-read before every claim, so enrolling an
+agent again renews its token without restarting the runner.
+
+Each session loops:
+
+1. **Claim** with `POST /v1/tasks/next`, restricted to the repository of
+   `.magentos/project.json` (`repository_id`), so a task of another repository
+   of the project never spends one of its attempts here. With no task ready,
+   wait `poll_interval` (30 s, give or take a fifth) and ask again.
+2. **Prepare** a worktree in `.magentos/worktrees/<task>-e<epoch>` on the
+   branch `magentos/<task>-e<epoch>` at the task's `base_sha`, fetched from the
+   remote first. The branch name carries the lease epoch, so a session that
+   lost its lease can never write the branch of the next one.
+3. **Work**: start the harness in the worktree with the rendered prompt.
+4. **Check**: when it exits with success, run the `[[checks]]` in order. When
+   one fails and `fix_rounds` allows, start the harness again with the failure
+   in the prompt.
+5. **Publish**: commit what the model left uncommitted (`commit_leftovers`),
+   push the branch, and propose it with `POST /v1/tasks/{id}/changes`.
+6. **Release** instead when the harness exits with an error or a signal, the
+   checks still fail, the model committed nothing, the session idles, or the
+   task takes longer than `max_duration`. Work already committed is pushed to
+   the lease branch first, so it is not lost.
+7. **Clean up**: remove the worktree (see `keep_worktree`), and its local branch
+   once every commit on it was pushed. The remote branch is kept.
+
+A session retires when its agent's token expires within `max_duration` (it
+says which `enroll` command renews it), when the API refuses the token, after
+`--max-tasks` tasks, or when the harness died within 20 seconds twice in a
+row: a missing program or a bad configuration would otherwise spend the
+attempts of the whole backlog.
+
+Sessions start two seconds apart. Before its first claim, each one pushes what
+an earlier run left in its worktree and gives back the leases its agent still
+holds on the repository's tasks, which only a run that was killed can leave.
+
+Ctrl-C once stops new claims and lets the current tasks finish. Twice, or a
+termination signal, stops the harnesses and gives their tasks back. Three
+times exits at once; the leases then lapse on their own at `expires_at`, and
+the next run cleans up the worktrees.
+
+## Leases
+
+The runner asks for the project's lease length (`max_lease_seconds`, 300 s by
+default; raise it with `magentos projects update --max-lease-seconds` for slow
+local models) and renews at `renew_before`, about two thirds of the way. It
+renews only while the session is active: every `heartbeat` (15 s) it looks for
+a new commit, a change in the worktree, or new output from the harness. The
+runner's own work (fetching, checks, pushing) counts as activity.
+
+| Condition | What the runner does |
+| --- | --- |
+| No activity for `idle_timeout` (10 min) | stop the harness, push its commits, release |
+| The task ran for `max_duration` (60 min) | stop the harness, push its commits, release |
+| The harness exited with an error or a signal | release at once |
+| Renewal answered `STALE_LEASE` or `CONFLICT` | stop the harness, push its commits; no release, no proposal |
+| Renewal failed with a retryable error | retry with the same key until 10 s before `expires_at`, then as above |
+| The runner was killed | the lease lapses at `expires_at`; the task can be claimed again |
+
+Output alone can come from a model looping on itself, which is why
+`max_duration` caps every task whatever the activity.
+
+Stopping a harness sends `SIGTERM` to its whole process group, then `SIGKILL`
+after 10 seconds, so the tools it started stop with it. On Windows,
+`taskkill /T /F` ends the process tree.
+
+## Idempotency keys
+
+Every mutation but the claim uses a key derived from what it acts on, so a
+retry, even from a restarted runner, replays the first outcome:
+
+| Call | Key |
+| --- | --- |
+| `POST /v1/tasks/next` | `runner-next-<uuid>`, new per claim, reused for its retries |
+| `POST /v1/tasks/{id}/renew` | `runner-renew:<task>:<epoch>:<renewal number>` |
+| `POST /v1/tasks/{id}/release` | `runner-release:<task>:<epoch>` |
+| `POST /v1/tasks/{id}/changes` | `runner-propose:<task>:<epoch>:<result_sha>` |
+
+When a proposal's outcome stays unknown after its retries, the runner looks
+for the change with `GET /v1/changes?task_id=` instead of proposing again under
+a new key.
+
+## `.magentos.toml`
+
+The configuration is read from the working copy (`--config` names another
+file), never from a task branch, so a model cannot change the checks it is
+judged by. Every section is optional: without a file, a session runs the preset
+its agent's `harness` profile names, with no checks and the built-in prompt.
+Unknown keys are refused. Durations take seconds (`30`) or a unit (`30s`,
+`10m`, `1h`).
+
+```toml
+version = 1
+
+[runner]
+agents = 3                          # default of --agents
+remote = "origin"                   # must be the task's repository
+worktree_dir = ".magentos/worktrees"
+poll_interval = "30s"
+max_parallel_checks = 1             # sessions running their checks at once
+keep_worktree = "on-failure"        # never | on-failure | always
+commit_leftovers = true             # commit what the model left before pushing
+
+[lease]
+heartbeat = "15s"
+idle_timeout = "10m"
+max_duration = "60m"
+
+# Adds a harness, or replaces a preset of the same name. The key is the
+# agent's `harness` profile.
+[harness.claude-code]
+command = ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verbose",
+           "--permission-mode", "acceptEdits", "--strict-mcp-config"]
+model_args = ["--model", "{model}"]       # added when the agent declares a model
+allow_args = ["--allowedTools", "Bash({command}:*)"]  # once per allowed command
+prompt_via = "arg"                        # arg | stdin | file
+env = { }
+
+[[checks]]
+name = "fmt"
+run = "cargo fmt --check"                 # a string runs in the shell
+timeout = "5m"
+
+[[checks]]
+name = "check"
+run = ["cargo", "xtask", "check", "--no-test"]  # an array runs as is
+timeout = "20m"
+env = { CARGO_TARGET_DIR = "target/runner" }
+
+[prompt]
+template_file = ".magentos/prompt.md"     # or template = """..."""
+fix_rounds = 1
+```
+
+Placeholders of a harness command: `{prompt}`, `{prompt_file}`, `{model}`,
+`{worktree}`, `{task_id}`, and `{branch}`. With `prompt_via = "stdin"` the
+prompt is written to the harness's standard input; with `file`, pass
+`{prompt_file}` yourself.
+
+`allow_args` is for harnesses that ask permission per command: it is repeated
+for `git add`, `git commit`, `git status`, `git diff`, `git log`, and each
+check's command line, so the model can test and commit. It never allows
+`git push`.
+
+Presets, used when no `[harness.<name>]` has the agent's harness name:
+
+| Name | Command |
+| --- | --- |
+| `claude-code`, `claude` | `claude -p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --strict-mcp-config`, with `--model` and `--allowedTools` |
+| `codex`, `codex-cli` | `codex exec --sandbox workspace-write {prompt}`, with `--model` |
+| `opencode` | `opencode run {prompt}`, with `--model` |
+
+### Prompt template
+
+`{{name}}` inserts a variable; an unknown one is refused when the
+configuration loads. The built-in template is
+[`default_prompt.md`](../crates/magentos-runner/src/default_prompt.md).
+
+| Variable | Value |
+| --- | --- |
+| `task.id`, `task.title`, `task.description`, `task.priority`, `task.base_sha` | the task |
+| `branch` | the worktree's branch |
+| `repository.default_ref` | the repository's default ref |
+| `external_url` | the tracker issue, if any |
+| `history` | earlier attempts and how each ended, with a heading, or nothing |
+| `checks` | the checks to run, with a heading, or nothing |
+| `resume` | what an earlier attempt left to continue from, or nothing |
+| `check_failure` | the failed check's output in a fix round, or nothing |
+
+A template without `{{check_failure}}` gets the failure appended in fix rounds.
+
+## Files
+
+```text
+.magentos/agents/<name>.env           credentials of one agent (0600, git-ignored)
+.magentos/runs/<name>/current.json    the task in progress, to clean up after a crash
+.magentos/runs/<name>/<task>-e<epoch>/
+  task.json                           the task as claimed
+  prompt.md                           the rendered prompt
+  harness.log                         the harness's output
+  checks.log                          the checks' output
+.magentos/worktrees/<task>-e<epoch>/  the worktree
+```
+
+`enroll` git-ignores the three directories.
+
+## Security
+
+- The harness never receives a Magentos token: `MAGENTOS_TOKEN` and
+  `MAGENTOS_OPERATOR_TOKEN` are removed from its environment, and it gets
+  `MAGENTOS_TASK_ID`, `MAGENTOS_BRANCH`, and `MAGENTOS_PROMPT_FILE` instead. The
+  model cannot claim, release, or propose by itself, and a harness left behind
+  cannot act on Magentos. Without a token, the `magentos` server of a
+  committed `.mcp.json` cannot start inside the harness either.
+- Until the Git proxy exists, the runner pushes with the developer's own Git
+  credentials, which the harness inherits too. Run it only where those
+  credentials may write to the repository's branches.
+- Check results gate the proposal on this machine only. They are not evidence:
+  the server trusts what its own verifiers reproduce.
+
+## Code
+
+`crates/magentos-runner` is a front end on `magentos-client` and never touches
+the database. `config`, `presets`, `prompt`, `lease`, and `activity` are pure;
+`process`, `git`, `harness`, and `checks` start processes; `session` is the
+per-agent state machine and `supervisor` starts the sessions. The integration
+tests in `crates/magentos-runner/tests/session.rs` run sessions against a
+wiremock API, a real Git repository with a bare `origin`, and a shell script as
+the harness.

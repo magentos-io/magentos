@@ -11,6 +11,7 @@ clap.workspace = true
 magentos-client = { path = "../magentos-client", features = ["loopback"] }
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-ops = { path = "../magentos-ops" }
+magentos-runner = { path = "../magentos-runner", optional = true }
 magentos-tui = { path = "../magentos-tui", optional = true }
 reqwest.workspace = true
 serde.workspace = true
@@ -24,6 +25,9 @@ uuid.workspace = true
 # The operator console, `magentos tui`. Off by default, so agent hosts and
 # scripts build without a terminal UI.
 tui = ["dep:magentos-tui"]
+# The agent runner, `magentos run`. Off by default, so hosts that only run
+# the API or a single agent build without it.
+runner = ["dep:magentos-runner"]
 
 [lints]
 workspace = true

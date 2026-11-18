@@ -344,6 +344,38 @@ mod tests {
     }
 
     #[test]
+    fn the_runner_exists_only_with_the_runner_feature() {
+        let parsed = Cli::try_parse_from(["magentos", "run", "--agents", "3"]);
+        assert_eq!(parsed.is_ok(), cfg!(feature = "runner"));
+    }
+
+    #[cfg(feature = "runner")]
+    #[test]
+    fn parses_run_commands() {
+        for args in [
+            vec!["magentos", "run"],
+            vec!["magentos", "run", "--agents", "3", "--max-tasks", "1"],
+            vec!["magentos", "run", "--agent", "a", "--agent", "b", "--check"],
+            vec![
+                "magentos",
+                "run",
+                "--config",
+                "other.toml",
+                "--dir",
+                "/repo",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_ok(), "{args:?}");
+        }
+        for args in [
+            vec!["magentos", "run", "--agents", "0"],
+            vec!["magentos", "run", "--agents", "2", "--agent", "a"],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn the_console_exists_only_with_the_tui_feature() {
         let parsed = Cli::try_parse_from(["magentos", "tui"]);
         assert_eq!(parsed.is_ok(), cfg!(feature = "tui"));

@@ -188,6 +188,18 @@ organization directly.
 writes the token to the git-ignored `.env` and the MCP configuration to
 `.mcp.json`. Load `.env` into the harness's environment, then start it.
 
+To let the runner drive several harnesses instead, enrol a numbered set of
+agents and start it (the CLI must be built with the `runner` feature):
+
+```bash
+magentos agents enroll claude --count 3 --harness claude-code --model claude-sonnet-5-5
+magentos run --check
+magentos run --agents 3
+```
+
+[The agent runner](RUNNER.md) describes the sessions, the leases they keep, and
+`.magentos.toml`.
+
 ## End-to-end run
 
 `scripts/e2e.sh` drives the real `magentos-api`, `magentos-cli`, and

@@ -1643,6 +1643,7 @@ dependencies = [
  "magentos-client",
  "magentos-contracts",
  "magentos-ops",
+ "magentos-runner",
  "magentos-tui",
  "reqwest",
  "serde",

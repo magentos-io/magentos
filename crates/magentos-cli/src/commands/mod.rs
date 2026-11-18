@@ -19,6 +19,8 @@ pub(crate) mod projects;
 pub(crate) mod rename;
 pub(crate) mod report;
 pub(crate) mod repositories;
+#[cfg(feature = "runner")]
+pub(crate) mod run;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
@@ -97,6 +99,10 @@ pub(crate) enum Command {
     /// Open the operator console (operator token required).
     #[cfg(feature = "tui")]
     Tui,
+    /// Start coding-agent harnesses on this working copy's tasks, one per
+    /// enrolled agent; each agent's own token is used.
+    #[cfg(feature = "runner")]
+    Run(run::Args),
 }
 
 impl Command {
@@ -127,6 +133,8 @@ impl Command {
             Self::DeadLetters(command) => command.run(client).await,
             #[cfg(feature = "tui")]
             Self::Tui => tui::run(client).await,
+            #[cfg(feature = "runner")]
+            Self::Run(args) => run::run(args).await,
         }
     }
 }

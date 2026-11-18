@@ -194,6 +194,16 @@ pub struct Event {
     pub event: SessionEvent,
 }
 
+impl Event {
+    /// When it happened, as `HH:MM:SS` in the local time zone.
+    pub fn local_time(&self) -> String {
+        self.at
+            .with_timezone(&chrono::Local)
+            .format("%H:%M:%S")
+            .to_string()
+    }
+}
+
 /// Where events go.
 pub trait EventSink: Send + Sync {
     /// Receives one event.

@@ -1,13 +1,26 @@
-use std::{env, net::SocketAddr};
+use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
-use magentos_api::{parse_allowed_origins, serve};
+use magentos_api::{GitProxySettings, parse_allowed_origins, run_git_hook, serve};
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use magentos_worker::WorkerSettings;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+fn main() {
+    // The Git proxy's mirrors run this binary as their hook: it needs neither
+    // the database nor a runtime, and prints only for Git.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Some(("git-hook", hook)) = args
+        .split_first()
+        .map(|(first, rest)| (first.as_str(), rest))
+    {
+        std::process::exit(run_git_hook(hook));
+    }
+    run_server();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run_server() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -61,6 +74,8 @@ async fn main() {
         parse_allowed_origins(&env::var("MAGENTOS_CORS_ALLOWED_ORIGINS").unwrap_or_default())
             .unwrap_or_else(|error| panic!("MAGENTOS_CORS_ALLOWED_ORIGINS: {error}"));
 
+    let git_proxy = git_proxy_settings();
+
     serve(
         &database_url,
         bind_address,
@@ -69,7 +84,33 @@ async fn main() {
         operator_token,
         worker,
         cors_origins,
+        git_proxy,
     )
     .await
     .expect("Magentos API must run");
+}
+
+/// The Git proxy's settings, when `MAGENTOS_GIT_MIRROR_DIR` enables it.
+fn git_proxy_settings() -> Option<GitProxySettings> {
+    let mirror_dir = env::var_os("MAGENTOS_GIT_MIRROR_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    let hook_program = env::current_exe()
+        .expect("the Git proxy runs this binary as its hook, so its path must be known");
+    let mut settings = GitProxySettings::new(mirror_dir, hook_program);
+    if let Ok(value) = env::var("MAGENTOS_GIT_MAX_REQUEST_BYTES") {
+        settings.max_request_bytes = value
+            .trim()
+            .parse()
+            .expect("MAGENTOS_GIT_MAX_REQUEST_BYTES must be a number of bytes");
+    }
+    if let Ok(value) = env::var("MAGENTOS_GIT_FETCH_INTERVAL_SECONDS") {
+        settings.fetch_interval = Duration::from_secs(
+            value
+                .trim()
+                .parse()
+                .expect("MAGENTOS_GIT_FETCH_INTERVAL_SECONDS must be a number of seconds"),
+        );
+    }
+    Some(settings)
 }

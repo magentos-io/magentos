@@ -9,10 +9,14 @@ license.workspace = true
 chrono.workspace = true
 magentos-client = { path = "../magentos-client" }
 magentos-contracts = { path = "../magentos-contracts" }
+rand.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process"] }
 toml.workspace = true
+url.workspace = true
+uuid.workspace = true
 
 # Signals reach a harness's whole process group, so the tools it started stop
 # with it; `nix` sends them without `unsafe`, which the workspace forbids.
@@ -21,8 +25,6 @@ nix.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-serde_json.workspace = true
-uuid.workspace = true
 wiremock.workspace = true
 
 [lints]

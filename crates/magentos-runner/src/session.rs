@@ -1,0 +1,1019 @@
+//! One agent's session: claim a task, prepare its worktree, run the harness
+//! and the checks, then propose the work or give the task back, and again.
+//!
+//! The [`Keeper`] watches over every step that takes time. While a step runs
+//! it samples the session's activity, renews the lease when it is due, and
+//! interrupts the step when the session idled, ran out of time, lost its
+//! lease, or the runner is aborting. Every claimed task ends proposed,
+//! released, or with a lease that lapses on its own.
+
+use std::{
+    fmt,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use chrono::{DateTime, Utc};
+use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
+use magentos_contracts::{
+    ClaimedTask, NextTaskRequest, NextTaskResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
+};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use tokio::{
+    sync::{Semaphore, watch},
+    time::{Instant, sleep, sleep_until},
+};
+
+use crate::{
+    activity::{ActivityProbe, Sample},
+    agents::AgentCredentials,
+    checks::run_checks,
+    config::{Config, ConfigError, HarnessConfig, KeepWorktree},
+    events::{Event, EventSink, SessionEvent},
+    git::{GitRepo, Worktree, same_repository},
+    harness::{self, Launch},
+    lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
+    process::Process,
+    prompt,
+    retry::retry,
+};
+
+/// Directory of the sessions' records and logs, relative to the working copy.
+pub const RUNS_DIR: &str = ".magentos/runs";
+/// How long one API call may take before its outcome counts as unknown.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a harness or check gets to stop before it is killed.
+const GRACE: Duration = Duration::from_secs(10);
+/// A harness that dies sooner than this did not get to work.
+const FAST_CRASH: Duration = Duration::from_secs(20);
+/// Fast crashes in a row that retire a session: a missing program or a bad
+/// configuration would otherwise spend the attempts of the whole backlog.
+const CRASH_LOOP: u32 = 2;
+
+/// Whether the runner keeps taking tasks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Shutdown {
+    /// Work as usual.
+    Run,
+    /// Take no new task; finish the current ones.
+    Drain,
+    /// Stop now: give the current tasks back.
+    Abort,
+}
+
+/// What every session shares.
+pub struct Shared {
+    /// The working copy's repository.
+    pub repo: GitRepo,
+    /// `.magentos.toml`.
+    pub config: Config,
+    /// The prompt template.
+    pub template: String,
+    /// The repository the working copy is, whose tasks the sessions claim.
+    pub repository_id: RepositoryId,
+    /// Limits how many sessions run their checks at once.
+    pub checks_gate: Semaphore,
+    /// Where events go.
+    pub sink: Arc<dyn EventSink>,
+    /// Sent with every API call.
+    pub user_agent: String,
+    /// Tasks each session handles before it stops; unlimited when `None`.
+    pub max_tasks: Option<u32>,
+}
+
+impl Shared {
+    fn root(&self) -> &Path {
+        self.repo.root()
+    }
+
+    /// The directory of agent `agent`'s records and logs.
+    pub fn runs_dir(&self, agent: &str) -> PathBuf {
+        self.root().join(RUNS_DIR).join(agent)
+    }
+
+    pub(crate) fn emit(&self, agent: &str, event: SessionEvent) {
+        self.sink.emit(Event {
+            agent: agent.to_owned(),
+            at: Utc::now(),
+            event,
+        });
+    }
+}
+
+/// The API client acting as `agent`.
+pub fn client_for(agent: &AgentCredentials, user_agent: &str) -> Result<ApiClient, ClientError> {
+    ApiClient::builder(agent.api_url.clone())
+        .token(agent.token.clone())
+        .user_agent(user_agent)
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+}
+
+/// The task a session works on, as its record in the run directory: enough
+/// for the next run to clean up after a crash.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Record {
+    /// The task.
+    pub task_id: TaskId,
+    /// The lease epoch.
+    pub lease_epoch: i64,
+    /// The lease's branch.
+    pub branch: String,
+    /// The commit the task started from.
+    pub base_sha: String,
+    /// The worktree.
+    pub worktree: PathBuf,
+}
+
+/// Name of the record file in an agent's run directory.
+pub const RECORD_FILE: &str = "current.json";
+
+/// Why a session stopped for good.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Retired {
+    /// The runner is shutting down.
+    Stopped,
+    /// It handled `--max-tasks` tasks.
+    MaxTasks,
+    /// Its token expires before a task could be finished.
+    TokenExpiring(String),
+    /// The API refused its token.
+    Unauthenticated,
+    /// The harness kept dying at once.
+    CrashLoop,
+    /// The configuration or the working copy cannot serve its tasks.
+    Misconfigured(String),
+}
+
+impl fmt::Display for Retired {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stopped => formatter.write_str("stopped"),
+            Self::MaxTasks => formatter.write_str("handled its last task"),
+            Self::TokenExpiring(at) => write!(
+                formatter,
+                "its token expires at {at}, before a task could be finished; enroll the agent \
+                 again to renew it"
+            ),
+            Self::Unauthenticated => formatter.write_str(
+                "the API refused its token, which expired or was revoked; enroll the agent again",
+            ),
+            Self::CrashLoop => formatter.write_str(
+                "the harness died within seconds twice in a row; check its command and its log",
+            ),
+            Self::Misconfigured(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/// One agent's session.
+pub struct Session {
+    shared: Arc<Shared>,
+    credentials: AgentCredentials,
+    harness: HarnessConfig,
+    api: ApiClient,
+    shutdown: watch::Receiver<Shutdown>,
+    done: u32,
+    fast_crashes: u32,
+}
+
+impl Session {
+    /// A session for `credentials`, running the harness its profile names.
+    pub fn new(
+        shared: Arc<Shared>,
+        credentials: AgentCredentials,
+        shutdown: watch::Receiver<Shutdown>,
+    ) -> Result<Self, ConfigError> {
+        let harness = shared
+            .config
+            .harness_for(&credentials.name, credentials.harness.as_deref())?;
+        let api = client_for(&credentials, &shared.user_agent)
+            .map_err(|error| ConfigError::Invalid(format!("{}: {error}", credentials.name)))?;
+        Ok(Self {
+            shared,
+            credentials,
+            harness,
+            api,
+            shutdown,
+            done: 0,
+            fast_crashes: 0,
+        })
+    }
+
+    fn emit(&self, event: SessionEvent) {
+        self.shared.emit(&self.credentials.name, event);
+    }
+
+    /// Claims and works on tasks until the session retires.
+    pub async fn run(mut self) -> Retired {
+        self.emit(SessionEvent::Started {
+            harness: self.credentials.harness.clone().unwrap_or_default(),
+        });
+        let poll = self.shared.config.runner.poll_interval.0;
+        let mut waiting = false;
+        loop {
+            if *self.shutdown.borrow() != Shutdown::Run {
+                return Retired::Stopped;
+            }
+            if self.shared.max_tasks.is_some_and(|max| self.done >= max) {
+                return Retired::MaxTasks;
+            }
+            if let Err(retired) = self.refresh() {
+                return retired;
+            }
+            let key = idempotency_key(None, "runner-next");
+            let request = NextTaskRequest {
+                requested_lease_seconds: None,
+                repository_id: Some(self.shared.repository_id),
+            };
+            let sent = Instant::now();
+            let sent_at = Utc::now();
+            let api = self.api.clone();
+            match retry(None, || api.next_task(&request, &key)).await {
+                Err(error) if error.http_status == Some(401) => return Retired::Unauthenticated,
+                Err(error) => {
+                    self.emit(SessionEvent::Warning {
+                        message: format!("cannot ask for a task: {error}"),
+                    });
+                    self.pause(poll).await;
+                }
+                Ok(NextTaskResponse { claimed: None }) => {
+                    let wait = jitter(poll);
+                    if !waiting {
+                        self.emit(SessionEvent::Waiting { wait });
+                        waiting = true;
+                    }
+                    self.pause(wait).await;
+                }
+                Ok(NextTaskResponse {
+                    claimed: Some(claimed),
+                }) => {
+                    waiting = false;
+                    let outcome = self.work(claimed, sent, sent_at).await;
+                    self.done += 1;
+                    if let Some(message) = outcome.misconfigured {
+                        return Retired::Misconfigured(message);
+                    }
+                    if outcome.fast_crash {
+                        self.fast_crashes += 1;
+                        if self.fast_crashes >= CRASH_LOOP {
+                            return Retired::CrashLoop;
+                        }
+                    } else {
+                        self.fast_crashes = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads the agent file again, so a renewed token is used, and refuses to
+    /// claim with a token that would expire mid-task.
+    fn refresh(&mut self) -> Result<(), Retired> {
+        match AgentCredentials::read(&self.credentials.file) {
+            Ok(fresh) if fresh.token != self.credentials.token => {
+                if let Ok(api) = client_for(&fresh, &self.shared.user_agent) {
+                    self.api = api;
+                    self.credentials = fresh;
+                }
+            }
+            Ok(_) => {}
+            Err(error) => self.emit(SessionEvent::Warning {
+                message: error.to_string(),
+            }),
+        }
+        let max_duration = self.shared.config.lease.max_duration.0;
+        if self.credentials.expires_within(Utc::now(), max_duration) {
+            let at = self
+                .credentials
+                .token_expires_at
+                .map(|at| at.to_rfc3339())
+                .unwrap_or_default();
+            return Err(Retired::TokenExpiring(at));
+        }
+        Ok(())
+    }
+
+    /// Waits `wait`, or less when the runner shuts down.
+    async fn pause(&mut self, wait: Duration) {
+        tokio::select! {
+            () = sleep(wait) => {}
+            _ = self.shutdown.changed() => {}
+        }
+    }
+
+    async fn work(
+        &mut self,
+        claimed: ClaimedTask,
+        sent: Instant,
+        sent_at: DateTime<Utc>,
+    ) -> Outcome {
+        let detail = claimed.task;
+        let lease = Lease::granted(&claimed.lease, sent, sent_at);
+        let task_id = detail.task.id;
+        self.emit(SessionEvent::Claimed {
+            task_id,
+            title: detail.task.title.clone(),
+            epoch: lease.epoch,
+            lease: lease.expires_at.saturating_duration_since(Instant::now()),
+        });
+        let slug = format!("{}-e{}", task_id.0, lease.epoch);
+        let task = Task {
+            id: task_id,
+            epoch: lease.epoch,
+            branch: task_branch(task_id, lease.epoch),
+            base_sha: detail.task.base_sha.clone(),
+            run_dir: self.shared.runs_dir(&self.credentials.name).join(&slug),
+            worktree: self
+                .shared
+                .root()
+                .join(&self.shared.config.runner.worktree_dir)
+                .join(&slug),
+            detail,
+        };
+        let mut keeper = Keeper {
+            api: self.api.clone(),
+            shared: self.shared.clone(),
+            agent: self.credentials.name.clone(),
+            task_id,
+            policy: Policy::from(&self.shared.config.lease),
+            lease,
+            claimed_at: sent,
+            last_activity: sent,
+            probe: ActivityProbe::default(),
+            shutdown: self.shutdown.clone(),
+        };
+
+        let mut misconfigured = None;
+        let prepared = keeper.guard(self.prepare(&task), Watch::busy()).await;
+        let (worktree, finish) = match prepared {
+            Err(interrupt) => (None, Finish::from(interrupt)),
+            Ok(Err(Prepare::Misconfigured(message))) => {
+                misconfigured = Some(message.clone());
+                (None, Finish::release(message))
+            }
+            Ok(Err(Prepare::Failed(message))) => (None, Finish::release(message)),
+            Ok(Ok(worktree)) => {
+                let finish = self.develop(&mut keeper, &task, &worktree).await;
+                (Some(worktree), finish)
+            }
+        };
+        let fast_crash = matches!(
+            finish,
+            Finish::Release {
+                fast_crash: true,
+                ..
+            }
+        );
+        self.finish(&mut keeper, &task, worktree.as_ref(), finish)
+            .await;
+        Outcome {
+            fast_crash,
+            misconfigured,
+        }
+    }
+
+    async fn prepare(&self, task: &Task) -> Result<Worktree, Prepare> {
+        let repo = &self.shared.repo;
+        let failed =
+            |what: &str, error: &dyn fmt::Display| Prepare::Failed(format!("{what}: {error}"));
+        let remote = repo
+            .remote_url()
+            .await
+            .map_err(|error| failed("cannot read the remote", &error))?;
+        let expected = &task.detail.repository.git_remote_url;
+        if !same_repository(&remote, expected) {
+            return Err(Prepare::Misconfigured(format!(
+                "remote {} is {remote}, but the task's repository is {expected}",
+                repo.remote()
+            )));
+        }
+        tokio::fs::create_dir_all(&task.run_dir)
+            .await
+            .map_err(|error| failed("cannot create the run directory", &error))?;
+        let detail = serde_json::to_vec_pretty(&task.detail).unwrap_or_default();
+        tokio::fs::write(task.run_dir.join("task.json"), detail)
+            .await
+            .map_err(|error| failed("cannot write task.json", &error))?;
+        let record = Record {
+            task_id: task.id,
+            lease_epoch: task.epoch,
+            branch: task.branch.clone(),
+            base_sha: task.base_sha.clone(),
+            worktree: task.worktree.clone(),
+        };
+        let record_path = self
+            .shared
+            .runs_dir(&self.credentials.name)
+            .join(RECORD_FILE);
+        tokio::fs::write(
+            &record_path,
+            serde_json::to_vec_pretty(&record).unwrap_or_default(),
+        )
+        .await
+        .map_err(|error| failed("cannot write the session record", &error))?;
+        repo.fetch_commit(&task.base_sha)
+            .await
+            .map_err(|error| failed("cannot fetch the base commit", &error))?;
+        repo.add_worktree(&task.worktree, &task.branch, &task.base_sha)
+            .await
+            .map_err(|error| failed("cannot create the worktree", &error))
+    }
+
+    /// Runs the harness, then the checks, once more per fix round while the
+    /// checks fail.
+    async fn develop(&self, keeper: &mut Keeper, task: &Task, worktree: &Worktree) -> Finish {
+        let config = &self.shared.config;
+        let checks = config.checks.as_slice();
+        let task_id = task.id.0.to_string();
+        let mut failure: Option<String> = None;
+        let mut failed_check = String::new();
+        for round in 0..=config.prompt.fix_rounds {
+            let values =
+                prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
+            let rendered = match prompt::render(&self.shared.template, &values) {
+                Ok(rendered) => rendered,
+                Err(error) => return Finish::release(error.to_string()),
+            };
+            let failure_block = values.get("check_failure").map_or("", String::as_str);
+            let text = prompt::with_failure(rendered, &self.shared.template, failure_block);
+            let prompt_file = task.run_dir.join("prompt.md");
+            if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
+                return Finish::release(format!("cannot write the prompt: {error}"));
+            }
+            let spec = harness::spec(
+                &self.harness,
+                &Launch {
+                    prompt: &text,
+                    prompt_file: &prompt_file,
+                    model: self.credentials.model.as_deref(),
+                    worktree: &worktree.path,
+                    task_id: &task_id,
+                    branch: &task.branch,
+                    checks,
+                    log: task.run_dir.join("harness.log"),
+                },
+            );
+            self.emit(SessionEvent::HarnessStarted { round });
+            let started = Instant::now();
+            let mut process = match Process::spawn(&spec).await {
+                Ok(process) => process,
+                Err(error) => {
+                    return Finish::Release {
+                        reason: error.to_string(),
+                        fast_crash: true,
+                    };
+                }
+            };
+            let output = process.lines();
+            let watch = Watch {
+                worktree: Some(worktree),
+                output: Some(output),
+                busy: false,
+            };
+            let status = match keeper.guard(process.wait(), watch).await {
+                Err(interrupt) => {
+                    process.terminate(GRACE).await;
+                    return Finish::from(interrupt);
+                }
+                Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
+                Ok(Ok(status)) => status,
+            };
+            self.emit(SessionEvent::HarnessExited {
+                code: status.code(),
+            });
+            if !status.success() {
+                let how = status.code().map_or_else(
+                    || "on a signal".to_owned(),
+                    |code| format!("with code {code}"),
+                );
+                return Finish::Release {
+                    reason: format!("the harness exited {how}"),
+                    fast_crash: started.elapsed() < FAST_CRASH,
+                };
+            }
+            if checks.is_empty() {
+                return Finish::Propose;
+            }
+            let log = task.run_dir.join("checks.log");
+            let gate = &self.shared.checks_gate;
+            let checked = keeper
+                .guard(
+                    async {
+                        let _permit = gate.acquire().await;
+                        run_checks(checks, &worktree.path, &log).await
+                    },
+                    Watch::busy(),
+                )
+                .await;
+            let outcomes = match checked {
+                Err(interrupt) => return Finish::from(interrupt),
+                Ok(outcomes) => outcomes,
+            };
+            let Some(failed) = outcomes.iter().find(|outcome| !outcome.passed) else {
+                self.emit(SessionEvent::ChecksPassed {
+                    count: outcomes.len(),
+                });
+                return Finish::Propose;
+            };
+            self.emit(SessionEvent::CheckFailed {
+                name: failed.name.clone(),
+            });
+            failed_check.clone_from(&failed.name);
+            failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
+        }
+        Finish::release(format!("the check {failed_check} still fails"))
+    }
+
+    /// Ends the task as `finish` says, then cleans up.
+    async fn finish(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        worktree: Option<&Worktree>,
+        finish: Finish,
+    ) {
+        let mut pushed = None;
+        let ending = match (finish, worktree) {
+            (Finish::Propose, Some(worktree)) => {
+                self.publish(keeper, task, worktree, &mut pushed).await
+            }
+            (finish, worktree) => {
+                if let Some(worktree) = worktree {
+                    pushed = self.push_work(task, worktree).await;
+                }
+                match finish {
+                    Finish::Lost => self.lost(task),
+                    Finish::Release { reason, .. } => self.release(keeper, task, reason).await,
+                    Finish::Abort | Finish::Propose => {
+                        self.release(keeper, task, "the runner was stopped".to_owned())
+                            .await
+                    }
+                }
+            }
+        };
+        self.cleanup(task, worktree, ending, pushed).await;
+    }
+
+    /// Commits what is left, pushes, and proposes the change.
+    async fn publish(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        worktree: &Worktree,
+        pushed: &mut Option<String>,
+    ) -> Ending {
+        let commit_leftovers = self.shared.config.runner.commit_leftovers;
+        let message = format!(
+            "{}\n\nCommitted by magentos run for task {}.",
+            task.detail.task.title, task.id.0
+        );
+        let pushing = keeper
+            .guard(
+                async {
+                    if commit_leftovers && worktree.is_dirty().await? {
+                        worktree.commit_all(&message).await?;
+                    }
+                    if worktree.commits_since(&task.base_sha).await? == 0 {
+                        return Ok(None);
+                    }
+                    self.shared.repo.push(worktree).await.map(Some)
+                },
+                Watch::busy(),
+            )
+            .await;
+        let sha = match pushing {
+            Err(interrupt) => return self.interrupted(keeper, task, interrupt).await,
+            Ok(Err(error)) => {
+                return self
+                    .release(keeper, task, format!("cannot push: {error}"))
+                    .await;
+            }
+            Ok(Ok(None)) => {
+                return self
+                    .release(keeper, task, "the harness committed nothing".to_owned())
+                    .await;
+            }
+            Ok(Ok(Some(sha))) => sha,
+        };
+        *pushed = Some(sha.clone());
+        self.emit(SessionEvent::Pushed {
+            branch: task.branch.clone(),
+            sha: sha.clone(),
+        });
+
+        let key = derived_key(
+            "runner-propose",
+            &[&task.id.0.to_string(), &task.epoch.to_string(), &sha],
+        );
+        let request = ProposeChangeRequest {
+            lease_epoch: task.epoch,
+            result_sha: sha.clone(),
+            branch: task.branch.clone(),
+        };
+        let api = self.api.clone();
+        let proposed = keeper
+            .guard(
+                retry(None, || api.propose_change(task.id, &request, &key)),
+                Watch::busy(),
+            )
+            .await;
+        match proposed {
+            Err(interrupt) => self.interrupted(keeper, task, interrupt).await,
+            Ok(Ok(change)) => {
+                self.emit(SessionEvent::Proposed {
+                    change_id: change.id,
+                });
+                Ending::Proposed
+            }
+            // Never retried under a new key: the change may exist already.
+            Ok(Err(error)) if error.retryable => {
+                let found = api.list_changes(task.id).await.ok().and_then(|list| {
+                    list.changes
+                        .into_iter()
+                        .find(|change| change.lease_epoch == task.epoch && change.result_sha == sha)
+                });
+                if let Some(change) = found {
+                    self.emit(SessionEvent::Proposed {
+                        change_id: change.id,
+                    });
+                    Ending::Proposed
+                } else {
+                    self.emit(SessionEvent::Warning {
+                        message: format!(
+                            "the proposal of {} is uncertain ({error}); its lease will lapse",
+                            task.id.0
+                        ),
+                    });
+                    Ending::Uncertain
+                }
+            }
+            Ok(Err(error)) if error.code == "STALE_LEASE" => self.lost(task),
+            Ok(Err(error)) => {
+                self.release(keeper, task, format!("the proposal was refused: {error}"))
+                    .await
+            }
+        }
+    }
+
+    async fn interrupted(&self, keeper: &Keeper, task: &Task, interrupt: Interrupt) -> Ending {
+        match Finish::from(interrupt) {
+            Finish::Lost => self.lost(task),
+            Finish::Release { reason, .. } => self.release(keeper, task, reason).await,
+            Finish::Abort | Finish::Propose => {
+                self.release(keeper, task, "the runner was stopped".to_owned())
+                    .await
+            }
+        }
+    }
+
+    fn lost(&self, task: &Task) -> Ending {
+        self.emit(SessionEvent::LeaseLost { task_id: task.id });
+        Ending::Lost
+    }
+
+    /// Gives the task back. A lease that already ended needs nothing more.
+    async fn release(&self, keeper: &Keeper, task: &Task, reason: String) -> Ending {
+        let key = derived_key(
+            "runner-release",
+            &[&task.id.0.to_string(), &task.epoch.to_string()],
+        );
+        let deadline = keeper
+            .lease
+            .expires_at
+            .checked_sub(EXPIRY_MARGIN)
+            .unwrap_or_else(Instant::now);
+        let request = ReleaseTaskRequest {
+            lease_epoch: task.epoch,
+        };
+        let api = self.api.clone();
+        match retry(Some(deadline), || api.release_task(task.id, &request, &key)).await {
+            Ok(_) => self.emit(SessionEvent::Released {
+                task_id: task.id,
+                reason,
+            }),
+            Err(error) if error.http_status == Some(409) => self.emit(SessionEvent::Released {
+                task_id: task.id,
+                reason: format!("{reason}; the lease had already ended"),
+            }),
+            Err(error) => self.emit(SessionEvent::Warning {
+                message: format!(
+                    "could not release {} ({reason}): {error}; its lease will lapse",
+                    task.id.0
+                ),
+            }),
+        }
+        Ending::Released
+    }
+
+    /// Commits and pushes what a session that stops leaves, so the work is not
+    /// lost; returns the commit pushed.
+    async fn push_work(&self, task: &Task, worktree: &Worktree) -> Option<String> {
+        let result = async {
+            if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
+                let message = format!(
+                    "Work in progress on {}\n\nCommitted by magentos run when the session stopped.",
+                    task.detail.task.title
+                );
+                worktree.commit_all(&message).await?;
+            }
+            if worktree.commits_since(&task.base_sha).await? == 0 {
+                return Ok(None);
+            }
+            self.shared.repo.push(worktree).await.map(Some)
+        }
+        .await;
+        match result {
+            Ok(Some(sha)) => {
+                self.emit(SessionEvent::Pushed {
+                    branch: task.branch.clone(),
+                    sha: sha.clone(),
+                });
+                Some(sha)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!("could not push the work left on {}: {error}", task.branch),
+                });
+                None
+            }
+        }
+    }
+
+    /// Removes the worktree unless kept, and its local branch only when every
+    /// commit on it was pushed.
+    async fn cleanup(
+        &self,
+        task: &Task,
+        worktree: Option<&Worktree>,
+        ending: Ending,
+        pushed: Option<String>,
+    ) {
+        let record = self
+            .shared
+            .runs_dir(&self.credentials.name)
+            .join(RECORD_FILE);
+        let _ = tokio::fs::remove_file(record).await;
+        let Some(worktree) = worktree else {
+            return;
+        };
+        let keep = match self.shared.config.runner.keep_worktree {
+            KeepWorktree::Always => true,
+            KeepWorktree::Never => false,
+            KeepWorktree::OnFailure => ending != Ending::Proposed,
+        };
+        if keep {
+            self.emit(SessionEvent::Kept {
+                worktree: worktree.path.clone(),
+            });
+            return;
+        }
+        let head = worktree.head().await.ok();
+        let nothing_new = worktree
+            .commits_since(&task.base_sha)
+            .await
+            .is_ok_and(|count| count == 0);
+        let delete_branch = nothing_new || (pushed.is_some() && pushed == head);
+        if let Err(error) = self
+            .shared
+            .repo
+            .remove_worktree(worktree, delete_branch)
+            .await
+        {
+            self.emit(SessionEvent::Warning {
+                message: format!("could not remove {}: {error}", worktree.path.display()),
+            });
+        }
+    }
+}
+
+/// A claimed task and where its files go.
+struct Task {
+    id: TaskId,
+    epoch: i64,
+    branch: String,
+    base_sha: String,
+    run_dir: PathBuf,
+    worktree: PathBuf,
+    detail: TaskDetailResponse,
+}
+
+/// How a task went, for the session's own bookkeeping.
+struct Outcome {
+    fast_crash: bool,
+    misconfigured: Option<String>,
+}
+
+enum Prepare {
+    /// The working copy cannot serve this repository's tasks at all.
+    Misconfigured(String),
+    /// This task could not be prepared.
+    Failed(String),
+}
+
+/// What to do once the work stopped.
+enum Finish {
+    Propose,
+    Release { reason: String, fast_crash: bool },
+    Lost,
+    Abort,
+}
+
+impl Finish {
+    fn release(reason: String) -> Self {
+        Self::Release {
+            reason,
+            fast_crash: false,
+        }
+    }
+}
+
+impl From<Interrupt> for Finish {
+    fn from(interrupt: Interrupt) -> Self {
+        match interrupt {
+            Interrupt::Lost => Self::Lost,
+            Interrupt::Stopped(StopReason::Idle) => {
+                Self::release("the session showed no activity for the idle timeout".to_owned())
+            }
+            Interrupt::Stopped(StopReason::MaxDuration) => {
+                Self::release("the task took longer than the maximum duration".to_owned())
+            }
+            Interrupt::Abort => Self::Abort,
+        }
+    }
+}
+
+/// How the task ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ending {
+    Proposed,
+    Released,
+    Lost,
+    Uncertain,
+}
+
+/// Why the keeper stopped a step.
+#[derive(Debug)]
+enum Interrupt {
+    Lost,
+    Stopped(StopReason),
+    Abort,
+}
+
+/// What the keeper samples while a step runs.
+struct Watch<'a> {
+    worktree: Option<&'a Worktree>,
+    output: Option<Arc<AtomicU64>>,
+    /// The runner itself is working, which counts as activity.
+    busy: bool,
+}
+
+impl Watch<'_> {
+    fn busy() -> Self {
+        Self {
+            worktree: None,
+            output: None,
+            busy: true,
+        }
+    }
+}
+
+/// Keeps one lease alive while the session is active.
+struct Keeper {
+    api: ApiClient,
+    shared: Arc<Shared>,
+    agent: String,
+    task_id: TaskId,
+    policy: Policy,
+    lease: Lease,
+    claimed_at: Instant,
+    last_activity: Instant,
+    probe: ActivityProbe,
+    shutdown: watch::Receiver<Shutdown>,
+}
+
+impl Keeper {
+    /// Runs `step` while sampling activity and renewing the lease; stops it
+    /// when the lease cannot be kept or the runner aborts.
+    async fn guard<T>(
+        &mut self,
+        step: impl Future<Output = T>,
+        watch: Watch<'_>,
+    ) -> Result<T, Interrupt> {
+        tokio::pin!(step);
+        loop {
+            if *self.shutdown.borrow() == Shutdown::Abort {
+                return Err(Interrupt::Abort);
+            }
+            let now = Instant::now();
+            let wake =
+                match self
+                    .policy
+                    .decide(&self.lease, self.claimed_at, self.last_activity, now)
+                {
+                    Decision::Stop(reason) => return Err(Interrupt::Stopped(reason)),
+                    Decision::Renew => {
+                        self.renew().await?;
+                        continue;
+                    }
+                    Decision::Wait(at) => at,
+                };
+            tokio::select! {
+                output = &mut step => return Ok(output),
+                () = sleep_until(wake) => self.sample(&watch).await,
+                changed = self.shutdown.changed() => {
+                    if changed.is_err() {
+                        return Err(Interrupt::Abort);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn sample(&mut self, watch: &Watch<'_>) {
+        if watch.busy {
+            self.last_activity = Instant::now();
+            return;
+        }
+        let Some(worktree) = watch.worktree else {
+            return;
+        };
+        let (Ok(head), Ok(changes)) = (worktree.head().await, worktree.change_digest().await)
+        else {
+            return;
+        };
+        let output_lines = watch
+            .output
+            .as_ref()
+            .map_or(0, |lines| lines.load(Ordering::Relaxed));
+        if self.probe.observe(Sample {
+            head,
+            changes,
+            output_lines,
+        }) {
+            self.last_activity = Instant::now();
+        }
+    }
+
+    async fn renew(&mut self) -> Result<(), Interrupt> {
+        let key = derived_key(
+            "runner-renew",
+            &[
+                &self.task_id.0.to_string(),
+                &self.lease.epoch.to_string(),
+                &self.lease.renewals.to_string(),
+            ],
+        );
+        let request = RenewTaskRequest {
+            lease_epoch: self.lease.epoch,
+            requested_lease_seconds: None,
+        };
+        let deadline = self
+            .lease
+            .expires_at
+            .checked_sub(EXPIRY_MARGIN)
+            .unwrap_or_else(Instant::now);
+        let sent = Instant::now();
+        let sent_at = Utc::now();
+        let api = self.api.clone();
+        let task_id = self.task_id;
+        match retry(Some(deadline), || api.renew_task(task_id, &request, &key)).await {
+            Ok(response) => {
+                self.lease = self.lease.renewed(&response, sent, sent_at);
+                self.shared.emit(
+                    &self.agent,
+                    SessionEvent::Renewed {
+                        epoch: self.lease.epoch,
+                        lease: self
+                            .lease
+                            .expires_at
+                            .saturating_duration_since(Instant::now()),
+                    },
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.shared.emit(
+                    &self.agent,
+                    SessionEvent::Warning {
+                        message: format!("could not renew the lease: {error}"),
+                    },
+                );
+                Err(Interrupt::Lost)
+            }
+        }
+    }
+}
+
+/// `wait` give or take a fifth, so sessions started together drift apart.
+fn jitter(wait: Duration) -> Duration {
+    wait.mul_f64(rand::thread_rng().gen_range(0.8..1.2))
+}

@@ -11,8 +11,10 @@
 //! database.
 
 pub mod activity;
+pub mod agents;
 pub mod checks;
 pub mod config;
+pub mod events;
 pub mod git;
 pub mod harness;
 pub mod lease;
@@ -20,3 +22,4 @@ pub mod presets;
 pub mod process;
 pub mod prompt;
 pub mod retry;
+pub mod session;

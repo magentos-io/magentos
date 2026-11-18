@@ -1,0 +1,201 @@
+//! What sessions report while they work, for the terminal and, later, for a
+//! console.
+
+use std::{fmt, path::PathBuf, time::Duration};
+
+use chrono::{DateTime, Utc};
+use magentos_contracts::{ChangeId, TaskId};
+
+/// Something that happened in one session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// The session is ready to claim.
+    Started {
+        /// The harness it runs.
+        harness: String,
+    },
+    /// A lease left by an earlier run was released at startup.
+    Recovered {
+        /// The task.
+        task_id: TaskId,
+        /// Its epoch.
+        epoch: i64,
+    },
+    /// No task is eligible; the session waits.
+    Waiting {
+        /// How long.
+        wait: Duration,
+    },
+    /// A task was claimed.
+    Claimed {
+        /// The task.
+        task_id: TaskId,
+        /// Its title.
+        title: String,
+        /// The lease epoch.
+        epoch: i64,
+        /// How long the lease lasts.
+        lease: Duration,
+    },
+    /// The lease was renewed.
+    Renewed {
+        /// The lease epoch.
+        epoch: i64,
+        /// How long it lasts from now.
+        lease: Duration,
+    },
+    /// The harness was started; round 0 is the first, later ones fix checks.
+    HarnessStarted {
+        /// The round.
+        round: u32,
+    },
+    /// The harness exited.
+    HarnessExited {
+        /// Its exit code, if it exited normally.
+        code: Option<i32>,
+    },
+    /// Every check passed.
+    ChecksPassed {
+        /// How many ran.
+        count: usize,
+    },
+    /// A check failed.
+    CheckFailed {
+        /// Its name.
+        name: String,
+    },
+    /// The branch was pushed.
+    Pushed {
+        /// The branch.
+        branch: String,
+        /// The commit pushed.
+        sha: String,
+    },
+    /// The change was proposed.
+    Proposed {
+        /// The change.
+        change_id: ChangeId,
+    },
+    /// The task was given back.
+    Released {
+        /// The task.
+        task_id: TaskId,
+        /// Why.
+        reason: String,
+    },
+    /// The lease was lost; the task is no longer this session's.
+    LeaseLost {
+        /// The task.
+        task_id: TaskId,
+    },
+    /// A worktree was kept for inspection.
+    Kept {
+        /// Where.
+        worktree: PathBuf,
+    },
+    /// Something went wrong that the session survives.
+    Warning {
+        /// What.
+        message: String,
+    },
+    /// The session stopped for good.
+    Retired {
+        /// Why.
+        reason: String,
+    },
+}
+
+impl SessionEvent {
+    /// A one-word name of the event, for columns.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Started { .. } => "started",
+            Self::Recovered { .. } => "recovered",
+            Self::Waiting { .. } => "waiting",
+            Self::Claimed { .. } => "claimed",
+            Self::Renewed { .. } => "renewed",
+            Self::HarnessStarted { .. } => "harness",
+            Self::HarnessExited { .. } => "exited",
+            Self::ChecksPassed { .. } => "checks",
+            Self::CheckFailed { .. } => "check",
+            Self::Pushed { .. } => "pushed",
+            Self::Proposed { .. } => "proposed",
+            Self::Released { .. } => "released",
+            Self::LeaseLost { .. } => "lost",
+            Self::Kept { .. } => "kept",
+            Self::Warning { .. } => "warning",
+            Self::Retired { .. } => "retired",
+        }
+    }
+}
+
+impl fmt::Display for SessionEvent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Started { harness } => write!(formatter, "runs {harness}"),
+            Self::Recovered { task_id, epoch } => {
+                write!(
+                    formatter,
+                    "released {} e{epoch}, left by an earlier run",
+                    task_id.0
+                )
+            }
+            Self::Waiting { wait } => {
+                write!(
+                    formatter,
+                    "no task ready, asking again in {} s",
+                    wait.as_secs()
+                )
+            }
+            Self::Claimed {
+                task_id,
+                title,
+                epoch,
+                lease,
+            } => write!(
+                formatter,
+                "{} {title:?} e{epoch}, lease {} s",
+                task_id.0,
+                lease.as_secs()
+            ),
+            Self::Renewed { epoch, lease } => {
+                write!(formatter, "e{epoch}, lease {} s", lease.as_secs())
+            }
+            Self::HarnessStarted { round: 0 } => write!(formatter, "started"),
+            Self::HarnessStarted { round } => {
+                write!(formatter, "started again to fix the checks ({round})")
+            }
+            Self::HarnessExited { code: Some(code) } => write!(formatter, "with code {code}"),
+            Self::HarnessExited { code: None } => write!(formatter, "on a signal"),
+            Self::ChecksPassed { count } => write!(formatter, "{count} passed"),
+            Self::CheckFailed { name } => write!(formatter, "{name} failed"),
+            Self::Pushed { branch, sha } => {
+                write!(formatter, "{branch} at {}", sha.get(..12).unwrap_or(sha))
+            }
+            Self::Proposed { change_id } => write!(formatter, "change {}", change_id.0),
+            Self::Released { task_id, reason } => write!(formatter, "{}: {reason}", task_id.0),
+            Self::LeaseLost { task_id } => write!(formatter, "{}: the lease is gone", task_id.0),
+            Self::Kept { worktree } => write!(formatter, "worktree {}", worktree.display()),
+            Self::Warning { message } | Self::Retired { reason: message } => {
+                formatter.write_str(message)
+            }
+        }
+    }
+}
+
+/// An event with who reported it and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    /// The agent's name.
+    pub agent: String,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// What.
+    pub event: SessionEvent,
+}
+
+/// Where events go.
+pub trait EventSink: Send + Sync {
+    /// Receives one event.
+    fn emit(&self, event: Event);
+}

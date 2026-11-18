@@ -1759,11 +1759,13 @@ dependencies = [
  "magentos-client",
  "magentos-contracts",
  "nix 0.31.3",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "url",
  "uuid",
  "wiremock",
 ]

@@ -23,3 +23,4 @@ pub mod process;
 pub mod prompt;
 pub mod retry;
 pub mod session;
+pub mod supervisor;

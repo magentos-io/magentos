@@ -137,6 +137,45 @@ pub trait GitHostAdapter: Send + Sync {
         expected_head_sha: &str,
         method: MergeMethod,
     ) -> Result<MergeOutcome, ProviderError>;
+
+    /// The `Authorization` header Git sends to the host's smart HTTP endpoint
+    /// to fetch and push with the connection's credential.
+    ///
+    /// Used by the Git proxy only, which hands it to Git through the
+    /// environment so it never appears in a command line or a config file.
+    fn git_http_authorization(
+        &self,
+        context: &TrackerContext,
+    ) -> Result<GitHttpAuthorization, ProviderError> {
+        let _ = context;
+        Err(ProviderError::Unsupported(format!(
+            "{} does not support Git over HTTP through Magentos",
+            self.kind()
+        )))
+    }
+}
+
+/// The value of an `Authorization` header for a Git host's smart HTTP
+/// endpoint. It holds a credential, so its `Debug` output is redacted.
+#[derive(Clone)]
+pub struct GitHttpAuthorization(String);
+
+impl GitHttpAuthorization {
+    /// Wraps a header value such as `Basic …`.
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    /// The header value, for Git's `http.extraHeader`.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GitHttpAuthorization {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("GitHttpAuthorization(<redacted>)")
+    }
 }
 
 /// How a branch head relates to a base commit.

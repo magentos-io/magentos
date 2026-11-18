@@ -18,8 +18,8 @@ pub use error::ProviderError;
 pub use git_host::{
     BaseRelation, BranchCheckError, BranchInspection, ChangedFile, CheckConclusion, CheckRun,
     CheckStatus, ComparedCommit, Comparison, Directory, DirectoryEntry, FileContent,
-    GitHostAdapter, GitHostRegistry, MergeMethod, MergeOutcome, NewPullRequest, PullRequest,
-    PullRequestState,
+    GitHostAdapter, GitHostRegistry, GitHttpAuthorization, MergeMethod, MergeOutcome,
+    NewPullRequest, PullRequest, PullRequestState,
 };
 pub use github::GithubAdapter;
 pub use http::TrackerHttp;

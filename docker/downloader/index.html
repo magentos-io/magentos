@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magentos downloads</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --muted: #5f6368;
+    --border: #e2e2e2;
+    --code-bg: #f4f4f5;
+    --link: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113;
+      --fg: #ececec;
+      --muted: #a1a1aa;
+      --border: #2e2e33;
+      --code-bg: #1c1c20;
+      --link: #7aa2ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 36px 0 8px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--link); }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 8px 0;
+  }
+  code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+  th { font-weight: 600; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Magentos command line client</h1>
+  <p class="muted">Version <span id="version">from this server</span>. The <strong>cli</strong> build has the commands; the <strong>tui</strong> build adds the terminal console (<code>magentos tui</code>) and the agent runner (<code>magentos run</code>).</p>
+
+  <h2>Linux</h2>
+  <pre><code>curl -fsSL __MAGENTOS_DOWNLOAD_URL__/install.sh | sh
+curl -fsSL __MAGENTOS_DOWNLOAD_URL__/install.sh | sh -s -- --tui</code></pre>
+  <p class="muted">Installs <code>magentos</code> to <code>~/.local/bin</code> after checking its SHA-256. <code>--dir DIR</code> picks another directory.</p>
+
+  <h2>Windows (PowerShell)</h2>
+  <pre><code>irm __MAGENTOS_DOWNLOAD_URL__/install.ps1 | iex
+$env:MAGENTOS_FLAVOR = "tui"; irm __MAGENTOS_DOWNLOAD_URL__/install.ps1 | iex</code></pre>
+  <p class="muted">Installs <code>magentos.exe</code> to <code>%LOCALAPPDATA%\Programs\magentos</code> and adds it to the user PATH.</p>
+
+  <h2>macOS</h2>
+  <p>This server has no macOS build. Download the <code>macos-arm64</code> asset of a <a href="https://github.com/magentos-io/magentos/releases">GitHub release</a>, or build it:</p>
+  <pre><code>cargo install --git https://github.com/magentos-io/magentos magentos-cli --features tui,runner</code></pre>
+
+  <h2>Direct downloads</h2>
+  <table>
+    <thead><tr><th>Platform</th><th>cli</th><th>tui</th></tr></thead>
+    <tbody>
+      <tr><td>Linux x86_64 (static)</td>
+        <td><a href="/downloads/cli/linux-x86_64/magentos">magentos</a> · <a href="/downloads/cli/linux-x86_64/magentos.sha256">sha256</a></td>
+        <td><a href="/downloads/tui/linux-x86_64/magentos">magentos</a> · <a href="/downloads/tui/linux-x86_64/magentos.sha256">sha256</a></td></tr>
+      <tr><td>Linux arm64 (static)</td>
+        <td><a href="/downloads/cli/linux-arm64/magentos">magentos</a> · <a href="/downloads/cli/linux-arm64/magentos.sha256">sha256</a></td>
+        <td><a href="/downloads/tui/linux-arm64/magentos">magentos</a> · <a href="/downloads/tui/linux-arm64/magentos.sha256">sha256</a></td></tr>
+      <tr><td>Windows x86_64</td>
+        <td><a href="/downloads/cli/windows-x86_64/magentos.exe">magentos.exe</a> · <a href="/downloads/cli/windows-x86_64/magentos.exe.sha256">sha256</a></td>
+        <td><a href="/downloads/tui/windows-x86_64/magentos.exe">magentos.exe</a> · <a href="/downloads/tui/windows-x86_64/magentos.exe.sha256">sha256</a></td></tr>
+    </tbody>
+  </table>
+</main>
+<script>
+  fetch("/version").then((r) => (r.ok ? r.text() : "")).then((v) => {
+    if (v.trim()) document.getElementById("version").textContent = v.trim();
+  }).catch(() => {});
+</script>
+</body>
+</html>

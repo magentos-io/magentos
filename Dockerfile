@@ -50,6 +50,51 @@ COPY web/docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=web /web/dist /usr/share/nginx/html
 EXPOSE 8081
 
+# Static Linux (musl, through zig) and Windows (mingw) builds of the command
+# line client for the downloader: `cli` with the default features, `tui` with
+# the terminal console and the runner, as released binaries are.
+FROM rust:1.94-bookworm AS dist-builder
+ARG ZIG_VERSION=0.13.0
+ARG CARGO_ZIGBUILD_VERSION=0.19.8
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64 xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-$(uname -m)-${ZIG_VERSION}.tar.xz" \
+       | tar -xJ -C /opt \
+    && ln -s "/opt/zig-linux-$(uname -m)-${ZIG_VERSION}/zig" /usr/local/bin/zig \
+    && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu \
+    && cargo install --locked cargo-zigbuild --version "${CARGO_ZIGBUILD_VERSION}"
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+WORKDIR /workspace
+COPY . .
+RUN set -eu; \
+    for flavor in cli tui; do \
+      features=""; \
+      if [ "$flavor" = tui ]; then features="--features tui,runner"; fi; \
+      for pair in x86_64-unknown-linux-musl:linux-x86_64 aarch64-unknown-linux-musl:linux-arm64 x86_64-pc-windows-gnu:windows-x86_64; do \
+        target="${pair%%:*}"; platform="${pair#*:}"; ext=""; \
+        case "$target" in \
+          *windows*) ext=".exe"; cargo build --release --locked --package magentos-cli $features --target "$target" ;; \
+          *) cargo zigbuild --release --locked --package magentos-cli $features --target "$target" ;; \
+        esac; \
+        out="/dist/downloads/$flavor/$platform"; \
+        mkdir -p "$out"; \
+        cp "target/$target/release/magentos-cli$ext" "$out/magentos$ext"; \
+        (cd "$out" && sha256sum "magentos$ext" > "magentos$ext.sha256"); \
+      done; \
+    done; \
+    sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 > /dist/version
+
+# Serves the command line client, with or without the terminal console, and
+# the install scripts on :8082 (see docs/LOCAL_DEVELOPMENT.md). Listed before
+# `api`, like `worker`, so that a build without --target still produces the API.
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS downloader
+LABEL io.magentos.component="downloader"
+COPY docker/downloader/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/downloader/index.html docker/downloader/install.sh docker/downloader/install.ps1 /usr/share/magentos/
+COPY --from=dist-builder /dist /usr/share/magentos
+EXPOSE 8082
+
 FROM debian:bookworm-slim AS api
 LABEL io.magentos.component="api"
 # Git serves the Git proxy's mirrors (MAGENTOS_GIT_MIRROR_DIR); the directory

@@ -57,6 +57,41 @@ docker compose run --rm cli health
 docker compose run --rm cli organizations create --name example
 ```
 
+### Download the CLI
+
+The `downloader` service (`downloader` target of the `Dockerfile`,
+files in `docker/downloader/`) serves the command line client to other
+machines on http://127.0.0.1:8082/. `docker compose up --build` starts it with
+the rest of the stack; to build or restart it alone:
+
+```bash
+docker compose up --build downloader
+```
+
+It builds `magentos-cli` in two flavours: `cli`, with the default features,
+and `tui`, with the terminal console and the [runner](RUNNER.md) (`--features
+tui,runner`, like released binaries). Each comes as a static Linux binary
+(x86_64 and arm64, musl) and a Windows x86_64 one, with its SHA-256 next to it:
+`/downloads/<cli|tui>/<linux-x86_64|linux-arm64|windows-x86_64>/magentos[.exe]`.
+The scripts check that SHA-256 and install the binary as `magentos`:
+
+```bash
+# Linux, into ~/.local/bin (--dir DIR to change it)
+curl -fsSL http://127.0.0.1:8082/install.sh | sh
+curl -fsSL http://127.0.0.1:8082/install.sh | sh -s -- --tui
+```
+
+```powershell
+# Windows, into %LOCALAPPDATA%\Programs\magentos, added to the user PATH
+irm http://127.0.0.1:8082/install.ps1 | iex
+$env:MAGENTOS_FLAVOR = "tui"; irm http://127.0.0.1:8082/install.ps1 | iex
+```
+
+The page and the scripts name the address they were fetched from, using
+`X-Forwarded-Proto` when an ingress terminates TLS; `MAGENTOS_DOWNLOAD_URL`
+overrides it. There is no macOS build: macOS needs Apple's SDK to cross-compile.
+Use the `macos-arm64` asset of a GitHub release or `cargo install`.
+
 ## Run without Docker Compose
 
 Start PostgreSQL with Docker:

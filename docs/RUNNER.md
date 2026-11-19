@@ -8,7 +8,8 @@ pushes the branch, and proposes the change, or gives the task back when the
 harness dies, idles, or runs out of time.
 
 It is behind the `runner` cargo feature of `magentos-cli`. Released binaries
-include it.
+include it, as does the `tui` build of the
+[downloader](LOCAL_DEVELOPMENT.md#download-the-cli).
 
 ```bash
 magentos init --github acme/app

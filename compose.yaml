@@ -121,6 +121,18 @@ services:
     depends_on:
       - api
 
+  # Serves static Linux and Windows builds of the command line client, with or
+  # without the terminal console, and the scripts that install them, on :8082
+  # (see docs/LOCAL_DEVELOPMENT.md). It needs nothing else from the stack.
+  downloader:
+    build:
+      context: .
+      target: downloader
+    labels:
+      io.magentos.component: downloader
+    ports:
+      - "8082:8082"
+
   # Opt-in: `docker compose --profile mcp up mcp`. The agent tools over
   # Streamable HTTP, for harnesses that cannot start a local process (see
   # docs/MCP.md). Each agent sends its own token; the server holds none. It is

@@ -89,10 +89,9 @@ impl AppState {
         self
     }
 
-    /// Offers the web shell to operators. Without the `shell` feature the
-    /// shell is never offered, whatever `enabled` says.
+    /// Offers the web shell, a service of its own, to operators.
     pub(crate) fn with_shell(mut self, enabled: bool) -> Self {
-        self.shell_enabled = enabled && cfg!(feature = "shell");
+        self.shell_enabled = enabled;
         self
     }
 

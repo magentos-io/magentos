@@ -62,8 +62,8 @@ use tower_http::{
 /// With `git_proxy` settings, agents also clone, fetch, and push through
 /// `/git/<repository_id>.git`.
 ///
-/// With `shell`, operators may open the web shell, if the API was built with
-/// its `shell` feature.
+/// With `shell`, operators are told they may open the web shell, which runs
+/// as a service of its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "the server's settings, each read from its own environment variable by main"

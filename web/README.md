@@ -28,7 +28,7 @@ src/
 │   ├── log/            LogPage
 │   ├── code/           CodePage: a repository's tree and files at one commit
 │   ├── connections/    ConnectionsPage, OAuthCallbackPage (where GitHub returns)
-│   ├── shell/          ShellPage: the web shell's terminal, only in a build with VITE_MAGENTOS_SHELL=1
+│   ├── shell/          ShellPage: the terminal of the web shell, a service of its own
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage
 ├── components/         Parts shared by several screens
@@ -51,7 +51,7 @@ src/
 │   └── idempotency.ts  Keys for mutations
 ├── domain/             Pure functions reading API data: status, format, describe, leases, buckets, diff, integration, attention, agents, commands, shell
 ├── hooks/              Generic React hooks: use-now, use-hotkeys
-├── lib/                Framework-free helpers: utils (cn), clipboard, build (build flags)
+├── lib/                Framework-free helpers: utils (cn), clipboard
 ├── testing/            Fixtures shared by tests
 └── gen/                Generated from the Rust contracts by `cargo test`. Never edit.
 ```

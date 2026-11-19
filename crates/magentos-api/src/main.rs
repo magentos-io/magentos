@@ -76,14 +76,12 @@ async fn run_server() {
 
     let git_proxy = git_proxy_settings();
 
-    // The web shell, offered only by a build with the `shell` feature.
+    // The web shell runs as its own service; this only tells operators'
+    // clients that the deployment offers it (see docs/SHELL.md).
     let shell = env::var("MAGENTOS_SHELL_ENABLED")
         .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"));
-    if shell && !cfg!(feature = "shell") {
-        tracing::warn!(
-            "MAGENTOS_SHELL_ENABLED is set, but this API was built without its `shell` \
-             feature: the web shell is not offered"
-        );
+    if shell {
+        tracing::info!("the web shell is offered to operators");
     }
 
     serve(

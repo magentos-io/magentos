@@ -184,16 +184,12 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
 });
 
-/** The web shell, in a console built with it; otherwise no such page. */
+/** The web shell; it says so when the deployment does not offer it. xterm
+ * loads only with it. */
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/shell",
-  // Tested here rather than through SHELL_BUILT: the bundler folds the
-  // constant only in the module that holds the import, and drops the screen.
-  component:
-    import.meta.env.VITE_MAGENTOS_SHELL === "1"
-      ? lazyRouteComponent(() => import("@/features/shell/ShellPage"), "ShellPage")
-      : () => <Empty className="py-12">No such page.</Empty>,
+  component: lazyRouteComponent(() => import("@/features/shell/ShellPage"), "ShellPage"),
 });
 
 const routeTree = rootRoute.addChildren([

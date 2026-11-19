@@ -42,9 +42,6 @@ services:
     build:
       context: .
       target: api
-      args:
-        # 1 builds the web shell into the API and the console (docs/SHELL.md).
-        MAGENTOS_SHELL: ${MAGENTOS_SHELL:-0}
     labels:
       io.magentos.component: api
     environment:
@@ -71,7 +68,7 @@ services:
       # Agents clone and push through /git/<repository_id>.git; the mirrors are
       # a cache, rebuilt from the host (see docs/GIT_PROXY.md). Empty disables it.
       MAGENTOS_GIT_MIRROR_DIR: ${MAGENTOS_GIT_MIRROR_DIR-/var/lib/magentos/git}
-      # Offers the web shell to operators, in an API built with MAGENTOS_SHELL=1.
+      # Tells operators' consoles the `shell` service runs (docs/SHELL.md).
       MAGENTOS_SHELL_ENABLED: ${MAGENTOS_SHELL_ENABLED:-false}
     volumes:
       - git-mirrors:/var/lib/magentos/git
@@ -90,8 +87,6 @@ services:
     build:
       context: .
       target: web-server
-      args:
-        MAGENTOS_SHELL: ${MAGENTOS_SHELL:-0}
     labels:
       io.magentos.component: web
     depends_on:
@@ -102,18 +97,18 @@ services:
     ports:
       - "8081:8081"
 
-  # Opt-in: `MAGENTOS_SHELL=1 MAGENTOS_SHELL_ENABLED=true docker compose
-  # --profile shell up --build`. Browser terminals running the command line,
-  # reached through the web container at /shell/ws (see docs/SHELL.md). It
-  # holds no credentials: each session runs under its operator's token. It is
-  # on its own network with the api and web only, read-only, and unprivileged.
+  # Opt-in: `MAGENTOS_SHELL_ENABLED=true docker compose --profile shell up -d
+  # shell api`. The web shell, a service with an image of its own: browser
+  # terminals running the command line, reached through the web container at
+  # /shell/ws (see docs/SHELL.md). It holds no credentials: each session runs
+  # under its operator's token. It is on its own network with the api and web
+  # only, read-only, and unprivileged.
   shell:
     profiles: ["shell"]
     build:
       context: .
-      target: shell
-      args:
-        MAGENTOS_SHELL: "1"
+      dockerfile: docker/shell/Dockerfile
+    image: magentos-shell
     labels:
       io.magentos.component: shell
     environment:
@@ -136,6 +131,16 @@ services:
       - no-new-privileges:true
     pids_limit: 512
     mem_limit: 1g
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8083 && printf 'GET /healthz HTTP/1.0\r\n\r\n' >&3 && grep -q ok <&3
+      interval: 10s
+      timeout: 3s
+      retries: 3
 
   # Drains the outbox. It reads the same database and root key as the API;
   # MAGENTOS_WORKER_* variables tune it (see docs/LOCAL_DEVELOPMENT.md).

@@ -5,7 +5,8 @@ needs them now, every task with its lease, and one task's changes and history,
 kept live from the change log.
 
 It is behind the `tui` cargo feature, so agent hosts and scripts build the CLI
-without a terminal UI. Released binaries include it.
+without a terminal UI. Released binaries include it, as does the `tui` build of
+the [downloader](LOCAL_DEVELOPMENT.md#download-the-cli).
 
 ```bash
 export MAGENTOS_API_URL=http://localhost:8080

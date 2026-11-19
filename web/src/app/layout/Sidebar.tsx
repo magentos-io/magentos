@@ -9,6 +9,7 @@ import {
   Network,
   Plug,
   Settings,
+  SquareTerminal,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Kbd } from "@/components/ui/kbd";
@@ -16,8 +17,9 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { leaseIsLive, leaseIsStuck } from "@/domain/status";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
+import { SHELL_BUILT } from "@/lib/build";
 import { cn } from "@/lib/utils";
-import { AGENT_MANAGE, CATALOG_MANAGE, CODE_READ } from "@/workspace/capabilities";
+import { AGENT_MANAGE, CATALOG_MANAGE, CODE_READ, SHELL_USE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 type Item = {
@@ -30,6 +32,7 @@ type Item = {
     | "/code"
     | "/connections"
     | "/log"
+    | "/shell"
     | "/settings";
   label: string;
   icon: ReactNode;
@@ -111,6 +114,16 @@ export function Sidebar({
             label: "Change log",
             icon: <History className={icon} />,
             hint: <Kbd>G L</Kbd>,
+          },
+        ]
+      : []),
+    ...(SHELL_BUILT && can(SHELL_USE)
+      ? [
+          {
+            to: "/shell" as const,
+            label: "Shell",
+            icon: <SquareTerminal className={icon} />,
+            hint: <Kbd>G X</Kbd>,
           },
         ]
       : []),

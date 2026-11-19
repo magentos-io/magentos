@@ -88,6 +88,7 @@ as; it is sent as `X-Magentos-User`, a label for the change log only (see
 | Agents | `g a` | The project's agents with what each is doing (working, silent, lease expired, awaiting review, idle, disabled), the task it holds, and a button to disable it; *Enroll agent* reuses or registers an agent, issues a token that expires, and shows the `.env` and `.mcp.json` to paste, the token once; operator token only |
 | Code | `g r` | A repository's directories and files, read from its Git host at one commit: pick a repository, name a branch or a commit, click through the tree, read a file with numbered lines. A change's detail links to the code at its result; operator token only |
 | Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub* authorizes at GitHub and returns to the console; each GitHub connection lists the repositories it reaches and registers one in a click; operator token only |
+| Shell | `g x` | A terminal running `bash` with the `magentos` command line, signed in with your token, in a container; only where the deployment builds and turns it on ([SHELL.md](SHELL.md)); operator token only |
 | Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
 
 `Ctrl K` opens the command palette (pages, tasks, changes, sign out), `Ctrl B`

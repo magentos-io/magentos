@@ -1,16 +1,35 @@
+# The web shell (crates/magentos-shell) is behind this build flag: 1 builds
+# its server, the API's `shell` feature, and the console's Shell screen. The
+# API still offers it only with MAGENTOS_SHELL_ENABLED=true (see docs/SHELL.md).
+ARG MAGENTOS_SHELL=0
+
 # The web console. Node only builds it: the API embeds web/dist and serves it.
 FROM node:22-bookworm-slim AS web
+ARG MAGENTOS_SHELL
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+RUN VITE_MAGENTOS_SHELL="${MAGENTOS_SHELL}" npm run build
 
 FROM rust:1.94-bookworm AS builder
+ARG MAGENTOS_SHELL
 WORKDIR /workspace
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-mcp --package magentos-worker --features magentos-api/console
+# Without the shell flag, `magentos-shell` is a stub that says how to build it.
+RUN set -eu; \
+    packages="--package magentos-api --package magentos-cli --package magentos-mcp --package magentos-worker"; \
+    features="magentos-api/console"; \
+    if [ "${MAGENTOS_SHELL}" = 1 ]; then \
+      packages="$packages --package magentos-shell"; features="$features,magentos-api/shell"; \
+    fi; \
+    cargo build --release $packages --features "$features"; \
+    if [ "${MAGENTOS_SHELL}" != 1 ]; then \
+      printf '#!/bin/sh\necho "magentos-shell: build the image with --build-arg MAGENTOS_SHELL=1" >&2\nexit 1\n' \
+        > target/release/magentos-shell; \
+      chmod +x target/release/magentos-shell; \
+    fi
 
 # Listed before `api` so that a build without --target still produces the API.
 FROM debian:bookworm-slim AS worker
@@ -39,6 +58,23 @@ RUN apt-get update     && apt-get install --yes --no-install-recommends ca-certi
 COPY --from=builder /workspace/target/release/magentos-cli /usr/local/bin/magentos-cli
 USER magentos
 ENTRYPOINT ["magentos-cli"]
+
+# The web shell: browser terminals running the command line, one program per
+# session (see docs/SHELL.md). Build it with --build-arg MAGENTOS_SHELL=1.
+# Listed before `api`, like `worker`, so that a build without --target still
+# produces the API.
+FROM debian:bookworm-slim AS shell
+LABEL io.magentos.component="shell"
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends bash ca-certificates git jq less \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 magentos
+COPY --from=builder /workspace/target/release/magentos-shell /usr/local/bin/magentos-shell
+COPY --from=builder /workspace/target/release/magentos-cli /usr/local/bin/magentos
+USER magentos
+EXPOSE 8083
+ENTRYPOINT ["magentos-shell"]
+CMD ["--listen", "0.0.0.0:8083"]
 
 # The web console on its own, for deployments that do not embed it in the API
 # (the API's `console` feature). nginx forwards /v1 to the api service.

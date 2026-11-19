@@ -17,6 +17,7 @@ mod groups;
 mod oauth;
 mod operations;
 mod session;
+mod shell;
 mod tags;
 mod tasks;
 mod tracker;
@@ -31,6 +32,7 @@ pub use groups::*;
 pub use oauth::*;
 pub use operations::*;
 pub use session::*;
+pub use shell::*;
 pub use tags::*;
 pub use tasks::*;
 pub use tracker::{

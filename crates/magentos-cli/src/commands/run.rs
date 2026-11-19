@@ -2,7 +2,7 @@
 
 use std::{
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -61,7 +61,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         config.runner.agents,
     )?;
     let settings = Settings {
-        root: args.dir.canonicalize()?,
+        root: working_copy_root(&args.dir)?,
         repository_id: project.repository_id,
         agents,
         config,
@@ -221,5 +221,56 @@ impl EventSink for Lines {
             event.event,
             width = self.width
         );
+    }
+}
+
+/// The absolute path of the working copy, as Git can use it.
+///
+/// On Windows `canonicalize` answers a verbatim path (`\\?\C:\...`), which Git
+/// refuses as the target of `git worktree add`, so the prefix is dropped when
+/// the path is an ordinary drive path.
+fn working_copy_root(dir: &Path) -> std::io::Result<PathBuf> {
+    dir.canonicalize()
+        .map(|path| without_verbatim_prefix(&path))
+}
+
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        // `\\?\UNC\server\share` has no drive form: keep it.
+        Some(rest) if !rest.starts_with(r"UNC\") && rest.chars().nth(1) == Some(':') => {
+            PathBuf::from(rest)
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verbatim_drive_path_loses_its_prefix() {
+        assert_eq!(
+            without_verbatim_prefix(Path::new(r"\\?\C:\Users\a\repo")),
+            PathBuf::from(r"C:\Users\a\repo")
+        );
+    }
+
+    #[test]
+    fn the_working_copy_root_is_a_path_git_accepts() {
+        let root = working_copy_root(Path::new(".")).unwrap();
+        assert!(root.is_absolute());
+        assert!(!root.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn other_paths_are_kept() {
+        for path in [r"\\?\UNC\server\share", r"C:\repo", "/home/a/repo"] {
+            assert_eq!(
+                without_verbatim_prefix(Path::new(path)),
+                PathBuf::from(path)
+            );
+        }
     }
 }

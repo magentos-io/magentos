@@ -357,10 +357,18 @@ impl Worktree {
             .is_empty())
     }
 
-    /// Commits everything left, with `message`.
-    pub async fn commit_all(&self, message: &str) -> Result<(), GitError> {
+    /// Commits everything left, with `message`. Without `hooks`, the
+    /// repository's commit hooks do not run: they depend on what is installed
+    /// on the host (a virtualenv, a Windows path, a shell), so the runner's own
+    /// commits rely on the `[[checks]]` it runs itself instead.
+    pub async fn commit_all(&self, message: &str, hooks: bool) -> Result<(), GitError> {
         git(&self.path, &["add", "--all"]).await?;
-        git(&self.path, &["commit", "--quiet", "--message", message]).await?;
+        let mut args = vec!["commit", "--quiet"];
+        if !hooks {
+            args.push("--no-verify");
+        }
+        args.extend(["--message", message]);
+        git(&self.path, &args).await?;
         Ok(())
     }
 
@@ -479,6 +487,32 @@ mod tests {
         repo.push(&worktree, None).await.unwrap();
         assert_eq!(run(&origin, &["rev-parse", "magentos/task-e1"]), pushed);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn the_runners_commit_skips_a_broken_hook_unless_asked() {
+        let work = std::env::temp_dir().join(format!("magentos-hook-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&work).unwrap();
+        run(&work, &["init", "--quiet"]);
+        run(&work, &["config", "user.name", "Runner Test"]);
+        run(&work, &["config", "user.email", "runner@example.com"]);
+        let hook = work.join(".git").join("hooks").join("pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho broken >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let worktree = Worktree {
+            path: work.clone(),
+            branch: "main".to_owned(),
+        };
+        std::fs::write(work.join("a.txt"), "a").unwrap();
+
+        assert!(worktree.commit_all("with hooks", true).await.is_err());
+        worktree.commit_all("without hooks", false).await.unwrap();
+        assert_eq!(run(&work, &["log", "-1", "--format=%s"]), "without hooks");
+        let _ = std::fs::remove_dir_all(work);
     }
 
     #[test]

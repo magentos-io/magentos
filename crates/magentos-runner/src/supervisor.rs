@@ -255,7 +255,10 @@ async fn save(
 ) -> Option<String> {
     if shared.config.runner.commit_leftovers && worktree.is_dirty().await.ok()? {
         let message = "Work in progress\n\nCommitted by magentos run after a run stopped.";
-        worktree.commit_all(message).await.ok()?;
+        worktree
+            .commit_all(message, shared.config.runner.commit_hooks)
+            .await
+            .ok()?;
     }
     if worktree.commits_since(base_sha).await.ok()? == 0 {
         return None;

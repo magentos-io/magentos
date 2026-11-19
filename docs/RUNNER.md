@@ -46,7 +46,10 @@ Each session loops:
 4. **Check**: when it exits with success, run the `[[checks]]` in order. When
    one fails and `fix_rounds` allows, start the harness again with the failure
    in the prompt.
-5. **Publish**: commit what the model left uncommitted (`commit_leftovers`),
+5. **Publish**: commit what the model left uncommitted (`commit_leftovers`; the
+   repository's commit hooks do not run on that commit unless `commit_hooks`
+   is true, because they depend on tools and paths of the host, such as a
+   `pre-commit` in a virtualenv: put what must hold in `[[checks]]`),
    push the branch, and propose it with `POST /v1/tasks/{id}/changes`.
 6. **Release** instead when the harness exits with an error or a signal, the
    checks still fail, the model committed nothing, the session idles, or the
@@ -132,6 +135,7 @@ poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
 commit_leftovers = true             # commit what the model left before pushing
+commit_hooks = false                # run the repository's commit hooks on those commits
 
 [lease]
 heartbeat = "15s"

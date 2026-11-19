@@ -22,8 +22,12 @@ services:
       - "4222:4222"
       - "8222:8222"
 
+  # Opt-in: `docker compose --profile storage up`. Nothing reads artifacts from
+  # S3 yet, and MinIO no longer publishes images on Docker Hub, so a pull can
+  # fail; set MINIO_IMAGE to an image you can pull.
   minio:
-    image: minio/minio:latest
+    profiles: ["storage"]
+    image: ${MINIO_IMAGE:-quay.io/minio/minio:latest}
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: magentos
@@ -72,6 +76,19 @@ services:
     ports:
       - "8080:8080"
 
+  # The web console as its own container (nginx), forwarding /v1 to the api.
+  # The api also serves the same console on :8080; this one is on :8081.
+  web:
+    build:
+      context: .
+      target: web-server
+    labels:
+      io.magentos.component: web
+    depends_on:
+      - api
+    ports:
+      - "8081:8081"
+
   # Drains the outbox. It reads the same database and root key as the API;
   # MAGENTOS_WORKER_* variables tune it (see docs/LOCAL_DEVELOPMENT.md).
   worker:
@@ -88,6 +105,21 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Opt-in command line client: `docker compose run --rm cli health`
+  # (see docs/LOCAL_DEVELOPMENT.md). It signs in with the operator token.
+  cli:
+    profiles: ["cli"]
+    build:
+      context: .
+      target: cli
+    labels:
+      io.magentos.component: cli
+    environment:
+      MAGENTOS_API_URL: http://api:8080
+      MAGENTOS_TOKEN: ${MAGENTOS_OPERATOR_TOKEN:?set MAGENTOS_OPERATOR_TOKEN to a random token of at least 32 characters}
+    depends_on:
+      - api
 
   # Opt-in: `docker compose --profile mcp up mcp`. The agent tools over
   # Streamable HTTP, for harnesses that cannot start a local process (see

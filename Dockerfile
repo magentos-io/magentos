@@ -31,6 +31,25 @@ EXPOSE 8090
 ENTRYPOINT ["magentos-mcp"]
 CMD ["--transport", "http", "--listen", "0.0.0.0:8090"]
 
+# The command line client. Listed before `api`, like `worker`, so that a build
+# without --target still produces the API.
+FROM debian:bookworm-slim AS cli
+LABEL io.magentos.component="cli"
+RUN apt-get update     && apt-get install --yes --no-install-recommends ca-certificates git     && rm -rf /var/lib/apt/lists/*     && useradd --create-home --uid 10001 magentos
+COPY --from=builder /workspace/target/release/magentos-cli /usr/local/bin/magentos-cli
+USER magentos
+ENTRYPOINT ["magentos-cli"]
+
+# The web console on its own, for deployments that do not embed it in the API
+# (the API's `console` feature). nginx forwards /v1 to the api service.
+# Listed before `api`, like `worker`, so that a build without --target still
+# produces the API.
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS web-server
+LABEL io.magentos.component="web"
+COPY web/docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=web /web/dist /usr/share/nginx/html
+EXPOSE 8081
+
 FROM debian:bookworm-slim AS api
 LABEL io.magentos.component="api"
 # Git serves the Git proxy's mirrors (MAGENTOS_GIT_MIRROR_DIR); the directory

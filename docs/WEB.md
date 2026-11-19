@@ -27,6 +27,12 @@ docker compose up --build
 # open http://127.0.0.1:8080/
 ```
 
+`docker compose up --build` also starts the `web` service: the same console in
+its own nginx container (`web-server` target of the `Dockerfile`, config in
+`web/docker/nginx.conf`), on http://127.0.0.1:8081/. It forwards `/v1`,
+`/healthz`, and `/readyz` to the `api` service, so the browser still talks to
+one origin and no CORS setting is needed.
+
 ### From source
 
 Build the console once, then run the API with the `console` feature. A debug

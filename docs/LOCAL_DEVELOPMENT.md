@@ -36,7 +36,7 @@ The local services are available on:
 | API | `http://127.0.0.1:8080` |
 | PostgreSQL | `127.0.0.1:5432` |
 | NATS monitoring | `http://127.0.0.1:8222` |
-| MinIO API | `http://127.0.0.1:9000` |
+| MinIO API (`--profile storage`) | `http://127.0.0.1:9000` |
 | MinIO console | `http://127.0.0.1:9001` |
 
 The local PostgreSQL connection string is:
@@ -46,6 +46,16 @@ postgres://magentos:magentos@127.0.0.1:5432/magentos
 ```
 
 The API applies the embedded development migration on startup. Production deployments must run migrations as a controlled pre-deployment Kubernetes Job rather than relying on application startup.
+
+### The CLI in Docker
+
+Without a Rust toolchain, run the command line client from its own image. It
+reaches the `api` service and signs in with `MAGENTOS_OPERATOR_TOKEN` from `.env`:
+
+```bash
+docker compose run --rm cli health
+docker compose run --rm cli organizations create --name example
+```
 
 ## Run without Docker Compose
 

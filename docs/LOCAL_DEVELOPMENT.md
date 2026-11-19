@@ -59,13 +59,11 @@ docker compose run --rm cli organizations create --name example
 
 ### The web shell
 
-The console can open a terminal running the command line in its own
-container. It is opt-in, at build time and at run time; see
-[SHELL.md](SHELL.md):
+The console can open a terminal running the command line in a container of
+its own, the opt-in `shell` service; see [SHELL.md](SHELL.md):
 
 ```bash
-MAGENTOS_SHELL=1 MAGENTOS_SHELL_ENABLED=true \
-  docker compose --profile shell up --build api web shell
+MAGENTOS_SHELL_ENABLED=true docker compose --profile shell up -d --build shell api
 ```
 
 ### Download the CLI

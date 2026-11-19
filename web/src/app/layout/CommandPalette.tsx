@@ -7,7 +7,6 @@ import { changeLabel, taskLabel } from "@/domain/format";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
-import { SHELL_BUILT } from "@/lib/build";
 import { SHELL_USE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
@@ -43,7 +42,7 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const { can } = useWorkspace();
-  const pages = SHELL_BUILT && can(SHELL_USE) ? [...PAGES, SHELL_PAGE] : PAGES;
+  const pages = can(SHELL_USE) ? [...PAGES, SHELL_PAGE] : PAGES;
   const go = (action: () => void) => {
     onOpenChange(false);
     action();

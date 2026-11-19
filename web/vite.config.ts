@@ -7,16 +7,11 @@ import { defineConfig } from "vitest/config";
 // so the browser talks to one origin, as it does in production where
 // magentos-api serves web/dist itself.
 const api = process.env.MAGENTOS_API_URL ?? "http://127.0.0.1:8080";
-// The web shell's server, when VITE_MAGENTOS_SHELL=1 builds its screen in.
+// The web shell, a service of its own (docs/SHELL.md).
 const shell = process.env.MAGENTOS_SHELL_URL ?? "http://127.0.0.1:8083";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Build flags (src/lib/build.ts) are always constants, even unset, so that
-  // a screen built out is dropped from the bundle rather than hidden.
-  define: {
-    "import.meta.env.VITE_MAGENTOS_SHELL": JSON.stringify(process.env.VITE_MAGENTOS_SHELL ?? ""),
-  },
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

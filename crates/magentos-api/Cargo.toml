@@ -9,9 +9,6 @@ license.workspace = true
 # Serve the web console, built into web/dist by `npm run build` in web/, from
 # the API's own origin. Without the build, the console answers 503.
 console = ["dep:rust-embed"]
-# Offer the web shell (crates/magentos-shell): `GET /v1/me` lists
-# io.magentos.shell.use to operators when MAGENTOS_SHELL_ENABLED is also set.
-shell = []
 
 [dependencies]
 axum.workspace = true

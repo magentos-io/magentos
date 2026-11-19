@@ -17,7 +17,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { leaseIsLive, leaseIsStuck } from "@/domain/status";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
-import { SHELL_BUILT } from "@/lib/build";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE, CATALOG_MANAGE, CODE_READ, SHELL_USE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
@@ -117,7 +116,7 @@ export function Sidebar({
           },
         ]
       : []),
-    ...(SHELL_BUILT && can(SHELL_USE)
+    ...(can(SHELL_USE)
       ? [
           {
             to: "/shell" as const,

@@ -8,7 +8,6 @@ import { Indicator } from "@/components/ui/indicator";
 import { Kbd } from "@/components/ui/kbd";
 import { changeIsOpen } from "@/domain/status";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { SHELL_BUILT } from "@/lib/build";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/workspace/context";
 import { CommandPalette } from "./CommandPalette";
@@ -58,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     "g n": () => void navigate({ to: "/connections" }),
     "g l": () => void navigate({ to: "/log" }),
     "g s": () => void navigate({ to: "/settings" }),
-    ...(SHELL_BUILT ? { "g x": () => void navigate({ to: "/shell" }) } : {}),
+    "g x": () => void navigate({ to: "/shell" }),
   });
 
   const liveLabel = LIVE_LABEL[live.status];

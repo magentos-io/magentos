@@ -38,8 +38,8 @@ Each session loops:
    of the project never spends one of its attempts here. With no task ready,
    wait `poll_interval` (30 s, give or take a fifth) and ask again.
 2. **Prepare** a worktree in `.magentos/worktrees/<task>-e<epoch>` on the
-   branch `magentos/<task>-e<epoch>` at the task's `base_sha`, fetched from the
-   remote first. The branch name carries the lease epoch, so a session that
+   branch `magentos/<task>-e<epoch>` at the task's `base_sha`, fetched first
+   (from `runner.remote`, or through the Git proxy with `git = "proxy"`). The branch name carries the lease epoch, so a session that
    lost its lease can never write the branch of the next one.
 3. **Work**: start the harness in the worktree with the rendered prompt.
 4. **Check**: when it exits with success, run the `[[checks]]` in order. When
@@ -125,6 +125,7 @@ version = 1
 [runner]
 agents = 3                          # default of --agents
 remote = "origin"                   # must be the task's repository
+git = "direct"                      # direct | proxy
 worktree_dir = ".magentos/worktrees"
 poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
@@ -222,9 +223,16 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
   model cannot claim, release, or propose by itself, and a harness left behind
   cannot act on Magentos. Without a token, the `magentos` server of a
   committed `.mcp.json` cannot start inside the harness either.
-- Until the Git proxy exists, the runner pushes with the developer's own Git
-  credentials, which the harness inherits too. Run it only where those
-  credentials may write to the repository's branches.
+- With `git = "direct"` (the default), the runner fetches and pushes through
+  `runner.remote` with the developer's own Git credentials, which the harness
+  inherits too. Run it only where those credentials may write to the
+  repository's branches.
+- With `git = "proxy"`, each session fetches from and pushes to the Magentos
+  Git proxy, `<api>/git/<repository_id>.git`, with its own agent's token, and
+  `runner.remote` is not used: no Git host credential is needed, and the proxy
+  accepts a push only to the branch of the lease the session holds (see
+  [GIT_PROXY.md](GIT_PROXY.md)). The token reaches Git through the
+  environment, only for the proxy's URL, with hooks and fsmonitor off.
 - Check results gate the proposal on this machine only. They are not evidence:
   the server trusts what its own verifiers reproduce.
 

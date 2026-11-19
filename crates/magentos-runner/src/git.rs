@@ -58,6 +58,12 @@ impl GitCredential {
         }
     }
 
+    /// The proxy remote the token is for, which a command carrying it fetches
+    /// from and pushes to.
+    pub fn proxy_url(&self) -> &str {
+        &self.proxy_url
+    }
+
     fn apply(&self, command: &mut Command) {
         let settings = [
             (
@@ -144,6 +150,13 @@ impl GitRepo {
         &self.remote
     }
 
+    /// Where a command presenting `credential` goes: the proxy remote the
+    /// credential is for, so its token never reaches another host, or else
+    /// the repository's own remote.
+    fn remote_for<'a>(&'a self, credential: Option<&'a GitCredential>) -> &'a str {
+        credential.map_or(self.remote.as_str(), GitCredential::proxy_url)
+    }
+
     /// The remote's URL.
     pub async fn remote_url(&self) -> Result<String, GitError> {
         if self.remote.contains("://") {
@@ -166,8 +179,8 @@ impl GitRepo {
     }
 
     /// Fetches commit `sha`, or, when the host refuses to serve a commit by
-    /// its ID, every branch of the remote. `credential` is the session's
-    /// agent token, for the Magentos Git proxy.
+    /// its ID, every branch of the remote. With `credential`, the session's
+    /// agent token, it fetches from the Magentos Git proxy instead.
     pub async fn fetch_commit(
         &self,
         sha: &str,
@@ -176,22 +189,19 @@ impl GitRepo {
         if self.has_commit(sha).await {
             return Ok(());
         }
+        let remote = self.remote_for(credential);
         let _guard = self.lock.lock().await;
-        if git_as(
-            &self.root,
-            &["fetch", "--quiet", &self.remote, sha],
-            credential,
-        )
-        .await
-        .is_err()
+        if git_as(&self.root, &["fetch", "--quiet", remote, sha], credential)
+            .await
+            .is_err()
         {
-            git_as(&self.root, &["fetch", "--quiet", &self.remote], credential).await?;
+            git_as(&self.root, &["fetch", "--quiet", remote], credential).await?;
         }
         if self.has_commit(sha).await {
             Ok(())
         } else {
             Err(GitError::Failed {
-                args: format!("fetch {} {sha}", self.remote),
+                args: format!("fetch {remote} {sha}"),
                 message: "the remote does not have this commit".to_owned(),
             })
         }
@@ -203,10 +213,11 @@ impl GitRepo {
         branch: &str,
         credential: Option<&GitCredential>,
     ) -> Result<String, GitError> {
+        let remote = self.remote_for(credential);
         let _guard = self.lock.lock().await;
         git_as(
             &self.root,
-            &["fetch", "--quiet", &self.remote, branch],
+            &["fetch", "--quiet", remote, branch],
             credential,
         )
         .await?;
@@ -278,14 +289,16 @@ impl GitRepo {
 
     /// Pushes the worktree's head to its branch on the remote. The branch
     /// belongs to one lease, so the push replaces what an earlier run of the
-    /// same lease pushed. Through the Magentos Git proxy, `credential` is the
-    /// token of the agent holding that lease, the only one allowed to push it.
+    /// same lease pushed. With `credential`, the token of the agent holding
+    /// that lease, the only one allowed to push it, it pushes to the Magentos
+    /// Git proxy instead.
     pub async fn push(
         &self,
         worktree: &Worktree,
         credential: Option<&GitCredential>,
     ) -> Result<String, GitError> {
         let head = worktree.head().await?;
+        let remote = self.remote_for(credential);
         let _guard = self.lock.lock().await;
         git_as(
             &worktree.path,
@@ -293,7 +306,7 @@ impl GitRepo {
                 "push",
                 "--quiet",
                 "--force",
-                &self.remote,
+                remote,
                 &format!("HEAD:refs/heads/{}", worktree.branch),
             ],
             credential,
@@ -413,6 +426,59 @@ mod tests {
         );
         assert_eq!(env("GIT_CONFIG_KEY_1"), "core.hooksPath");
         assert_eq!(env("GIT_CONFIG_KEY_2"), "core.fsmonitor");
+    }
+
+    fn run(dir: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_credential_sends_the_command_to_its_proxy_not_the_remote() {
+        let root = std::env::temp_dir().join(format!("magentos-git-{}", uuid::Uuid::new_v4()));
+        let origin = root.join("origin.git");
+        let proxy = root.join("proxy.git");
+        let work = root.join("work");
+        for bare in [&origin, &proxy] {
+            std::fs::create_dir_all(bare).unwrap();
+            run(bare, &["init", "--quiet", "--bare"]);
+        }
+        std::fs::create_dir_all(&work).unwrap();
+        run(&work, &["init", "--quiet"]);
+        run(&work, &["config", "user.name", "Runner Test"]);
+        run(&work, &["config", "user.email", "runner@example.com"]);
+        run(
+            &work,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        );
+        run(
+            &work,
+            &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+        );
+        let worktree = Worktree {
+            path: work.clone(),
+            branch: "magentos/task-e1".to_owned(),
+        };
+        let repo = GitRepo::new(work.clone(), "origin".to_owned());
+        let credential = GitCredential::agent_token(&proxy.to_string_lossy(), "mag_secret");
+
+        let pushed = repo.push(&worktree, Some(&credential)).await.unwrap();
+
+        assert_eq!(run(&proxy, &["rev-parse", "magentos/task-e1"]), pushed);
+        assert!(run(&origin, &["branch", "--list"]).is_empty());
+        repo.push(&worktree, None).await.unwrap();
+        assert_eq!(run(&origin, &["rev-parse", "magentos/task-e1"]), pushed);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

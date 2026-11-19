@@ -16,7 +16,7 @@ use crate::{
     agents::AgentCredentials,
     config::{Config, ConfigError},
     events::{EventSink, SessionEvent},
-    git::{GitRepo, Worktree},
+    git::{GitCredential, GitRepo, Worktree},
     harness::is_installed,
     retry::retry,
     session::{RECORD_FILE, Record, Retired, Session, Shared, Shutdown, client_for},
@@ -167,19 +167,23 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
         }
     };
 
+    let api = client_for(agent, &shared.user_agent).ok();
     if let Some(record) = &record {
         let worktree = Worktree {
             path: record.worktree.clone(),
             branch: record.branch.clone(),
         };
         if worktree.path.exists() {
-            let pushed = save(shared, &worktree, &record.base_sha).await;
+            let credential = api
+                .as_ref()
+                .and_then(|api| shared.git_credential(api, &agent.token));
+            let pushed = save(shared, &worktree, &record.base_sha, credential.as_ref()).await;
             let head = worktree.head().await.ok();
             let delete_branch = pushed.is_some() && pushed == head;
             let _ = shared.repo.remove_worktree(&worktree, delete_branch).await;
         }
     }
-    let Ok(api) = client_for(agent, &shared.user_agent) else {
+    let Some(api) = api else {
         return;
     };
     for (task_id, epoch) in held {
@@ -240,9 +244,15 @@ async fn held_leases(
     Ok(held)
 }
 
-/// Commits what is left in `worktree` and pushes it; returns the commit
-/// pushed, or `None` when there was nothing to push or the push failed.
-async fn save(shared: &Shared, worktree: &Worktree, base_sha: &str) -> Option<String> {
+/// Commits what is left in `worktree` and pushes it, presenting `credential`
+/// when there is one; returns the commit pushed, or `None` when there was
+/// nothing to push or the push failed.
+async fn save(
+    shared: &Shared,
+    worktree: &Worktree,
+    base_sha: &str,
+    credential: Option<&GitCredential>,
+) -> Option<String> {
     if shared.config.runner.commit_leftovers && worktree.is_dirty().await.ok()? {
         let message = "Work in progress\n\nCommitted by magentos run after a run stopped.";
         worktree.commit_all(message).await.ok()?;
@@ -250,5 +260,5 @@ async fn save(shared: &Shared, worktree: &Worktree, base_sha: &str) -> Option<St
     if worktree.commits_since(base_sha).await.ok()? == 0 {
         return None;
     }
-    shared.repo.push(worktree).await.ok()
+    shared.repo.push(worktree, credential).await.ok()
 }

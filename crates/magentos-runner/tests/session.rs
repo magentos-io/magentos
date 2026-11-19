@@ -322,6 +322,55 @@ async fn a_task_is_worked_checked_pushed_and_proposed() {
 }
 
 #[tokio::test]
+async fn through_the_proxy_a_session_pushes_with_its_agent_token() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let mut claim = fixture.claim(task_id, 300);
+    // The working copy's own remote does not matter through the proxy.
+    claim["claimed"]["task"]["repository"]["git_remote_url"] =
+        json!("https://github.com/acme/other.git");
+    // The fake API serves no Git, so the push is refused and the task given back.
+    let server = api(&fixture, task_id, claim).await;
+    let harness = fixture.harness(
+        "echo hello > hello.txt\n\
+         git add hello.txt\n\
+         git commit --quiet -m 'Add hello'\n",
+    );
+
+    let (retired, events) = run_one(
+        &fixture,
+        &server,
+        &config(&harness, "[runner]\ngit = \"proxy\"\n"),
+    )
+    .await;
+
+    assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
+    let proxy = format!("/git/{}.git/info/refs", Uuid::nil());
+    let git_requests = requests_to(&server, &proxy).await;
+    assert!(!git_requests.is_empty(), "the push went to the proxy");
+    for request in &git_requests {
+        assert_eq!(
+            request.headers["authorization"],
+            format!("Bearer {TOKEN}").as_str()
+        );
+    }
+    let branch = format!("magentos/{task_id}-e1");
+    assert!(
+        git(
+            &fixture.root.join("origin.git"),
+            &["branch", "--list", &branch]
+        )
+        .is_empty(),
+        "nothing reached origin"
+    );
+    assert_eq!(requests_to(&server, "/release").await.len(), 1);
+    assert!(events.has(|event| matches!(
+        event,
+        SessionEvent::Released { reason, .. } if reason.starts_with("cannot push")
+    )));
+}
+
+#[tokio::test]
 async fn a_harness_that_dies_gives_its_task_back() {
     let fixture = Fixture::new();
     let task_id = Uuid::new_v4();

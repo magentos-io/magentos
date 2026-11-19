@@ -35,9 +35,9 @@ use crate::{
     activity::{ActivityProbe, Sample},
     agents::AgentCredentials,
     checks::run_checks,
-    config::{Config, ConfigError, HarnessConfig, KeepWorktree},
+    config::{Config, ConfigError, GitTransport, HarnessConfig, KeepWorktree},
     events::{Event, EventSink, SessionEvent},
-    git::{GitRepo, Worktree, same_repository},
+    git::{GitCredential, GitRepo, Worktree, same_repository},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     process::Process,
@@ -96,6 +96,20 @@ impl Shared {
     /// The directory of agent `agent`'s records and logs.
     pub fn runs_dir(&self, agent: &str) -> PathBuf {
         self.root().join(RUNS_DIR).join(agent)
+    }
+
+    /// What a session acting through `api` with `token` presents to fetch
+    /// and push: with `git = "proxy"`, the token, for the repository's remote
+    /// on the Magentos Git proxy; with `git = "direct"`, nothing, and Git uses
+    /// the developer's own credentials for `runner.remote`.
+    pub fn git_credential(&self, api: &ApiClient, token: &str) -> Option<GitCredential> {
+        match self.config.runner.git {
+            GitTransport::Direct => None,
+            GitTransport::Proxy => Some(GitCredential::agent_token(
+                api.git_remote_url(self.repository_id).as_str(),
+                token,
+            )),
+        }
     }
 
     pub(crate) fn emit(&self, agent: &str, event: SessionEvent) {
@@ -209,6 +223,12 @@ impl Session {
 
     fn emit(&self, event: SessionEvent) {
         self.shared.emit(&self.credentials.name, event);
+    }
+
+    /// The session's Git credential, with its current token.
+    fn git_credential(&self) -> Option<GitCredential> {
+        self.shared
+            .git_credential(&self.api, &self.credentials.token)
     }
 
     /// Claims and works on tasks until the session retires.
@@ -384,16 +404,21 @@ impl Session {
         let repo = &self.shared.repo;
         let failed =
             |what: &str, error: &dyn fmt::Display| Prepare::Failed(format!("{what}: {error}"));
-        let remote = repo
-            .remote_url()
-            .await
-            .map_err(|error| failed("cannot read the remote", &error))?;
-        let expected = &task.detail.repository.git_remote_url;
-        if !same_repository(&remote, expected) {
-            return Err(Prepare::Misconfigured(format!(
-                "remote {} is {remote}, but the task's repository is {expected}",
-                repo.remote()
-            )));
+        let credential = self.git_credential();
+        if credential.is_none() {
+            // Through the proxy, the remote is the task's repository by
+            // construction; directly, it must be the one the task names.
+            let remote = repo
+                .remote_url()
+                .await
+                .map_err(|error| failed("cannot read the remote", &error))?;
+            let expected = &task.detail.repository.git_remote_url;
+            if !same_repository(&remote, expected) {
+                return Err(Prepare::Misconfigured(format!(
+                    "remote {} is {remote}, but the task's repository is {expected}",
+                    repo.remote()
+                )));
+            }
         }
         tokio::fs::create_dir_all(&task.run_dir)
             .await
@@ -419,7 +444,7 @@ impl Session {
         )
         .await
         .map_err(|error| failed("cannot write the session record", &error))?;
-        repo.fetch_commit(&task.base_sha)
+        repo.fetch_commit(&task.base_sha, credential.as_ref())
             .await
             .map_err(|error| failed("cannot fetch the base commit", &error))?;
         repo.add_worktree(&task.worktree, &task.branch, &task.base_sha)
@@ -575,6 +600,7 @@ impl Session {
             "{}\n\nCommitted by magentos run for task {}.",
             task.detail.task.title, task.id.0
         );
+        let credential = self.git_credential();
         let pushing = keeper
             .guard(
                 async {
@@ -584,7 +610,11 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
-                    self.shared.repo.push(worktree).await.map(Some)
+                    self.shared
+                        .repo
+                        .push(worktree, credential.as_ref())
+                        .await
+                        .map(Some)
                 },
                 Watch::busy(),
             )
@@ -716,6 +746,7 @@ impl Session {
     /// Commits and pushes what a session that stops leaves, so the work is not
     /// lost; returns the commit pushed.
     async fn push_work(&self, task: &Task, worktree: &Worktree) -> Option<String> {
+        let credential = self.git_credential();
         let result = async {
             if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
                 let message = format!(
@@ -727,7 +758,11 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
-            self.shared.repo.push(worktree).await.map(Some)
+            self.shared
+                .repo
+                .push(worktree, credential.as_ref())
+                .await
+                .map(Some)
         }
         .await;
         match result {

@@ -61,6 +61,9 @@ use tower_http::{
 ///
 /// With `git_proxy` settings, agents also clone, fetch, and push through
 /// `/git/<repository_id>.git`.
+///
+/// With `shell`, operators may open the web shell, if the API was built with
+/// its `shell` feature.
 #[expect(
     clippy::too_many_arguments,
     reason = "the server's settings, each read from its own environment variable by main"
@@ -74,6 +77,7 @@ pub async fn serve(
     worker: Option<WorkerSettings>,
     cors_origins: Vec<HeaderValue>,
     git_proxy: Option<GitProxySettings>,
+    shell: bool,
 ) -> Result<(), sqlx::Error> {
     let git_mirrors = git_proxy
         .map(git_mirrors)
@@ -103,7 +107,8 @@ pub async fn serve(
         tracker_policy,
         OperatorToken::new(operator_token),
         shutdown.clone(),
-    );
+    )
+    .with_shell(shell);
     let state = match git_mirrors {
         Some(mirrors) => state.with_git_mirrors(mirrors),
         None => state,

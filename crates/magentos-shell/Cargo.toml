@@ -1,0 +1,28 @@
+[package]
+name = "magentos-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }
+clap.workspace = true
+futures-util.workspace = true
+magentos-client = { path = "../magentos-client" }
+magentos-contracts = { path = "../magentos-contracts" }
+portable-pty.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+wiremock.workspace = true
+
+[lints]
+workspace = true

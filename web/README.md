@@ -28,6 +28,7 @@ src/
 │   ├── log/            LogPage
 │   ├── code/           CodePage: a repository's tree and files at one commit
 │   ├── connections/    ConnectionsPage, OAuthCallbackPage (where GitHub returns)
+│   ├── shell/          ShellPage: the web shell's terminal, only in a build with VITE_MAGENTOS_SHELL=1
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage
 ├── components/         Parts shared by several screens
@@ -45,11 +46,12 @@ src/
 │   ├── live.ts         The change log stream, which invalidates those keys
 │   ├── query-client.ts Cache and retry policy
 │   ├── session.ts      Token, user label, and project kept in the browser
+│   ├── shell.ts        The web shell's WebSocket (docs/SHELL.md)
 │   ├── waiting.ts      The silent leases the operator chose to wait for, kept in the browser
 │   └── idempotency.ts  Keys for mutations
-├── domain/             Pure functions reading API data: status, format, describe, leases, buckets, diff, integration, attention, agents, commands
+├── domain/             Pure functions reading API data: status, format, describe, leases, buckets, diff, integration, attention, agents, commands, shell
 ├── hooks/              Generic React hooks: use-now, use-hotkeys
-├── lib/                Framework-free helpers: utils (cn), clipboard
+├── lib/                Framework-free helpers: utils (cn), clipboard, build (build flags)
 ├── testing/            Fixtures shared by tests
 └── gen/                Generated from the Rust contracts by `cargo test`. Never edit.
 ```

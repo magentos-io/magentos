@@ -1,9 +1,9 @@
 //! `GET /v1/me` handler.
 
-use axum::{Json, response::IntoResponse};
+use axum::{Json, extract::State, response::IntoResponse};
 use magentos_contracts::{MeResponse, Principal, capability};
 
-use crate::auth::Caller;
+use crate::{auth::Caller, state::AppState};
 
 /// Each capability and whether the operator and an agent have it. It mirrors
 /// the route policy and the handlers' own checks.
@@ -27,15 +27,22 @@ const CAPABILITIES: [(&str, bool, bool); 16] = [
 ];
 
 /// Describes the caller, so a client can adapt to what it may do.
-pub(crate) async fn handler(Caller(principal): Caller) -> impl IntoResponse {
+pub(crate) async fn handler(
+    State(state): State<AppState>,
+    Caller(principal): Caller,
+) -> impl IntoResponse {
     Json(MeResponse {
         principal,
         server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        capabilities: capabilities(&principal),
+        capabilities: capabilities(&principal, state.shell_enabled),
     })
 }
 
-fn capabilities(principal: &Principal) -> Vec<String> {
+/// The web shell is the operator's, and only when the deployment offers it:
+/// agents are untrusted and never get a shell.
+fn capabilities(principal: &Principal, shell_enabled: bool) -> Vec<String> {
+    let shell = (shell_enabled && matches!(principal, Principal::Operator { .. }))
+        .then_some(capability::SHELL_USE);
     CAPABILITIES
         .iter()
         .filter(|(_, operator, agent)| match principal {
@@ -43,6 +50,35 @@ fn capabilities(principal: &Principal) -> Vec<String> {
             Principal::Agent(_) => *agent,
             Principal::Worker => false,
         })
-        .map(|(name, _, _)| (*name).to_owned())
+        .map(|(name, _, _)| *name)
+        .chain(shell)
+        .map(ToOwned::to_owned)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use magentos_contracts::{AgentId, AgentPrincipal, Principal, ProjectId, capability};
+    use uuid::Uuid;
+
+    use super::capabilities;
+
+    #[test]
+    fn offers_the_shell_to_operators_only_when_enabled() {
+        let operator = Principal::Operator { label: None };
+        let agent = Principal::Agent(AgentPrincipal {
+            agent_id: AgentId(Uuid::new_v4()),
+            project_id: ProjectId(Uuid::new_v4()),
+        });
+        let has_shell = |principal, enabled| {
+            capabilities(&principal, enabled)
+                .iter()
+                .any(|name| name == capability::SHELL_USE)
+        };
+
+        assert!(has_shell(operator, true));
+        assert!(!has_shell(operator, false));
+        assert!(!has_shell(agent, true));
+        assert!(!has_shell(Principal::Worker, true));
+    }
 }

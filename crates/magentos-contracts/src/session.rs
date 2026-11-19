@@ -42,6 +42,10 @@ pub mod capability {
     /// Create, rename, edit, move, and delete organisations, users, groups,
     /// projects, repositories, and connections.
     pub const CATALOG_MANAGE: &str = "io.magentos.catalog.manage";
+    /// Open a terminal in the web shell, where the command line runs under the
+    /// caller's token. Listed only when the API is built with its `shell`
+    /// feature and `MAGENTOS_SHELL_ENABLED` turns it on.
+    pub const SHELL_USE: &str = "io.magentos.shell.use";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

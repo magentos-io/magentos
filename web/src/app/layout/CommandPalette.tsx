@@ -7,6 +7,9 @@ import { changeLabel, taskLabel } from "@/domain/format";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
+import { SHELL_BUILT } from "@/lib/build";
+import { SHELL_USE } from "@/workspace/capabilities";
+import { useWorkspace } from "@/workspace/context";
 
 const PAGES = [
   { to: "/", label: "Overview", keys: "G O" },
@@ -19,6 +22,7 @@ const PAGES = [
   { to: "/log", label: "Change log", keys: "G L" },
   { to: "/settings", label: "Settings", keys: "G S" },
 ] as const;
+const SHELL_PAGE = { to: "/shell", label: "Shell", keys: "G X" } as const;
 
 const item =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-soft data-[selected=true]:bg-surface-2 data-[selected=true]:text-foreground";
@@ -38,6 +42,8 @@ export function CommandPalette({
   changes: ChangeResponse[];
 }) {
   const navigate = useNavigate();
+  const { can } = useWorkspace();
+  const pages = SHELL_BUILT && can(SHELL_USE) ? [...PAGES, SHELL_PAGE] : PAGES;
   const go = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -60,7 +66,7 @@ export function CommandPalette({
                 Nothing matches.
               </Command.Empty>
               <Command.Group heading="Go to" className={group}>
-                {PAGES.map((page) => (
+                {pages.map((page) => (
                   <Command.Item
                     key={page.to}
                     value={`page ${page.label}`}

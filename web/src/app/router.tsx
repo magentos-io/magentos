@@ -184,6 +184,18 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
 });
 
+/** The web shell, in a console built with it; otherwise no such page. */
+const shellRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/shell",
+  // Tested here rather than through SHELL_BUILT: the bundler folds the
+  // constant only in the module that holds the import, and drops the screen.
+  component:
+    import.meta.env.VITE_MAGENTOS_SHELL === "1"
+      ? lazyRouteComponent(() => import("@/features/shell/ShellPage"), "ShellPage")
+      : () => <Empty className="py-12">No such page.</Empty>,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   tasksRoute,
@@ -196,6 +208,7 @@ const routeTree = rootRoute.addChildren([
   connectionsRoute,
   oauthCallbackRoute,
   settingsRoute,
+  shellRoute,
 ]);
 
 export const router = createRouter({

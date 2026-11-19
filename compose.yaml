@@ -42,6 +42,9 @@ services:
     build:
       context: .
       target: api
+      args:
+        # 1 builds the web shell into the API and the console (docs/SHELL.md).
+        MAGENTOS_SHELL: ${MAGENTOS_SHELL:-0}
     labels:
       io.magentos.component: api
     environment:
@@ -68,11 +71,16 @@ services:
       # Agents clone and push through /git/<repository_id>.git; the mirrors are
       # a cache, rebuilt from the host (see docs/GIT_PROXY.md). Empty disables it.
       MAGENTOS_GIT_MIRROR_DIR: ${MAGENTOS_GIT_MIRROR_DIR-/var/lib/magentos/git}
+      # Offers the web shell to operators, in an API built with MAGENTOS_SHELL=1.
+      MAGENTOS_SHELL_ENABLED: ${MAGENTOS_SHELL_ENABLED:-false}
     volumes:
       - git-mirrors:/var/lib/magentos/git
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - default
+      - shell
     ports:
       - "8080:8080"
 
@@ -82,12 +90,52 @@ services:
     build:
       context: .
       target: web-server
+      args:
+        MAGENTOS_SHELL: ${MAGENTOS_SHELL:-0}
     labels:
       io.magentos.component: web
     depends_on:
       - api
+    networks:
+      - default
+      - shell
     ports:
       - "8081:8081"
+
+  # Opt-in: `MAGENTOS_SHELL=1 MAGENTOS_SHELL_ENABLED=true docker compose
+  # --profile shell up --build`. Browser terminals running the command line,
+  # reached through the web container at /shell/ws (see docs/SHELL.md). It
+  # holds no credentials: each session runs under its operator's token. It is
+  # on its own network with the api and web only, read-only, and unprivileged.
+  shell:
+    profiles: ["shell"]
+    build:
+      context: .
+      target: shell
+      args:
+        MAGENTOS_SHELL: "1"
+    labels:
+      io.magentos.component: shell
+    environment:
+      MAGENTOS_API_URL: http://api:8080
+      MAGENTOS_SHELL_LISTEN: 0.0.0.0:8083
+      MAGENTOS_SHELL_MAX_SESSIONS: ${MAGENTOS_SHELL_MAX_SESSIONS:-16}
+      MAGENTOS_SHELL_IDLE_TIMEOUT_SECONDS: ${MAGENTOS_SHELL_IDLE_TIMEOUT_SECONDS:-1800}
+      MAGENTOS_SHELL_ALLOWED_ORIGINS: ${MAGENTOS_SHELL_ALLOWED_ORIGINS:-}
+    depends_on:
+      - api
+    networks:
+      - shell
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/magentos
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 1g
 
   # Drains the outbox. It reads the same database and root key as the API;
   # MAGENTOS_WORKER_* variables tune it (see docs/LOCAL_DEVELOPMENT.md).
@@ -152,6 +200,11 @@ services:
       - api
     ports:
       - "127.0.0.1:8090:8090"
+
+networks:
+  default:
+  # The shell's sessions reach the api (and are reached from web), nothing else.
+  shell:
 
 volumes:
   git-mirrors:

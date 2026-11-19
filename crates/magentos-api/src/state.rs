@@ -26,6 +26,8 @@ pub(crate) struct AppState {
     pub(crate) change_feed: ChangeFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
+    /// Whether operators may open the web shell (see [`AppState::with_shell`]).
+    pub(crate) shell_enabled: bool,
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -77,12 +79,20 @@ impl AppState {
             http: reqwest::Client::new(),
             operator_token,
             git_mirrors: None,
+            shell_enabled: false,
         }
     }
 
     /// Enables the Git proxy, serving the mirrors of `mirrors`.
     pub(crate) fn with_git_mirrors(mut self, mirrors: Arc<Mirrors>) -> Self {
         self.git_mirrors = Some(mirrors);
+        self
+    }
+
+    /// Offers the web shell to operators. Without the `shell` feature the
+    /// shell is never offered, whatever `enabled` says.
+    pub(crate) fn with_shell(mut self, enabled: bool) -> Self {
+        self.shell_enabled = enabled && cfg!(feature = "shell");
         self
     }
 

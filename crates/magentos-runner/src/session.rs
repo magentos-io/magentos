@@ -596,6 +596,7 @@ impl Session {
         pushed: &mut Option<String>,
     ) -> Ending {
         let commit_leftovers = self.shared.config.runner.commit_leftovers;
+        let commit_hooks = self.shared.config.runner.commit_hooks;
         let message = format!(
             "{}\n\nCommitted by magentos run for task {}.",
             task.detail.task.title, task.id.0
@@ -605,7 +606,7 @@ impl Session {
             .guard(
                 async {
                     if commit_leftovers && worktree.is_dirty().await? {
-                        worktree.commit_all(&message).await?;
+                        worktree.commit_all(&message, commit_hooks).await?;
                     }
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
@@ -753,7 +754,9 @@ impl Session {
                     "Work in progress on {}\n\nCommitted by magentos run when the session stopped.",
                     task.detail.task.title
                 );
-                worktree.commit_all(&message).await?;
+                worktree
+                    .commit_all(&message, self.shared.config.runner.commit_hooks)
+                    .await?;
             }
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);

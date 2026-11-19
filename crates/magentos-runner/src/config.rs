@@ -81,6 +81,10 @@ pub struct RunnerConfig {
     pub keep_worktree: KeepWorktree,
     /// Commit what the model left uncommitted before publishing.
     pub commit_leftovers: bool,
+    /// Run the repository's commit hooks (`pre-commit` and the like) on the
+    /// commits the runner makes itself. Off by default: hooks depend on the
+    /// host's tools and paths, while `[[checks]]` run the same everywhere.
+    pub commit_hooks: bool,
 }
 
 impl Default for RunnerConfig {
@@ -94,6 +98,7 @@ impl Default for RunnerConfig {
             max_parallel_checks: 1,
             keep_worktree: KeepWorktree::OnFailure,
             commit_leftovers: true,
+            commit_hooks: false,
         }
     }
 }

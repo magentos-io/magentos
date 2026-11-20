@@ -81,6 +81,26 @@ services:
     ports:
       - "8080:8080"
 
+  # The identity service (docs/IDENTITY.md). It owns its own database,
+  # magentos_identity, which it creates on first start, and its own root key.
+  identity:
+    build:
+      context: .
+      target: identity
+    labels:
+      io.magentos.component: identity
+    environment:
+      DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos_identity
+      MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:?set MAGENTOS_IDENTITY_SECRET_KEY to a base64-encoded 32-byte root key, different from MAGENTOS_SECRET_KEY}
+      MAGENTOS_IDENTITY_SECRET_KEY_VERSION: ${MAGENTOS_IDENTITY_SECRET_KEY_VERSION:-v1}
+      MAGENTOS_IDENTITY_PUBLIC_URL: ${MAGENTOS_IDENTITY_PUBLIC_URL:-http://127.0.0.1:8085}
+      RUST_LOG: magentos_identity=debug,tower_http=info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8085:8085"
+
   # The web console as its own container (nginx), forwarding /v1 to the api.
   # The api also serves the same console on :8080; this one is on :8081.
   web:

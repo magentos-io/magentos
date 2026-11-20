@@ -2,8 +2,8 @@
 # the code. Each reason is the error message: it names the API to use instead.
 
 disallowed-methods = [
-  { path = "sqlx::Pool::begin", reason = "open a writing transaction with `Store::begin_change` so the change log can attribute it, or a read with `Store::begin_read`" },
-  { path = "sqlx::Pool::try_begin", reason = "open a writing transaction with `Store::begin_change` so the change log can attribute it, or a read with `Store::begin_read`" },
-  { path = "sqlx::Acquire::begin", reason = "open a writing transaction with `Store::begin_change` so the change log can attribute it, or a read with `Store::begin_read`" },
-  { path = "sqlx::Connection::begin", reason = "open a writing transaction with `Store::begin_change` so the change log can attribute it, or a read with `Store::begin_read`" },
+  { path = "sqlx::Pool::begin", reason = "open a writing transaction with `Store::begin_change` (in the identity service, `db::begin_change`) so the change log can attribute it, or a read with `Store::begin_read`" },
+  { path = "sqlx::Pool::try_begin", reason = "open a writing transaction with `Store::begin_change` (in the identity service, `db::begin_change`) so the change log can attribute it, or a read with `Store::begin_read`" },
+  { path = "sqlx::Acquire::begin", reason = "open a writing transaction with `Store::begin_change` (in the identity service, `db::begin_change`) so the change log can attribute it, or a read with `Store::begin_read`" },
+  { path = "sqlx::Connection::begin", reason = "open a writing transaction with `Store::begin_change` (in the identity service, `db::begin_change`) so the change log can attribute it, or a read with `Store::begin_read`" },
 ]

@@ -6,6 +6,7 @@ members = [
   "crates/magentos-client",
   "crates/magentos-contracts",
   "crates/magentos-domain",
+  "crates/magentos-identity",
   "crates/magentos-mcp",
   "crates/magentos-ops",
   "crates/magentos-providers",

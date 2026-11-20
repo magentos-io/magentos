@@ -202,6 +202,24 @@ fn nothing_depends_on_the_api() {
 }
 
 #[test]
+fn the_identity_service_keeps_to_its_own_database() {
+    let violations = Workspace::load().violations(
+        &["magentos-identity"],
+        &[
+            "magentos-api",
+            "magentos-providers",
+            "magentos-storage",
+            "magentos-worker",
+        ],
+    );
+    assert!(
+        violations.is_empty(),
+        "magentos-identity owns the magentos_identity database and learns about \
+         the control plane from events only: {violations:?}"
+    );
+}
+
+#[test]
 fn trusting_a_token_needs_no_database() {
     let workspace = Workspace::load();
     let mut violations = workspace.violations(&["magentos-auth-token"], &["sqlx"]);

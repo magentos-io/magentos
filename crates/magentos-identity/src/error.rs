@@ -51,9 +51,12 @@ impl IntoResponse for IdentityError {
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::Validation(_) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
-            Self::AgentKey(AgentKeyError::AgentNotFound | AgentKeyError::KeyNotFound) => {
-                (StatusCode::NOT_FOUND, "NOT_FOUND")
+            // Distinct from NOT_FOUND: right after the control plane creates
+            // an agent, its event may not have arrived yet, and a retry helps.
+            Self::AgentKey(AgentKeyError::AgentNotFound) => {
+                (StatusCode::NOT_FOUND, "AGENT_UNKNOWN")
             }
+            Self::AgentKey(AgentKeyError::KeyNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::AgentKey(AgentKeyError::AgentDisabled) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::KeyReused => (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED"),
             Self::Database(error) => {

@@ -27,7 +27,10 @@ const KEY_COLUMNS: &str = "id, agent_id, prefix, created_at, expires_at, revoked
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AgentKeyError {
     /// The control plane never announced this agent, or deleted it.
-    #[error("agent not found")]
+    #[error(
+        "the identity service does not know this agent: it learns of new agents from the \
+         control plane's events, within seconds when the event bus runs"
+    )]
     AgentNotFound,
     /// The agent is disabled: it gets no new key.
     #[error("the agent is disabled")]

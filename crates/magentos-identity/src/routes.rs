@@ -14,6 +14,7 @@ use axum::{
 use jsonwebtoken::jwk::JwkSet;
 use magentos_auth_token::{
     AccessClaims, AccessTokenVerifier, JWKS_PATH, KeySource, TokenKind, VerifyError,
+    is_access_token,
 };
 use magentos_contracts::{AgentId, AgentTokenId, IssueAgentTokenRequest, ListAgentTokensResponse};
 use sqlx::PgPool;
@@ -133,6 +134,16 @@ impl FromRequestParts<AppState> for Caller {
                     "an Authorization: Bearer access token is required".to_owned(),
                 )
             })?;
+        // A credential, such as the operator token a console was given, is
+        // checked as the token endpoint would, without minting a token.
+        if !is_access_token(token) {
+            return crate::token::claims_for(state, token)
+                .await?
+                .map(Self)
+                .ok_or_else(|| {
+                    IdentityError::Unauthenticated("the bearer token is not valid".to_owned())
+                });
+        }
         let claims = state.verifier.verify(token).await.map_err(|error| {
             IdentityError::Unauthenticated(format!("the access token is not valid: {error}"))
         })?;

@@ -68,7 +68,7 @@ function DisableAgent({
     mutationFn: () => api.post(`/v1/agents/${agent.id}/disable`, undefined, key),
     onSuccess: () => {
       toast.success(`${agent.name} disabled`, {
-        description: "Its tokens stopped working at once.",
+        description: "Its tokens stop working within five minutes.",
       });
       void queryClient.invalidateQueries({ queryKey: scopes.agents });
       onDone();

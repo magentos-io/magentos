@@ -18,11 +18,9 @@ use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
 use super::{
-    TEST_OPERATOR_TOKEN, TEST_ROOT_KEY, app, offline_app, operator_by_default, post, project_body,
-    put, seed_owner,
+    TEST_ROOT_KEY, app, offline_app, operator_by_default, post, project_body, put, seed_owner,
 };
 use crate::{
-    auth::OperatorToken,
     compose,
     cors::{cors_layer, parse_allowed_origins},
     routes::router,
@@ -276,7 +274,7 @@ async fn shutting_down_ends_open_streams(pool: PgPool) {
         pool,
         cipher,
         BaseUrlPolicy::default(),
-        OperatorToken::new(TEST_OPERATOR_TOKEN),
+        crate::routes::test_identity().authenticator(),
         stop,
     )
     .without_oauth_environment();

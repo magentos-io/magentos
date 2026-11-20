@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
+use crate::{auth::Authenticator, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -20,7 +20,10 @@ pub(crate) struct AppState {
     pub(crate) trackers: TrackerRegistry,
     pub(crate) git_hosts: GitHostRegistry,
     pub(crate) http: reqwest::Client,
-    pub(crate) operator_token: OperatorToken,
+    /// Turns bearer tokens into verified claims, with the identity service.
+    pub(crate) authenticator: Arc<Authenticator>,
+    /// Where `/identity` is forwarded, when the API fronts the identity service.
+    pub(crate) identity_url: Option<Url>,
     pub(crate) change_feed: ChangeFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
@@ -70,14 +73,14 @@ pub(crate) struct GitHostConnection {
 
 impl AppState {
     /// Builds application state with the strict tracker host policy and the
-    /// test operator token. Nothing shuts it down.
+    /// test identity service. Nothing shuts it down.
     #[cfg(test)]
     pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
         Self::with_policy(
             pool,
             secret_cipher,
             BaseUrlPolicy::default(),
-            OperatorToken::new(crate::routes::TEST_OPERATOR_TOKEN),
+            crate::routes::test_identity().authenticator(),
             watch::channel(false).1,
         )
         .without_oauth_environment()
@@ -93,7 +96,7 @@ impl AppState {
         pool: PgPool,
         secret_cipher: SecretCipher,
         tracker_policy: BaseUrlPolicy,
-        operator_token: OperatorToken,
+        authenticator: Arc<Authenticator>,
         shutdown: watch::Receiver<bool>,
     ) -> Self {
         let store = Store::with_secret_cipher(pool, secret_cipher);
@@ -104,7 +107,8 @@ impl AppState {
             trackers: TrackerRegistry::with_builtin(tracker_policy),
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
-            operator_token,
+            authenticator,
+            identity_url: None,
             git_mirrors: None,
             shell_enabled: false,
             oauth_environment: OAuthEnvironment::process(),
@@ -121,6 +125,13 @@ impl AppState {
     /// Enables the Git proxy, serving the mirrors of `mirrors`.
     pub(crate) fn with_git_mirrors(mut self, mirrors: Arc<Mirrors>) -> Self {
         self.git_mirrors = Some(mirrors);
+        self
+    }
+
+    /// Forwards `/identity` to the identity service at `url`, so clients and
+    /// the browser console reach it through the API's origin.
+    pub(crate) fn with_identity_proxy(mut self, url: Url) -> Self {
+        self.identity_url = Some(url);
         self
     }
 

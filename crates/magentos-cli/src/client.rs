@@ -46,6 +46,15 @@ impl ApiClient {
         self.endpoint(&format!("{}/{path}", self.api_version.path_prefix()))
     }
 
+    /// Resolves a path of the identity service, which the API forwards under
+    /// `/identity`.
+    pub(crate) fn identity_endpoint(&self, path: &str) -> Result<Url, CliError> {
+        self.endpoint(&format!(
+            "identity/{}/{path}",
+            self.api_version.path_prefix()
+        ))
+    }
+
     /// Returns the shared HTTP client.
     pub(crate) fn http(&self) -> &reqwest::Client {
         self.api.http()

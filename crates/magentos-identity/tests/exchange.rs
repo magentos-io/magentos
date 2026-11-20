@@ -175,8 +175,9 @@ async fn an_agent_key_exchanges_until_its_agent_is_disabled(pool: PgPool) {
     let (agent, project) = (Uuid::new_v4(), Uuid::new_v4());
 
     // Unknown to the identity service until the control plane says so.
-    let (status, _) = service.issue_key(&operator, agent, "k1", "").await;
+    let (status, body) = service.issue_key(&operator, agent, "k1", "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "AGENT_UNKNOWN");
 
     service
         .agent_event("io.magentos.agent.created.v1", agent, project, false)
@@ -314,13 +315,16 @@ async fn only_the_operator_manages_keys_and_the_log_never_shows_a_hash(pool: PgP
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = service.issue_key("not-a-token", agent, "k3", "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The operator token itself is accepted too, as a console sends it.
+    let (status, body) = service.issue_key(OPERATOR_TOKEN, agent, "k4", "").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 
     let logged: Vec<(Option<String>, Value)> =
         sqlx::query_as("SELECT actor, after_state FROM change_log WHERE table_name = 'agent_keys'")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(logged.len(), 1);
+    assert_eq!(logged.len(), 2);
     assert_eq!(logged[0].0.as_deref(), Some("mrn:io.magentos:operator"));
     assert!(logged[0].1.get("key_hash").is_none());
     assert!(logged[0].1.get("prefix").is_some());

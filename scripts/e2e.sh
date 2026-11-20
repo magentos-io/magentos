@@ -4,8 +4,10 @@
 #
 # Usage: scripts/e2e.sh
 #
-# Needs bash, curl, Python 3 (standard library only), cargo, and a PostgreSQL
-# whose role may create databases; the local Docker Compose one qualifies:
+# Needs bash, curl, Python 3 (standard library only), cargo, Docker (for a
+# throwaway NATS server, so the identity service learns of agents), and a
+# PostgreSQL whose role may create databases; the local Docker Compose one
+# qualifies:
 #   docker compose up -d postgres
 #
 # Environment:
@@ -56,7 +58,9 @@ fi
 sql() { "${PSQL[@]}" -v ON_ERROR_STOP=1 -qtAc "$1"; }
 
 API_PID=""
+IDENTITY_PID=""
 FAKE_PID=""
+NATS_CONTAINER="magentos-${RUN//_/-}-nats"""
 # stop PID: ends a background process. Git Bash's `kill` does not reach a
 # native Windows program, so there it goes through taskkill.
 stop() {
@@ -71,11 +75,14 @@ stop() {
 cleanup() {
   local status=$?
   stop "$API_PID"
+  stop "$IDENTITY_PID"
   stop "$FAKE_PID"
+  docker rm -f "$NATS_CONTAINER" >/dev/null 2>&1 || true
   if [[ ${E2E_KEEP:-} == 1 ]]; then
-    echo "e2e: kept database ${DATABASE} and ${WORK}" >&2
+    echo "e2e: kept databases ${DATABASE} and ${DATABASE}_identity, and ${WORK}" >&2
   else
     sql "DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)" >/dev/null 2>&1 || true
+    sql "DROP DATABASE IF EXISTS ${DATABASE}_identity WITH (FORCE)" >/dev/null 2>&1 || true
     rm -rf "$WORK"
   fi
   exit "$status"
@@ -175,12 +182,14 @@ wait_for() { # wait_for DESCRIPTION COMMAND...
 # --- start everything --------------------------------------------------------
 
 if [[ ${E2E_SKIP_BUILD:-} != 1 ]]; then
-  echo "e2e: building magentos-api, magentos-cli, and magentos-mcp" >&2
-  cargo build --quiet -p magentos-api -p magentos-cli -p magentos-mcp
+  echo "e2e: building magentos-api, magentos-identity, magentos-cli, and magentos-mcp" >&2
+  cargo build --quiet -p magentos-api -p magentos-identity -p magentos-cli -p magentos-mcp
 fi
 CLI=target/debug/magentos-cli
 SERVER=target/debug/magentos-api
+IDENTITY=target/debug/magentos-identity
 MCP=target/debug/magentos-mcp
+random_key() { "$PYTHON" -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'; }
 
 sql "CREATE DATABASE ${DATABASE}" >/dev/null
 
@@ -190,21 +199,43 @@ FAKE_PID=$!
 wait_for "the fake GitHub" test -s "$WORK/fake.port"
 FAKE="http://127.0.0.1:$(cat "$WORK/fake.port")"
 
+# A NATS of its own: the events stream and its subjects are this run's only.
+docker run --detach --rm --name "$NATS_CONTAINER" --publish 127.0.0.1::4222 \
+  nats:2.11-alpine -js >/dev/null
+NATS="nats://$(docker port "$NATS_CONTAINER" 4222/tcp | head -n 1)"
+
 API_PORT=$(free_port)
 API="http://127.0.0.1:${API_PORT}"
+IDENTITY_PORT=$(free_port)
 OPERATOR_TOKEN="operator_$(uuid | tr -d '-')"
-DATABASE_URL="$DATABASE_URL" \
+DATABASE_URL="${DATABASE_URL}_identity" \
+  MAGENTOS_IDENTITY_SECRET_KEY="$(random_key)" \
+  MAGENTOS_IDENTITY_BIND_ADDRESS="127.0.0.1:${IDENTITY_PORT}" \
+  MAGENTOS_IDENTITY_PUBLIC_URL="$API" \
   MAGENTOS_OPERATOR_TOKEN="$OPERATOR_TOKEN" \
+  MAGENTOS_NATS_URL="$NATS" \
+  RUST_LOG="${RUST_LOG:-magentos_identity=info}" \
+  "$IDENTITY" >"$WORK/identity.log" 2>&1 &
+IDENTITY_PID=$!
+wait_for "the identity service" curl -fsS "http://127.0.0.1:${IDENTITY_PORT}/healthz"
+
+# The worker runs inside the API and publishes every event to NATS, where the
+# identity service reads which agents exist.
+DATABASE_URL="$DATABASE_URL" \
   MAGENTOS_BIND_ADDRESS="127.0.0.1:${API_PORT}" \
-  MAGENTOS_SECRET_KEY="$("$PYTHON" -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')" \
+  MAGENTOS_SECRET_KEY="$(random_key)" \
   MAGENTOS_SECRET_KEY_VERSION=e2e \
+  MAGENTOS_IDENTITY_URL="http://127.0.0.1:${IDENTITY_PORT}" \
+  MAGENTOS_IDENTITY_ISSUER="${API}/identity" \
+  MAGENTOS_EMBEDDED_WORKER=1 \
+  MAGENTOS_NATS_URL="$NATS" \
   MAGENTOS_TRACKER_ALLOW_PRIVATE_HOSTS=1 \
   RUST_LOG="${RUST_LOG:-magentos_api=info}" \
   "$SERVER" >"$WORK/api.log" 2>&1 &
 API_PID=$!
 wait_for "the API" curl -fsS "$API/readyz"
 
-echo "e2e: database ${DATABASE}, API ${API}, fake GitHub ${FAKE}" >&2
+echo "e2e: database ${DATABASE}, API ${API}, identity :${IDENTITY_PORT}, NATS ${NATS}, fake GitHub ${FAKE}" >&2
 
 # --- setup -------------------------------------------------------------------
 
@@ -431,14 +462,18 @@ fi
 echo "revocation"
 cli agents tokens list --agent-id "$AGENT_B"
 cli agents tokens revoke --token-id "$(field tokens.0.id)"
-AS=$TOKEN_B api GET /v1/tasks
-check "a revoked token is refused on the next request" "$STATUS $(field code)" "401 UNAUTHENTICATED"
+# The API keeps the access token it got for TOKEN_B until it expires (five
+# minutes at most); the identity service refuses a new exchange at once.
+STATUS=$(curl -sS -o "$WORK/body" -w '%{http_code}' "$API/identity/v1/token" \
+  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  --data-urlencode "subject_token=$TOKEN_B")
+check "a revoked token no longer exchanges for an access token" "$STATUS $(field error)" "400 invalid_request"
 
 # --- summary -----------------------------------------------------------------
 
 echo
 echo "e2e: ${PASSED} passed, ${FAILED} failed"
 if ((FAILED > 0)); then
-  echo "e2e: API log in ${WORK}/api.log (kept: rerun with E2E_KEEP=1 to inspect)" >&2
+  echo "e2e: API and identity logs in ${WORK} (kept: rerun with E2E_KEEP=1 to inspect)" >&2
   exit 1
 fi

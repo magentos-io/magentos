@@ -9,8 +9,10 @@ identity service signed.
 
 The service owns its database, signs with rotating Ed25519 keys that it
 publishes as a JWKS, holds agent keys, and exchanges agent keys and the
-operator token for access tokens. Real user accounts, SSO sign-in, and
-organization roles come next (see [Roadmap](#roadmap)).
+operator token for access tokens. The API holds no credential any more: it
+accepts only access tokens, and exchanges here the credentials clients still
+send. Real user accounts, SSO sign-in, and organization roles come next (see
+[Roadmap](#roadmap)).
 
 ## How services trust it
 
@@ -18,7 +20,21 @@ organization roles come next (see [Roadmap](#roadmap)).
 caller ── credential ──▶ magentos-identity ── access token (JWT, EdDSA, 5 min) ──▶ caller
 caller ── Bearer <access token> ──▶ api / shell / mcp
                                      └─ verifies it locally against the cached JWKS
+caller ── Bearer <credential> ──▶ api ── exchange (cached until shortly before exp) ──▶ magentos-identity
 ```
+
+The last line keeps existing clients working: a CLI, MCP adapter, or runner
+that sends `MAGENTOS_TOKEN=mag_…` or the operator token reaches the API as
+before, and the API exchanges the credential itself, once per token lifetime.
+It keeps the access token in memory under the credential's SHA-256, never the
+credential. When the identity service cannot be reached for a credential it
+has no token for, the API answers `503 IDENTITY_UNAVAILABLE`; requests with a
+cached or presented access token keep working.
+
+The API also forwards `/identity/*` unchanged to the service
+(`MAGENTOS_IDENTITY_URL`), so clients and the browser console reach it through
+the API's origin. Set `MAGENTOS_IDENTITY_PUBLIC_URL` to that origin, so the
+tokens' issuer is the URL clients see.
 
 - An access token is a JWT signed with Ed25519 (`alg: EdDSA`) whose `kid`
   names the signing key. Its claims are `iss` (the service's public URL),
@@ -75,7 +91,9 @@ curl -s http://127.0.0.1:8085/identity/v1/token \
 ## Agent keys
 
 The operator issues, lists, and revokes an agent's keys, with an operator
-access token and an `Idempotency-Key` on each change:
+access token or the operator token itself, and an `Idempotency-Key` on each
+change. An agent the service has not heard of yet, because its creation event
+has not arrived, is `404 AGENT_UNKNOWN`: retry under the same key.
 
 | Route | Does |
 |---|---|
@@ -150,14 +168,19 @@ prefix unchanged.
 
 ## Local development
 
-Compose runs the service as `identity` on `http://127.0.0.1:8085`. Add its
-root key to `.env` first:
+Compose runs the service as `identity` on `http://127.0.0.1:8085`, and the
+`api` service forwards `/identity` to it and checks every token against it.
+Add its root key to `.env` first:
 
 ```bash
 echo "MAGENTOS_IDENTITY_SECRET_KEY=$(openssl rand -base64 32)" >> .env
-docker compose up -d identity
-curl http://127.0.0.1:8085/identity/.well-known/jwks.json
+docker compose up -d
+curl http://127.0.0.1:8080/identity/.well-known/jwks.json
 ```
+
+`MAGENTOS_PUBLIC_URL` (default `http://127.0.0.1:8080`) sets both the
+service's public URL and the issuer the API expects; change it when clients
+reach the API at another address.
 
 The consumer test runs against a real NATS only when asked:
 `MAGENTOS_TEST_NATS_URL=nats://127.0.0.1:4222 cargo test -p magentos-identity`.
@@ -167,17 +190,20 @@ Or run it from source against the Compose PostgreSQL:
 ```bash
 DATABASE_URL=postgres://magentos:magentos@127.0.0.1:5432/magentos_identity \
 MAGENTOS_IDENTITY_SECRET_KEY="$(openssl rand -base64 32)" \
-MAGENTOS_IDENTITY_PUBLIC_URL=http://127.0.0.1:8085 \
+MAGENTOS_IDENTITY_PUBLIC_URL=http://127.0.0.1:8080 \
+MAGENTOS_OPERATOR_TOKEN="$MAGENTOS_OPERATOR_TOKEN" \
+MAGENTOS_NATS_URL=nats://127.0.0.1:4222 \
 cargo run --package magentos-identity
 ```
 
+Then start the API with `MAGENTOS_IDENTITY_URL=http://127.0.0.1:8085` (see
+[Local development](LOCAL_DEVELOPMENT.md#run-without-docker-compose)).
+
 ## Roadmap
 
-1. The API verifies access tokens only, and clients exchange their
-   credentials here.
-2. Real users: accounts with an email, invited to one identity provider or
+1. Real users: accounts with an email, invited to one identity provider or
    provisioned on first sign-in, projected to the control plane by events.
-3. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,
+2. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,
    or token) and the web console.
-4. Organization roles and per-organization identity providers.
-5. SAML.
+3. Organization roles and per-organization identity providers.
+4. SAML.

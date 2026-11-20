@@ -21,8 +21,8 @@ use wiremock::{
     matchers::{header, method, path, query_param},
 };
 
-use super::{TEST_OPERATOR_TOKEN, router};
-use crate::{auth::OperatorToken, state::AppState};
+use super::{TEST_OPERATOR_TOKEN, router, test_identity};
+use crate::state::AppState;
 
 mod agents;
 mod browser;
@@ -108,7 +108,9 @@ async fn get_as(app: &Router, token: &str, path: &str) -> (StatusCode, Value) {
     send(app, Method::GET, path, Some(token), None, None).await
 }
 
-/// Registers an agent in `project_id` and returns `(agent_id, token)`.
+/// Registers an agent in `project_id` and returns `(agent_id, key)`: a key
+/// the test identity service exchanges for the agent's access tokens, as the
+/// identity service would one it issued.
 async fn agent_token(app: &Router, project_id: &str, name: &str) -> (String, String) {
     let (status, agent) = post(
         app,
@@ -119,15 +121,13 @@ async fn agent_token(app: &Router, project_id: &str, name: &str) -> (String, Str
     .await;
     assert_eq!(status, StatusCode::CREATED, "{agent}");
     let agent_id = agent["id"].as_str().unwrap().to_owned();
-    let (status, issued) = post(
-        app,
-        &format!("/v1/agents/{agent_id}/tokens"),
-        Some(&format!("token-{name}")),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{issued}");
-    (agent_id, issued["token"].as_str().unwrap().to_owned())
+    let key = format!("mag_{}", Uuid::new_v4().simple());
+    test_identity().accept_agent_credential(
+        &key,
+        Uuid::parse_str(&agent_id).unwrap(),
+        magentos_contracts::ProjectId(Uuid::parse_str(project_id).unwrap()),
+    );
+    (agent_id, key)
 }
 
 /// Request body for a project owned by the test organization.
@@ -826,7 +826,7 @@ fn tracker_app(pool: PgPool) -> Router {
             pool,
             cipher,
             policy,
-            OperatorToken::new(TEST_OPERATOR_TOKEN),
+            test_identity().authenticator(),
             tokio::sync::watch::channel(false).1,
         )
         .without_oauth_environment(),

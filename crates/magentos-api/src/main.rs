@@ -1,6 +1,8 @@
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
-use magentos_api::{GitProxySettings, parse_allowed_origins, run_git_hook, serve};
+use magentos_api::{
+    GitProxySettings, IdentitySettings, parse_allowed_origins, run_git_hook, serve,
+};
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use magentos_worker::WorkerConfig;
@@ -53,15 +55,7 @@ async fn run_server() {
         );
     }
 
-    let operator_token = env::var("MAGENTOS_OPERATOR_TOKEN").expect(
-        "MAGENTOS_OPERATOR_TOKEN must be set: the bearer token that authorizes operator requests",
-    );
-    let operator_token = operator_token.trim();
-    assert!(
-        operator_token.len() >= magentos_api::MIN_OPERATOR_TOKEN_LENGTH,
-        "MAGENTOS_OPERATOR_TOKEN must be at least {} characters; generate one with: openssl rand -base64 32",
-        magentos_api::MIN_OPERATOR_TOKEN_LENGTH
-    );
+    let identity = identity_settings();
 
     // The outbox workers usually run as their own `magentos-worker` process;
     // this runs them inside the API instead, with the same MAGENTOS_WORKER_*
@@ -90,7 +84,7 @@ async fn run_server() {
         bind_address,
         secret_cipher,
         tracker_policy,
-        operator_token,
+        identity,
         worker,
         cors_origins,
         git_proxy,
@@ -98,6 +92,26 @@ async fn run_server() {
     )
     .await
     .expect("Magentos API must run");
+}
+
+/// Where the identity service runs (`MAGENTOS_IDENTITY_URL`), and the `iss`
+/// of its tokens (`MAGENTOS_IDENTITY_ISSUER`, by default that URL followed by
+/// `/identity`). Every bearer token is checked with it.
+fn identity_settings() -> IdentitySettings {
+    let url = env::var("MAGENTOS_IDENTITY_URL")
+        .ok()
+        .and_then(|value| url::Url::parse(value.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .expect(
+            "MAGENTOS_IDENTITY_URL must be the identity service's http or https URL, \
+             such as http://identity:8085",
+        );
+    let issuer = env::var("MAGENTOS_IDENTITY_ISSUER")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("{}/identity", url.as_str().trim_end_matches('/')));
+    IdentitySettings { url, issuer }
 }
 
 /// The Git proxy's settings, when `MAGENTOS_GIT_MIRROR_DIR` enables it.

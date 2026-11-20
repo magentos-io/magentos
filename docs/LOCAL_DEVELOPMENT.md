@@ -13,12 +13,13 @@ dependencies and API:
 
 ```bash
 cp .env.example .env
-# Replace MAGENTOS_SECRET_KEY and MAGENTOS_OPERATOR_TOKEN in .env,
-# each with the output of: openssl rand -base64 32
+# Replace MAGENTOS_SECRET_KEY, MAGENTOS_IDENTITY_SECRET_KEY, and
+# MAGENTOS_OPERATOR_TOKEN in .env, each with the output of: openssl rand -base64 32
 docker compose up --build
 ```
 
-Every `/v1` request needs a bearer token. Point the CLI at the operator token
+Every `/v1` request needs a bearer token, which the API has the
+[identity service](IDENTITY.md) check. Point the CLI at the operator token
 from `.env` (in PowerShell, `$env:MAGENTOS_TOKEN = "..."`):
 
 ```bash
@@ -34,6 +35,7 @@ The local services are available on:
 | Service | Address |
 |---|---|
 | API | `http://127.0.0.1:8080` |
+| Identity service (also at `/identity` on the API) | `http://127.0.0.1:8085` |
 | PostgreSQL | `127.0.0.1:5432` |
 | NATS monitoring | `http://127.0.0.1:8222` |
 | MinIO API (`--profile storage`) | `http://127.0.0.1:9000` |
@@ -128,9 +130,12 @@ encryption keys and must be retained for as long as existing connection
 credentials need to be read. `MAGENTOS_SECRET_KEY_VERSION` defaults to `v1`
 and identifies the root key used for newly stored credentials.
 
-Set `MAGENTOS_OPERATOR_TOKEN` too: the API refuses to start without an operator
-token of at least 32 characters. Unlike the secret key it may be changed at any
-restart.
+Set `MAGENTOS_IDENTITY_URL` too, to a running [identity service](IDENTITY.md#local-development)
+(`http://127.0.0.1:8085`): the API refuses to start without it, and checks
+every bearer token against it. The operator token,
+`MAGENTOS_OPERATOR_TOKEN`, is the identity service's setting now. Set
+`MAGENTOS_NATS_URL` and `MAGENTOS_EMBEDDED_WORKER=1` (or run the worker) so
+the identity service learns of the agents you create.
 
 Starting the API with a different key still works, but every credential stored
 under the previous key then fails with `500 INTERNAL_ERROR` and the message

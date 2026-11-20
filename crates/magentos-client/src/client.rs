@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
+    AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
     ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
     CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAgentRequest,
@@ -44,6 +44,11 @@ const API_VERSION: &str = "v1";
 const REQUEST_ID_HEADER: &str = "x-request-id";
 /// Longest request ID the API records; it ignores longer ones.
 const MAX_REQUEST_ID_LENGTH: usize = 128;
+/// The identity service's answer for an agent it has not learned of yet.
+const AGENT_UNKNOWN: &str = "AGENT_UNKNOWN";
+/// How long [`ApiClient::issue_agent_token`] waits for the identity service
+/// to learn of a new agent.
+pub const AGENT_KNOWN_WITHIN: Duration = Duration::from_secs(20);
 
 /// Why a client cannot be built. Messages never include the token.
 #[derive(Debug, Error)]
@@ -219,6 +224,12 @@ impl ApiClient {
     pub(crate) fn route(&self, path: &str) -> Url {
         self.endpoint(&format!("{API_VERSION}/{path}"))
             .expect("relative API paths always join")
+    }
+
+    /// Resolves a path of the identity service, which the API forwards.
+    pub(crate) fn identity_route(&self, path: &str) -> Url {
+        self.endpoint(&format!("identity/{API_VERSION}/{path}"))
+            .expect("relative identity paths always join")
     }
 
     /// `GET /v1/me`: who the token belongs to and what it may do.
@@ -656,17 +667,50 @@ impl ApiClient {
             .await
     }
 
-    /// `POST /v1/agents/{agent_id}/tokens`: issues a token, whose secret only
-    /// the first answer carries; a replay under the same key omits it.
-    /// Operator only.
+    /// `POST /identity/v1/agents/{agent_id}/tokens`, at the identity service
+    /// through the API: issues a key, whose secret only the first answer
+    /// carries; a replay under the same key omits it. Operator only.
+    ///
+    /// The identity service learns of an agent from the control plane's
+    /// events, seconds after it is created, and answers `AGENT_UNKNOWN` until
+    /// then, so this retries under the same key for up to
+    /// [`AGENT_KNOWN_WITHIN`].
     pub async fn issue_agent_token(
         &self,
         agent_id: AgentId,
         request: &IssueAgentTokenRequest,
         key: &str,
     ) -> Result<AgentTokenResponse, ApiError> {
-        self.mutate(&format!("agents/{}/tokens", agent_id.0), request, key)
-            .await
+        let deadline = tokio::time::Instant::now() + AGENT_KNOWN_WITHIN;
+        let mut wait = Duration::from_millis(250);
+        loop {
+            let call = self
+                .http
+                .post(self.identity_route(&format!("agents/{}/tokens", agent_id.0)))
+                .json(request);
+            match self.keyed(call, key).await {
+                Err(error)
+                    if error.code == AGENT_UNKNOWN && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(Duration::from_secs(2));
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// `DELETE /identity/v1/agent-tokens/{token_id}`: revokes a key; access
+    /// tokens already exchanged from it last until they expire. Operator only.
+    pub async fn revoke_agent_token(
+        &self,
+        token_id: AgentTokenId,
+        key: &str,
+    ) -> Result<AgentTokenResponse, ApiError> {
+        let request = self
+            .http
+            .delete(self.identity_route(&format!("agent-tokens/{}", token_id.0)));
+        self.keyed(request, key).await
     }
 
     /// `GET /v1/projects/{project_id}/agents`: a project's agents, oldest
@@ -679,8 +723,8 @@ impl ApiClient {
         .await
     }
 
-    /// `POST /v1/agents/{agent_id}/disable`: stops every token of an agent.
-    /// Operator only.
+    /// `POST /v1/agents/{agent_id}/disable`: the identity service then stops
+    /// every key of the agent. Operator only.
     pub async fn disable_agent(
         &self,
         agent_id: AgentId,
@@ -692,15 +736,15 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
-    /// `GET /v1/agents/{agent_id}/tokens`: an agent's tokens, oldest first,
-    /// without their secrets. Operator only.
+    /// `GET /identity/v1/agents/{agent_id}/tokens`: an agent's keys, oldest
+    /// first, without their secrets. Operator only.
     pub async fn list_agent_tokens(
         &self,
         agent_id: AgentId,
     ) -> Result<ListAgentTokensResponse, ApiError> {
         self.send(
             self.http
-                .get(self.route(&format!("agents/{}/tokens", agent_id.0))),
+                .get(self.identity_route(&format!("agents/{}/tokens", agent_id.0))),
         )
         .await
     }

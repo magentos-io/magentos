@@ -451,7 +451,7 @@ async fn enrolling_creates_an_agent_and_issues_a_token_under_their_keys() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path(format!("/v1/agents/{}/tokens", agent.0)))
+        .and(path(format!("/identity/v1/agents/{}/tokens", agent.0)))
         .and(header("idempotency-key", "token-1"))
         .and(body_json(json!({"expires_in_seconds": 28_800})))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({

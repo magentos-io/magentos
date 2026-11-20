@@ -1888,10 +1888,12 @@ dependencies = [
 name = "magentos-api"
 version = "1.18.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "magentos-auth-token",
  "magentos-contracts",
  "magentos-domain",
  "magentos-providers",
@@ -1930,6 +1932,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2037,6 +2040,7 @@ dependencies = [
  "chrono",
  "clap",
  "magentos-api",
+ "magentos-auth-token",
  "magentos-client",
  "magentos-contracts",
  "magentos-domain",

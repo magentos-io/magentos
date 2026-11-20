@@ -267,13 +267,28 @@ Every `/v1` request carries a bearer token; `/healthz` and `/readyz` stay open.
 Authorization: Bearer <token>
 ```
 
-There are two kinds of token:
+The API holds no credential. The [identity service](IDENTITY.md) does, and
+signs short-lived access tokens (EdDSA JWTs, five minutes) that the API checks
+locally against the service's published keys. A client may send either:
 
-- **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the API starts. It
-  may call every route. The API keeps only its SHA-256 and compares it in
-  constant time. It must be at least 32 characters; generate one with
-  `openssl rand -base64 32`.
-- **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
+- **an access token** it got from `POST /identity/v1/token`, which the API
+  verifies without calling the identity service; or
+- **a credential**: the operator token or an agent key. The API exchanges it at
+  the identity service and keeps the access token, under the credential's
+  SHA-256, until shortly before it expires. Clients that send the operator
+  token or an agent key keep working unchanged.
+
+The API forwards `/identity/*` to the identity service
+(`MAGENTOS_IDENTITY_URL`), so clients reach both through one origin. It checks
+the access token's issuer (`MAGENTOS_IDENTITY_ISSUER`, by default
+`<MAGENTOS_IDENTITY_URL>/identity`) and its audience, `io.magentos`.
+
+There are two kinds of credential:
+
+- **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the identity
+  service starts. It may call every route. It must be at least 32 characters;
+  generate one with `openssl rand -base64 32`.
+- **Agent keys**, `mag_<8 characters>_<32 characters>`, issued per agent. An
   agent belongs to one project and may only read and work on that project's
   tasks: `GET /v1/me`, `GET /v1/tasks` and `GET /v1/tasks/{task_id}`,
   `POST /v1/tasks/next`, claim, renew, release, propose a change, `GET /v1/changes`, and
@@ -291,12 +306,14 @@ the exception: the operator may release a stuck lease (see
 
 | Failure | Answer |
 |---|---|
-| No `Authorization` header, a header that is not `Bearer <token>`, or an unknown, revoked, or expired token, or a token of a disabled agent | `401 UNAUTHENTICATED` |
+| No `Authorization` header, a header that is not `Bearer <token>`, an access token that is expired or not signed by the identity service, or a credential it refuses (unknown, revoked, or expired, or of a disabled agent) | `401 UNAUTHENTICATED` |
 | An agent token on any other route | `403 FORBIDDEN` |
+| A user access token (until user accounts arrive) | `403 FORBIDDEN` |
+| A credential the identity service could not be asked about | `503 IDENTITY_UNAVAILABLE`, retryable, with `Retry-After` |
 
-Tokens are checked against PostgreSQL on every request, with no cache, so a
-revoked token or a disabled agent is refused from the next request on. Expiry
-uses database time.
+A revoked key or a disabled agent can no longer be exchanged, but an access
+token already issued for it works until it expires: at most five minutes,
+the identity service's `MAGENTOS_ACCESS_TOKEN_TTL_SECONDS`.
 
 ### Who am I
 
@@ -323,20 +340,26 @@ itself. A capability a client does not know should be ignored.
 
 ### Agents and tokens
 
-These routes need the operator token.
+These routes need the operator. Agents live in the API; their keys live in the
+identity service, which learns of each agent, its project, and its disabling
+from the API's events, and which the API forwards `/identity` to.
 
 | Method and path | Purpose |
 | --- | --- |
 | `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project, with an optional `harness` and `model` (see [Agent profile](#agent-profile)) |
 | `GET /v1/projects/{project_id}/agents` | List a project's agents |
 | `PATCH /v1/agents/{agent_id}` | Change an agent's `harness` and `model` |
-| `POST /v1/agents/{agent_id}/disable` | Disable an agent; all of its tokens stop working |
-| `POST /v1/agents/{agent_id}/tokens` | Issue a token: `{}` or `{"expires_in_seconds": 86400}` |
-| `GET /v1/agents/{agent_id}/tokens` | List an agent's tokens, without secrets |
-| `DELETE /v1/agent-tokens/{token_id}` | Revoke a token |
+| `POST /v1/agents/{agent_id}/disable` | Disable an agent; its keys can no longer be exchanged |
+| `POST /identity/v1/agents/{agent_id}/tokens` | Issue a key: `{}` or `{"expires_in_seconds": 86400}` |
+| `GET /identity/v1/agents/{agent_id}/tokens` | List an agent's keys, without secrets |
+| `DELETE /identity/v1/agent-tokens/{token_id}` | Revoke a key |
 
-All mutations take an `Idempotency-Key`. The response that issues a token is
-the only place the token ever appears:
+Right after an agent is created, the identity service may not know it yet and
+answers `404 AGENT_UNKNOWN`; the client, the CLI, and the console retry under
+the same `Idempotency-Key` for up to 20 seconds.
+
+All mutations take an `Idempotency-Key`. The response that issues a key is
+the only place the key ever appears:
 
 ```json
 {
@@ -350,7 +373,7 @@ the only place the token ever appears:
 }
 ```
 
-Magentos stores the prefix and a SHA-256 of the token. The change log strips
+The identity service stores the prefix and a SHA-256 of the key. Its change log strips
 the hash, and the stored outcome of the issuing request has no `token`: a retry
 with the same key returns the same metadata without it. A lost token cannot be
 recovered; revoke it and issue another. Revoking or disabling twice keeps the

@@ -118,12 +118,12 @@ export function useAgents(project: string | null, enabled: boolean) {
   });
 }
 
-/** An agent's tokens, without their secrets: what disabling it would stop. */
+/** An agent's keys, held by the identity service, without their secrets: what disabling it would stop. */
 export function useAgentTokens(agent: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.agentTokens(agent),
     queryFn: ({ signal }) =>
-      api.get<ListAgentTokensResponse>(`/v1/agents/${agent}/tokens`, undefined, signal),
+      api.get<ListAgentTokensResponse>(`/identity/v1/agents/${agent}/tokens`, undefined, signal),
     enabled,
     staleTime: 0,
   });

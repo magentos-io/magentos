@@ -11,7 +11,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
-use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, TokenKind};
+use magentos_auth_token::{
+    ACCESS_TOKEN_AUDIENCE, ACCESS_TOKEN_TYPE, AccessClaims, TOKEN_EXCHANGE_GRANT, TokenKind,
+};
 use magentos_contracts::{AGENT_TOKEN_MARKER, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,11 +21,6 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::{agents, routes::AppState};
-
-/// RFC 8693's grant type.
-pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-/// The token type of what the exchange issues, and of the credential it takes.
-pub const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 /// SHA-256 of the operator token, compared in constant time.
 #[derive(Clone)]
@@ -149,30 +146,57 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
         .filter(|token| !token.is_empty())
         .ok_or_else(|| OAuthError::invalid_request("subject_token is required"))?;
 
+    let claims = claims_for(state, credential)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "looking up a credential failed");
+            OAuthError::server_error()
+        })?
+        .ok_or_else(|| OAuthError::invalid_request("the subject token is not valid"))?;
+    if claims.kind == TokenKind::Operator {
+        tracing::warn!("issued an access token for the operator token");
+    }
+    let access_token = state
+        .keys
+        .signing_key()
+        .await
+        .sign(&claims)
+        .map_err(|error| {
+            tracing::error!(%error, "signing an access token failed");
+            OAuthError::server_error()
+        })?;
+    Ok(TokenResponse {
+        access_token,
+        issued_token_type: ACCESS_TOKEN_TYPE.to_owned(),
+        token_type: "Bearer".to_owned(),
+        expires_in: state.access_token_ttl.as_secs(),
+    })
+}
+
+/// The claims an access token for `credential` carries, or `None` when the
+/// credential is not valid: an agent key that is live and whose agent may
+/// act, or the operator token when one is configured.
+pub(crate) async fn claims_for(
+    state: &AppState,
+    credential: &str,
+) -> Result<Option<AccessClaims>, sqlx::Error> {
     let holder = if credential.starts_with(AGENT_TOKEN_MARKER) {
-        let (agent, key_id) = agents::authenticate(&state.pool, credential)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "looking up an agent key failed");
-                OAuthError::server_error()
-            })?
-            .ok_or_else(|| OAuthError::invalid_request("the subject token is not valid"))?;
-        Holder::Agent {
-            agent_id: agent.agent_id.0,
-            project_id: agent.project_id,
-            key_id,
+        match agents::authenticate(&state.pool, credential).await? {
+            Some((agent, key_id)) => Holder::Agent {
+                agent_id: agent.agent_id.0,
+                project_id: agent.project_id,
+                key_id,
+            },
+            None => return Ok(None),
         }
     } else if state
         .operator_token
         .as_ref()
         .is_some_and(|operator| operator.matches(credential))
     {
-        tracing::warn!("issued an access token for the operator token");
         Holder::Operator
     } else {
-        return Err(OAuthError::invalid_request(
-            "the subject token is not valid",
-        ));
+        return Ok(None);
     };
 
     let ttl = state.access_token_ttl.as_secs();
@@ -190,7 +214,7 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
             Some(key_id),
         ),
     };
-    let claims = AccessClaims {
+    Ok(Some(AccessClaims {
         iss: state.issuer.clone(),
         aud: ACCESS_TOKEN_AUDIENCE.to_owned(),
         sub: AccessClaims::subject(kind, id),
@@ -202,20 +226,5 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
         project,
         idp: None,
         recovery: false,
-    };
-    let access_token = state
-        .keys
-        .signing_key()
-        .await
-        .sign(&claims)
-        .map_err(|error| {
-            tracing::error!(%error, "signing an access token failed");
-            OAuthError::server_error()
-        })?;
-    Ok(TokenResponse {
-        access_token,
-        issued_token_type: ACCESS_TOKEN_TYPE.to_owned(),
-        token_type: "Bearer".to_owned(),
-        expires_in: ttl,
-    })
+    }))
 }

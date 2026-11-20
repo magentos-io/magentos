@@ -1,4 +1,4 @@
-//! HTTP-level tests for authentication, the route policy, and agent tokens.
+//! HTTP-level tests for authentication and the route policy.
 
 use axum::{
     Router,
@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use magentos_storage::SecretCipher;
+
 use super::{
-    TEST_OPERATOR_TOKEN, agent_token, app, bare_app, get, get_as, offline_app, post, post_as,
-    project_body, seed_owner, seed_repository, send,
+    TEST_OPERATOR_TOKEN, TEST_ROOT_KEY, agent_token, app, bare_app, get, get_as, offline_app, post,
+    post_as, project_body, seed_owner, seed_repository, send,
 };
 
 /// One route of every `/v1` resource family, with concrete identifiers.
@@ -49,9 +51,6 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, format!("/v1/projects/{id}/agents")),
         (Method::PATCH, format!("/v1/agents/{id}")),
         (Method::POST, format!("/v1/agents/{id}/disable")),
-        (Method::GET, format!("/v1/agents/{id}/tokens")),
-        (Method::POST, format!("/v1/agents/{id}/tokens")),
-        (Method::DELETE, format!("/v1/agent-tokens/{id}")),
         (Method::GET, "/v1/repositories".to_owned()),
         (Method::POST, "/v1/repositories".to_owned()),
         (Method::GET, format!("/v1/repositories/{id}")),
@@ -232,11 +231,6 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
             json!({"repository_id": world.repository_id, "title": "t", "base_sha": "a".repeat(40)}),
         ),
         (
-            Method::POST,
-            format!("/v1/agents/{agent_id}/tokens"),
-            json!({}),
-        ),
-        (
             Method::PATCH,
             format!("/v1/agents/{agent_id}"),
             json!({"model": "gpt-5"}),
@@ -369,103 +363,68 @@ async fn only_the_operator_tags_an_agent(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn a_revoked_or_disabled_token_stops_on_the_next_request(pool: PgPool) {
-    let world = world(pool).await;
-    let (agent_id, token) = agent_token(&world.app, &world.project_id, "revoked").await;
-    assert_eq!(
-        get_as(&world.app, &token, "/v1/tasks").await.0,
-        StatusCode::OK
-    );
-
-    let (_, tokens) = get(&world.app, &format!("/v1/agents/{agent_id}/tokens")).await;
-    let token_id = tokens["tokens"][0]["id"].as_str().unwrap();
-    let (status, revoked) = send(
+async fn only_tokens_the_identity_service_vouches_for_are_accepted(pool: PgPool) {
+    let world = world(pool.clone()).await;
+    // A key the identity service never issued, revoked, or whose agent it
+    // disabled: the exchange refuses it.
+    let (status, error) = get_as(
         &world.app,
-        Method::DELETE,
-        &format!("/v1/agent-tokens/{token_id}"),
-        None,
-        Some("revoke"),
-        None,
+        "mag_Abcdefgh_unknownunknownunknownunknownu",
+        "/v1/tasks",
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{revoked}");
-    assert!(revoked["revoked_at"].is_string());
-    let (status, error) = get_as(&world.app, &token, "/v1/tasks").await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{error}");
     assert_eq!(error["code"], "UNAUTHENTICATED");
 
-    let (agent_id, token) = agent_token(&world.app, &world.project_id, "disabled").await;
-    let (status, _) = send(
-        &world.app,
-        Method::POST,
-        &format!("/v1/agents/{agent_id}/disable"),
-        None,
-        Some("disable"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        get_as(&world.app, &token, "/v1/tasks").await.0,
-        StatusCode::UNAUTHORIZED
-    );
+    // An access token signed by another issuer.
+    let stranger = magentos_auth_token::testing::TestIssuer::new().operator_token();
+    let (status, _) = get_as(&world.app, &stranger, "/v1/tasks").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    sqlx::query("UPDATE agent_tokens SET expires_at = now() - interval '1 second'")
-        .execute(&world.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        get_as(&world.app, &world.token, "/v1/tasks").await.0,
-        StatusCode::UNAUTHORIZED,
-        "an expired token is refused"
-    );
+    // The identity service's own access tokens need no exchange.
+    let operator = crate::routes::test_identity().operator_token();
+    let (status, _) = get_as(&world.app, &operator, "/v1/tasks").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// An identity service that cannot be reached.
+struct Unreachable;
+
+#[async_trait::async_trait]
+impl magentos_auth_token::CredentialExchange for Unreachable {
+    async fn exchange(
+        &self,
+        _credential: &str,
+    ) -> Result<magentos_auth_token::ExchangedToken, magentos_auth_token::ExchangeError> {
+        Err(magentos_auth_token::ExchangeError::Unavailable(
+            "connection refused".to_owned(),
+        ))
+    }
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn a_token_is_shown_once_and_never_stored(pool: PgPool) {
-    let world = world(pool).await;
-    let (status, agent) = post(
-        &world.app,
-        &format!("/v1/projects/{}/agents", world.project_id),
-        Some("agent-once"),
-        json!({"name": "once"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let path = format!("/v1/agents/{}/tokens", agent["id"].as_str().unwrap());
+async fn an_unreachable_identity_service_is_a_retryable_outage(pool: PgPool) {
+    let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
+    let authenticator = std::sync::Arc::new(magentos_auth_token::Authenticator::new(
+        crate::routes::test_identity().verifier(),
+        std::sync::Arc::new(Unreachable),
+    ));
+    let app = crate::routes::router(crate::state::AppState::with_policy(
+        pool,
+        cipher,
+        magentos_domain::BaseUrlPolicy::default(),
+        authenticator,
+        tokio::sync::watch::channel(false).1,
+    ));
 
-    let (status, issued) = post(
-        &world.app,
-        &path,
-        Some("issue"),
-        json!({"expires_in_seconds": 600}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{issued}");
-    let token = issued["token"].as_str().unwrap().to_owned();
-    let (status, replayed) = post(
-        &world.app,
-        &path,
-        Some("issue"),
-        json!({"expires_in_seconds": 600}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(replayed["id"], issued["id"]);
-    assert!(replayed.get("token").is_none(), "{replayed}");
-    let (_, listed) = get(&world.app, &path).await;
-    assert!(!listed.to_string().contains(&token));
+    let (status, error) = get_as(&app, TEST_OPERATOR_TOKEN, "/v1/tasks").await;
 
-    let stored: i64 = sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM idempotency_keys row WHERE row::text LIKE '%' || $1 || '%')
-              + (SELECT count(*) FROM change_log row WHERE row::text LIKE '%' || $1 || '%')
-              + (SELECT count(*) FROM events row WHERE row::text LIKE '%' || $1 || '%')",
-    )
-    .bind(&token)
-    .fetch_one(&world.pool)
-    .await
-    .unwrap();
-    assert_eq!(stored, 0);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["code"], "IDENTITY_UNAVAILABLE");
+    assert_eq!(error["retryable"], true);
+    // Access tokens still verify against the cached keys.
+    let operator = crate::routes::test_identity().operator_token();
+    assert_eq!(get_as(&app, &operator, "/v1/tasks").await.0, StatusCode::OK);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -615,14 +574,6 @@ async fn agent_requests_are_validated_before_storage() {
         StatusCode::BAD_REQUEST,
         "unknown fields are refused"
     );
-    let (status, _) = post(
-        &app,
-        &format!("/v1/agents/{}/tokens", Uuid::new_v4()),
-        Some("key"),
-        json!({"expires_in_seconds": -1}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -747,14 +698,10 @@ async fn the_operator_records_a_profile_and_leases_snapshot_it(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["harness"], "opencode");
     let agent_id = created["id"].as_str().unwrap().to_owned();
-    let (_, issued) = post(
-        &world.app,
-        &format!("/v1/agents/{agent_id}/tokens"),
-        Some("token-local"),
-        json!({}),
-    )
-    .await;
-    let token = issued["token"].as_str().unwrap().to_owned();
+    let token = crate::routes::test_identity().agent_token(
+        Uuid::parse_str(&agent_id).unwrap(),
+        magentos_contracts::ProjectId(Uuid::parse_str(&world.project_id).unwrap()),
+    );
 
     let (status, claimed) = world.claim_as(&token, "claim").await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
@@ -1091,4 +1038,56 @@ async fn a_task_is_created_with_its_description_and_a_bounded_priority(pool: PgP
     );
     let (status, error) = post(&world.app, "/v1/tasks", Some("too-low"), body(-101)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn identity_routes_are_forwarded_unchanged(pool: PgPool) {
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_string, header, method, path, query_param},
+    };
+
+    let identity = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/identity/v1/token"))
+        .and(query_param("probe", "1"))
+        .and(header("content-type", "application/x-www-form-urlencoded"))
+        .and(body_string("grant_type=x"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .insert_header("cache-control", "no-store")
+                .set_body_json(json!({"error": "unsupported_grant_type"})),
+        )
+        .expect(1)
+        .mount(&identity)
+        .await;
+    let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
+    let app = crate::routes::router(
+        crate::state::AppState::with_policy(
+            pool,
+            cipher,
+            magentos_domain::BaseUrlPolicy::default(),
+            crate::routes::test_identity().authenticator(),
+            tokio::sync::watch::channel(false).1,
+        )
+        .with_identity_proxy(url::Url::parse(&identity.uri()).unwrap()),
+    );
+
+    let response = tower::ServiceExt::oneshot(
+        app,
+        axum::http::Request::post("/identity/v1/token?probe=1")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from("grant_type=x"))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"], "unsupported_grant_type");
 }

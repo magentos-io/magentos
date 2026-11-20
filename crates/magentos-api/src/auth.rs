@@ -1,10 +1,11 @@
 //! Bearer-token authentication, the route policy, and change attribution.
 //!
-//! Every `/v1` request carries `Authorization: Bearer <token>`. The operator
-//! token comes from the deployment (`MAGENTOS_OPERATOR_TOKEN`) and is compared
-//! by hash; any other token must be an agent token stored in PostgreSQL. An
-//! agent may only call the routes in [`agent_may_call`], and only on its own
-//! project, which storage enforces.
+//! Every `/v1` request carries `Authorization: Bearer <token>`: an access
+//! token of the identity service, verified here against its published keys,
+//! or a credential (an agent key, the operator token) that the identity
+//! service exchanges for one (see [`Authenticator`]). The API never stores or
+//! checks a credential itself. An agent may only call the routes in
+//! [`agent_may_call`], and only on its own project, which storage enforces.
 //!
 //! Who acts comes from the token alone: no header names a user.
 
@@ -14,32 +15,44 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use magentos_contracts::{AgentPrincipal, Principal, UserId};
+use magentos_auth_token::{AccessClaims, AuthenticateError, TokenKind};
+use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId};
 use magentos_storage::{ChangeContext, with_change_context};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 use crate::{error::ApiError, state::AppState};
 
+pub use magentos_auth_token::Authenticator;
+
 const REQUEST_ID_HEADER: &str = "x-request-id";
 const MAX_REQUEST_ID_LENGTH: usize = 128;
-/// Shortest operator token the API accepts at startup.
-pub const MIN_OPERATOR_TOKEN_LENGTH: usize = 32;
 
-/// SHA-256 of the operator token, so the token itself is not kept in memory
-/// longer than startup and is compared in constant time.
-#[derive(Clone)]
-pub(crate) struct OperatorToken([u8; 32]);
-
-impl OperatorToken {
-    /// Hashes a configured operator token.
-    pub(crate) fn new(token: &str) -> Self {
-        Self(Sha256::digest(token.as_bytes()).into())
+/// The principal a verified access token stands for.
+pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
+    match claims.kind {
+        TokenKind::Operator => Ok(Principal::Operator),
+        TokenKind::Agent => match (claims.subject_id(), claims.project) {
+            (Some(agent_id), Some(project_id)) => Ok(Principal::Agent(AgentPrincipal {
+                agent_id: AgentId(agent_id),
+                project_id,
+            })),
+            _ => Err(ApiError::Unauthenticated(
+                "the agent access token names no agent or project".into(),
+            )),
+        },
+        TokenKind::User => Err(ApiError::Forbidden(
+            "user access tokens are not accepted yet".into(),
+        )),
     }
+}
 
-    pub(crate) fn matches(&self, presented: &str) -> bool {
-        let presented: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
-        presented.ct_eq(&self.0).into()
+/// Maps a refused bearer to 401, and an unreachable identity service to 503.
+pub(crate) fn authentication_error(error: AuthenticateError) -> ApiError {
+    match error {
+        AuthenticateError::Invalid(reason) => ApiError::Unauthenticated(reason),
+        AuthenticateError::Unavailable(reason) => {
+            tracing::warn!(%reason, "the identity service is unavailable");
+            ApiError::IdentityUnavailable
+        }
     }
 }
 
@@ -85,25 +98,23 @@ async fn authorize(
 ) -> Result<(ChangeContext, Request), ApiError> {
     let (mut parts, body) = request.into_parts();
     let token = bearer_token(&parts.headers)?;
-    let principal = if state.operator_token.matches(token) {
-        Principal::Operator
-    } else {
-        let agent = state
-            .store
-            .authenticate_agent(token)
-            .await?
-            .ok_or_else(|| ApiError::Unauthenticated("the bearer token is not valid".into()))?;
+    let claims = state
+        .authenticator
+        .authenticate(token)
+        .await
+        .map_err(authentication_error)?;
+    let principal = principal(&claims)?;
+    if matches!(principal, Principal::Agent(_)) {
         let route = parts
             .extensions
             .get::<MatchedPath>()
             .map_or("", MatchedPath::as_str);
         if !agent_may_call(&parts.method, route) {
             return Err(ApiError::Forbidden(
-                "this operation requires the operator token".into(),
+                "this operation requires the operator".into(),
             ));
         }
-        Principal::Agent(agent)
-    };
+    }
 
     // Clients may supply this header, so it is only a correlation label.
     let request_id = parts
@@ -195,7 +206,11 @@ impl<S: Send + Sync> FromRequestParts<S> for AgentCaller {
 mod tests {
     use axum::http::Method;
 
-    use super::{OperatorToken, agent_may_call};
+    use magentos_auth_token::{AccessClaims, TokenKind};
+    use magentos_contracts::{Principal, ProjectId};
+    use uuid::Uuid;
+
+    use super::{agent_may_call, principal};
 
     #[test]
     fn agents_reach_only_their_lease_and_change_routes() {
@@ -221,7 +236,6 @@ mod tests {
             (Method::PATCH, "/v1/tasks/{task_id}"),
             (Method::GET, "/v1/connections/{connection_id}"),
             (Method::PUT, "/v1/repositories/{repository_id}/connection"),
-            (Method::POST, "/v1/agents/{agent_id}/tokens"),
             (Method::PATCH, "/v1/agents/{agent_id}"),
             (Method::PATCH, "/v1/projects/{project_id}"),
             (Method::PATCH, "/v1/repositories/{repository_id}"),
@@ -259,13 +273,35 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_operator_token_is_compared_exactly() {
-        let token = OperatorToken::new("operator-secret");
+    fn claims(kind: TokenKind, id: Option<Uuid>, project: Option<ProjectId>) -> AccessClaims {
+        AccessClaims {
+            iss: "http://identity.test/identity".to_owned(),
+            aud: "io.magentos".to_owned(),
+            sub: AccessClaims::subject(kind, id),
+            iat: 0,
+            exp: 0,
+            jti: Uuid::new_v4(),
+            kind,
+            sid: None,
+            project,
+            idp: None,
+            recovery: false,
+        }
+    }
 
-        assert!(token.matches("operator-secret"));
-        assert!(!token.matches("operator-secret "));
-        assert!(!token.matches("operator-secreT"));
-        assert!(!token.matches(""));
+    #[test]
+    fn an_agent_token_must_name_its_agent_and_project() {
+        let (agent, project) = (Uuid::new_v4(), ProjectId(Uuid::new_v4()));
+
+        assert!(matches!(
+            principal(&claims(TokenKind::Agent, Some(agent), Some(project))),
+            Ok(Principal::Agent(found)) if found.agent_id.0 == agent && found.project_id == project
+        ));
+        assert!(principal(&claims(TokenKind::Agent, Some(agent), None)).is_err());
+        assert!(principal(&claims(TokenKind::Agent, None, Some(project))).is_err());
+        assert!(matches!(
+            principal(&claims(TokenKind::Operator, None, None)),
+            Ok(Principal::Operator)
+        ));
     }
 }

@@ -8,17 +8,17 @@ mod cors;
 mod error;
 mod git;
 mod idempotency;
+mod identity_proxy;
 mod json;
 mod routes;
 mod state;
 
 use std::{io, net::SocketAddr, sync::Arc};
 
-pub use auth::MIN_OPERATOR_TOKEN_LENGTH;
-use auth::OperatorToken;
 use cors::cors_layer;
 pub use cors::{InvalidOrigin, parse_allowed_origins};
 pub use git::GitProxySettings;
+pub use magentos_auth_token::Authenticator;
 
 /// Runs a hook of the Git proxy's mirrors, as `magentos-api git-hook <hook>`,
 /// and returns the exit code. `args` are the words after `git-hook`.
@@ -48,8 +48,9 @@ use tower_http::{
 /// pre-deployment Job before starting horizontally scaled API replicas.
 ///
 /// `tracker_policy` decides which hosts tracker connections may target; use the
-/// strict default except for local development. `operator_token` is the bearer
-/// token that authorizes operator requests; only its hash is kept.
+/// strict default except for local development. `identity` says where the
+/// identity service runs, which checks every bearer token, and is reached
+/// through the API at `/identity`.
 ///
 /// With a `worker` configuration, the outbox workers also run in this process,
 /// on the same pool, for deployments without a separate `magentos-worker`:
@@ -73,7 +74,7 @@ pub async fn serve(
     bind_address: SocketAddr,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
+    identity: IdentitySettings,
     worker: Option<WorkerConfig>,
     cors_origins: Vec<HeaderValue>,
     git_proxy: Option<GitProxySettings>,
@@ -107,13 +108,16 @@ pub async fn serve(
         None => None,
     };
 
+    let authenticator = Authenticator::for_identity(&identity.url, &identity.issuer)
+        .map_err(|error| sqlx::Error::Configuration(Box::new(error)))?;
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        Arc::new(authenticator),
         shutdown.clone(),
     )
+    .with_identity_proxy(identity.url)
     .with_shell(shell);
     let state = match git_mirrors {
         Some(mirrors) => state.with_git_mirrors(mirrors),
@@ -138,23 +142,34 @@ pub async fn serve(
     Ok(())
 }
 
+/// Where the identity service runs, and what its tokens carry as `iss`.
+#[derive(Clone, Debug)]
+pub struct IdentitySettings {
+    /// Its base URL from the API, such as `http://identity:8085`: tokens are
+    /// exchanged and keys fetched there, and `/identity` is forwarded there.
+    pub url: url::Url,
+    /// The `iss` of its tokens: its public URL followed by `/identity`.
+    pub issuer: String,
+}
+
 /// Builds the HTTP application over an already migrated pool, without CORS.
 ///
 /// Tests of other adapters, such as the MCP server, use it to run the real API
-/// in-process on a port of their choosing. Nothing shuts it down, so its change
-/// log streams end only when their clients leave. Must be called inside a Tokio
-/// runtime.
+/// in-process on a port of their choosing, with a test identity service from
+/// `magentos-auth-token`'s `testing` feature as `authenticator`. Nothing shuts
+/// it down, so its change log streams end only when their clients leave. Must
+/// be called inside a Tokio runtime.
 pub fn app(
     pool: PgPool,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
+    authenticator: Arc<Authenticator>,
 ) -> Router {
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        authenticator,
         watch::channel(false).1,
     )
     .without_oauth_environment();
@@ -166,14 +181,14 @@ pub fn app_with_git_proxy(
     pool: PgPool,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
+    authenticator: Arc<Authenticator>,
     git_proxy: GitProxySettings,
 ) -> io::Result<Router> {
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        authenticator,
         watch::channel(false).1,
     )
     .without_oauth_environment()

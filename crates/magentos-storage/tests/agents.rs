@@ -8,8 +8,8 @@ mod common;
 use common::{project, store};
 use magentos_contracts::{
     ActorKind, AgentPrincipal, ChangeLogQuery, ClaimTaskRequest, CreateAgentRequest,
-    CreateRepositoryRequest, CreateTaskRequest, IssueAgentTokenRequest, Principal, ProjectId,
-    ProposeChangeRequest, ReleaseTaskRequest, TaskId, UpdateAgentRequest,
+    CreateRepositoryRequest, CreateTaskRequest, Principal, ProjectId, ProposeChangeRequest,
+    ReleaseTaskRequest, TaskId, UpdateAgentRequest,
 };
 use magentos_storage::{ChangeContext, StorageError, Store, TaskListFilter, with_change_context};
 use sqlx::PgPool;
@@ -46,8 +46,8 @@ async fn task(store: &Store, project_id: ProjectId) -> TaskId {
         .id
 }
 
-/// Registers an agent and returns it with a freshly issued token.
-async fn agent(store: &Store, project_id: ProjectId, name: &str) -> (AgentPrincipal, String) {
+/// Registers an agent and returns it as the principal its tokens stand for.
+async fn agent(store: &Store, project_id: ProjectId, name: &str) -> AgentPrincipal {
     let agent = store
         .create_agent(
             project_id,
@@ -60,26 +60,12 @@ async fn agent(store: &Store, project_id: ProjectId, name: &str) -> (AgentPrinci
         )
         .await
         .unwrap();
-    let issued = store
-        .issue_agent_token(
-            agent.id,
-            IssueAgentTokenRequest::default(),
-            None,
-            &format!("token-{name}"),
-        )
-        .await
-        .unwrap();
-    let principal = AgentPrincipal {
+    AgentPrincipal {
         agent_id: agent.id,
         project_id,
-    };
-    (
-        principal,
-        issued.token.expect("the issuing call returns the token"),
-    )
+    }
 }
 
-/// Registers an agent that declared the harness and model it runs on.
 async fn profiled_agent(
     store: &Store,
     project_id: ProjectId,
@@ -134,179 +120,12 @@ fn as_agent(agent: AgentPrincipal) -> ChangeContext {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn an_issued_token_authenticates_its_agent_and_is_shown_once(pool: PgPool) {
-    let store = store(&pool).await;
-    let project_id = project(&store, "p1").await;
-    let (expected, token) = agent(&store, project_id, "claude").await;
-
-    assert!(token.starts_with("mag_"));
-    assert_eq!(
-        store.authenticate_agent(&token).await.unwrap(),
-        Some(expected)
-    );
-
-    let replayed = store
-        .issue_agent_token(
-            expected.agent_id,
-            IssueAgentTokenRequest::default(),
-            None,
-            "token-claude",
-        )
-        .await
-        .unwrap();
-    assert!(
-        replayed.token.is_none(),
-        "a replay never shows the token again"
-    );
-    let listed = store.list_agent_tokens(expected.agent_id).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, replayed.id);
-    assert!(listed[0].token.is_none());
-}
-
-#[sqlx::test(migrations = "../../migrations")]
-async fn neither_the_token_nor_its_hash_is_kept_outside_its_row(pool: PgPool) {
-    let store = store(&pool).await;
-    let project_id = project(&store, "p1").await;
-    let (_, token) = agent(&store, project_id, "claude").await;
-    let hash: String = sqlx::query_scalar("SELECT token_hash FROM agent_tokens")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-    for table in ["idempotency_keys", "change_log", "events"] {
-        for secret in [&token, &hash] {
-            let leaks: i64 = sqlx::query_scalar(&format!(
-                "SELECT count(*) FROM {table} row WHERE row::text LIKE '%' || $1 || '%'"
-            ))
-            .bind(secret)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(leaks, 0, "{table} holds a secret");
-        }
-    }
-    // The secret part never reaches the token row either: only its hash does.
-    let secret = token.rsplit('_').next().unwrap();
-    let rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM agent_tokens row WHERE row::text LIKE '%' || $1 || '%'",
-    )
-    .bind(secret)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(rows, 0);
-}
-
-#[sqlx::test(migrations = "../../migrations")]
-async fn revoked_expired_and_disabled_tokens_are_refused_immediately(pool: PgPool) {
-    let store = store(&pool).await;
-    let project_id = project(&store, "p1").await;
-
-    let (revoked, token) = agent(&store, project_id, "revoked").await;
-    let token_id = store.list_agent_tokens(revoked.agent_id).await.unwrap()[0].id;
-    store
-        .revoke_agent_token(token_id, None, "revoke")
-        .await
-        .unwrap();
-    assert_eq!(store.authenticate_agent(&token).await.unwrap(), None);
-    // Revoking again keeps the first time and still succeeds.
-    let again = store
-        .revoke_agent_token(token_id, None, "revoke-2")
-        .await
-        .unwrap();
-    assert!(again.revoked_at.is_some());
-
-    let (expiring, token) = agent(&store, project_id, "expiring").await;
-    assert!(store.authenticate_agent(&token).await.unwrap().is_some());
-    sqlx::query(
-        "UPDATE agent_tokens SET expires_at = now() - interval '1 second' WHERE agent_id = $1",
-    )
-    .bind(expiring.agent_id.0)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(store.authenticate_agent(&token).await.unwrap(), None);
-
-    let (disabled, token) = agent(&store, project_id, "disabled").await;
-    store
-        .disable_agent(disabled.agent_id, None, "disable")
-        .await
-        .unwrap();
-    assert_eq!(store.authenticate_agent(&token).await.unwrap(), None);
-    let error = store
-        .issue_agent_token(
-            disabled.agent_id,
-            IssueAgentTokenRequest::default(),
-            None,
-            "token-after-disable",
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(error, StorageError::AgentDisabled));
-}
-
-#[sqlx::test(migrations = "../../migrations")]
-async fn a_token_expires_in_database_time(pool: PgPool) {
-    let store = store(&pool).await;
-    let project_id = project(&store, "p1").await;
-    let created = store
-        .create_agent(
-            project_id,
-            CreateAgentRequest {
-                name: "a".into(),
-                ..CreateAgentRequest::default()
-            },
-            None,
-            "agent",
-        )
-        .await
-        .unwrap();
-    let issued = store
-        .issue_agent_token(
-            created.id,
-            IssueAgentTokenRequest {
-                expires_in_seconds: Some(3600),
-            },
-            None,
-            "token",
-        )
-        .await
-        .unwrap();
-
-    let lifetime = issued.expires_at.unwrap() - issued.created_at;
-    assert_eq!(lifetime.num_seconds(), 3600);
-}
-
-#[sqlx::test(migrations = "../../migrations")]
-async fn a_forged_or_malformed_token_is_refused(pool: PgPool) {
-    let store = store(&pool).await;
-    let project_id = project(&store, "p1").await;
-    let (_, token) = agent(&store, project_id, "claude").await;
-    let prefix = &token[..13];
-
-    for presented in [
-        format!("{prefix}{}", "x".repeat(32)),
-        token.to_uppercase(),
-        format!("{token}x"),
-        "not-a-token".to_owned(),
-        String::new(),
-    ] {
-        assert_eq!(
-            store.authenticate_agent(&presented).await.unwrap(),
-            None,
-            "{presented}"
-        );
-    }
-}
-
-#[sqlx::test(migrations = "../../migrations")]
 async fn an_agent_cannot_reach_another_projects_task(pool: PgPool) {
     let store = store(&pool).await;
     let first = project(&store, "p1").await;
     let second = project(&store, "p2").await;
     let task_id = task(&store, first).await;
-    let (outsider, _) = agent(&store, second, "outsider").await;
+    let outsider = agent(&store, second, "outsider").await;
 
     let error = store
         .claim_task(task_id, outsider, claim(), "claim")
@@ -339,8 +158,8 @@ async fn one_agent_never_receives_another_agents_stored_response(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
     let task_id = task(&store, project_id).await;
-    let (first, _) = agent(&store, project_id, "first").await;
-    let (second, _) = agent(&store, project_id, "second").await;
+    let first = agent(&store, project_id, "first").await;
+    let second = agent(&store, project_id, "second").await;
 
     with_change_context(
         as_agent(first),
@@ -364,7 +183,7 @@ async fn an_agents_claim_is_attributed_to_the_agent(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
     let task_id = task(&store, project_id).await;
-    let (holder, _) = agent(&store, project_id, "holder").await;
+    let holder = agent(&store, project_id, "holder").await;
 
     with_change_context(
         as_agent(holder),
@@ -392,7 +211,7 @@ async fn an_agents_claim_is_attributed_to_the_agent(pool: PgPool) {
 async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
-    let (_, _) = agent(&store, project_id, "claude").await;
+    let _ = agent(&store, project_id, "claude").await;
 
     let error = store
         .create_agent(
@@ -499,7 +318,7 @@ async fn the_next_claim_snapshots_its_own_holder_after_an_operator_release(pool:
     let project_id = project(&store, "p1").await;
     let task_id = task(&store, project_id).await;
     let first = profiled_agent(&store, project_id, "first", "opencode", "model-a").await;
-    let second = agent(&store, project_id, "second").await.0;
+    let second = agent(&store, project_id, "second").await;
 
     store
         .claim_task(task_id, first, claim(), "claim-1")
@@ -669,7 +488,7 @@ async fn replaying_an_update_acts_once_and_the_operator_is_attributed(pool: PgPo
 async fn a_new_agent_registered_without_a_profile_has_none(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
-    let (agent, _) = agent(&store, project_id, "plain").await;
+    let agent = agent(&store, project_id, "plain").await;
 
     let listed = store.list_agents(project_id).await.unwrap();
     assert_eq!(listed[0].id, agent.agent_id);

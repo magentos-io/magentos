@@ -5,7 +5,8 @@
  * arrive as the API's error envelope and become an `ApiError` with the same
  * `code`, so screens decide on codes, never on messages.
  */
-import { getToken, setToken } from "./session";
+import { getToken, isSignedIn, setToken } from "./session";
+import { refreshSession } from "./sign-in";
 
 /** Codes the API answers with, plus `API_UNREACHABLE`, which this client adds. */
 export type ErrorCode =
@@ -53,6 +54,8 @@ export type RequestOptions = {
   /** Required on every mutation; reuse it to retry the same intent. */
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Set on the one retry after a session's access token was renewed. */
+  renewed?: boolean;
 };
 
 /** The longest key also sent as `X-Request-Id`, so the change log's
@@ -136,8 +139,12 @@ export async function request<T>(
   }
   if (!response.ok) {
     const error = await decodeError(response, key);
-    // The token was revoked or expired: back to sign-in.
+    // The token was revoked or expired: a session renews it once, anything
+    // else goes back to sign-in.
     if (error.code === "UNAUTHENTICATED" && token !== null && token === getToken()) {
+      if (isSignedIn() && !options.renewed && (await refreshSession())) {
+        return request<T>(method, path, { ...options, renewed: true });
+      }
       setToken(null);
     }
     throw error;

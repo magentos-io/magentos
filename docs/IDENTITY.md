@@ -216,6 +216,14 @@ after `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` unused, at
 field `refresh_token`), or when its account is disabled. Only a hash of each
 session token is stored, and the change log keeps none.
 
+A browser asks for **cookie mode** with the header `X-Magentos-Session:
+cookie` on the token and logout requests: the session token is then set as
+the `HttpOnly; SameSite=Strict` cookie `magentos_session`, scoped to
+`/identity/v1` (and `Secure` when the public URL is https), and left out of
+the body; refreshes and logouts read it from there, and a session that ends
+clears it. A page on another origin can neither send that header, since the
+service answers no CORS request, nor the cookie.
+
 ### Devices without a browser
 
 A device that cannot open a browser, such as a terminal over SSH, signs in

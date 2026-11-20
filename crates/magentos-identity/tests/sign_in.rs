@@ -937,3 +937,86 @@ async fn a_refused_device_sign_in_tells_the_device_why(pool: PgPool) {
         (StatusCode::BAD_REQUEST, &json!("invalid_grant"))
     );
 }
+
+/// The session cookie a response sets: its value, and its attributes.
+fn set_cookie(response: &axum::response::Response) -> (String, String) {
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    let (pair, attributes) = cookie.split_once(';').unwrap();
+    let value = pair.strip_prefix("magentos_session=").unwrap().to_owned();
+    (value, attributes.trim().to_owned())
+}
+
+#[sqlx::test(migrations = "../../migrations/identity")]
+async fn a_browser_keeps_its_session_in_an_http_only_cookie(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    invite(&pool, "kim@example.com").await;
+    let back = sign_in_at(&app, &provider, "mock", "kim-sub", "kim@example.com", true).await;
+    let in_cookie_mode = |mut request: Request<Body>| {
+        request
+            .headers_mut()
+            .insert("x-magentos-session", "cookie".parse().unwrap());
+        request
+    };
+
+    let redeem = in_cookie_mode(form(
+        "/identity/v1/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &query(&back, "code").unwrap()),
+            ("code_verifier", VERIFIER),
+            ("redirect_uri", CLIENT_REDIRECT),
+        ],
+    ));
+    let response = app.clone().oneshot(redeem).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (first, attributes) = set_cookie(&response);
+    assert!(first.starts_with("mis_"));
+    assert_eq!(
+        attributes,
+        "Path=/identity/v1; Max-Age=7776000; HttpOnly; SameSite=Strict"
+    );
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let tokens: Value = serde_json::from_slice(&body).unwrap();
+    assert!(tokens["access_token"].is_string());
+    assert_eq!(tokens.get("refresh_token"), None, "the page never sees it");
+
+    // The cookie refreshes, and is replaced.
+    let mut renew = in_cookie_mode(form(
+        "/identity/v1/token",
+        &[("grant_type", "refresh_token")],
+    ));
+    renew.headers_mut().insert(
+        header::COOKIE,
+        format!("other=1; magentos_session={first}")
+            .parse()
+            .unwrap(),
+    );
+    let response = app.clone().oneshot(renew).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (second, _) = set_cookie(&response);
+    assert_ne!(first, second);
+
+    // Without the header, the cookie alone does nothing.
+    let mut renew = form("/identity/v1/token", &[("grant_type", "refresh_token")]);
+    renew.headers_mut().insert(
+        header::COOKIE,
+        format!("magentos_session={second}").parse().unwrap(),
+    );
+    let response = app.clone().oneshot(renew).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // Logging out ends the session and clears the cookie.
+    let mut logout = in_cookie_mode(form("/identity/v1/logout", &[]));
+    logout.headers_mut().insert(
+        header::COOKIE,
+        format!("magentos_session={second}").parse().unwrap(),
+    );
+    let response = app.clone().oneshot(logout).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (cleared, attributes) = set_cookie(&response);
+    assert_eq!(cleared, "");
+    assert!(attributes.contains("Max-Age=0"));
+    let (status, _) = refresh(&app, &second).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

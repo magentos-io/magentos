@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { setToken } from "@/api/session";
+import { signOut } from "@/api/sign-in";
 import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
@@ -126,7 +126,7 @@ export function CommandPalette({
                 <Command.Item
                   value="sign out"
                   className={item}
-                  onSelect={() => go(() => setToken(null))}
+                  onSelect={() => go(() => void signOut())}
                 >
                   Sign out
                 </Command.Item>

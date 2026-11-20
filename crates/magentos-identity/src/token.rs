@@ -10,11 +10,18 @@
 //!
 //! The answer and its errors follow RFC 6749 section 5, so any OAuth client
 //! library understands them.
+//!
+//! A browser console asks for **cookie mode** with the header
+//! `X-Magentos-Session: cookie`: its session token then travels only in an
+//! `HttpOnly; SameSite=Strict` cookie scoped to the service's `/v1` routes,
+//! out of reach of the page's scripts, and refreshes and logouts read it
+//! from there. A page elsewhere can neither set that header without the
+//! service agreeing to CORS, which it never does, nor send the cookie.
 
 use axum::{
     Form, Json,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
@@ -78,7 +85,54 @@ pub struct TokenRequest {
 /// The form of `POST /identity/v1/logout`.
 #[derive(Debug, Deserialize)]
 pub struct LogoutRequest {
-    refresh_token: String,
+    /// The session token; in cookie mode, the cookie's.
+    refresh_token: Option<String>,
+}
+
+/// Header with which a browser asks for cookie mode.
+pub const SESSION_MODE_HEADER: &str = "x-magentos-session";
+/// Cookie that carries the session token in cookie mode.
+pub const SESSION_COOKIE: &str = "magentos_session";
+
+/// Whether the request asks for cookie mode.
+fn cookie_mode(headers: &HeaderMap) -> bool {
+    headers
+        .get(SESSION_MODE_HEADER)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"cookie"))
+}
+
+/// The session token of the request's cookie, if any.
+fn session_cookie(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, value)| value.to_owned())
+}
+
+/// The `Set-Cookie` that keeps `token`, or that forgets it when `None`.
+fn set_session_cookie(state: &AppState, token: Option<&str>) -> HeaderValue {
+    let issuer = url::Url::parse(&state.issuer).ok();
+    let path = issuer
+        .as_ref()
+        .map(|issuer| format!("{}/v1", issuer.path().trim_end_matches('/')))
+        .unwrap_or_else(|| "/identity/v1".to_owned());
+    let secure = if issuer.is_some_and(|issuer| issuer.scheme() == "https") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let (value, max_age) = match token {
+        Some(token) => (token, state.sign_in.sessions.max_lifetime.num_seconds()),
+        None => ("", 0),
+    };
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
+    ))
+    .expect("session tokens and paths are header-safe")
 }
 
 /// An OAuth error answer.
@@ -173,11 +227,19 @@ enum Holder {
 pub(crate) async fn exchange(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(request): Form<TokenRequest>,
+    Form(mut request): Form<TokenRequest>,
 ) -> Response {
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
+    let cookie_mode = cookie_mode(&headers);
+    if cookie_mode && request.refresh_token.is_none() {
+        request.refresh_token = session_cookie(&headers);
+    }
+    let session_grant = matches!(
+        request.grant_type.as_str(),
+        AUTHORIZATION_CODE_GRANT | REFRESH_TOKEN_GRANT | DEVICE_CODE_GRANT
+    );
     let answer = match request.grant_type.as_str() {
         TOKEN_EXCHANGE_GRANT => issue(&state, request).await,
         AUTHORIZATION_CODE_GRANT => sign_in(&state, request, user_agent).await,
@@ -188,25 +250,61 @@ pub(crate) async fn exchange(
             "the grant type must be token exchange, authorization_code, refresh_token, or device_code",
         )),
     };
-    match answer {
-        Ok(response) => ([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response(),
+    let mut response = match answer {
+        Ok(mut answer) => {
+            let cookie = if cookie_mode {
+                answer.refresh_token.take()
+            } else {
+                None
+            };
+            let mut response =
+                ([(header::CACHE_CONTROL, "no-store")], Json(&answer)).into_response();
+            if let Some(token) = cookie {
+                response
+                    .headers_mut()
+                    .insert(header::SET_COOKIE, set_session_cookie(&state, Some(&token)));
+            }
+            response
+        }
         Err(error) => error.into_response(),
+    };
+    // A session that ended leaves no cookie behind.
+    if cookie_mode && session_grant && !response.status().is_success() {
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, set_session_cookie(&state, None));
     }
+    response
 }
 
 /// `POST /identity/v1/logout`: ends the session of a session token. Always
 /// `204`, so it says nothing about the token.
 pub(crate) async fn logout(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Form(request): Form<LogoutRequest>,
 ) -> Response {
-    match sessions::logout(&state.pool, request.refresh_token.trim()).await {
+    let cookie_mode = cookie_mode(&headers);
+    let token = request
+        .refresh_token
+        .or_else(|| cookie_mode.then(|| session_cookie(&headers)).flatten());
+    let ended = match token {
+        Some(token) => sessions::logout(&state.pool, token.trim()).await,
+        None => Ok(()),
+    };
+    let mut response = match ended {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => {
             tracing::error!(%error, "ending a session failed");
-            OAuthError::server_error().into_response()
+            return OAuthError::server_error().into_response();
         }
+    };
+    if cookie_mode {
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, set_session_cookie(&state, None));
     }
+    response
 }
 
 fn required<'a>(value: &'a Option<String>, name: &'static str) -> Result<&'a str, OAuthError> {

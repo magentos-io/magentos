@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { setToken } from "@/api/session";
+import { signOut } from "@/api/sign-in";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Prop } from "@/components/ui/prop";
@@ -55,7 +55,7 @@ export function SettingsPage() {
             variant="danger"
             onClick={() => {
               queryClient.clear();
-              setToken(null);
+              void signOut();
             }}
           >
             Sign out

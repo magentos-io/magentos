@@ -3,7 +3,7 @@ use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 use magentos_api::{GitProxySettings, parse_allowed_origins, run_git_hook, serve};
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
-use magentos_worker::WorkerSettings;
+use magentos_worker::WorkerConfig;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 fn main() {
@@ -63,11 +63,12 @@ async fn run_server() {
         magentos_api::MIN_OPERATOR_TOKEN_LENGTH
     );
 
-    // The outbox worker usually runs as its own `magentos-worker` process; this
-    // runs it inside the API instead, with the same MAGENTOS_WORKER_* settings.
+    // The outbox workers usually run as their own `magentos-worker` process;
+    // this runs them inside the API instead, with the same MAGENTOS_WORKER_*
+    // and event bus settings.
     let worker = env::var("MAGENTOS_EMBEDDED_WORKER")
         .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
-        .then(|| WorkerSettings::from_env().unwrap_or_else(|error| panic!("{error}")));
+        .then(|| WorkerConfig::from_env().unwrap_or_else(|error| panic!("{error}")));
 
     // Origins of browser clients, such as a web console, that may call the API.
     let cors_origins =

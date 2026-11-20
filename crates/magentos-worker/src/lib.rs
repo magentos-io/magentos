@@ -13,6 +13,7 @@
 //! run at once: claims skip each other's rows. Configuration comes from the
 //! environment (see [`config`]).
 
+pub mod bus;
 pub mod config;
 pub mod handler;
 pub mod integration;
@@ -21,6 +22,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use magentos_contracts::Principal;
 use magentos_domain::RetryDecision;
+use magentos_providers::GitHostRegistry;
 use magentos_storage::{
     ChangeContext, OutboxDelivery, OutboxDestination, StorageError, Store, with_change_context,
 };
@@ -28,6 +30,7 @@ use tokio::{sync::watch, task::JoinSet};
 use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
+pub use bus::{EventBusSettings, event_bus_worker};
 pub use config::{ConfigError, WorkerSettings};
 pub use handler::{Handler, HandlerError};
 pub use integration::integration_handlers;
@@ -86,6 +89,62 @@ pub fn shutdown_on_signal() -> watch::Receiver<bool> {
     stopped
 }
 
+/// Everything a process needs to run its workers, read from the environment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkerConfig {
+    /// How every worker claims, paces, and retries deliveries.
+    pub settings: WorkerSettings,
+    /// The event bus, when `MAGENTOS_NATS_URL` turns it on.
+    pub bus: Option<EventBusSettings>,
+}
+
+impl WorkerConfig {
+    /// Reads the worker and event bus settings from the process environment.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Ok(Self {
+            settings: WorkerSettings::from_env()?,
+            bus: EventBusSettings::from_env()?,
+        })
+    }
+}
+
+/// Builds the workers a process runs: change integration, and the event bus
+/// publisher when the bus is on.
+///
+/// Fails when the bus is on and NATS cannot be reached or refuses the stream.
+pub async fn deployment_workers(
+    store: Store,
+    git_hosts: GitHostRegistry,
+    config: &WorkerConfig,
+) -> Result<Vec<Worker>, async_nats::Error> {
+    let integration = integration_handlers(store.clone(), git_hosts)
+        .into_iter()
+        .fold(
+            Worker::new(store.clone(), config.settings),
+            Worker::with_handler,
+        );
+    let mut workers = vec![integration];
+    if let Some(bus) = &config.bus {
+        workers.push(event_bus_worker(store, config.settings, bus).await?);
+    }
+    Ok(workers)
+}
+
+/// Runs `workers` side by side until `shutdown` turns `true`, then waits for
+/// each to let its handlers in flight finish.
+pub async fn run_workers(workers: Vec<Worker>, shutdown: watch::Receiver<bool>) {
+    let mut running = JoinSet::new();
+    for worker in workers {
+        let shutdown = shutdown.clone();
+        running.spawn(async move { worker.run(shutdown).await });
+    }
+    while let Some(joined) = running.join_next().await {
+        if let Err(error) = joined {
+            tracing::error!(%error, "a worker stopped abnormally");
+        }
+    }
+}
+
 /// What a worker did with the rows it claimed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DrainReport {
@@ -139,6 +198,9 @@ pub struct Worker {
     settings: WorkerSettings,
     destination: OutboxDestination,
     handlers: Arc<HashMap<&'static str, Arc<dyn Handler>>>,
+    /// Handler of every event of the destination, whatever its type, in
+    /// place of `handlers`.
+    every_event: Option<Arc<dyn Handler>>,
 }
 
 impl Worker {
@@ -152,6 +214,24 @@ impl Worker {
             settings,
             destination: OutboxDestination::Integration,
             handlers: Arc::default(),
+            every_event: None,
+        }
+    }
+
+    /// Creates a worker that hands every event queued for `destination` to
+    /// `handler`, whatever its type, such as the event bus publisher.
+    pub fn for_every_event(
+        store: Store,
+        settings: WorkerSettings,
+        destination: OutboxDestination,
+        handler: Arc<dyn Handler>,
+    ) -> Self {
+        Self {
+            store,
+            settings,
+            destination,
+            handlers: Arc::default(),
+            every_event: Some(handler),
         }
     }
 
@@ -161,7 +241,8 @@ impl Worker {
         self
     }
 
-    /// Event types this worker claims, in name order.
+    /// Event types this worker claims, in name order. A worker of every
+    /// event names none.
     pub fn event_types(&self) -> Vec<&'static str> {
         let mut event_types: Vec<_> = self.handlers.keys().copied().collect();
         event_types.sort_unstable();
@@ -192,9 +273,10 @@ impl Worker {
         tracing::info!(
             destination = self.destination.as_str(),
             event_types = ?self.event_types(),
+            every_event = self.every_event.is_some(),
             "worker started"
         );
-        if self.handlers.is_empty() {
+        if self.handlers.is_empty() && self.every_event.is_none() {
             tracing::info!("no handler is registered: rows wait for a worker that handles them");
         }
 
@@ -239,15 +321,24 @@ impl Worker {
     /// Claims one batch, handles it concurrently, and waits for every
     /// delivery to settle. Returns how many rows were claimed.
     async fn process_batch(&self, report: &mut DrainReport) -> Result<usize, StorageError> {
-        let deliveries = self
-            .store
-            .claim_outbox(
-                self.destination,
-                &self.event_types(),
-                self.settings.concurrency,
-                self.settings.visibility_timeout,
-            )
-            .await?;
+        let deliveries = if self.every_event.is_some() {
+            self.store
+                .claim_every_outbox_event(
+                    self.destination,
+                    self.settings.concurrency,
+                    self.settings.visibility_timeout,
+                )
+                .await?
+        } else {
+            self.store
+                .claim_outbox(
+                    self.destination,
+                    &self.event_types(),
+                    self.settings.concurrency,
+                    self.settings.visibility_timeout,
+                )
+                .await?
+        };
         let claimed = deliveries.len();
 
         let mut in_flight = JoinSet::new();
@@ -330,7 +421,11 @@ impl Worker {
     }
 
     async fn handle(&self, delivery: &OutboxDelivery) -> Outcome {
-        let Some(handler) = self.handlers.get(delivery.event.event_type.as_str()) else {
+        let handler = self
+            .every_event
+            .as_ref()
+            .or_else(|| self.handlers.get(delivery.event.event_type.as_str()));
+        let Some(handler) = handler else {
             // Claims ask only for registered event types.
             return Outcome::Retry("no handler is registered for this event type".to_owned());
         };

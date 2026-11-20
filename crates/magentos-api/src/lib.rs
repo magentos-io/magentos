@@ -31,7 +31,7 @@ use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
 use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
-use magentos_worker::{Worker, WorkerSettings, integration_handlers, shutdown_on_signal};
+use magentos_worker::{WorkerConfig, deployment_workers, run_workers, shutdown_on_signal};
 use routes::router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
@@ -52,8 +52,9 @@ use tower_http::{
 /// strict default except for local development. `operator_token` is the bearer
 /// token that authorizes operator requests; only its hash is kept.
 ///
-/// With `worker` settings, the outbox worker also runs in this process, on
-/// the same pool, for deployments without a separate `magentos-worker`. Ctrl+C
+/// With a `worker` configuration, the outbox workers also run in this process,
+/// on the same pool, for deployments without a separate `magentos-worker`:
+/// change integration, and the event bus publisher when the bus is on. Ctrl+C
 /// or SIGTERM stops both: the server ends its change log streams and drains
 /// its requests, and the worker lets its handlers in flight finish.
 ///
@@ -74,7 +75,7 @@ pub async fn serve(
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
     operator_token: &str,
-    worker: Option<WorkerSettings>,
+    worker: Option<WorkerConfig>,
     cors_origins: Vec<HeaderValue>,
     git_proxy: Option<GitProxySettings>,
     shell: bool,
@@ -90,16 +91,22 @@ pub async fn serve(
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
     let shutdown = shutdown_on_signal();
-    let worker = worker.map(|settings| {
-        let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
-        let worker =
-            integration_handlers(store.clone(), GitHostRegistry::with_builtin(tracker_policy))
-                .into_iter()
-                .fold(Worker::new(store, settings), Worker::with_handler);
-        tracing::info!("the outbox worker runs in the API process");
-        let shutdown = shutdown.clone();
-        tokio::spawn(async move { worker.run(shutdown).await })
-    });
+    let worker = match worker {
+        Some(config) => {
+            let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
+            let workers = deployment_workers(
+                store,
+                GitHostRegistry::with_builtin(tracker_policy),
+                &config,
+            )
+            .await
+            .map_err(|error| sqlx::Error::Io(std::io::Error::other(error)))?;
+            tracing::info!("the outbox workers run in the API process");
+            let shutdown = shutdown.clone();
+            Some(tokio::spawn(run_workers(workers, shutdown)))
+        }
+        None => None,
+    };
 
     let state = AppState::with_policy(
         pool,

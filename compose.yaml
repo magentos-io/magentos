@@ -154,10 +154,14 @@ services:
       DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos
       MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY:?set MAGENTOS_SECRET_KEY to a base64-encoded 32-byte root key}
       MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
+      # Publishes every event to JetStream (see docs/LOCAL_DEVELOPMENT.md).
+      MAGENTOS_NATS_URL: nats://nats:4222
       RUST_LOG: magentos_worker=debug
     depends_on:
       postgres:
         condition: service_healthy
+      nats:
+        condition: service_started
 
   # Opt-in command line client: `docker compose run --rm cli health`
   # (see docs/LOCAL_DEVELOPMENT.md). It signs in with the operator token.

@@ -382,6 +382,36 @@ async fn other_destinations_and_unhandled_event_types_are_left_alone(pool: PgPoo
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_worker_of_every_event_handles_all_types_of_its_destination(pool: PgPool) {
+    create_handled_table(&pool).await;
+    let happened = queue(&pool, EVENT_TYPE, OutboxDestination::EventBus).await;
+    let other = queue(
+        &pool,
+        "io.magentos.test.other.v1",
+        OutboxDestination::EventBus,
+    )
+    .await;
+    let integration = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
+    let worker = Worker::for_every_event(
+        Store::new(pool.clone()),
+        settings(),
+        OutboxDestination::EventBus,
+        Arc::new(Recorder {
+            pool: pool.clone(),
+            behaviour: Behaviour::Succeed,
+        }),
+    );
+
+    let report = worker.drain().await.unwrap();
+
+    assert_eq!(report.completed, 2);
+    for published in [happened, other] {
+        assert!(row(&pool, published).await.published);
+    }
+    assert_eq!(row(&pool, integration).await.attempts, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_worker_without_handlers_claims_nothing(pool: PgPool) {
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
     let worker = Worker::new(Store::new(pool.clone()), settings());

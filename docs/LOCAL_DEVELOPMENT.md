@@ -380,6 +380,49 @@ Both forms read these settings:
 | `MAGENTOS_WORKER_RETRY_INITIAL_SECONDS` | `5` | Delay after the first failure; it doubles after each one |
 | `MAGENTOS_WORKER_RETRY_MAX_SECONDS` | `600` | Longest delay between two attempts |
 
+### Event bus
+
+With `MAGENTOS_NATS_URL`, the worker (in either form) also publishes every
+recorded event to NATS JetStream, for services outside the control plane such
+as the identity service. On startup it creates the stream if it is missing;
+an existing stream keeps its own settings. Without the variable, no event is
+published and the rows wait in the outbox, so turning the bus on later
+publishes the history first.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAGENTOS_NATS_URL` | unset (bus off) | NATS server, such as `nats://127.0.0.1:4222` |
+| `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | JetStream stream holding every `io.magentos.>` subject |
+| `MAGENTOS_EVENT_RETENTION_DAYS` | `30` | How long the stream keeps an event |
+
+Each message is a [CloudEvents 1.0](https://cloudevents.io) event in structured
+JSON, published on the subject named by its type:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "42",
+  "source": "/io.magentos/control-plane",
+  "type": "io.magentos.organization.created.v1",
+  "subject": "mrn:io.magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44",
+  "time": "2026-11-20T12:00:00Z",
+  "datacontenttype": "application/json",
+  "aggregatetype": "organization",
+  "aggregateid": "0d6d3ecf-1ac0-49db-a22d-504d03e1bc44",
+  "sequence": 1,
+  "data": { "name": "acme" }
+}
+```
+
+`id` is the event's position in the history and also the JetStream message id,
+so JetStream drops a redelivery within an hour. Delivery is still at least
+once and in no guaranteed order: a consumer applies each `id` once and orders
+one aggregate's events by `sequence`. Watch the stream with the NATS CLI:
+
+```bash
+nats --server nats://127.0.0.1:4222 sub 'io.magentos.>'
+```
+
 Inspect dead letters, and once the cause is fixed, send one back:
 
 ```sql

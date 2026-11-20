@@ -1,0 +1,21 @@
+# Identity providers of a local stack (see docs/IDENTITY.md#signing-in).
+#
+# Copy this file to docker/identity/providers.toml, which Git ignores, fill in
+# a provider, and set in .env:
+#
+#   MAGENTOS_IDENTITY_PROVIDERS_FILE=/etc/magentos/identity/providers.toml
+#   MAGENTOS_BOOTSTRAP_ADMIN_EMAILS=you@example.com
+#
+# Register <MAGENTOS_PUBLIC_URL>/identity/v1/oidc/callback as the redirect URI
+# at the provider: https://api.magentos.localhost/identity/v1/oidc/callback
+# behind portless. Once a provider is configured, the operator token stops
+# working (MAGENTOS_OPERATOR_TOKEN_RECOVERY=true brings it back).
+
+[[providers]]
+slug = "example"
+name = "Example"
+issuer = "https://accounts.example.com"
+client_id = "magentos-local"
+# The secret stays in .env, passed to the identity service by name.
+client_secret_env = "MAGENTOS_IDENTITY_CLIENT_SECRET"
+provisioning = "invite_only"

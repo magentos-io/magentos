@@ -46,6 +46,39 @@ The local services are available on:
 | MinIO API (`--profile storage`) | `http://127.0.0.1:9000` |
 | MinIO console | `http://127.0.0.1:9001` |
 
+### With portless
+
+[portless](https://portless.sh) (Node.js 24 or later) gives each HTTP
+service a stable name instead of a port, served over HTTPS with a certificate
+it trusts locally. Start the stack through it, and point the public URL at
+the API's name so sign-ins come back through portless:
+
+```bash
+npm install -g portless
+echo "MAGENTOS_PUBLIC_URL=https://api.magentos.localhost" >> .env
+portless compose up --build -d     # first run: creates the certificate, may ask for sudo
+export MAGENTOS_API_URL=https://api.magentos.localhost
+portless compose down              # stops the stack and removes its routes
+```
+
+| Service | Address |
+|---|---|
+| API | `https://api.magentos.localhost` |
+| Identity service (also at `/identity` on the API) | `https://identity.magentos.localhost` |
+| Web console | `https://web.magentos.localhost` |
+| CLI downloads | `https://downloader.magentos.localhost` |
+| NATS monitoring | `https://nats.magentos.localhost` |
+| MCP (`--profile mcp`) | `https://mcp.magentos.localhost` |
+| MinIO API and console (`--profile storage`) | `https://9000.minio.magentos.localhost`, `https://9001.minio.magentos.localhost` |
+| PostgreSQL, NATS clients | `127.0.0.1:5432`, `127.0.0.1:4222`, as without portless |
+
+The names end in the Compose project, the directory's name, so a checkout in
+another directory gets other names; `-p magentos` keeps these. Start the
+stack with `portless compose` each time: a plain `docker compose up`
+publishes the original ports again. The web console's name may receive
+sign-ins (`MAGENTOS_CONSOLE_URL`), and the MCP server accepts its name
+(`MAGENTOS_MCP_ALLOWED_HOSTS`).
+
 The local PostgreSQL connection string is:
 
 ```text

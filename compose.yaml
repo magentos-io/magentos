@@ -1,3 +1,10 @@
+# Plain `docker compose up` publishes each service on a 127.0.0.1 port (see
+# docs/LOCAL_DEVELOPMENT.md). `portless compose up` (https://portless.sh)
+# serves every HTTP service at https://<service>.<project>.localhost instead,
+# such as https://api.magentos.localhost, with a locally trusted certificate;
+# PostgreSQL and NATS clients keep their ports. Set MAGENTOS_PUBLIC_URL to
+# https://api.magentos.localhost in .env when using it, so sign-ins come back
+# through portless.
 services:
   postgres:
     image: postgres:17-alpine
@@ -18,6 +25,9 @@ services:
   nats:
     image: nats:2.11-alpine
     command: ["-js", "-m", "8222"]
+    labels:
+      # Only monitoring is HTTP: clients keep 4222 behind portless too.
+      portless.ports: "8222"
     ports:
       - "4222:4222"
       - "8222:8222"
@@ -101,13 +111,28 @@ services:
       MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:-}
       MAGENTOS_IDENTITY_SECRET_KEY_VERSION: ${MAGENTOS_IDENTITY_SECRET_KEY_VERSION:-v1}
       # Clients reach /identity through the api's origin; the tokens' issuer
-      # is <this>/identity, as the api expects (MAGENTOS_IDENTITY_ISSUER).
+      # is <this>/identity, as the api expects (MAGENTOS_IDENTITY_ISSUER), and
+      # sign-ins come back to <this>/identity/v1/oidc/callback.
       MAGENTOS_IDENTITY_PUBLIC_URL: ${MAGENTOS_PUBLIC_URL:-http://127.0.0.1:8080}
-      # Bootstrap credential, exchanged for operator access tokens.
+      # Bootstrap credential, exchanged for operator access tokens until an
+      # identity provider is configured; the recovery switch keeps it then.
       MAGENTOS_OPERATOR_TOKEN: ${MAGENTOS_OPERATOR_TOKEN:?set MAGENTOS_OPERATOR_TOKEN to a random token of at least 32 characters}
+      MAGENTOS_OPERATOR_TOKEN_RECOVERY: ${MAGENTOS_OPERATOR_TOKEN_RECOVERY:-false}
+      # Sign-in (docs/IDENTITY.md#signing-in): the providers file, from
+      # docker/identity/ (see providers.example.toml); unset, nobody signs in.
+      MAGENTOS_IDENTITY_PROVIDERS_FILE: ${MAGENTOS_IDENTITY_PROVIDERS_FILE:-}
+      MAGENTOS_IDENTITY_CLIENT_SECRET: ${MAGENTOS_IDENTITY_CLIENT_SECRET:-}
+      MAGENTOS_BOOTSTRAP_ADMIN_EMAILS: ${MAGENTOS_BOOTSTRAP_ADMIN_EMAILS:-}
+      # Consoles on another origin that may receive sign-ins: the web
+      # service, plainly published and behind portless.
+      MAGENTOS_CONSOLE_URL: ${MAGENTOS_CONSOLE_URL:-http://127.0.0.1:8081,https://web.magentos.localhost}
+      MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS: ${MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS:-}
+      MAGENTOS_SESSION_MAX_LIFETIME_SECONDS: ${MAGENTOS_SESSION_MAX_LIFETIME_SECONDS:-}
       # Which agents exist, from the control plane's events.
       MAGENTOS_NATS_URL: nats://nats:4222
       RUST_LOG: magentos_identity=debug,tower_http=info
+    volumes:
+      - ./docker/identity:/etc/magentos/identity:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -239,7 +264,8 @@ services:
       io.magentos.component: mcp
     environment:
       MAGENTOS_API_URL: http://api:8080
-      MAGENTOS_MCP_ALLOWED_HOSTS: ${MAGENTOS_MCP_ALLOWED_HOSTS:-}
+      # Besides loopback: its name behind portless.
+      MAGENTOS_MCP_ALLOWED_HOSTS: ${MAGENTOS_MCP_ALLOWED_HOSTS:-mcp.magentos.localhost}
     depends_on:
       - api
     ports:

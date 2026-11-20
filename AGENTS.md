@@ -12,6 +12,7 @@ The initial architecture targets Docker/Kubernetes deployments with PostgreSQL a
 - `crates/magentos-domain`: state machines and domain invariants.
 - `crates/magentos-storage`: PostgreSQL transactions and persistence.
 - `crates/magentos-api`: Axum REST API.
+- `crates/magentos-auth-token`: access tokens of the identity service: their claims, signing (identity only), and the verifier every other service uses, which checks Ed25519 JWTs against the cached JWKS without calling the identity service per request. Needs no database.
 - `crates/magentos-cli`: terminal client.
 - `crates/magentos-client`: Rust client for the REST API, shared by the CLI, the MCP adapter, and future consoles: connection settings, typed calls, the error envelope, idempotency keys, and the change log stream. Clients never touch the database.
 - `crates/magentos-ops`: catalog of user-facing operations (release, delete, tags): their capability, how dangerous they are, idempotency keys, and the typed call, shared by the CLI and the console.

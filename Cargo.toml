@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/magentos-api",
+  "crates/magentos-auth-token",
   "crates/magentos-cli",
   "crates/magentos-client",
   "crates/magentos-contracts",
@@ -33,7 +34,9 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
+ed25519-dalek = { version = "2.1", features = ["pkcs8", "rand_core"] }
 futures-util = "0.3"
+jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
 nix = { version = "0.31", features = ["signal"] }
 portable-pty = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

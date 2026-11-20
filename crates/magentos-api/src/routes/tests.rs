@@ -821,13 +821,16 @@ fn tracker_app(pool: PgPool) -> Router {
     let policy = BaseUrlPolicy {
         allow_private_hosts: true,
     };
-    router(AppState::with_policy(
-        pool,
-        cipher,
-        policy,
-        OperatorToken::new(TEST_OPERATOR_TOKEN),
-        tokio::sync::watch::channel(false).1,
-    ))
+    router(
+        AppState::with_policy(
+            pool,
+            cipher,
+            policy,
+            OperatorToken::new(TEST_OPERATOR_TOKEN),
+            tokio::sync::watch::channel(false).1,
+        )
+        .without_oauth_environment(),
+    )
     .layer(map_request(operator_by_default))
 }
 

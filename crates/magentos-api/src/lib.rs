@@ -156,7 +156,8 @@ pub fn app(
         tracker_policy,
         OperatorToken::new(operator_token),
         watch::channel(false).1,
-    );
+    )
+    .without_oauth_environment();
     compose(state, None)
 }
 
@@ -175,6 +176,7 @@ pub fn app_with_git_proxy(
         OperatorToken::new(operator_token),
         watch::channel(false).1,
     )
+    .without_oauth_environment()
     .with_git_mirrors(git_mirrors(git_proxy)?);
     Ok(compose(state, None))
 }

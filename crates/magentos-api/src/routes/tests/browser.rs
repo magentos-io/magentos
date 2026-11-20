@@ -278,7 +278,8 @@ async fn shutting_down_ends_open_streams(pool: PgPool) {
         BaseUrlPolicy::default(),
         OperatorToken::new(TEST_OPERATOR_TOKEN),
         stop,
-    );
+    )
+    .without_oauth_environment();
     let app = router(state).layer(map_request(operator_by_default));
     let mut stream = EventStream::open(&app, "/v1/logs/stream", None).await;
 

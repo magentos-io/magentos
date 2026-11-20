@@ -1,7 +1,5 @@
 //! Shared application state injected into route handlers.
 
-use std::env;
-
 use magentos_contracts::{ConnectionId, ConnectionProvider, OAuthClient};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
 use magentos_providers::{
@@ -28,6 +26,34 @@ pub(crate) struct AppState {
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
     /// Whether operators may open the web shell (see [`AppState::with_shell`]).
     pub(crate) shell_enabled: bool,
+    /// Where the `MAGENTOS_OAUTH_*` fallback settings are read.
+    pub(crate) oauth_environment: OAuthEnvironment,
+}
+
+/// Reads one `MAGENTOS_OAUTH_*` variable: the process environment in a
+/// server, nothing in tests, so a developer's `.env`, which `sqlx::test`
+/// loads, cannot configure the apps a test expects to be missing.
+#[derive(Clone)]
+pub(crate) struct OAuthEnvironment(Arc<Lookup>);
+
+type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+impl OAuthEnvironment {
+    /// The process environment.
+    pub(crate) fn process() -> Self {
+        Self(Arc::new(|name| std::env::var(name).ok()))
+    }
+
+    /// No variable at all.
+    pub(crate) fn empty() -> Self {
+        Self(Arc::new(|_| None))
+    }
+
+    /// A variable's value; one that is set but empty, as Compose passes an
+    /// unset one, is absent.
+    fn read(&self, name: &str) -> Option<String> {
+        (self.0)(name).filter(|value| !value.is_empty())
+    }
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -54,6 +80,7 @@ impl AppState {
             OperatorToken::new(crate::routes::TEST_OPERATOR_TOKEN),
             watch::channel(false).1,
         )
+        .without_oauth_environment()
     }
 
     /// Builds application state from the authoritative PostgreSQL pool.
@@ -80,7 +107,15 @@ impl AppState {
             operator_token,
             git_mirrors: None,
             shell_enabled: false,
+            oauth_environment: OAuthEnvironment::process(),
         }
+    }
+
+    /// Ignores the `MAGENTOS_OAUTH_*` variables: OAuth apps come from the
+    /// database only. For tests, which must not depend on the environment.
+    pub(crate) fn without_oauth_environment(mut self) -> Self {
+        self.oauth_environment = OAuthEnvironment::empty();
+        self
     }
 
     /// Enables the Git proxy, serving the mirrors of `mirrors`.
@@ -173,8 +208,7 @@ impl AppState {
                 }
             ))
         };
-        // A variable that is set but empty, as Compose passes an unset one, is absent.
-        let read = |name: String| env::var(name).ok().filter(|value| !value.is_empty());
+        let read = |name: String| self.oauth_environment.read(&name);
         let own = |suffix: &str| read(format!("{prefix}_{suffix}")).ok_or_else(not_configured);
         // The endpoints and scopes a second client shares with the first.
         let shared = |suffix: &str| match own(suffix) {
@@ -207,6 +241,7 @@ impl AppState {
     /// as GitHub's and GitHub Enterprise Server's do, has it beside it at
     /// `/login/device/code`.
     pub(crate) fn device_code_url(
+        &self,
         provider: &ConnectionProvider,
         configuration: &OAuthProviderConfiguration,
     ) -> Result<Url, ApiError> {
@@ -214,7 +249,7 @@ impl AppState {
             "MAGENTOS_OAUTH_{}_DEVICE_CODE_URL",
             provider.as_str().to_ascii_uppercase()
         );
-        if let Some(value) = env::var(&name).ok().filter(|value| !value.is_empty()) {
+        if let Some(value) = self.oauth_environment.read(&name) {
             return value
                 .parse()
                 .map_err(|error: url::ParseError| ApiError::OAuthConfiguration(error.to_string()));

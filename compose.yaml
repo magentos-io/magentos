@@ -95,11 +95,19 @@ services:
       # service refuses to start, so `up postgres nats` still works.
       MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:-}
       MAGENTOS_IDENTITY_SECRET_KEY_VERSION: ${MAGENTOS_IDENTITY_SECRET_KEY_VERSION:-v1}
+      # The base URL clients reach /identity at; the tokens' issuer is
+      # <this>/identity.
       MAGENTOS_IDENTITY_PUBLIC_URL: ${MAGENTOS_IDENTITY_PUBLIC_URL:-http://127.0.0.1:8085}
+      # Bootstrap credential, exchanged for operator access tokens.
+      MAGENTOS_OPERATOR_TOKEN: ${MAGENTOS_OPERATOR_TOKEN:-}
+      # Which agents exist, from the control plane's events.
+      MAGENTOS_NATS_URL: nats://nats:4222
       RUST_LOG: magentos_identity=debug,tower_http=info
     depends_on:
       postgres:
         condition: service_healthy
+      nats:
+        condition: service_started
     ports:
       - "8085:8085"
 

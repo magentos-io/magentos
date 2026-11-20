@@ -28,7 +28,7 @@ authors = ["Magentos Contributors"]
 
 [workspace.dependencies]
 aes-gcm = { version = "0.10", features = ["getrandom"] }
-async-nats = { version = "0.53", default-features = false, features = ["jetstream", "ring", "server_2_11"] }
+async-nats = { version = "0.53", default-features = false, features = ["jetstream", "ring", "server_2_10", "server_2_11"] }
 async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"

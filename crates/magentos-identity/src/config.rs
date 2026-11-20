@@ -8,7 +8,12 @@ use std::{net::SocketAddr, time::Duration};
 use thiserror::Error;
 use url::Url;
 
-use crate::secrets::SecretBox;
+use crate::{
+    events::{CONSUMER_NAME, EventSettings},
+    routes::PATH_PREFIX,
+    secrets::SecretBox,
+    token::OperatorToken,
+};
 
 /// Variable holding the PostgreSQL URL of the identity database.
 pub const DATABASE_URL_VARIABLE: &str = "DATABASE_URL";
@@ -18,8 +23,18 @@ pub const SECRET_KEY_VARIABLE: &str = "MAGENTOS_IDENTITY_SECRET_KEY";
 pub const SECRET_KEY_VERSION_VARIABLE: &str = "MAGENTOS_IDENTITY_SECRET_KEY_VERSION";
 /// Variable holding the address the HTTP server listens on.
 pub const BIND_ADDRESS_VARIABLE: &str = "MAGENTOS_IDENTITY_BIND_ADDRESS";
-/// Variable holding the service's public URL, also the tokens' issuer.
+/// Variable holding the base URL the service is reached at from outside, such
+/// as the API that forwards `/identity` to it. The tokens' issuer is
+/// `<public URL>/identity`.
 pub const PUBLIC_URL_VARIABLE: &str = "MAGENTOS_IDENTITY_PUBLIC_URL";
+/// Variable holding the bootstrap operator token, if any.
+pub const OPERATOR_TOKEN_VARIABLE: &str = "MAGENTOS_OPERATOR_TOKEN";
+/// Variable holding the NATS URL of the control plane's events.
+pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
+/// Variable holding the JetStream stream of those events.
+pub const EVENT_STREAM_VARIABLE: &str = "MAGENTOS_EVENT_STREAM";
+/// Variable holding the name of the service's durable consumer.
+pub const EVENT_CONSUMER_VARIABLE: &str = "MAGENTOS_EVENT_CONSUMER";
 /// Variable holding how long an access token lasts.
 pub const ACCESS_TOKEN_TTL_VARIABLE: &str = "MAGENTOS_ACCESS_TOKEN_TTL_SECONDS";
 /// Variable holding how long one key signs before the next takes over.
@@ -32,6 +47,9 @@ const DEFAULT_ACCESS_TOKEN_TTL_SECONDS: u64 = 300;
 /// short enough that revocation takes effect soon.
 const ACCESS_TOKEN_TTL_SECONDS: (u64, u64) = (60, 3600);
 const DEFAULT_KEY_ROTATION_DAYS: u64 = 30;
+const DEFAULT_EVENT_STREAM: &str = "MAGENTOS_EVENTS";
+/// Shortest operator token accepted, as in the control plane before.
+pub const MIN_OPERATOR_TOKEN_LENGTH: usize = 32;
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 /// Why the environment does not describe a usable service.
@@ -61,8 +79,13 @@ pub struct IdentitySettings {
     pub secrets: SecretBox,
     /// Where the HTTP server listens.
     pub bind_address: SocketAddr,
-    /// Public URL of the service, the `iss` of its tokens.
-    pub public_url: Url,
+    /// The `iss` of its tokens: `<public URL>/identity`.
+    pub issuer: Url,
+    /// The bootstrap operator token, if one is configured.
+    pub operator_token: Option<OperatorToken>,
+    /// Where the control plane's events come from; without them the service
+    /// knows only the agents imported or already recorded.
+    pub events: Option<EventSettings>,
     /// How long an access token lasts.
     pub access_token_ttl: Duration,
     /// How long one signing key signs before the next takes over.
@@ -101,10 +124,29 @@ impl IdentitySettings {
             .unwrap_or_else(|| DEFAULT_BIND_ADDRESS.to_owned())
             .parse()
             .map_err(|_| invalid(BIND_ADDRESS_VARIABLE, "must be a socket address"))?;
-        let public_url = Url::parse(&required(PUBLIC_URL_VARIABLE)?)
+        let mut issuer = Url::parse(&required(PUBLIC_URL_VARIABLE)?)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.query().is_none())
             .ok_or_else(|| invalid(PUBLIC_URL_VARIABLE, "must be an http or https URL"))?;
+        let path = format!("{}{PATH_PREFIX}", issuer.path().trim_end_matches('/'));
+        issuer.set_path(&path);
+        let operator_token = match text(OPERATOR_TOKEN_VARIABLE) {
+            None => None,
+            Some(token) if token.chars().count() >= MIN_OPERATOR_TOKEN_LENGTH => {
+                Some(OperatorToken::new(&token))
+            }
+            Some(_) => {
+                return Err(invalid(
+                    OPERATOR_TOKEN_VARIABLE,
+                    "must be at least 32 characters",
+                ));
+            }
+        };
+        let events = text(NATS_URL_VARIABLE).map(|url| EventSettings {
+            url,
+            stream: text(EVENT_STREAM_VARIABLE).unwrap_or_else(|| DEFAULT_EVENT_STREAM.to_owned()),
+            consumer: text(EVENT_CONSUMER_VARIABLE).unwrap_or_else(|| CONSUMER_NAME.to_owned()),
+        });
 
         let number = |variable: &'static str, default: u64, expected| match text(variable) {
             None => Ok(default),
@@ -136,7 +178,9 @@ impl IdentitySettings {
             database_url: required(DATABASE_URL_VARIABLE)?,
             secrets,
             bind_address,
-            public_url,
+            issuer,
+            operator_token,
+            events,
             access_token_ttl: Duration::from_secs(ttl),
             key_rotation: Duration::from_secs(rotation_days.saturating_mul(SECONDS_PER_DAY)),
         })
@@ -149,7 +193,8 @@ mod tests {
 
     use super::{
         ACCESS_TOKEN_TTL_VARIABLE, ConfigError, DATABASE_URL_VARIABLE, IdentitySettings,
-        KEY_ROTATION_VARIABLE, PUBLIC_URL_VARIABLE, SECRET_KEY_VARIABLE,
+        KEY_ROTATION_VARIABLE, NATS_URL_VARIABLE, OPERATOR_TOKEN_VARIABLE, PUBLIC_URL_VARIABLE,
+        SECRET_KEY_VARIABLE,
     };
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -178,9 +223,11 @@ mod tests {
 
         assert_eq!(settings.bind_address.to_string(), "0.0.0.0:8085");
         assert_eq!(
-            settings.public_url.as_str(),
-            "https://identity.example.com/"
+            settings.issuer.as_str(),
+            "https://identity.example.com/identity"
         );
+        assert!(settings.operator_token.is_none());
+        assert_eq!(settings.events, None);
         assert_eq!(settings.access_token_ttl, Duration::from_secs(300));
         assert_eq!(
             settings.key_rotation,
@@ -212,6 +259,7 @@ mod tests {
             (ACCESS_TOKEN_TTL_VARIABLE, "3601"),
             (ACCESS_TOKEN_TTL_VARIABLE, "soon"),
             (KEY_ROTATION_VARIABLE, "0"),
+            (OPERATOR_TOKEN_VARIABLE, "too-short"),
         ] {
             let error = settings(&[(variable, value)]).unwrap_err();
 
@@ -221,5 +269,22 @@ mod tests {
             );
             assert!(!error.to_string().contains(value), "{value}");
         }
+    }
+
+    #[test]
+    fn the_issuer_sits_under_the_public_path() {
+        let settings = settings(&[
+            (PUBLIC_URL_VARIABLE, "http://127.0.0.1:8080/magentos/"),
+            (NATS_URL_VARIABLE, "nats://nats:4222"),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            settings.issuer.as_str(),
+            "http://127.0.0.1:8080/magentos/identity"
+        );
+        let events = settings.events.unwrap();
+        assert_eq!(events.stream, "MAGENTOS_EVENTS");
+        assert_eq!(events.consumer, "magentos-identity");
     }
 }

@@ -7,14 +7,21 @@ license.workspace = true
 
 [dependencies]
 aes-gcm.workspace = true
+async-nats.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
+jsonwebtoken.workspace = true
 magentos-auth-token = { path = "../magentos-auth-token" }
 magentos-contracts = { path = "../magentos-contracts" }
+rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
@@ -24,8 +31,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
-jsonwebtoken.workspace = true
 tower.workspace = true
 
 [lints]

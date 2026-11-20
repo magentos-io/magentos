@@ -7,12 +7,10 @@ identity service signed.
 
 ## Status
 
-The service runs, owns its database, and signs with rotating Ed25519 keys
-that it publishes as a JWKS. It does not issue tokens yet: exchanging the
-operator token, agent keys, and SSO sign-ins for access tokens, real user
-accounts, and organization roles come next (see
-[Roadmap](#roadmap)). Until then the API still checks the operator token and
-agent tokens itself.
+The service owns its database, signs with rotating Ed25519 keys that it
+publishes as a JWKS, holds agent keys, and exchanges agent keys and the
+operator token for access tokens. Real user accounts, SSO sign-in, and
+organization roles come next (see [Roadmap](#roadmap)).
 
 ## How services trust it
 
@@ -29,7 +27,8 @@ caller ── Bearer <access token> ──▶ api / shell / mcp
   `agent`, or `operator`), with `project` for agents and `idp` for users
   signed in through an identity provider.
 - Services verify tokens with the `magentos-auth-token` crate. It fetches the
-  keys from `<issuer>/.well-known/jwks.json` and caches them: an unknown
+  keys from `<issuer>/.well-known/jwks.json`, `/identity/.well-known/jwks.json`
+  on the service, and caches them: an unknown
   `kid` triggers a refetch at most every 10 seconds, the cache is refreshed
   every 5 minutes, and a failed refresh keeps the cached keys. No request
   waits on the identity service.
@@ -51,6 +50,60 @@ wrapped by `MAGENTOS_IDENTITY_SECRET_KEY`. That root key is the identity
 service's own; never reuse the control plane's `MAGENTOS_SECRET_KEY`, so a
 leak of one exposes nothing of the other. Like that key, it must never change
 while sealed keys exist.
+
+## Exchanging a credential
+
+A client exchanges its credential at `POST /identity/v1/token` (RFC 8693,
+form-encoded), then sends the access token as `Authorization: Bearer`:
+
+```bash
+curl -s http://127.0.0.1:8085/identity/v1/token \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  --data-urlencode "subject_token=$MAGENTOS_TOKEN"
+# {"access_token":"eyJ…","issued_token_type":"urn:ietf:params:oauth:token-type:access_token","token_type":"Bearer","expires_in":300}
+```
+
+- An **agent key** (`mag_…`) gives an agent token whose `sub` is the agent
+  and `project` its project, while the key is neither revoked nor expired and
+  its agent is neither disabled nor deleted.
+- The **operator token** (`MAGENTOS_OPERATOR_TOKEN`) gives an operator token,
+  logged as a warning each time. It is a bootstrap credential: SSO replaces it.
+- Anything else is refused with `400 {"error": "invalid_request"}`, as OAuth
+  clients expect. `magentos-client` exchanges and refreshes for you.
+
+## Agent keys
+
+The operator issues, lists, and revokes an agent's keys, with an operator
+access token and an `Idempotency-Key` on each change:
+
+| Route | Does |
+|---|---|
+| `POST /identity/v1/agents/{agent_id}/tokens` | Issues a key, `{"expires_in_seconds"?}`; the key is in this response only |
+| `GET /identity/v1/agents/{agent_id}/tokens` | Lists the agent's keys, without secrets |
+| `DELETE /identity/v1/agent-tokens/{token_id}` | Revokes a key; tokens already exchanged from it last until they expire |
+
+Only the prefix and a SHA-256 of a key are stored, and the change log never
+records the hash.
+
+The control plane still owns agents. The identity service follows them from
+its events on NATS (`io.magentos.agent.>` and `io.magentos.resource.deleted.v1`)
+with the durable JetStream consumer `magentos-identity`, applying each event
+once. Disabling or deleting an agent, or deleting its project, stops its keys
+from exchanging.
+
+### Moving existing keys
+
+Keys the control plane issued before keep working once copied:
+
+```bash
+magentos-identity import --from "postgres://…/magentos"
+# docker compose run --rm identity import --from postgres://magentos:magentos@postgres:5432/magentos
+```
+
+The import copies agents and each key's id, prefix, and hash; running it
+again changes nothing already copied. It is the only time the identity
+service reads the control plane's database.
 
 ## Database
 
@@ -74,16 +127,25 @@ Everything is read from the environment at startup.
 | `DATABASE_URL` | required | The identity database, such as `postgres://…/magentos_identity` |
 | `MAGENTOS_IDENTITY_SECRET_KEY` | required | Base64-encoded 32-byte root key that seals private keys: `openssl rand -base64 32` |
 | `MAGENTOS_IDENTITY_SECRET_KEY_VERSION` | `v1` | Version recorded with what that key sealed |
-| `MAGENTOS_IDENTITY_PUBLIC_URL` | required | The service's public URL, also the tokens' `iss` |
+| `MAGENTOS_IDENTITY_PUBLIC_URL` | required | The base URL clients reach `/identity` at; the tokens' `iss` is `<this>/identity` |
+| `MAGENTOS_OPERATOR_TOKEN` | unset | Bootstrap credential of at least 32 characters, exchanged for operator tokens |
+| `MAGENTOS_NATS_URL` | unset | NATS server of the control plane's events; unset, new agents get no key |
+| `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | JetStream stream of those events |
+| `MAGENTOS_EVENT_CONSUMER` | `magentos-identity` | Durable consumer name, shared by the replicas of one deployment |
 | `MAGENTOS_IDENTITY_BIND_ADDRESS` | `0.0.0.0:8085` | Where the HTTP server listens |
 | `MAGENTOS_ACCESS_TOKEN_TTL_SECONDS` | `300` | Lifetime of an access token, from 60 to 3600 |
 | `MAGENTOS_SIGNING_KEY_ROTATION_DAYS` | `30` | How long one key signs before the next takes over |
 
 ## Endpoints
 
+Every route but `/healthz` is under `/identity`, so a gateway forwards one
+prefix unchanged.
+
 | Route | Answer |
 |---|---|
-| `GET /.well-known/jwks.json` | The published public keys, cacheable for 60 seconds |
+| `GET /identity/.well-known/jwks.json` | The published public keys, cacheable for 60 seconds |
+| `POST /identity/v1/token` | An access token for a credential (see above) |
+| `/identity/v1/agents/…`, `/identity/v1/agent-tokens/…` | Agent keys (see above) |
 | `GET /healthz` | `ok` |
 
 ## Local development
@@ -94,8 +156,11 @@ root key to `.env` first:
 ```bash
 echo "MAGENTOS_IDENTITY_SECRET_KEY=$(openssl rand -base64 32)" >> .env
 docker compose up -d identity
-curl http://127.0.0.1:8085/.well-known/jwks.json
+curl http://127.0.0.1:8085/identity/.well-known/jwks.json
 ```
+
+The consumer test runs against a real NATS only when asked:
+`MAGENTOS_TEST_NATS_URL=nats://127.0.0.1:4222 cargo test -p magentos-identity`.
 
 Or run it from source against the Compose PostgreSQL:
 
@@ -108,9 +173,8 @@ cargo run --package magentos-identity
 
 ## Roadmap
 
-1. Token exchange: the operator token (accepted only until SSO is enabled)
-   and agent keys, which move here from the control plane, for access tokens;
-   the API then verifies access tokens only.
+1. The API verifies access tokens only, and clients exchange their
+   credentials here.
 2. Real users: accounts with an email, invited to one identity provider or
    provisioned on first sign-in, projected to the control plane by events.
 3. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,

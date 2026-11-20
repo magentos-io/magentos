@@ -1,33 +1,96 @@
-//! The service's HTTP routes.
+//! The service's HTTP routes, all under [`PATH_PREFIX`] but `/healthz`, so a
+//! gateway such as the API forwards one prefix unchanged.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
+use async_trait::async_trait;
 use axum::{
     Json, Router,
-    extract::State,
-    http::header,
+    extract::{FromRequestParts, Path, State},
+    http::{StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get, post},
 };
-use magentos_auth_token::JWKS_PATH;
+use jsonwebtoken::jwk::JwkSet;
+use magentos_auth_token::{
+    AccessClaims, AccessTokenVerifier, JWKS_PATH, KeySource, TokenKind, VerifyError,
+};
+use magentos_contracts::{AgentId, AgentTokenId, IssueAgentTokenRequest, ListAgentTokensResponse};
+use sqlx::PgPool;
 
-use crate::keys::KeyRing;
+use crate::{agents, error::IdentityError, keys::KeyRing, token::OperatorToken};
 
+/// Where every route but `/healthz` lives.
+pub const PATH_PREFIX: &str = "/identity";
 /// How long clients may cache the JWKS. Far below the publication lead of a
 /// new key, so a cache never misses one.
 const JWKS_MAX_AGE_SECONDS: u32 = 60;
+const MAX_IDEMPOTENCY_KEY_LENGTH: usize = 255;
 
 /// What every handler shares.
 #[derive(Clone)]
 pub struct AppState {
+    /// The identity database.
+    pub pool: PgPool,
     /// The signing keys.
     pub keys: Arc<KeyRing>,
+    /// Verifies the access tokens of management requests, with [`Self::keys`].
+    pub verifier: Arc<AccessTokenVerifier>,
+    /// The `iss` of the tokens this service issues.
+    pub issuer: String,
+    /// How long an access token lasts.
+    pub access_token_ttl: Duration,
+    /// The operator token, when one is configured.
+    pub operator_token: Option<OperatorToken>,
+}
+
+impl AppState {
+    /// State over `pool` and `keys`, verifying its own tokens without HTTP.
+    pub fn new(
+        pool: PgPool,
+        keys: Arc<KeyRing>,
+        issuer: String,
+        access_token_ttl: Duration,
+        operator_token: Option<OperatorToken>,
+    ) -> Self {
+        let verifier = Arc::new(AccessTokenVerifier::with_key_source(
+            &issuer,
+            Arc::new(OwnKeys(keys.clone())),
+        ));
+        Self {
+            pool,
+            keys,
+            verifier,
+            issuer,
+            access_token_ttl,
+            operator_token,
+        }
+    }
+}
+
+/// The service's own published keys, read without a round trip.
+struct OwnKeys(Arc<KeyRing>);
+
+#[async_trait]
+impl KeySource for OwnKeys {
+    async fn fetch(&self) -> Result<JwkSet, VerifyError> {
+        serde_json::from_value(self.0.jwks().await)
+            .map_err(|error| VerifyError::KeysUnavailable(error.to_string()))
+    }
 }
 
 /// Builds the service's routes.
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let identity = Router::new()
         .route(&format!("/{JWKS_PATH}"), get(jwks))
+        .route("/v1/token", post(crate::token::exchange))
+        .route(
+            "/v1/agents/{agent_id}/tokens",
+            post(issue_agent_token).get(list_agent_tokens),
+        )
+        .route("/v1/agent-tokens/{token_id}", delete(revoke_agent_token));
+    Router::new()
+        .nest(PATH_PREFIX, identity)
         .route("/healthz", get(health))
         .with_state(state)
 }
@@ -46,4 +109,123 @@ async fn jwks(State(state): State<AppState>) -> Response {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+/// The verified holder of a management request's access token.
+pub(crate) struct Caller(pub(crate) AccessClaims);
+
+impl FromRequestParts<AppState> for Caller {
+    type Rejection = IdentityError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| {
+                IdentityError::Unauthenticated(
+                    "an Authorization: Bearer access token is required".to_owned(),
+                )
+            })?;
+        let claims = state.verifier.verify(token).await.map_err(|error| {
+            IdentityError::Unauthenticated(format!("the access token is not valid: {error}"))
+        })?;
+        Ok(Self(claims))
+    }
+}
+
+impl Caller {
+    /// Only the operator manages agent keys for now; organization admins
+    /// will, for their organizations' agents, once roles exist.
+    fn require_operator(&self) -> Result<(), IdentityError> {
+        match self.0.kind {
+            TokenKind::Operator => Ok(()),
+            TokenKind::User | TokenKind::Agent => Err(IdentityError::Forbidden(
+                "managing agent keys requires the operator".to_owned(),
+            )),
+        }
+    }
+}
+
+/// Caller-supplied key that makes a mutation safe to retry.
+pub(crate) struct IdempotencyKey(pub(crate) String);
+
+impl<S: Send + Sync> FromRequestParts<S> for IdempotencyKey {
+    type Rejection = IdentityError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let key = parts
+            .headers
+            .get("idempotency-key")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                IdentityError::Validation("Idempotency-Key header is required".to_owned())
+            })?;
+        if key.len() > MAX_IDEMPOTENCY_KEY_LENGTH {
+            return Err(IdentityError::Validation(format!(
+                "Idempotency-Key must be at most {MAX_IDEMPOTENCY_KEY_LENGTH} characters"
+            )));
+        }
+        Ok(Self(key.to_owned()))
+    }
+}
+
+/// `POST /identity/v1/agents/{agent_id}/tokens`: issues a key, shown in this
+/// response only. An empty body issues a key that never expires.
+async fn issue_agent_token(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(agent_id): Path<AgentId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    let request = if body.iter().all(u8::is_ascii_whitespace) {
+        IssueAgentTokenRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|error| IdentityError::Validation(error.to_string()))?
+    };
+    let token = agents::issue_key(
+        &state.pool,
+        agent_id,
+        &request,
+        Some(&caller.0.sub),
+        &idempotency_key,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(token)))
+}
+
+/// `GET /identity/v1/agents/{agent_id}/tokens`: an agent's keys, without secrets.
+async fn list_agent_tokens(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(agent_id): Path<AgentId>,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    Ok(Json(ListAgentTokensResponse {
+        tokens: agents::list_keys(&state.pool, agent_id).await?,
+    }))
+}
+
+/// `DELETE /identity/v1/agent-tokens/{token_id}`: revokes a key. Access
+/// tokens already exchanged from it last until they expire.
+async fn revoke_agent_token(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(token_id): Path<AgentTokenId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    Ok(Json(
+        agents::revoke_key(&state.pool, token_id, Some(&caller.0.sub), &idempotency_key).await?,
+    ))
 }

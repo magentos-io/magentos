@@ -160,7 +160,7 @@ impl KeyRing {
 }
 
 async fn rotate(pool: &PgPool, secrets: &SecretBox, policy: KeyPolicy) -> Result<(), KeyError> {
-    let mut transaction = db::begin_change(pool, ROTATE_OPERATION).await?;
+    let mut transaction = db::begin_change(pool, ROTATE_OPERATION, None).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(ROTATION_LOCK)
         .execute(&mut *transaction)

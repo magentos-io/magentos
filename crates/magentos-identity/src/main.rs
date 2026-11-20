@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use magentos_identity::{IdentitySettings, run};
+use magentos_identity::{IdentitySettings, connect, import::import_control_plane, run};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
@@ -20,10 +20,48 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.as_slice() {
+        [] => {}
+        [command, flag, source] if command == "import" && flag == "--from" => {
+            return import(&settings, source).await;
+        }
+        _ => {
+            tracing::error!(
+                "usage: magentos-identity [import --from <control plane DATABASE_URL>]"
+            );
+            return ExitCode::FAILURE;
+        }
+    }
     match run(settings, shutdown_on_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("the identity service stopped: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Copies the control plane's agents and agent tokens, then exits.
+async fn import(settings: &IdentitySettings, source: &str) -> ExitCode {
+    let pool = match connect(&settings.database_url).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            tracing::error!("opening the identity database failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match import_control_plane(&pool, source).await {
+        Ok(imported) => {
+            tracing::info!(
+                agents = imported.agents,
+                keys = imported.keys,
+                "imported the control plane's agents and agent keys"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            tracing::error!("the import failed: {error}");
             ExitCode::FAILURE
         }
     }

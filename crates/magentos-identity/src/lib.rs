@@ -4,18 +4,23 @@
 //! It owns its own database, `magentos_identity`, and is the only service
 //! that holds credentials. Every other service trusts its access tokens by
 //! verifying them with `magentos-auth-token` against the keys it publishes at
-//! `/.well-known/jwks.json`.
+//! `/identity/.well-known/jwks.json`.
 
+pub mod agents;
 pub mod config;
-mod db;
+pub mod db;
+mod error;
+pub mod events;
+pub mod import;
 pub mod keys;
 mod routes;
 pub mod secrets;
+pub mod token;
 
 use std::{sync::Arc, time::Duration};
 
 use sqlx::{
-    Postgres,
+    PgPool, Postgres,
     migrate::{MigrateDatabase, MigrateError},
     postgres::PgPoolOptions,
 };
@@ -24,7 +29,7 @@ use tokio::sync::watch;
 use tower_http::trace::TraceLayer;
 
 pub use config::{ConfigError, IdentitySettings};
-pub use routes::{AppState, router};
+pub use routes::{AppState, PATH_PREFIX, router};
 
 use crate::keys::{KeyError, KeyPolicy, KeyRing};
 
@@ -48,35 +53,62 @@ pub enum RunError {
     Io(#[from] std::io::Error),
 }
 
-/// Prepares the database and keys, then serves until `shutdown` turns `true`.
-///
-/// A missing database is created, when the role may create one, so a fresh
-/// development setup needs no manual step.
-pub async fn run(
-    settings: IdentitySettings,
-    mut shutdown: watch::Receiver<bool>,
-) -> Result<(), RunError> {
-    if !Postgres::database_exists(&settings.database_url).await? {
+/// Opens the identity database, creating it when it is missing and the role
+/// may create one, so a fresh development setup needs no manual step, and
+/// applies its migrations.
+pub async fn connect(database_url: &str) -> Result<PgPool, RunError> {
+    if !Postgres::database_exists(database_url).await? {
         tracing::info!("creating the identity database");
-        Postgres::create_database(&settings.database_url).await?;
+        Postgres::create_database(database_url).await?;
     }
     let pool = PgPoolOptions::new()
         .max_connections(10)
-        .connect(&settings.database_url)
+        .connect(database_url)
         .await?;
     sqlx::migrate!("../../migrations/identity")
         .run(&pool)
         .await?;
+    Ok(pool)
+}
 
+/// Prepares the database and keys, then serves until `shutdown` turns `true`.
+pub async fn run(
+    settings: IdentitySettings,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<(), RunError> {
+    let pool = connect(&settings.database_url).await?;
     let policy = KeyPolicy::new(settings.key_rotation, settings.access_token_ttl);
-    let keys = Arc::new(KeyRing::load(pool, settings.secrets.clone(), policy).await?);
+    let keys = Arc::new(KeyRing::load(pool.clone(), settings.secrets.clone(), policy).await?);
     let rotation = tokio::spawn(rotate_keys(keys.clone(), shutdown.clone()));
+    let consumer = match settings.events.clone() {
+        Some(events) => Some(tokio::spawn(events::consume(
+            pool.clone(),
+            events,
+            shutdown.clone(),
+        ))),
+        None => {
+            tracing::warn!(
+                "MAGENTOS_NATS_URL is unset: agents created from now on get no key until it is set"
+            );
+            None
+        }
+    };
+    if settings.operator_token.is_some() {
+        tracing::warn!("the operator token is enabled: it exchanges for operator access tokens");
+    }
 
-    let app = router(AppState { keys }).layer(TraceLayer::new_for_http());
+    let state = AppState::new(
+        pool,
+        keys,
+        settings.issuer.to_string(),
+        settings.access_token_ttl,
+        settings.operator_token.clone(),
+    );
+    let app = router(state).layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
     tracing::info!(
         bind_address = %settings.bind_address,
-        issuer = %settings.public_url,
+        issuer = %settings.issuer,
         "Magentos identity service listening"
     );
     axum::serve(listener, app)
@@ -85,6 +117,9 @@ pub async fn run(
         })
         .await?;
     rotation.abort();
+    if let Some(consumer) = consumer {
+        consumer.abort();
+    }
     Ok(())
 }
 

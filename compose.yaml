@@ -91,7 +91,9 @@ services:
       io.magentos.component: identity
     environment:
       DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos_identity
-      MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:?set MAGENTOS_IDENTITY_SECRET_KEY to a base64-encoded 32-byte root key, different from MAGENTOS_SECRET_KEY}
+      # Its own root key, different from MAGENTOS_SECRET_KEY. Unset, only this
+      # service refuses to start, so `up postgres nats` still works.
+      MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:-}
       MAGENTOS_IDENTITY_SECRET_KEY_VERSION: ${MAGENTOS_IDENTITY_SECRET_KEY_VERSION:-v1}
       MAGENTOS_IDENTITY_PUBLIC_URL: ${MAGENTOS_IDENTITY_PUBLIC_URL:-http://127.0.0.1:8085}
       RUST_LOG: magentos_identity=debug,tower_http=info

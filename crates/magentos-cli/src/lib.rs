@@ -2,6 +2,7 @@
 
 mod client;
 mod commands;
+mod credentials;
 mod error;
 mod workspace;
 
@@ -25,8 +26,9 @@ pub struct Cli {
     /// API version used to construct command endpoints.
     #[arg(long, env = "MAGENTOS_API_VERSION", default_value = "v1")]
     api_version: ApiVersion,
-    /// Bearer token: the operator token, or an agent token (`mag_...`).
-    /// Prefer the environment variable, which keeps it out of shell history.
+    /// Bearer token: an agent token (`mag_...`), or the operator token. Without
+    /// one, the credential `magentos login` kept is used. Prefer the
+    /// environment variable, which keeps it out of shell history.
     #[arg(long, env = "MAGENTOS_TOKEN", hide_env_values = true)]
     token: Option<String>,
     #[command(subcommand)]
@@ -36,8 +38,41 @@ pub struct Cli {
 impl Cli {
     /// Dispatches a parsed CLI command through the versioned command hierarchy.
     pub async fn run(self) -> Result<(), CliError> {
-        let client = client::ApiClient::new(self.api_url, self.api_version, self.token)?;
-        self.command.run(&client).await
+        let dir = std::env::current_dir()?;
+        let token = self.token.filter(|token| !token.trim().is_empty());
+        let connection = |token| commands::auth::Connection {
+            api_url: &self.api_url,
+            api_version: self.api_version,
+            token,
+            dir: &dir,
+        };
+        let command = match self.command {
+            commands::Command::Login(args) => {
+                return commands::auth::login(args, connection(token)).await;
+            }
+            commands::Command::Logout(args) => {
+                return commands::auth::logout(args, connection(token)).await;
+            }
+            commands::Command::Auth(commands::auth::AuthCommand::Status) => {
+                return commands::auth::status(connection(token)).await;
+            }
+            command => command,
+        };
+        let resolved = if command.uses_kept_credential() {
+            credentials::resolve(&self.api_url, token, &dir).await?
+        } else {
+            credentials::Resolved {
+                token,
+                session: None,
+            }
+        };
+        let client = client::ApiClient::new(
+            self.api_url,
+            self.api_version,
+            resolved.token,
+            resolved.session,
+        )?;
+        command.run(&client).await
     }
 }
 

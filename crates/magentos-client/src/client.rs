@@ -1,6 +1,6 @@
 //! Connection settings, typed calls, and raw access to the API.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
     AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse,
@@ -36,7 +36,7 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{error::ApiError, stream::ChangeLogStream};
+use crate::{error::ApiError, session::Session, stream::ChangeLogStream};
 
 /// Path prefix of the API version the typed calls speak.
 const API_VERSION: &str = "v1";
@@ -68,6 +68,7 @@ pub enum ClientError {
 pub struct ClientBuilder {
     base_url: Url,
     token: Option<String>,
+    session: Option<Arc<Session>>,
     user_agent: String,
     timeout: Option<Duration>,
 }
@@ -81,6 +82,16 @@ impl ClientBuilder {
     #[must_use]
     pub fn token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
+        self
+    }
+
+    /// Sends the access tokens of a signed-in person's `session` with the
+    /// typed calls and the change log stream, refreshing them as they expire.
+    /// [`ApiClient::http`] sends only [`ClientBuilder::token`], so give it an
+    /// access token of the session too when raw requests are made.
+    #[must_use]
+    pub fn session(mut self, session: Arc<Session>) -> Self {
+        self.session = Some(session);
         self
     }
 
@@ -133,6 +144,7 @@ impl ClientBuilder {
             http,
             timeout: self.timeout,
             bearer: None,
+            session: self.session,
         })
     }
 }
@@ -168,6 +180,8 @@ pub struct ApiClient {
     timeout: Option<Duration>,
     /// Token of [`ApiClient::with_token`], sent in place of the default one.
     bearer: Option<HeaderValue>,
+    /// The signed-in person whose access tokens the typed calls send.
+    session: Option<Arc<Session>>,
 }
 
 impl ApiClient {
@@ -176,6 +190,7 @@ impl ApiClient {
         ClientBuilder {
             base_url,
             token: None,
+            session: None,
             user_agent: concat!("magentos-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             timeout: None,
         }
@@ -194,6 +209,7 @@ impl ApiClient {
         value.set_sensitive(true);
         Ok(Self {
             bearer: Some(value),
+            session: None,
             ..self.clone()
         })
     }
@@ -1134,17 +1150,33 @@ impl ApiClient {
         })
     }
 
+    /// Adds the bearer of [`ApiClient::with_token`], or else a current access
+    /// token of the session; without either, the default header stays.
+    pub(crate) async fn authorize(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<RequestBuilder, ApiError> {
+        if let Some(bearer) = &self.bearer {
+            return Ok(request.header(AUTHORIZATION, bearer.clone()));
+        }
+        let Some(session) = &self.session else {
+            return Ok(request);
+        };
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", session.access_token().await?))
+            .map_err(|_| ApiError::validation("the access token cannot be sent in a header"))?;
+        value.set_sensitive(true);
+        Ok(request.header(AUTHORIZATION, value))
+    }
+
     /// Sends a request and decodes the success body or the API's error envelope.
     async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, ApiError> {
         let request = match self.timeout {
             Some(timeout) => request.timeout(timeout),
             None => request,
         };
-        let request = match &self.bearer {
-            Some(bearer) => request.header(AUTHORIZATION, bearer.clone()),
-            None => request,
-        };
-        let response = request
+        let response = self
+            .authorize(request)
+            .await?
             .send()
             .await
             .map_err(|error| ApiError::unreachable(error.is_timeout()))?;

@@ -157,10 +157,14 @@ impl ChangeLogStream {
     async fn connect(&self) -> Result<Open, ApiError> {
         let mut request = self
             .client
-            .http()
-            .get(self.url.clone())
-            .query(&self.query)
-            .header(ACCEPT, "text/event-stream");
+            .authorize(
+                self.client
+                    .http()
+                    .get(self.url.clone())
+                    .query(&self.query)
+                    .header(ACCEPT, "text/event-stream"),
+            )
+            .await?;
         if let Some(id) = &self.last_event_id {
             request = request.header("last-event-id", id);
         }

@@ -1,5 +1,8 @@
 //! Shared HTTP client utilities for command handlers.
 
+use std::sync::Arc;
+
+use magentos_client::session::Session;
 use magentos_ops::Operation;
 use reqwest::Response;
 use url::Url;
@@ -20,15 +23,22 @@ impl ApiClient {
     ///
     /// The token is trimmed, because shells add line breaks to piped and
     /// pasted values.
+    ///
+    /// With a `session`, the typed calls refresh its access tokens as they
+    /// expire, and `token` is its current one for raw requests.
     pub(crate) fn new(
         base_url: Url,
         api_version: ApiVersion,
         token: Option<String>,
+        session: Option<Arc<Session>>,
     ) -> Result<Self, CliError> {
         let mut builder = magentos_client::ApiClient::builder(base_url)
             .user_agent(concat!("magentos-cli/", env!("CARGO_PKG_VERSION")));
         if let Some(token) = token {
             builder = builder.token(token);
+        }
+        if let Some(session) = session {
+            builder = builder.session(session);
         }
         Ok(Self {
             api: builder.build()?,
@@ -108,9 +118,9 @@ mod tests {
     fn a_token_with_a_line_break_is_trimmed_and_a_control_character_refused() {
         let url = Url::parse("http://localhost:8080").unwrap();
 
-        assert!(ApiClient::new(url.clone(), ApiVersion::V1, Some("tok\r\n".into())).is_ok());
+        assert!(ApiClient::new(url.clone(), ApiVersion::V1, Some("tok\r\n".into()), None).is_ok());
         assert!(matches!(
-            ApiClient::new(url, ApiVersion::V1, Some("to\u{7}k".into())),
+            ApiClient::new(url, ApiVersion::V1, Some("to\u{7}k".into()), None),
             Err(CliError::InvalidToken)
         ));
     }
@@ -120,7 +130,7 @@ mod tests {
         let url = Url::parse("mailto:ops@example.com").unwrap();
 
         assert!(matches!(
-            ApiClient::new(url, ApiVersion::V1, None),
+            ApiClient::new(url, ApiVersion::V1, None, None),
             Err(CliError::InvalidApiUrl)
         ));
     }

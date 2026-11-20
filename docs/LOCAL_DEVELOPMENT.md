@@ -27,6 +27,11 @@ export MAGENTOS_TOKEN="<MAGENTOS_OPERATOR_TOKEN from .env>"
 magentos get projects
 ```
 
+Or keep it with `magentos login --with-token`, which reads it from standard
+input. Once an identity provider is configured, people sign in with
+`magentos login` instead (see
+[Signing in from the CLI](IDENTITY.md#signing-in-from-the-cli)).
+
 Agents get their own project-scoped tokens; see
 [Authentication](API.md#authentication).
 

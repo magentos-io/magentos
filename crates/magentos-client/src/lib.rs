@@ -8,10 +8,13 @@
 //! resuming after dropped connections. [`ApiClient::http`] serves routes that
 //! have no typed call yet. [`oauth`] opens the operator's browser and, with
 //! the `loopback` feature, receives an OAuth redirect on localhost.
+//! [`session`] signs people in at the identity service and keeps them signed
+//! in: give a [`session::Session`] to [`ClientBuilder::session`].
 
 mod client;
 mod error;
 pub mod oauth;
+pub mod session;
 pub mod sse;
 mod stream;
 

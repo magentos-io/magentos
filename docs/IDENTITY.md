@@ -256,6 +256,39 @@ administrators (`instance_role` `admin`) when they sign in; everyone else is a
 `member`. Administrators may do what the operator token did, including
 inviting people and managing agent keys. Each change to an account is sent to the control plane as an event.
 
+## Signing in from the CLI
+
+```bash
+magentos login                    # in the browser; --provider <slug> when there are several
+magentos login --device           # with a code entered on any other device, such as over SSH
+magentos login --with-token < t   # keep an agent token, or the operator token before sign-in
+magentos auth status              # which credential is in use, and whom it signs in
+magentos logout                   # end the session and forget the credential
+```
+
+The browser sign-in listens on a free loopback port for the redirect and
+proves it started the sign-in with PKCE. The CLI keeps the session token, and
+trades it for access tokens as they expire; each trade replaces the session
+token, which the CLI saves at once.
+
+`--store` picks where the credential is kept:
+
+| Store | Where | Default |
+|---|---|---|
+| `keychain` | macOS Keychain, Windows Credential Manager, or the Linux kernel keyring (forgotten on reboot), service `io.magentos` | macOS, Windows |
+| `home` | `~/.magentos/credentials.toml` | elsewhere |
+| `project` | `.magentos/credentials.toml` of the working copy, listed in `.git/info/exclude` | |
+
+The files keep one credential per API URL, with mode 0600 in a 0700
+directory; one that other users may read is refused. Each command uses, in
+order: `--token` or `MAGENTOS_TOKEN`, the nearest project file, the home
+file, then the keychain. `magentos health` and `magentos git-credential` use
+only `--token` or `MAGENTOS_TOKEN`.
+
+`magentos-client` does the same for any front end: give a
+`session::Session` to `ClientBuilder::session`, with a `SessionStore` that
+keeps each new session token.
+
 ## Database
 
 The service owns the PostgreSQL database `magentos_identity`. No other service

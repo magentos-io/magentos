@@ -5,7 +5,7 @@ use magentos_domain::BaseUrlPolicy;
 use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
 use magentos_worker::{
-    WorkerConfig, deployment_workers, init_logging, run_workers, shutdown_on_signal,
+    WorkerConfig, deployment_workers, init_logging, run_deployment, shutdown_on_signal,
 };
 use sqlx::postgres::PgPoolOptions;
 
@@ -66,16 +66,20 @@ async fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
             .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true")),
     };
     let store = Store::with_secret_cipher(pool, secret_cipher);
-    let workers = deployment_workers(store, GitHostRegistry::with_builtin(policy), &config)
-        .await
-        .map_err(|error| -> Box<dyn Error> { error })?;
+    let workers = deployment_workers(
+        store.clone(),
+        GitHostRegistry::with_builtin(policy),
+        &config,
+    )
+    .await
+    .map_err(|error| -> Box<dyn Error> { error })?;
     if arguments.once {
         for worker in &workers {
             let report = worker.drain().await?;
             tracing::info!(?report, "outbox drained");
         }
     } else {
-        run_workers(workers, shutdown_on_signal()).await;
+        run_deployment(store, workers, &config, shutdown_on_signal()).await;
     }
     Ok(())
 }

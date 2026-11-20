@@ -7,6 +7,7 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod accounts;
 mod agents;
 mod catalog;
 mod change_log;
@@ -23,6 +24,7 @@ mod tags;
 mod tasks;
 mod tracker;
 
+pub use accounts::*;
 pub use agents::*;
 pub use catalog::*;
 pub use change_log::*;
@@ -211,24 +213,25 @@ pub struct ListOrganizationsResponse {
     pub organizations: Vec<OrganizationResponse>,
 }
 
-/// Request for creating a Magentos user.
-#[derive(Debug, Deserialize, Serialize)]
-pub struct CreateUserRequest {
-    /// Human-readable user name.
-    pub name: String,
-}
-
-/// Persisted user returned by the API.
+/// A user as the control plane knows it: a copy of an account of the
+/// identity service (see [`AccountResponse`]), which creates and changes
+/// users.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct UserResponse {
     /// Internal stable identifier.
     pub id: UserId,
     /// Canonical external resource name.
     pub mrn: Mrn,
-    /// Human-readable user name.
+    /// The account's display name.
     pub name: String,
-    /// Server-assigned creation timestamp.
+    /// The account's email, when it has one.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// When the account was created.
     pub created_at: DateTime<Utc>,
+    /// When the account was disabled.
+    #[serde(default)]
+    pub disabled_at: Option<DateTime<Utc>>,
 }
 
 /// Filters for listing users.
@@ -1115,6 +1118,9 @@ pub enum ValidationError {
     /// A required field was empty or only whitespace.
     #[error("{0} is required")]
     Required(&'static str),
+    /// An email address did not have the shape of one.
+    #[error("email must be an address such as alice@example.com")]
+    InvalidEmail,
     /// An agent name was blank, too long, or held control characters.
     #[error("an agent name must be 1 to 100 printable characters")]
     InvalidAgentName,

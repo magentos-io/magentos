@@ -13,7 +13,7 @@ use axum::{
 use magentos_contracts::{
     ConnectionId, GroupId, MoveGroupRequest, MoveProjectQuery, MoveProjectRequest,
     MoveRepositoryQuery, MoveRepositoryRequest, OrganizationId, ProjectId, RenameRequest,
-    RepositoryId, UserId,
+    RepositoryId,
 };
 
 use crate::{
@@ -33,19 +33,6 @@ pub(crate) async fn rename_organization(
             .store
             .rename_organization(id, request, actor, &key)
             .await?,
-    ))
-}
-
-/// `PATCH /v1/users/{user_id}`: renames a user.
-pub(crate) async fn rename_user(
-    State(state): State<AppState>,
-    Path(id): Path<UserId>,
-    ActingUser(actor): ActingUser,
-    IdempotencyKey(key): IdempotencyKey,
-    ApiJson(request): ApiJson<RenameRequest>,
-) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(
-        state.store.rename_user(id, request, actor, &key).await?,
     ))
 }
 

@@ -9,20 +9,18 @@
 use magentos_contracts::{
     ConnectionId, ConnectionResponse, Detachment, GroupId, GroupResponse, MoveGroupRequest,
     MoveProjectRequest, MoveReport, MoveRepositoryRequest, OrganizationId, OrganizationResponse,
-    ProjectId, ProjectOwner, RenameRequest, RepositoryId, ResourceKind, UserId, UserResponse,
-    validate_name,
+    ProjectId, ProjectOwner, RenameRequest, RepositoryId, ResourceKind, UserId, validate_name,
 };
 use sqlx::{PgConnection, Postgres, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
-    ConnectionRow, OrganizationRow, StorageError, Store, TASK_LEASE_RESOURCE_TYPE, UserRow,
+    ConnectionRow, OrganizationRow, StorageError, Store, TASK_LEASE_RESOURCE_TYPE,
     command::{Audited, Executed, NewEvent, request_hash},
     groups::GroupRow,
 };
 
 const ORGANIZATION_RENAME_SCOPE: &str = "organizations.rename";
-const USER_RENAME_SCOPE: &str = "users.rename";
 const GROUP_RENAME_SCOPE: &str = "groups.rename";
 const CONNECTION_RENAME_SCOPE: &str = "connections.rename";
 const GROUP_MOVE_SCOPE: &str = "groups.move";
@@ -59,28 +57,6 @@ impl Store {
             table: "organizations",
             columns: "id, name, created_at",
             missing: || StorageError::OrganizationNotFound,
-            taken: || StorageError::NameTaken,
-            convert: |row| Ok(row.into()),
-        };
-        self.rename(kind, id.0, request, actor, idempotency_key)
-            .await
-    }
-
-    /// Gives a user a new name, unique among users.
-    pub async fn rename_user(
-        &self,
-        id: UserId,
-        request: RenameRequest,
-        actor: Option<UserId>,
-        idempotency_key: &str,
-    ) -> Result<UserResponse, StorageError> {
-        let kind = Renamed::<UserRow, UserResponse> {
-            scope: USER_RENAME_SCOPE,
-            aggregate: "user",
-            event: "io.magentos.user.renamed.v1",
-            table: "users",
-            columns: "id, name, created_at",
-            missing: || StorageError::UserNotFound,
             taken: || StorageError::NameTaken,
             convert: |row| Ok(row.into()),
         };

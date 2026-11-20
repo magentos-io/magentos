@@ -1,10 +1,11 @@
 //! `magentos-identity import --from <control plane DATABASE_URL>`: copies the
-//! control plane's agents and agent tokens into the identity database, once,
-//! when agent keys move here.
+//! control plane's agents, agent tokens, and users into the identity
+//! database, once, when agent keys and accounts move here.
 //!
 //! The control plane only stored each token's prefix and SHA-256, and those
 //! are copied unchanged, so every key already handed to an agent keeps
-//! working. The import only reads the control plane's database, and running
+//! working. Each user becomes an invited account without an email, which an
+//! operator completes before its holder can sign in. The import only reads the control plane's database, and running
 //! it again changes nothing that is already there. It is the one time the
 //! identity service reads that database; afterwards events keep it current.
 
@@ -13,6 +14,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
 use crate::{
+    accounts,
     agents::{self, KnownAgent},
     db,
 };
@@ -26,7 +28,11 @@ pub struct Imported {
     pub agents: u64,
     /// Keys copied; keys already present are left as they are.
     pub keys: u64,
+    /// Users adopted as accounts; accounts already present are left alone.
+    pub users: u64,
 }
+
+type UserRow = (Uuid, String, DateTime<Utc>);
 
 type TokenRow = (
     Uuid,
@@ -58,14 +64,20 @@ pub async fn import_control_plane(
     )
     .fetch_all(&source)
     .await?;
+    let users = sqlx::query_as::<_, UserRow>(
+        "SELECT id, name, created_at FROM users ORDER BY created_at, id",
+    )
+    .fetch_all(&source)
+    .await?;
     source.close().await;
-    copy(identity, &agents, &tokens).await
+    copy(identity, &agents, &tokens, &users).await
 }
 
 async fn copy(
     identity: &PgPool,
     agents: &[(Uuid, Uuid, Option<DateTime<Utc>>)],
     tokens: &[TokenRow],
+    users: &[UserRow],
 ) -> Result<Imported, sqlx::Error> {
     let mut transaction = db::begin_change(identity, IMPORT_OPERATION, None).await?;
     let mut imported = Imported::default();
@@ -97,6 +109,11 @@ async fn copy(
         .execute(&mut *transaction)
         .await?
         .rows_affected();
+    }
+    for (user_id, name, created_at) in users {
+        if accounts::adopt_user(&mut transaction, *user_id, name, *created_at).await? {
+            imported.users += 1;
+        }
     }
     transaction.commit().await?;
     Ok(imported)

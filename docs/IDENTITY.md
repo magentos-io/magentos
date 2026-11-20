@@ -11,8 +11,9 @@ The service owns its database, signs with rotating Ed25519 keys that it
 publishes as a JWKS, holds agent keys, and exchanges agent keys and the
 operator token for access tokens. The API holds no credential any more: it
 accepts only access tokens, and exchanges here the credentials clients still
-send. Real user accounts, SSO sign-in, and organization roles come next (see
-[Roadmap](#roadmap)).
+send. People are [accounts](#accounts) here, invited by email, and the control
+plane's users follow them by events. Signing in with SSO, and organization
+roles, come next (see [Roadmap](#roadmap)).
 
 ## How services trust it
 
@@ -123,6 +124,37 @@ The import copies agents and each key's id, prefix, and hash; running it
 again changes nothing already copied. It is the only time the identity
 service reads the control plane's database.
 
+## Accounts
+
+A person is an **account** here, and a **user** in the control plane, with the
+same id. The operator invites one by email; the account is `invited` until its
+first sign-in makes it `active`, and `disabled` once it may no longer sign in.
+Emails are stored lower-case and belong to one account.
+
+| Route | Does |
+|---|---|
+| `POST /identity/v1/users` | Invite: `{"email": "alice@example.com", "display_name": "Alice"}` |
+| `GET /identity/v1/users`, `GET /identity/v1/users/{id}` | Read accounts |
+| `PATCH /identity/v1/users/{id}` | Change `email` or `display_name` |
+| `POST /identity/v1/users/{id}/disable` | Disable; disabling twice keeps the first time |
+
+Each change takes an `Idempotency-Key` and queues an event in the service's
+own outbox, in the same transaction: `io.magentos.account.provisioned.v1`,
+`.updated.v1`, or `.disabled.v1`, whose data is the account. A publisher sends
+the outbox to the control plane's JetStream stream, with the source
+`/io.magentos/identity` and the message id `identity-<position>`; the
+control plane's workers apply each event once to their `users` table. Users
+the control plane deletes are marked deleted here and leave every answer.
+
+```bash
+magentos users create --email alice@example.com --name Alice
+magentos users disable --user-id "$user_id"
+```
+
+`magentos-identity import` also adopts the users the control plane created
+before accounts moved here, as invited accounts without an email: give each
+one with `PATCH /identity/v1/users/{id}` before its holder signs in.
+
 ## Database
 
 The service owns the PostgreSQL database `magentos_identity`. No other service
@@ -201,9 +233,7 @@ Then start the API with `MAGENTOS_IDENTITY_URL=http://127.0.0.1:8085` (see
 
 ## Roadmap
 
-1. Real users: accounts with an email, invited to one identity provider or
-   provisioned on first sign-in, projected to the control plane by events.
-2. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,
+1. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,
    or token) and the web console.
-3. Organization roles and per-organization identity providers.
-4. SAML.
+2. Organization roles and per-organization identity providers.
+3. SAML.

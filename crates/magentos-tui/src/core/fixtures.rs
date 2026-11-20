@@ -294,7 +294,9 @@ pub fn catalog() -> Catalog {
             id: UserId(Uuid::from_u128(9)),
             mrn: Mrn::new("user", Uuid::from_u128(9)),
             name: "alice".to_owned(),
+            email: Some("alice@example.com".to_owned()),
             created_at: now(),
+            disabled_at: None,
         }],
         groups: vec![
             GroupResponse {

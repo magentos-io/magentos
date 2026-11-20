@@ -30,7 +30,7 @@ use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
 use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
-use magentos_worker::{WorkerConfig, deployment_workers, run_workers, shutdown_on_signal};
+use magentos_worker::{WorkerConfig, deployment_workers, run_deployment, shutdown_on_signal};
 use routes::router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
@@ -95,7 +95,7 @@ pub async fn serve(
         Some(config) => {
             let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
             let workers = deployment_workers(
-                store,
+                store.clone(),
                 GitHostRegistry::with_builtin(tracker_policy),
                 &config,
             )
@@ -103,7 +103,9 @@ pub async fn serve(
             .map_err(|error| sqlx::Error::Io(std::io::Error::other(error)))?;
             tracing::info!("the outbox workers run in the API process");
             let shutdown = shutdown.clone();
-            Some(tokio::spawn(run_workers(workers, shutdown)))
+            Some(tokio::spawn(async move {
+                run_deployment(store, workers, &config, shutdown).await;
+            }))
         }
         None => None,
     };

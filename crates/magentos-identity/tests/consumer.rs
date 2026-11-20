@@ -87,3 +87,62 @@ async fn the_consumer_records_agents_published_on_the_stream(pool: PgPool) {
 
     assert!(known, "the published agent was never recorded");
 }
+
+#[sqlx::test(migrations = "../../migrations/identity")]
+async fn the_publisher_stores_the_outbox_on_the_stream_once(pool: PgPool) {
+    let Ok(url) = std::env::var("MAGENTOS_TEST_NATS_URL") else {
+        return;
+    };
+    let bus = jetstream::new(async_nats::connect(&url).await.unwrap());
+    let stream = bus
+        .get_or_create_stream(stream::Config {
+            name: STREAM.to_owned(),
+            subjects: vec![EVENT_SUBJECTS.to_owned()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // A type no consumer reads, so no other reader of the stream acts on it.
+    let event_type = format!("io.magentos.test{}.published.v1", Uuid::new_v4().simple());
+    let aggregate = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO outbox (event_type, aggregate_type, aggregate_id, sequence, payload)
+         VALUES ($1, 'account', $2, 1, '{}')",
+    )
+    .bind(&event_type)
+    .bind(aggregate)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        magentos_identity::publish::publish_batch(&pool, &bus)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        magentos_identity::publish::publish_batch(&pool, &bus)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let published: bool =
+        sqlx::query_scalar("SELECT published_at IS NOT NULL FROM outbox WHERE aggregate_id = $1")
+            .bind(aggregate)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(published);
+    let message = stream
+        .get_last_raw_message_by_subject(&event_type)
+        .await
+        .unwrap();
+    let envelope: EventEnvelope = serde_json::from_slice(&message.payload).unwrap();
+    assert_eq!(envelope.source, magentos_contracts::IDENTITY_EVENT_SOURCE);
+    assert_eq!(
+        envelope.subject,
+        format!("mrn:io.magentos:user:{aggregate}")
+    );
+}

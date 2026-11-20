@@ -10,7 +10,7 @@ use axum::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{agents::AgentKeyError, db::CommandError};
+use crate::{accounts::AccountError, agents::AgentKeyError, db::CommandError};
 
 /// Why a management request failed.
 #[derive(Debug, Error)]
@@ -27,6 +27,9 @@ pub enum IdentityError {
     /// An agent key operation refused.
     #[error(transparent)]
     AgentKey(#[from] AgentKeyError),
+    /// An account operation refused.
+    #[error(transparent)]
+    Account(#[from] AccountError),
     /// The Idempotency-Key was used for another request.
     #[error("the Idempotency-Key was already used for a different request")]
     KeyReused,
@@ -58,6 +61,11 @@ impl IntoResponse for IdentityError {
             }
             Self::AgentKey(AgentKeyError::KeyNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::AgentKey(AgentKeyError::AgentDisabled) => (StatusCode::CONFLICT, "CONFLICT"),
+            Self::Account(AccountError::Invalid(_)) => {
+                (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
+            }
+            Self::Account(AccountError::EmailTaken) => (StatusCode::CONFLICT, "EMAIL_TAKEN"),
+            Self::Account(AccountError::NotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::KeyReused => (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED"),
             Self::Database(error) => {
                 tracing::error!(%error, "a database call failed");

@@ -29,10 +29,12 @@ curl -i http://127.0.0.1:8080/readyz
 |---|---|---|
 | `GET` | `/v1/me` | Describe the caller and the operations its token may call |
 | `POST` | `/v1/organizations` | Create an organization principal |
-| `POST` | `/v1/users` | Create a user principal |
+| `POST` | `/identity/v1/users` | Invite a person: an account of the [identity service](IDENTITY.md#accounts), which becomes a user here |
+| `GET` | `/v1/users`, `/v1/users/{id}` | Read users: the control plane's copy of the accounts |
 | `POST` | `/v1/projects` | Create a project |
 | `PATCH` | `/v1/projects/{project_id}` | Rename the project or set its lease cap (operator only, see [Task leases](#task-leases)) |
-| `PATCH` | `/v1/organizations/{id}`, `/v1/users/{id}`, `/v1/groups/{id}`, `/v1/connections/{id}` | Rename (operator only, see [Organising the catalog](#organising-the-catalog)) |
+| `PATCH` | `/v1/organizations/{id}`, `/v1/groups/{id}`, `/v1/connections/{id}` | Rename (operator only, see [Organising the catalog](#organising-the-catalog)) |
+| `PATCH` | `/identity/v1/users/{id}` | Change a user's display name or email, at the identity service |
 | `POST` | `/v1/groups/{group_id}/move` | Move a group within its organization |
 | `GET`, `POST` | `/v1/projects/{project_id}/move` | Preview, then move a project to another owner |
 | `GET`, `POST` | `/v1/repositories/{repository_id}/move` | Preview, then move a repository to another project |
@@ -663,9 +665,12 @@ Events that the worker acts on are also queued for that worker's destination
 
 Every route here is operator-only and requires an `Idempotency-Key`.
 
-**Renaming.** `PATCH` an organization, user, group, or connection with
+**Renaming.** `PATCH` an organization, group, or connection with
 `{"name": "..."}`; a project or repository takes `name` in its own `PATCH`. A
-name is 1 to 200 printable characters. Organization and user names are unique,
+user's name is its account's display name, changed at the identity service
+with `PATCH /identity/v1/users/{id}` and `{"display_name": "..."}`; display
+names need not be unique. A
+name is 1 to 200 printable characters. Organization names are unique,
 as are a group's among its siblings, a connection's among its owner's, and a
 repository's within its project; a taken name is `409 CONFLICT`. Each rename
 emits `io.magentos.<aggregate>.renamed.v1` (project and repository renames

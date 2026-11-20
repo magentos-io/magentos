@@ -11,7 +11,9 @@ use magentos_contracts::{
     RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue,
     capability,
 };
-use magentos_contracts::{ProjectOwner, validate_max_lease_seconds, validate_name};
+use magentos_contracts::{
+    ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
+};
 use magentos_ops::{Danger, IssueLink, NewResource, Operation};
 use serde_json::Value;
 use url::Url;
@@ -2774,12 +2776,19 @@ fn new_resource(
     if !kinds.contains(&kind) {
         return Err(format!("start with what to create: {}", kinds.join(", ")));
     }
+    if kind == "user" {
+        // `user <email> <display name…>`: an invitation to the identity service.
+        let email = words.next().ok_or("give their email, then their name")?;
+        let email = normalize_email(email).map_err(|error| error.to_string())?;
+        let name = words.collect::<Vec<_>>().join(" ");
+        validate_name(&name).map_err(|error| error.to_string())?;
+        return Ok(NewResource::User { email, name });
+    }
     let name = words.next().ok_or("give it a name")?.to_owned();
     validate_name(&name).map_err(|error| error.to_string())?;
     let catalog = catalog.ok_or("the catalog is still loading")?;
     Ok(match (kind, parent) {
         ("organization", _) => NewResource::Organization { name },
-        ("user", _) => NewResource::User { name },
         ("group", Some(Node::Organization(organization_id))) => NewResource::Group {
             organization_id,
             parent_group_id: None,
@@ -2916,6 +2925,19 @@ mod tests {
     use magentos_ops::{NewResource, Operation};
     use url::Url;
     use uuid::Uuid;
+
+    #[test]
+    fn a_new_user_is_an_invitation_by_email() {
+        assert_eq!(
+            super::new_resource(None, "user Alice@Example.com Alice Smith", None),
+            Ok(NewResource::User {
+                email: "alice@example.com".to_owned(),
+                name: "Alice Smith".to_owned(),
+            })
+        );
+        assert!(super::new_resource(None, "user alice", None).is_err());
+        assert!(super::new_resource(None, "user alice@example.com", None).is_err());
+    }
 
     use super::{
         App, ChangeFocus, ChangeView, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Purpose, Screen,

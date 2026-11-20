@@ -1,6 +1,7 @@
 //! What the identity service learns from the control plane's events.
 //!
-//! A durable JetStream consumer reads the agent and deletion events from the
+//! A durable JetStream consumer reads the agent and deletion events (of
+//! agents, projects, and users) from the
 //! stream the worker publishes to. Each event is applied in one transaction
 //! with the record of its id, so a redelivery changes nothing, and is
 //! acknowledged only after that transaction commits.
@@ -16,6 +17,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 
 use crate::{
+    accounts,
     agents::{self, DeletedBy, KnownAgent},
     db,
 };
@@ -100,6 +102,10 @@ pub async fn apply(pool: &PgPool, event: &EventEnvelope) -> Result<bool, ApplyEr
         }
         ("io.magentos.resource.deleted.v1", "agent") => {
             agents::record_deletion(&mut transaction, DeletedBy::Agent, event.aggregateid).await?;
+            true
+        }
+        ("io.magentos.resource.deleted.v1", "user") => {
+            accounts::record_deletion(&mut transaction, event.aggregateid).await?;
             true
         }
         ("io.magentos.resource.deleted.v1", "project") => {

@@ -3,16 +3,16 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse, ChangeId,
-    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAgentRequest,
-    CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateTaskRequest, CreateUserRequest, DeadLetterResponse, DeleteResourceResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId, GroupResponse,
-    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
+    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
+    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
+    DeleteResourceResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId,
+    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
     ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
@@ -23,8 +23,8 @@ use magentos_contracts::{
     ReviewChangeRequest, SetTagRequest, StartDeviceAuthorizationRequest,
     StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
     TaskDetailResponse, TaskId, TaskResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, UserResponse,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -852,13 +852,49 @@ impl ApiClient {
         self.mutate("organizations", request, key).await
     }
 
-    /// `POST /v1/users`.
-    pub async fn create_user(
+    /// `POST /identity/v1/users`, at the identity service through the API:
+    /// invites a person by email. The control plane's user follows within
+    /// seconds, from the account's event. Operator only.
+    pub async fn create_account(
         &self,
-        request: &CreateUserRequest,
+        request: &CreateAccountRequest,
         key: &str,
-    ) -> Result<UserResponse, ApiError> {
-        self.mutate("users", request, key).await
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self.http.post(self.identity_route("users")).json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `GET /identity/v1/users`: every account, oldest first. Operator only.
+    pub async fn list_accounts(&self) -> Result<ListAccountsResponse, ApiError> {
+        self.send(self.http.get(self.identity_route("users"))).await
+    }
+
+    /// `PATCH /identity/v1/users/{user_id}`: changes an account's email or
+    /// display name. Operator only.
+    pub async fn update_account(
+        &self,
+        user_id: UserId,
+        request: &UpdateAccountRequest,
+        key: &str,
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.identity_route(&format!("users/{}", user_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /identity/v1/users/{user_id}/disable`: the account can no longer
+    /// sign in. Operator only.
+    pub async fn disable_account(
+        &self,
+        user_id: UserId,
+        key: &str,
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self
+            .http
+            .post(self.identity_route(&format!("users/{}/disable", user_id.0)));
+        self.keyed(request, key).await
     }
 
     /// `POST /v1/groups`.
@@ -888,8 +924,9 @@ impl ApiClient {
         self.mutate("repositories", request, key).await
     }
 
-    /// `PATCH /v1/{resource}/{id}` with a new name: an organisation, user,
-    /// group, connection, project, or repository. Operator only.
+    /// `PATCH /v1/{resource}/{id}` with a new name: an organisation, group,
+    /// connection, project, or repository. A user's name is its account's
+    /// display name, changed at the identity service. Operator only.
     pub async fn rename(
         &self,
         resource: ResourceKind,
@@ -897,6 +934,16 @@ impl ApiClient {
         name: &str,
         key: &str,
     ) -> Result<Value, ApiError> {
+        if resource == ResourceKind::User {
+            let request = self
+                .http
+                .patch(self.identity_route(&format!("users/{id}")))
+                .json(&UpdateAccountRequest {
+                    display_name: Some(name.to_owned()),
+                    ..UpdateAccountRequest::default()
+                });
+            return self.keyed(request, key).await;
+        }
         let request = self
             .http
             .patch(self.route(&format!("{}/{id}", resource.path())))

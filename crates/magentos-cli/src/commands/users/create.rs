@@ -1,17 +1,20 @@
-//! `magentos users create` implementation.
+//! `magentos users create`: invites a person at the identity service.
 
 use clap::Args as ClapArgs;
-use magentos_contracts::CreateUserRequest;
+use magentos_contracts::CreateAccountRequest;
 
 use crate::{
     client::{ApiClient, idempotency_key},
     error::CliError,
 };
 
-/// Arguments for creating a user.
+/// Arguments for inviting a person.
 #[derive(ClapArgs)]
 pub(crate) struct Args {
-    /// Human-readable user name.
+    /// Their email address.
+    #[arg(long)]
+    email: String,
+    /// The name shown for them.
     #[arg(long)]
     name: String,
     /// Stable key used to safely retry this mutation.
@@ -19,17 +22,18 @@ pub(crate) struct Args {
     idempotency_key: Option<String>,
 }
 
-/// Calls the selected API version's user creation endpoint.
+/// Creates the account; the control plane's user follows within seconds.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
-    let response = client
-        .http()
-        .post(client.versioned_endpoint("users")?)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "user-create"),
+    let account = client
+        .api()
+        .create_account(
+            &CreateAccountRequest {
+                email: args.email,
+                display_name: args.name,
+            },
+            &idempotency_key(args.idempotency_key, "user-create"),
         )
-        .json(&CreateUserRequest { name: args.name })
-        .send()
         .await?;
-    client.print_response(response).await
+    println!("{}", serde_json::to_string_pretty(&account)?);
+    Ok(())
 }

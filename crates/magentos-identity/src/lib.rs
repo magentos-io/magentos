@@ -6,6 +6,7 @@
 //! verifying them with `magentos-auth-token` against the keys it publishes at
 //! `/identity/.well-known/jwks.json`.
 
+pub mod accounts;
 pub mod agents;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ mod error;
 pub mod events;
 pub mod import;
 pub mod keys;
+pub mod publish;
 mod routes;
 pub mod secrets;
 pub mod token;
@@ -81,14 +83,18 @@ pub async fn run(
     let keys = Arc::new(KeyRing::load(pool.clone(), settings.secrets.clone(), policy).await?);
     let rotation = tokio::spawn(rotate_keys(keys.clone(), shutdown.clone()));
     let consumer = match settings.events.clone() {
-        Some(events) => Some(tokio::spawn(events::consume(
-            pool.clone(),
-            events,
-            shutdown.clone(),
-        ))),
+        Some(events) => Some((
+            tokio::spawn(events::consume(
+                pool.clone(),
+                events.clone(),
+                shutdown.clone(),
+            )),
+            tokio::spawn(publish::publish(pool.clone(), events, shutdown.clone())),
+        )),
         None => {
             tracing::warn!(
-                "MAGENTOS_NATS_URL is unset: agents created from now on get no key until it is set"
+                "MAGENTOS_NATS_URL is unset: agents created from now on get no key, and the \
+                 control plane does not learn of accounts, until it is set"
             );
             None
         }
@@ -117,8 +123,9 @@ pub async fn run(
         })
         .await?;
     rotation.abort();
-    if let Some(consumer) = consumer {
+    if let Some((consumer, publisher)) = consumer {
         consumer.abort();
+        publisher.abort();
     }
     Ok(())
 }

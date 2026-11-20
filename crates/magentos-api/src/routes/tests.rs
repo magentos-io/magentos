@@ -147,6 +147,26 @@ async fn seed_owner(pool: &PgPool) {
         .unwrap();
 }
 
+/// A user, as the identity service's account events create one; returns its id.
+async fn provision_user(pool: &PgPool, name: &str) -> String {
+    let id = Uuid::new_v4();
+    let account = magentos_contracts::AccountResponse {
+        id: magentos_contracts::UserId(id),
+        mrn: magentos_contracts::Mrn::new("user", id),
+        email: Some(format!("{id}@example.com")),
+        display_name: name.to_owned(),
+        status: magentos_contracts::AccountStatus::Invited,
+        created_at: chrono::Utc::now(),
+        activated_at: None,
+        disabled_at: None,
+    };
+    magentos_storage::Store::new(pool.clone())
+        .provision_user(&account)
+        .await
+        .unwrap();
+    id.to_string()
+}
+
 /// App whose database pool never connects, for requests rejected up front.
 fn offline_app() -> Router {
     app(PgPool::connect_lazy("postgres://offline.invalid/magentos").unwrap())
@@ -164,7 +184,11 @@ async fn post(app: &Router, path: &str, key: Option<&str>, body: Value) -> (Stat
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    // A route that is gone answers with no body.
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -191,7 +215,6 @@ async fn every_mutation_requires_an_idempotency_key() {
             json!({"repository_id": id, "title": "t", "base_sha": "a".repeat(40)}),
         ),
         ("/v1/organizations".to_owned(), json!({"name": "org"})),
-        ("/v1/users".to_owned(), json!({"name": "user"})),
         (
             "/v1/connections".to_owned(),
             json!({
@@ -322,6 +345,7 @@ async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
+    let user_id = &provision_user(&pool, "read-user").await;
     let app = app(pool);
     let (status, organization) = post(
         &app,
@@ -333,15 +357,9 @@ async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     let organization_id = organization["id"].as_str().unwrap();
 
-    let (status, user) = post(
-        &app,
-        "/v1/users",
-        Some(&Uuid::new_v4().to_string()),
-        json!({"name": "read-user"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let user_id = user["id"].as_str().unwrap();
+    // Users are the identity service's: the control plane no longer creates them.
+    let (status, _) = post(&app, "/v1/users", Some("u"), json!({"name": "ada"})).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
     let (status, project) = post(
         &app,

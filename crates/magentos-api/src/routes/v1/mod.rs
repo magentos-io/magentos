@@ -92,15 +92,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/groups/{group_id}/members/{user_id}",
             put(groups::members::add).delete(groups::members::remove),
         )
-        .route(
-            "/users",
-            post(users::create::handler).get(users::list::handler),
-        )
+        .route("/users", get(users::list::handler))
         .route(
             "/users/{user_id}",
-            get(users::get::handler)
-                .patch(catalog::rename_user)
-                .delete(delete::user),
+            get(users::get::handler).delete(delete::user),
         )
         .route(
             "/projects",

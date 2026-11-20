@@ -13,6 +13,7 @@
 //! run at once: claims skip each other's rows. Configuration comes from the
 //! environment (see [`config`]).
 
+pub mod accounts;
 pub mod bus;
 pub mod config;
 pub mod handler;
@@ -128,6 +129,27 @@ pub async fn deployment_workers(
         workers.push(event_bus_worker(store, config.settings, bus).await?);
     }
     Ok(workers)
+}
+
+/// Runs `workers` side by side until `shutdown` turns `true`, then waits for
+/// each to let its handlers in flight finish. When the bus is on, the
+/// control plane's copy of the identity service's accounts follows them too.
+pub async fn run_deployment(
+    store: Store,
+    workers: Vec<Worker>,
+    config: &WorkerConfig,
+    shutdown: watch::Receiver<bool>,
+) {
+    let accounts = config
+        .bus
+        .clone()
+        .map(|bus| tokio::spawn(accounts::consume_accounts(store, bus, shutdown.clone())));
+    run_workers(workers, shutdown).await;
+    if let Some(accounts) = accounts
+        && let Err(error) = accounts.await
+    {
+        tracing::error!(%error, "the account consumer stopped abnormally");
+    }
 }
 
 /// Runs `workers` side by side until `shutdown` turns `true`, then waits for

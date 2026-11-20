@@ -16,10 +16,19 @@ use magentos_auth_token::{
     AccessClaims, AccessTokenVerifier, JWKS_PATH, KeySource, TokenKind, VerifyError,
     is_access_token,
 };
-use magentos_contracts::{AgentId, AgentTokenId, IssueAgentTokenRequest, ListAgentTokensResponse};
+use magentos_contracts::{
+    AgentId, AgentTokenId, CreateAccountRequest, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, UpdateAccountRequest, UserId,
+};
 use sqlx::PgPool;
 
-use crate::{agents, error::IdentityError, keys::KeyRing, token::OperatorToken};
+use crate::{
+    accounts::{self, AccountError},
+    agents,
+    error::IdentityError,
+    keys::KeyRing,
+    token::OperatorToken,
+};
 
 /// Where every route but `/healthz` lives.
 pub const PATH_PREFIX: &str = "/identity";
@@ -89,7 +98,10 @@ pub fn router(state: AppState) -> Router {
             "/v1/agents/{agent_id}/tokens",
             post(issue_agent_token).get(list_agent_tokens),
         )
-        .route("/v1/agent-tokens/{token_id}", delete(revoke_agent_token));
+        .route("/v1/agent-tokens/{token_id}", delete(revoke_agent_token))
+        .route("/v1/users", post(create_user).get(list_users))
+        .route("/v1/users/{user_id}", get(get_user).patch(update_user))
+        .route("/v1/users/{user_id}/disable", post(disable_user));
     Router::new()
         .nest(PATH_PREFIX, identity)
         .route("/healthz", get(health))
@@ -152,16 +164,22 @@ impl FromRequestParts<AppState> for Caller {
 }
 
 impl Caller {
-    /// Only the operator manages agent keys for now; organization admins
-    /// will, for their organizations' agents, once roles exist.
+    /// Only the operator manages agent keys and accounts for now;
+    /// organization admins will, within their organizations, once roles
+    /// exist.
     fn require_operator(&self) -> Result<(), IdentityError> {
         match self.0.kind {
             TokenKind::Operator => Ok(()),
             TokenKind::User | TokenKind::Agent => Err(IdentityError::Forbidden(
-                "managing agent keys requires the operator".to_owned(),
+                "this operation requires the operator".to_owned(),
             )),
         }
     }
+}
+
+/// A JSON body, refused in the error envelope when it does not parse.
+fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, IdentityError> {
+    serde_json::from_slice(body).map_err(|error| IdentityError::Validation(error.to_string()))
 }
 
 /// Caller-supplied key that makes a mutation safe to retry.
@@ -239,4 +257,79 @@ async fn revoke_agent_token(
     Ok(Json(
         agents::revoke_key(&state.pool, token_id, Some(&caller.0.sub), &idempotency_key).await?,
     ))
+}
+
+/// `POST /identity/v1/users`: invites a person by email.
+async fn create_user(
+    State(state): State<AppState>,
+    caller: Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    let request: CreateAccountRequest = parse(&body)?;
+    let account =
+        accounts::create_account(&state.pool, &request, Some(&caller.0.sub), &idempotency_key)
+            .await?;
+    Ok((StatusCode::CREATED, Json(account)))
+}
+
+/// `GET /identity/v1/users`: every account, oldest first.
+async fn list_users(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    Ok(Json(ListAccountsResponse {
+        accounts: accounts::list_accounts(&state.pool).await?,
+    }))
+}
+
+/// `GET /identity/v1/users/{user_id}`: one account.
+async fn get_user(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(user_id): Path<UserId>,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    let account = accounts::get_account(&state.pool, user_id)
+        .await?
+        .ok_or(AccountError::NotFound)?;
+    Ok(Json(account))
+}
+
+/// `PATCH /identity/v1/users/{user_id}`: changes an email or display name.
+async fn update_user(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(user_id): Path<UserId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    let request: UpdateAccountRequest = parse(&body)?;
+    let account = accounts::update_account(
+        &state.pool,
+        user_id,
+        &request,
+        Some(&caller.0.sub),
+        &idempotency_key,
+    )
+    .await?;
+    Ok(Json(account))
+}
+
+/// `POST /identity/v1/users/{user_id}/disable`: the account can no longer
+/// sign in.
+async fn disable_user(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(user_id): Path<UserId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_operator()?;
+    let account =
+        accounts::disable_account(&state.pool, user_id, Some(&caller.0.sub), &idempotency_key)
+            .await?;
+    Ok(Json(account))
 }

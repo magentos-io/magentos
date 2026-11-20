@@ -158,3 +158,24 @@ pub async fn seed(pool: &PgPool) -> (Store, Seeded) {
 pub async fn seed_task(store: &Store) -> TaskId {
     seeded(store).await.task
 }
+
+/// An invited account of the identity service named `name`, as its events
+/// describe it.
+pub fn account(name: &str) -> magentos_contracts::AccountResponse {
+    let id = Uuid::new_v4();
+    magentos_contracts::AccountResponse {
+        id: magentos_contracts::UserId(id),
+        mrn: magentos_contracts::Mrn::new("user", id),
+        email: Some(format!("{name}@example.com")),
+        display_name: name.to_owned(),
+        status: magentos_contracts::AccountStatus::Invited,
+        created_at: chrono::Utc::now(),
+        activated_at: None,
+        disabled_at: None,
+    }
+}
+
+/// A user, as the identity service's events create one.
+pub async fn user(store: &Store, name: &str) -> magentos_contracts::UserResponse {
+    store.provision_user(&account(name)).await.unwrap()
+}

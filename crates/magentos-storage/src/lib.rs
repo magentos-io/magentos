@@ -25,10 +25,11 @@ use command::{Audited, Executed, NewEvent, request_hash};
 pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
+    ACCOUNT_DISABLED_EVENT, ACCOUNT_PROVISIONED_EVENT, ACCOUNT_UPDATED_EVENT, AccountResponse,
     AgentId, AgentPrincipal, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod,
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    CreateUserRequest, DeleteResourceResponse, LeaseResponse, OAuthClient, OrganizationId,
+    DeleteResourceResponse, EventEnvelope, LeaseResponse, OAuthClient, OrganizationId,
     OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest,
     RenewTaskRequest, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
     ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
@@ -47,7 +48,7 @@ use uuid::Uuid;
 
 pub(crate) const TASK_LEASE_RESOURCE_TYPE: &str = "task";
 const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";
-const USER_CREATE_SCOPE: &str = "users.create";
+const ACCOUNT_APPLY_OPERATION: &str = "events.apply_account";
 const CONNECTION_CREATE_SCOPE: &str = "connections.create";
 const OAUTH_START_SCOPE: &str = "connections.oauth.start";
 const OAUTH_CONSUME_SCOPE: &str = "connections.oauth.consume";
@@ -511,54 +512,66 @@ impl Store {
         Ok(rows.into_iter().map(OrganizationResponse::from).collect())
     }
 
-    /// Persists a user that can own projects and connections.
-    ///
-    /// Repeating the same key and input returns the original user.
-    pub async fn create_user(
-        &self,
-        request: CreateUserRequest,
-        idempotency_key: &str,
-    ) -> Result<UserResponse, StorageError> {
-        let hash = request_hash(USER_CREATE_SCOPE, &request)?;
-        self.run_command(
-            USER_CREATE_SCOPE,
-            idempotency_key,
-            &hash,
-            201,
-            async |transaction| {
-                let row = sqlx::query_as::<_, UserRow>(
-                    "INSERT INTO users (id, name) VALUES ($1, $2)
-                     RETURNING id, name, created_at",
-                )
-                .bind(Uuid::new_v4())
-                .bind(request.name)
-                .fetch_one(&mut **transaction)
-                .await?;
-                Ok(Executed {
-                    response: row.into(),
-                    events: Vec::new(),
-                })
-            },
+    /// Applies one event of the identity service's accounts, once: the
+    /// user it describes is created or brought up to date. Returns whether it
+    /// changed anything: `false` for a redelivery or an event of no interest.
+    pub async fn apply_account_event(&self, event: &EventEnvelope) -> Result<bool, StorageError> {
+        if !matches!(
+            event.event_type.as_str(),
+            ACCOUNT_PROVISIONED_EVENT | ACCOUNT_UPDATED_EVENT | ACCOUNT_DISABLED_EVENT
+        ) {
+            return Ok(false);
+        }
+        let account: AccountResponse = serde_json::from_value(event.data.clone())
+            .map_err(|error| StorageError::InvalidEvent(error.to_string()))?;
+        let mut transaction = self.begin_change(ACCOUNT_APPLY_OPERATION).await?;
+        let first = sqlx::query(
+            "INSERT INTO consumed_events (source, event_id, event_type) VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING",
         )
-        .await
+        .bind(&event.source)
+        .bind(&event.id)
+        .bind(&event.event_type)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected()
+            == 1;
+        if first {
+            upsert_user(&mut transaction, &account).await?;
+        }
+        transaction.commit().await?;
+        Ok(first)
+    }
+
+    /// Records a user as its account describes it, outside the event flow:
+    /// for tests and tools that stand in for the identity service.
+    pub async fn provision_user(
+        &self,
+        account: &AccountResponse,
+    ) -> Result<UserResponse, StorageError> {
+        let mut transaction = self.begin_change(ACCOUNT_APPLY_OPERATION).await?;
+        upsert_user(&mut transaction, account).await?;
+        transaction.commit().await?;
+        self.get_user(account.id).await
     }
 
     /// Returns a user by its stable identifier.
     pub async fn get_user(&self, user_id: UserId) -> Result<UserResponse, StorageError> {
-        let row =
-            sqlx::query_as::<_, UserRow>("SELECT id, name, created_at FROM users WHERE id = $1")
-                .bind(user_id.0)
-                .fetch_optional(&self.pool)
-                .await?
-                .ok_or(StorageError::UserNotFound)?;
+        let row = sqlx::query_as::<_, UserRow>(&format!(
+            "SELECT {USER_COLUMNS} FROM users WHERE id = $1"
+        ))
+        .bind(user_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::UserNotFound)?;
         Ok(row.into())
     }
 
     /// Lists users oldest first.
     pub async fn list_users(&self, limit: Option<u32>) -> Result<Vec<UserResponse>, StorageError> {
-        let rows = sqlx::query_as::<_, UserRow>(
-            "SELECT id, name, created_at FROM users ORDER BY created_at, id LIMIT $1",
-        )
+        let rows = sqlx::query_as::<_, UserRow>(&format!(
+            "SELECT {USER_COLUMNS} FROM users ORDER BY created_at, id LIMIT $1"
+        ))
         .bind(i64::from(list_limit(limit)))
         .fetch_all(&self.pool)
         .await?;
@@ -2677,6 +2690,9 @@ pub enum StorageError {
     /// PostgreSQL rejected or failed to execute an operation.
     #[error("database operation failed")]
     Database(#[from] sqlx::Error),
+    /// Another service's event did not hold what its type promises.
+    #[error("the event is not valid: {0}")]
+    InvalidEvent(String),
     /// The requested task is absent.
     #[error("task does not exist")]
     TaskNotFound,
@@ -2917,7 +2933,9 @@ impl From<OrganizationRow> for OrganizationResponse {
 pub(crate) struct UserRow {
     id: Uuid,
     name: String,
+    email: Option<String>,
     created_at: DateTime<Utc>,
+    disabled_at: Option<DateTime<Utc>>,
 }
 
 impl From<UserRow> for UserResponse {
@@ -2926,9 +2944,34 @@ impl From<UserRow> for UserResponse {
             id: UserId(row.id),
             mrn: magentos_contracts::Mrn::new("user", row.id),
             name: row.name,
+            email: row.email,
             created_at: row.created_at,
+            disabled_at: row.disabled_at,
         }
     }
+}
+
+pub(crate) const USER_COLUMNS: &str = "id, name, email, created_at, disabled_at";
+
+/// Writes what an account says of its user. Events of one account arrive in
+/// order, so the latest one wins.
+async fn upsert_user(
+    transaction: &mut Transaction<'static, Postgres>,
+    account: &AccountResponse,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO users (id, name, email, created_at, disabled_at) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (id) DO UPDATE
+            SET name = EXCLUDED.name, email = EXCLUDED.email, disabled_at = EXCLUDED.disabled_at",
+    )
+    .bind(account.id.0)
+    .bind(&account.display_name)
+    .bind(&account.email)
+    .bind(account.created_at)
+    .bind(account.disabled_at)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 /// Payload of `io.magentos.repository.connection_changed.v1`.

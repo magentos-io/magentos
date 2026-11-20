@@ -237,16 +237,15 @@ async fn a_resource_filter_streams_only_the_commits_that_touch_it(pool: PgPool) 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_table_filter_streams_only_that_table(pool: PgPool) {
     seed_owner(&pool).await;
-    let app = app(pool);
+    let app = app(pool.clone());
     let mut stream = EventStream::open(&app, "/v1/logs/stream?table=users", None).await;
 
     create_project(&app, "ignored").await;
-    let (status, user) = post(&app, "/v1/users", Some("user"), json!({"name": "ada"})).await;
-    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let user = super::provision_user(&pool, "ada").await;
 
     let event = stream.next().await.unwrap();
     assert_eq!(tables(&event), ["users"]);
-    assert_eq!(event.data["entries"][0]["record_key"], user["id"]);
+    assert_eq!(event.data["entries"][0]["record_key"], user);
 }
 
 #[tokio::test]

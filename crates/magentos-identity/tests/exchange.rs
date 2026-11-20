@@ -355,6 +355,20 @@ async fn the_import_keeps_every_issued_key_working(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "CREATE TABLE control_plane.users (
+             id UUID PRIMARY KEY, name TEXT NOT NULL,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let user = Uuid::new_v4();
+    sqlx::query("INSERT INTO control_plane.users (id, name) VALUES ($1, 'Alice')")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
     let (agent, project) = (Uuid::new_v4(), Uuid::new_v4());
     let key = format!("mag_Abcdefgh_{}", "x".repeat(32));
     sqlx::query("INSERT INTO control_plane.agents (id, project_id) VALUES ($1, $2)")
@@ -384,8 +398,22 @@ async fn the_import_keeps_every_issued_key_working(pool: PgPool) {
     let first = import_control_plane(&pool, source.as_str()).await.unwrap();
     let again = import_control_plane(&pool, source.as_str()).await.unwrap();
 
-    assert_eq!((first.agents, first.keys), (1, 1));
-    assert_eq!((again.agents, again.keys), (1, 0));
+    assert_eq!((first.agents, first.keys, first.users), (1, 1, 1));
+    assert_eq!((again.agents, again.keys, again.users), (1, 0, 0));
+    // The user is an invited account without an email, announced once.
+    let account: (String, Option<String>, String) =
+        sqlx::query_as("SELECT display_name, email, status FROM accounts WHERE user_id = $1")
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(account, ("Alice".to_owned(), None, "invited".to_owned()));
+    let announced: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE aggregate_id = $1")
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(announced, 1);
     let (status, body) = service.exchange(&key).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let claims = service.claims(body["access_token"].as_str().unwrap()).await;

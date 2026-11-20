@@ -56,7 +56,8 @@ async fn import(settings: &IdentitySettings, source: &str) -> ExitCode {
             tracing::info!(
                 agents = imported.agents,
                 keys = imported.keys,
-                "imported the control plane's agents and agent keys"
+                users = imported.users,
+                "imported the control plane's agents, agent keys, and users"
             );
             ExitCode::SUCCESS
         }

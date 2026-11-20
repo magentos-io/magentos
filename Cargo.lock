@@ -2179,6 +2179,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "clap",
+ "futures-util",
  "magentos-contracts",
  "magentos-domain",
  "magentos-providers",

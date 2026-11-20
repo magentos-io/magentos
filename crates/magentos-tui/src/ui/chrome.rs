@@ -388,6 +388,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                         .iter()
                         .map(|kind| match *kind {
                             "repository" => "repository <name> <remote-url> [branch]".to_owned(),
+                            "user" => "user <email> <name>".to_owned(),
                             kind => format!("{kind} <name>"),
                         })
                         .collect::<Vec<_>>()

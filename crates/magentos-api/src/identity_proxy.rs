@@ -38,7 +38,7 @@ pub(crate) async fn forward(State(state): State<AppState>, request: Request) -> 
     };
 
     let response = state
-        .http
+        .identity_http
         .request(parts.method, url)
         .headers(forwarded(&parts.headers))
         .body(body)
@@ -62,10 +62,51 @@ pub(crate) async fn forward(State(state): State<AppState>, request: Request) -> 
     answer
 }
 
+/// The client of forwarded requests. It follows no redirect, so the
+/// browser gets the identity service's own, such as to a provider's sign-in.
+pub(crate) fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("a client without custom TLS always builds")
+}
+
 fn forwarded(headers: &HeaderMap) -> HeaderMap {
     let mut kept = headers.clone();
     for name in &HOP_BY_HOP {
         kept.remove(name);
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    #[tokio::test]
+    async fn a_redirect_is_handed_back_not_followed() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/identity/v1/login/dex"))
+            .respond_with(
+                ResponseTemplate::new(303)
+                    .insert_header("location", "https://idp.example.com/authorize"),
+            )
+            .mount(&server)
+            .await;
+
+        let response = super::client()
+            .get(format!("{}/identity/v1/login/dex", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 303);
+        assert_eq!(
+            response.headers()["location"],
+            "https://idp.example.com/authorize"
+        );
+    }
 }

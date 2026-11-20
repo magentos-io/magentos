@@ -24,6 +24,9 @@ pub(crate) struct AppState {
     pub(crate) authenticator: Arc<Authenticator>,
     /// Where `/identity` is forwarded, when the API fronts the identity service.
     pub(crate) identity_url: Option<Url>,
+    /// Calls the identity service for `/identity`, following no redirect: a
+    /// sign-in's redirects are the browser's to follow.
+    pub(crate) identity_http: reqwest::Client,
     pub(crate) change_feed: ChangeFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
@@ -109,6 +112,7 @@ impl AppState {
             http: reqwest::Client::new(),
             authenticator,
             identity_url: None,
+            identity_http: crate::identity_proxy::client(),
             git_mirrors: None,
             shell_enabled: false,
             oauth_environment: OAuthEnvironment::process(),

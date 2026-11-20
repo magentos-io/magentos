@@ -101,6 +101,33 @@ async fn a_claim_takes_only_due_rows_of_its_destination_and_event_types(pool: Pg
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_claim_of_every_event_takes_all_types_of_its_destination_only(pool: PgPool) {
+    let store = Store::new(pool.clone());
+    let handled = queue(&pool, HANDLED, OutboxDestination::EventBus).await;
+    let other = queue(&pool, OTHER, OutboxDestination::EventBus).await;
+    let integration = queue(&pool, HANDLED, OutboxDestination::Integration).await;
+
+    let claimed = store
+        .claim_every_outbox_event(OutboxDestination::EventBus, 10, VISIBILITY)
+        .await
+        .unwrap();
+    let none = store
+        .claim_every_outbox_event(OutboxDestination::EventBus, 0, VISIBILITY)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        claimed
+            .iter()
+            .map(|delivery| delivery.id.0)
+            .collect::<HashSet<_>>(),
+        HashSet::from([handled, other])
+    );
+    assert!(none.is_empty());
+    assert_eq!(attempts(&pool, integration).await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_claim_without_event_types_or_room_takes_nothing(pool: PgPool) {
     let store = Store::new(pool.clone());
     let id = queue(&pool, HANDLED, OutboxDestination::Integration).await;

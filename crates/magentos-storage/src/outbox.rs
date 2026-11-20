@@ -33,7 +33,8 @@ const LIVE_CLAIM: &str = "id = $1 AND attempts = $2 AND claimed_until > now()
 /// Consumer an outbox row is queued for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum OutboxDestination {
-    /// The durable event bus. Nothing consumes it until NATS is justified.
+    /// The durable event bus: every event, published to NATS JetStream by the
+    /// worker when it is given a NATS server.
     EventBus,
     /// The worker that integrates proposed changes.
     Integration,
@@ -148,7 +149,35 @@ impl Store {
         limit: u32,
         visibility: Duration,
     ) -> Result<Vec<OutboxDelivery>, StorageError> {
-        if event_types.is_empty() || limit == 0 {
+        if event_types.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.claim_due(destination, Some(event_types), limit, visibility)
+            .await
+    }
+
+    /// Claims up to `limit` due rows of `destination`, whatever their event
+    /// type, like [`claim_outbox`](Self::claim_outbox).
+    ///
+    /// For a destination that takes every event, such as the event bus.
+    pub async fn claim_every_outbox_event(
+        &self,
+        destination: OutboxDestination,
+        limit: u32,
+        visibility: Duration,
+    ) -> Result<Vec<OutboxDelivery>, StorageError> {
+        self.claim_due(destination, None, limit, visibility).await
+    }
+
+    /// Claims due rows of `destination`, of `event_types` only when given.
+    async fn claim_due(
+        &self,
+        destination: OutboxDestination,
+        event_types: Option<&[&str]>,
+        limit: u32,
+        visibility: Duration,
+    ) -> Result<Vec<OutboxDelivery>, StorageError> {
+        if limit == 0 {
             return Ok(Vec::new());
         }
         let mut transaction = self.begin_change(OUTBOX_CLAIM_OPERATION).await?;
@@ -158,7 +187,7 @@ impl Store {
                  FROM outbox pending
                  JOIN events event ON event.id = pending.event_id
                  WHERE pending.destination = $1
-                   AND event.event_type = ANY($2)
+                   AND ($2::text[] IS NULL OR event.event_type = ANY($2))
                    AND pending.published_at IS NULL
                    AND pending.dead_lettered_at IS NULL
                    AND pending.next_attempt_at <= now()

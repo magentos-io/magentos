@@ -20,8 +20,9 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use magentos_auth_token::SigningKey;
+use magentos_contracts::{AccountResponse, CreateAccountRequest};
 use magentos_identity::{
-    AppState,
+    AppState, accounts,
     keys::{KeyPolicy, KeyRing},
     login::SignInPolicy,
     providers, router,
@@ -126,6 +127,16 @@ async fn token(
 /// The service, signing in through `provider` as `mock` (invitations only)
 /// and `mock-jit` (creating accounts), with `bootstrap` as administrators.
 async fn service(pool: &PgPool, provider: &MockProvider, bootstrap: &[&str]) -> Router {
+    service_with(pool, provider, bootstrap, false).await
+}
+
+/// [`service`], keeping the operator token working when `recovery` is set.
+async fn service_with(
+    pool: &PgPool,
+    provider: &MockProvider,
+    bootstrap: &[&str],
+    recovery: bool,
+) -> Router {
     let file = std::env::temp_dir().join(format!("providers-{}.toml", uuid::Uuid::new_v4()));
     std::fs::write(
         &file,
@@ -179,7 +190,8 @@ async fn service(pool: &PgPool, provider: &MockProvider, bootstrap: &[&str]) -> 
             Duration::from_secs(300),
             Some(OperatorToken::new(OPERATOR_TOKEN)),
         )
-        .with_sign_in(providers, sign_in),
+        .with_sign_in(providers, sign_in)
+        .with_operator_recovery(recovery),
     )
 }
 
@@ -306,18 +318,15 @@ fn claims(access_token: &str) -> Value {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
 }
 
-async fn invite(app: &Router, email: &str) -> Value {
-    let request = Request::post("/identity/v1/users")
-        .header(header::AUTHORIZATION, format!("Bearer {OPERATOR_TOKEN}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("idempotency-key", format!("invite-{email}"))
-        .body(Body::from(
-            json!({"email": email, "display_name": "Invited"}).to_string(),
-        ))
-        .unwrap();
-    let (status, _, account) = call(app, request).await;
-    assert_eq!(status, StatusCode::CREATED, "{account}");
-    account
+/// Invites `email`, as an administrator would through the routes.
+async fn invite(pool: &PgPool, email: &str) -> AccountResponse {
+    let request = CreateAccountRequest {
+        email: email.to_owned(),
+        display_name: "Invited".to_owned(),
+    };
+    accounts::create_account(pool, &request, None, &format!("invite-{email}"))
+        .await
+        .unwrap()
 }
 
 async fn account(pool: &PgPool, email: &str) -> (String, String) {
@@ -342,7 +351,7 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
         .collect();
     assert_eq!(slugs, ["mock", "mock-jit"]);
 
-    let invited = invite(&app, "alice@example.com").await;
+    let invited = invite(&pool, "alice@example.com").await;
     let back = sign_in_at(
         &app,
         &provider,
@@ -363,7 +372,7 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let access = claims(tokens["access_token"].as_str().unwrap());
     assert_eq!(access["kind"], "user");
-    assert_eq!(access["sub"], invited["mrn"]);
+    assert_eq!(access["sub"], invited.mrn.as_str());
     assert_eq!(access["instance_role"], "member");
     assert_eq!(access["idp"], listed["providers"][0]["id"]);
     let first = tokens["refresh_token"].as_str().unwrap().to_owned();
@@ -410,7 +419,7 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{tokens}");
     assert_eq!(
         claims(tokens["access_token"].as_str().unwrap())["sub"],
-        invited["mrn"]
+        invited.mrn.as_str()
     );
 
     // Logging out ends that session.
@@ -451,7 +460,7 @@ async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
     assert!(refused(&back).contains("no invitation"));
 
     // An invitation is claimed only with an email the provider verified.
-    invite(&app, "dave@example.com").await;
+    invite(&pool, "dave@example.com").await;
     let back = sign_in_at(
         &app,
         &provider,
@@ -515,7 +524,7 @@ async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
 async fn disabling_an_account_ends_its_sessions(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
-    let invited = invite(&app, "frank@example.com").await;
+    let invited = invite(&pool, "frank@example.com").await;
     let back = sign_in_at(
         &app,
         &provider,
@@ -528,16 +537,9 @@ async fn disabling_an_account_ends_its_sessions(pool: PgPool) {
     let (_, tokens) = redeem(&app, &query(&back, "code").unwrap()).await;
     let session = tokens["refresh_token"].as_str().unwrap();
 
-    let request = Request::post(format!(
-        "/identity/v1/users/{}/disable",
-        invited["id"].as_str().unwrap()
-    ))
-    .header(header::AUTHORIZATION, format!("Bearer {OPERATOR_TOKEN}"))
-    .header("idempotency-key", "disable-frank")
-    .body(Body::empty())
-    .unwrap();
-    let (status, _, body) = call(&app, request).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    accounts::disable_account(&pool, invited.id, None, "disable-frank")
+        .await
+        .unwrap();
 
     let (status, _) = refresh(&app, session).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -557,7 +559,7 @@ async fn disabling_an_account_ends_its_sessions(pool: PgPool) {
 async fn a_sign_in_is_bound_to_its_client_and_its_nonce(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
-    invite(&app, "grace@example.com").await;
+    invite(&pool, "grace@example.com").await;
 
     // Codes go only to loopback or the service's own origin.
     for redirect in [
@@ -655,4 +657,88 @@ async fn a_sign_in_is_bound_to_its_client_and_its_nonce(pool: PgPool) {
     );
     let (status, _) = redeem(&app, &code).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "../../migrations/identity")]
+async fn the_operator_token_turns_off_once_people_sign_in(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let exchange = || {
+        form(
+            "/identity/v1/token",
+            &[
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:token-exchange",
+                ),
+                ("subject_token", OPERATOR_TOKEN),
+            ],
+        )
+    };
+
+    let app = service(&pool, &provider, &["root@example.com"]).await;
+    let (status, _, error) = call(&app, exchange()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        error["error_description"]
+            .as_str()
+            .unwrap()
+            .contains("magentos login"),
+        "{error}"
+    );
+    // Nor does it act as a raw credential on the management routes.
+    let request = Request::get("/identity/v1/users")
+        .header(header::AUTHORIZATION, format!("Bearer {OPERATOR_TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = call(&app, request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Administrators who signed in manage accounts instead; members do not.
+    let invite_as = |token: &str| {
+        Request::post("/identity/v1/users")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(
+                "idempotency-key",
+                format!("invite-by-{}", &token[token.len() - 8..]),
+            )
+            .body(Body::from(
+                json!({"email": "henry@example.com", "display_name": "Henry"}).to_string(),
+            ))
+            .unwrap()
+    };
+    let back = sign_in_at(
+        &app,
+        &provider,
+        "mock-jit",
+        "ivy-sub",
+        "ivy@example.com",
+        true,
+    )
+    .await;
+    let (_, member) = redeem(&app, &query(&back, "code").unwrap()).await;
+    let (status, _, _) = call(&app, invite_as(member["access_token"].as_str().unwrap())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let back = sign_in_at(
+        &app,
+        &provider,
+        "mock-jit",
+        "root-sub",
+        "root@example.com",
+        true,
+    )
+    .await;
+    let (_, admin) = redeem(&app, &query(&back, "code").unwrap()).await;
+    let (status, _, account) = call(&app, invite_as(admin["access_token"].as_str().unwrap())).await;
+    assert_eq!(status, StatusCode::CREATED, "{account}");
+
+    // The recovery switch brings it back, marked as such.
+    let app = service_with(&pool, &provider, &[], true).await;
+    let (status, _, tokens) = call(&app, exchange()).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let access = claims(tokens["access_token"].as_str().unwrap());
+    assert_eq!(
+        (&access["kind"], &access["recovery"]),
+        (&json!("operator"), &json!(true))
+    );
 }

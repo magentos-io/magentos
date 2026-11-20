@@ -118,9 +118,43 @@ impl IntoResponse for OAuthError {
     }
 }
 
+/// Whether the operator token works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperatorMode {
+    /// Nobody signs in through a provider yet: the token bootstraps the
+    /// deployment.
+    Bootstrap,
+    /// People sign in through providers: the token is refused.
+    Disabled,
+    /// People sign in through providers, but the recovery switch is on: the
+    /// token works, and every use is logged as an error.
+    Recovery,
+}
+
+impl AppState {
+    /// Whether the operator token works now.
+    pub fn operator_mode(&self) -> OperatorMode {
+        if self.providers.list().is_empty() {
+            OperatorMode::Bootstrap
+        } else if self.operator_recovery {
+            OperatorMode::Recovery
+        } else {
+            OperatorMode::Disabled
+        }
+    }
+
+    fn is_operator_token(&self, credential: &str) -> bool {
+        self.operator_token
+            .as_ref()
+            .is_some_and(|operator| operator.matches(credential))
+    }
+}
+
 /// Who a credential stands for.
 enum Holder {
-    Operator,
+    Operator {
+        recovery: bool,
+    },
     Agent {
         agent_id: Uuid,
         project_id: ProjectId,
@@ -259,6 +293,12 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
         .map(str::trim)
         .filter(|token| !token.is_empty())
         .ok_or_else(|| OAuthError::invalid_request("subject_token is required"))?;
+    if state.operator_mode() == OperatorMode::Disabled && state.is_operator_token(credential) {
+        tracing::warn!("refused the operator token: people sign in through identity providers");
+        return Err(OAuthError::invalid_request(
+            "the operator token is disabled once sign-in is configured: sign in with magentos login",
+        ));
+    }
 
     let claims = claims_for(state, credential)
         .await
@@ -267,7 +307,9 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
             OAuthError::server_error()
         })?
         .ok_or_else(|| OAuthError::invalid_request("the subject token is not valid"))?;
-    if claims.kind == TokenKind::Operator {
+    if claims.recovery {
+        tracing::error!("issued an access token for the operator token, in recovery");
+    } else if claims.kind == TokenKind::Operator {
         tracing::warn!("issued an access token for the operator token");
     }
     let access_token = state
@@ -290,7 +332,8 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
 
 /// The claims an access token for `credential` carries, or `None` when the
 /// credential is not valid: an agent key that is live and whose agent may
-/// act, or the operator token when one is configured.
+/// act, or the operator token when one is configured and works (see
+/// [`OperatorMode`]).
 pub(crate) async fn claims_for(
     state: &AppState,
     credential: &str,
@@ -304,20 +347,20 @@ pub(crate) async fn claims_for(
             },
             None => return Ok(None),
         }
-    } else if state
-        .operator_token
-        .as_ref()
-        .is_some_and(|operator| operator.matches(credential))
-    {
-        Holder::Operator
+    } else if state.is_operator_token(credential) {
+        match state.operator_mode() {
+            OperatorMode::Bootstrap => Holder::Operator { recovery: false },
+            OperatorMode::Recovery => Holder::Operator { recovery: true },
+            OperatorMode::Disabled => return Ok(None),
+        }
     } else {
         return Ok(None);
     };
 
     let ttl = state.access_token_ttl.as_secs();
     let now = Utc::now().timestamp();
-    let (kind, id, project, sid) = match holder {
-        Holder::Operator => (TokenKind::Operator, None, None, None),
+    let (kind, id, project, sid, recovery) = match holder {
+        Holder::Operator { recovery } => (TokenKind::Operator, None, None, None, recovery),
         Holder::Agent {
             agent_id,
             project_id,
@@ -327,6 +370,7 @@ pub(crate) async fn claims_for(
             Some(agent_id),
             Some(project_id),
             Some(key_id),
+            false,
         ),
     };
     Ok(Some(AccessClaims {
@@ -340,7 +384,7 @@ pub(crate) async fn claims_for(
         sid,
         project,
         idp: None,
-        recovery: false,
+        recovery,
         instance_role: None,
     }))
 }

@@ -88,7 +88,13 @@ curl -s http://127.0.0.1:8085/identity/v1/token \
   and `project` its project, while the key is neither revoked nor expired and
   its agent is neither disabled nor deleted.
 - The **operator token** (`MAGENTOS_OPERATOR_TOKEN`) gives an operator token,
-  logged as a warning each time. It is a bootstrap credential: SSO replaces it.
+  logged as a warning each time. It is a bootstrap credential: once an
+  [identity provider](#signing-in) is configured it is refused, with
+  `the operator token is disabled once sign-in is configured`, and
+  administrators who signed in take its place. To recover access when
+  sign-in is broken, set `MAGENTOS_OPERATOR_TOKEN_RECOVERY=true` and restart:
+  the token works again, each use is logged as an error, and its access
+  tokens carry `"recovery": true`. Turn it off once access is back.
 - Anything else is refused with `400 {"error": "invalid_request"}`, as OAuth
   clients expect. `magentos-client` exchanges and refreshes for you.
 
@@ -224,7 +230,8 @@ Which account a sign-in reaches:
 
 People whose email is in `MAGENTOS_BOOTSTRAP_ADMIN_EMAILS` become
 administrators (`instance_role` `admin`) when they sign in; everyone else is a
-`member`. Each change to an account is sent to the control plane as an event.
+`member`. Administrators may do what the operator token did, including
+inviting people and managing agent keys. Each change to an account is sent to the control plane as an event.
 
 ## Database
 
@@ -249,7 +256,8 @@ Everything is read from the environment at startup.
 | `MAGENTOS_IDENTITY_SECRET_KEY` | required | Base64-encoded 32-byte root key that seals private keys: `openssl rand -base64 32` |
 | `MAGENTOS_IDENTITY_SECRET_KEY_VERSION` | `v1` | Version recorded with what that key sealed |
 | `MAGENTOS_IDENTITY_PUBLIC_URL` | required | The base URL clients reach `/identity` at; the tokens' `iss` is `<this>/identity` |
-| `MAGENTOS_OPERATOR_TOKEN` | unset | Bootstrap credential of at least 32 characters, exchanged for operator tokens |
+| `MAGENTOS_OPERATOR_TOKEN` | unset | Bootstrap credential of at least 32 characters, exchanged for operator tokens until an identity provider is configured |
+| `MAGENTOS_OPERATOR_TOKEN_RECOVERY` | `false` | `true` keeps the operator token working despite sign-in, to recover access |
 | `MAGENTOS_NATS_URL` | unset | NATS server of the control plane's events; unset, new agents get no key |
 | `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | JetStream stream of those events |
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-identity` | Durable consumer name, shared by the replicas of one deployment |

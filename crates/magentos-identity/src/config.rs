@@ -29,6 +29,9 @@ pub const BIND_ADDRESS_VARIABLE: &str = "MAGENTOS_IDENTITY_BIND_ADDRESS";
 pub const PUBLIC_URL_VARIABLE: &str = "MAGENTOS_IDENTITY_PUBLIC_URL";
 /// Variable holding the bootstrap operator token, if any.
 pub const OPERATOR_TOKEN_VARIABLE: &str = "MAGENTOS_OPERATOR_TOKEN";
+/// Variable that, set to `true`, keeps the operator token working once
+/// people sign in through providers. For recovering access only.
+pub const OPERATOR_TOKEN_RECOVERY_VARIABLE: &str = "MAGENTOS_OPERATOR_TOKEN_RECOVERY";
 /// Variable holding the NATS URL of the control plane's events.
 pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
 /// Variable holding the JetStream stream of those events.
@@ -97,6 +100,9 @@ pub struct IdentitySettings {
     pub issuer: Url,
     /// The bootstrap operator token, if one is configured.
     pub operator_token: Option<OperatorToken>,
+    /// Whether the operator token works once people sign in through
+    /// providers.
+    pub operator_recovery: bool,
     /// Where the control plane's events come from; without them the service
     /// knows only the agents imported or already recorded.
     pub events: Option<EventSettings>,
@@ -164,6 +170,16 @@ impl IdentitySettings {
                 return Err(invalid(
                     OPERATOR_TOKEN_VARIABLE,
                     "must be at least 32 characters",
+                ));
+            }
+        };
+        let operator_recovery = match text(OPERATOR_TOKEN_RECOVERY_VARIABLE).as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => {
+                return Err(invalid(
+                    OPERATOR_TOKEN_RECOVERY_VARIABLE,
+                    "must be true or false",
                 ));
             }
         };
@@ -254,6 +270,7 @@ impl IdentitySettings {
             bind_address,
             issuer,
             operator_token,
+            operator_recovery,
             events,
             access_token_ttl: Duration::from_secs(ttl),
             key_rotation: Duration::from_secs(rotation_days.saturating_mul(SECONDS_PER_DAY)),
@@ -273,8 +290,8 @@ mod tests {
     use super::{
         ACCESS_TOKEN_TTL_VARIABLE, BOOTSTRAP_ADMINS_VARIABLE, CONSOLE_URL_VARIABLE, ConfigError,
         DATABASE_URL_VARIABLE, IdentitySettings, KEY_ROTATION_VARIABLE, NATS_URL_VARIABLE,
-        OPERATOR_TOKEN_VARIABLE, PUBLIC_URL_VARIABLE, SECRET_KEY_VARIABLE,
-        SESSION_IDLE_TIMEOUT_VARIABLE, SESSION_MAX_LIFETIME_VARIABLE,
+        OPERATOR_TOKEN_RECOVERY_VARIABLE, OPERATOR_TOKEN_VARIABLE, PUBLIC_URL_VARIABLE,
+        SECRET_KEY_VARIABLE, SESSION_IDLE_TIMEOUT_VARIABLE, SESSION_MAX_LIFETIME_VARIABLE,
     };
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -373,6 +390,7 @@ mod tests {
             (ACCESS_TOKEN_TTL_VARIABLE, "soon"),
             (KEY_ROTATION_VARIABLE, "0"),
             (OPERATOR_TOKEN_VARIABLE, "too-short"),
+            (OPERATOR_TOKEN_RECOVERY_VARIABLE, "yes"),
             (BOOTSTRAP_ADMINS_VARIABLE, "alice@example.com,not-an-email"),
             (CONSOLE_URL_VARIABLE, "ftp://console.example.com"),
             (SESSION_IDLE_TIMEOUT_VARIABLE, "0"),

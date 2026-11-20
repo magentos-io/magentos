@@ -13,7 +13,7 @@ use axum::{
 };
 use jsonwebtoken::jwk::JwkSet;
 use magentos_auth_token::{
-    AccessClaims, AccessTokenVerifier, JWKS_PATH, KeySource, TokenKind, VerifyError,
+    AccessClaims, AccessTokenVerifier, InstanceRole, JWKS_PATH, KeySource, TokenKind, VerifyError,
     is_access_token,
 };
 use magentos_contracts::{
@@ -55,6 +55,9 @@ pub struct AppState {
     pub access_token_ttl: Duration,
     /// The operator token, when one is configured.
     pub operator_token: Option<OperatorToken>,
+    /// Whether the operator token still works once people sign in through
+    /// providers: the recovery switch.
+    pub operator_recovery: bool,
     /// The identity providers people sign in through.
     pub providers: Arc<Providers>,
     /// Where sign-ins may send codes, who administers, and session lengths.
@@ -92,9 +95,17 @@ impl AppState {
             issuer,
             access_token_ttl,
             operator_token,
+            operator_recovery: false,
             providers: Arc::new(Providers::none()),
             sign_in,
         }
+    }
+
+    /// The same state, accepting the operator token even once people sign in
+    /// through providers when `recovery` is set.
+    pub fn with_operator_recovery(mut self, recovery: bool) -> Self {
+        self.operator_recovery = recovery;
+        self
     }
 
     /// The same state, signing people in through `providers` under `policy`.
@@ -195,15 +206,21 @@ impl FromRequestParts<AppState> for Caller {
 }
 
 impl Caller {
-    /// Only the operator manages agent keys and accounts for now;
-    /// organization admins will, within their organizations, once roles
-    /// exist.
-    fn require_operator(&self) -> Result<(), IdentityError> {
-        match self.0.kind {
-            TokenKind::Operator => Ok(()),
-            TokenKind::User | TokenKind::Agent => Err(IdentityError::Forbidden(
-                "this operation requires the operator".to_owned(),
-            )),
+    /// Only the operator and administrators manage agent keys and accounts
+    /// for now; organization admins will, within their organizations, once
+    /// roles exist.
+    fn require_administrator(&self) -> Result<(), IdentityError> {
+        let administers = match self.0.kind {
+            TokenKind::Operator => true,
+            TokenKind::User => self.0.instance_role == Some(InstanceRole::Admin),
+            TokenKind::Agent => false,
+        };
+        if administers {
+            Ok(())
+        } else {
+            Err(IdentityError::Forbidden(
+                "this operation requires the operator or an administrator".to_owned(),
+            ))
         }
     }
 }
@@ -246,7 +263,7 @@ async fn issue_agent_token(
     IdempotencyKey(idempotency_key): IdempotencyKey,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     let request = if body.iter().all(u8::is_ascii_whitespace) {
         IssueAgentTokenRequest::default()
     } else {
@@ -270,7 +287,7 @@ async fn list_agent_tokens(
     caller: Caller,
     Path(agent_id): Path<AgentId>,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     Ok(Json(ListAgentTokensResponse {
         tokens: agents::list_keys(&state.pool, agent_id).await?,
     }))
@@ -284,7 +301,7 @@ async fn revoke_agent_token(
     Path(token_id): Path<AgentTokenId>,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     Ok(Json(
         agents::revoke_key(&state.pool, token_id, Some(&caller.0.sub), &idempotency_key).await?,
     ))
@@ -297,7 +314,7 @@ async fn create_user(
     IdempotencyKey(idempotency_key): IdempotencyKey,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     let request: CreateAccountRequest = parse(&body)?;
     let account =
         accounts::create_account(&state.pool, &request, Some(&caller.0.sub), &idempotency_key)
@@ -310,7 +327,7 @@ async fn list_users(
     State(state): State<AppState>,
     caller: Caller,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     Ok(Json(ListAccountsResponse {
         accounts: accounts::list_accounts(&state.pool).await?,
     }))
@@ -322,7 +339,7 @@ async fn get_user(
     caller: Caller,
     Path(user_id): Path<UserId>,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     let account = accounts::get_account(&state.pool, user_id)
         .await?
         .ok_or(AccountError::NotFound)?;
@@ -337,7 +354,7 @@ async fn update_user(
     IdempotencyKey(idempotency_key): IdempotencyKey,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     let request: UpdateAccountRequest = parse(&body)?;
     let account = accounts::update_account(
         &state.pool,
@@ -358,7 +375,7 @@ async fn disable_user(
     Path(user_id): Path<UserId>,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, IdentityError> {
-    caller.require_operator()?;
+    caller.require_administrator()?;
     let account =
         accounts::disable_account(&state.pool, user_id, Some(&caller.0.sub), &idempotency_key)
             .await?;

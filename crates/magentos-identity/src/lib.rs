@@ -105,9 +105,6 @@ pub async fn run(
             None
         }
     };
-    if settings.operator_token.is_some() {
-        tracing::warn!("the operator token is enabled: it exchanges for operator access tokens");
-    }
 
     let providers = providers::load(&pool, settings.providers_file.as_deref(), |variable| {
         std::env::var(variable).ok()
@@ -115,6 +112,23 @@ pub async fn run(
     .await?;
     for provider in providers.list() {
         tracing::info!(provider = %provider.slug, issuer = %provider.config.issuer, "sign-in enabled");
+    }
+    match (
+        settings.operator_token.is_some(),
+        providers.list().is_empty(),
+        settings.operator_recovery,
+    ) {
+        (false, _, _) => {}
+        (true, true, _) => {
+            tracing::warn!("the operator token is enabled until an identity provider is configured")
+        }
+        (true, false, false) => tracing::info!(
+            "the operator token is disabled: people sign in through identity providers"
+        ),
+        (true, false, true) => tracing::error!(
+            "MAGENTOS_OPERATOR_TOKEN_RECOVERY is on: the operator token works despite sign-in; \
+             turn it off once access is recovered"
+        ),
     }
 
     let state = AppState::new(
@@ -124,7 +138,8 @@ pub async fn run(
         settings.access_token_ttl,
         settings.operator_token.clone(),
     )
-    .with_sign_in(providers, login::SignInPolicy::from_settings(&settings));
+    .with_sign_in(providers, login::SignInPolicy::from_settings(&settings))
+    .with_operator_recovery(settings.operator_recovery);
     let app = router(state).layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
     tracing::info!(

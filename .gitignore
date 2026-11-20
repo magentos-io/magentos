@@ -10,3 +10,4 @@ web/dist
 
 # Personal Claude Code settings; .claude/settings.json is shared.
 .claude/settings.local.json
+lcov.info

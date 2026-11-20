@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     ACCESS_TOKEN_AUDIENCE, AccessClaims, AccessTokenVerifier, Authenticator, CredentialExchange,
-    ExchangeError, ExchangedToken, KeySource, SigningKey, TokenKind, VerifyError,
+    ExchangeError, ExchangedToken, InstanceRole, KeySource, SigningKey, TokenKind, VerifyError,
 };
 
 /// The `iss` of a test issuer's tokens.
@@ -80,12 +80,27 @@ impl TestIssuer {
         self.sign(TokenKind::Agent, Some(agent), Some(project))
     }
 
-    /// An access token of `user`.
+    /// An access token of `user`, a member who only reads.
     pub fn user_token(&self, user: Uuid) -> String {
-        self.sign(TokenKind::User, Some(user), None)
+        self.sign_as(TokenKind::User, Some(user), None, None)
+    }
+
+    /// An access token of `user`, an instance administrator.
+    pub fn admin_token(&self, user: Uuid) -> String {
+        self.sign_as(TokenKind::User, Some(user), None, Some(InstanceRole::Admin))
     }
 
     fn sign(&self, kind: TokenKind, id: Option<Uuid>, project: Option<ProjectId>) -> String {
+        self.sign_as(kind, id, project, None)
+    }
+
+    fn sign_as(
+        &self,
+        kind: TokenKind,
+        id: Option<Uuid>,
+        project: Option<ProjectId>,
+        instance_role: Option<InstanceRole>,
+    ) -> String {
         let now = Utc::now().timestamp();
         self.key
             .sign(&AccessClaims {
@@ -100,6 +115,7 @@ impl TestIssuer {
                 project,
                 idp: None,
                 recovery: false,
+                instance_role,
             })
             .expect("a test token always signs")
     }

@@ -103,7 +103,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           onClick={() => void navigate({ to: "/settings" })}
           className="size-8 flex-none cursor-pointer rounded-full border border-border-strong bg-surface-2 font-[inherit] text-[11px] font-semibold text-soft"
         >
-          {workspace.isOperator ? "OP" : "AG"}
+          {{ operator: "OP", agent: "AG", user: "US", worker: "WK" }[workspace.me.principal.kind]}
         </button>
       </header>
 
@@ -128,8 +128,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function ProjectPicker() {
-  const { projects, projectId, setProject, isOperator, project } = useWorkspace();
-  if (!isOperator) {
+  const { projects, projectId, setProject, readsCatalog, project } = useWorkspace();
+  if (!readsCatalog) {
     return <span className="text-xs text-muted-foreground">agent project</span>;
   }
   if (projects.length <= 1) {

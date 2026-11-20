@@ -19,6 +19,16 @@ pub enum TokenKind {
     Operator,
 }
 
+/// What a user may do across the deployment, before any organization role.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceRole {
+    /// May do everything the operator token may.
+    Admin,
+    /// Reads only, until organization roles grant more.
+    Member,
+}
+
 impl TokenKind {
     /// Resource kind of `sub`.
     fn resource(self) -> &'static str {
@@ -60,6 +70,9 @@ pub struct AccessClaims {
     /// Issued under the operator token's recovery switch, while SSO is on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovery: bool,
+    /// A user's role across the deployment; absent means member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_role: Option<InstanceRole>,
 }
 
 impl AccessClaims {
@@ -102,6 +115,7 @@ mod tests {
             project: None,
             idp: None,
             recovery: false,
+            instance_role: None,
         }
     }
 

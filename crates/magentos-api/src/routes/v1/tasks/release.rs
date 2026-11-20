@@ -6,7 +6,9 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use magentos_contracts::{Principal, ReleaseTaskRequest, TaskId, validate_lease_epoch};
+use magentos_contracts::{
+    Principal, ReleaseTaskRequest, TaskId, UserPrincipal, validate_lease_epoch,
+};
 
 use crate::{
     auth::Caller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
@@ -31,15 +33,15 @@ pub(crate) async fn handler(
                 .release_task(task_id, agent, request, &idempotency_key)
                 .await?
         }
-        Principal::Operator => {
+        Principal::Operator | Principal::User(UserPrincipal { admin: true, .. }) => {
             state
                 .store
                 .release_task_as_operator(task_id, request, &idempotency_key)
                 .await?
         }
-        Principal::Worker => {
+        Principal::Worker | Principal::User(_) => {
             return Err(ApiError::Forbidden(
-                "the worker does not release leases".into(),
+                "only the lease holder or an administrator releases a lease".into(),
             ));
         }
     };

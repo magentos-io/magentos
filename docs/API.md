@@ -298,6 +298,14 @@ There are two kinds of credential:
   reported as `404 NOT_FOUND`, as if it did not exist. Agents usually reach
   these routes through the [MCP server](MCP.md).
 
+A **user** signed in through an identity provider sends the access token the
+identity service gave them (see [Identity](IDENTITY.md)). What they change is
+recorded under their own id, as actor kind `user`. Until organization roles
+arrive, a user whose token carries `instance_role: admin` may do everything the
+operator token may, including releasing any lease and using the web shell;
+any other user is a **member**, who reads tasks, changes, code, and the
+catalog (`GET` routes only) and changes nothing.
+
 The agent is the token: next, claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
 outdated client fails instead of acting as someone else. The agent becomes the
@@ -310,7 +318,7 @@ the exception: the operator may release a stuck lease (see
 |---|---|
 | No `Authorization` header, a header that is not `Bearer <token>`, an access token that is expired or not signed by the identity service, or a credential it refuses (unknown, revoked, or expired, or of a disabled agent) | `401 UNAUTHENTICATED` |
 | An agent token on any other route | `403 FORBIDDEN` |
-| A user access token (until user accounts arrive) | `403 FORBIDDEN` |
+| A member's access token on a route that changes something, or on the change log, dead letters, reports, or connections | `403 FORBIDDEN` |
 | A credential the identity service could not be asked about | `503 IDENTITY_UNAVAILABLE`, retryable, with `Retry-After` |
 
 A revoked key or a disabled agent can no longer be exchanged, but an access
@@ -330,12 +338,15 @@ the operations it would be allowed, instead of finding out from a `403`:
 }
 ```
 
-| Capability | Operator | Agent |
-|---|---|---|
-| `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
-| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.code.read` | yes | no |
-| `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
-| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no |
+| Capability | Operator or administrator | Agent | Member |
+|---|---|---|---|
+| `io.magentos.task.read`, `io.magentos.change.read` | yes | its project | yes |
+| `io.magentos.code.read` | yes | no | yes |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no | no |
+| `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes | no |
+| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no | no |
+
+A user's `principal` is `{"kind": "user", "user_id": "…", "admin": true}`.
 
 The list is advice for user interfaces; every route still checks the token
 itself. A capability a client does not know should be ignored.

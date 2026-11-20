@@ -37,6 +37,8 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, chrome: &Chrome, theme: 
         Some(Principal::Operator) => "operator".to_owned(),
         Some(Principal::Agent(_)) => "agent token".to_owned(),
         Some(Principal::Worker) => "worker".to_owned(),
+        Some(Principal::User(user)) if user.admin => "admin".to_owned(),
+        Some(Principal::User(_)) => "member".to_owned(),
         None => "…".to_owned(),
     };
     let (dot, live, style) = match &app.stream {

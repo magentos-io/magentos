@@ -1089,3 +1089,74 @@ async fn identity_routes_are_forwarded_unchanged(pool: PgPool) {
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["error"], "unsupported_grant_type");
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_administrator_acts_as_themselves(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool.clone());
+    let user = Uuid::new_v4();
+    let admin = crate::routes::test_identity().admin_token(user);
+
+    let (status, project) = post_as(&app, &admin, "/v1/projects", "p", project_body("app")).await;
+    assert_eq!(status, StatusCode::CREATED, "{project}");
+
+    // The change log names the user, not an anonymous operator.
+    let (actor_kind, actor): (Option<String>, Option<Uuid>) = sqlx::query_as(
+        "SELECT actor_kind, actor::uuid FROM change_log WHERE table_name = 'projects' LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((actor_kind.as_deref(), actor), (Some("user"), Some(user)));
+
+    let (status, me) = get_as(&app, &admin, "/v1/me").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        me["principal"],
+        json!({"kind": "user", "user_id": user, "admin": true})
+    );
+    assert!(
+        me["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("io.magentos.catalog.manage"))
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_member_only_reads(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (status, _) = post(&app, "/v1/projects", Some("p"), project_body("app")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let member = crate::routes::test_identity().user_token(Uuid::new_v4());
+
+    let (status, projects) = get_as(&app, &member, "/v1/projects").await;
+    assert_eq!(status, StatusCode::OK, "{projects}");
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+    for path in ["/v1/logs", "/v1/dead-letters", "/v1/connections"] {
+        let (status, _) = get_as(&app, &member, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (status, error) = post_as(&app, &member, "/v1/projects", "q", project_body("x")).await;
+    assert_eq!(
+        (status, error["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("FORBIDDEN"))
+    );
+
+    let (_, me) = get_as(&app, &member, "/v1/me").await;
+    let capabilities: Vec<&str> = me["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        capabilities,
+        [
+            "io.magentos.task.read",
+            "io.magentos.change.read",
+            "io.magentos.code.read"
+        ]
+    );
+}

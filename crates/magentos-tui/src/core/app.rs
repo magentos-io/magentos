@@ -7,9 +7,8 @@ use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
     ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse, DeadLetterResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, Principal,
-    RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue,
-    capability,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, RepositoryId,
+    ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue, capability,
 };
 use magentos_contracts::{
     ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
@@ -527,6 +526,15 @@ impl App {
             .map_or_else(|| short_id(id.0), |agent| agent.name.clone())
     }
 
+    /// How the console names user `id`: their name, or their short ID until
+    /// the catalog is read.
+    pub fn user_name(&self, id: magentos_contracts::UserId) -> String {
+        self.store
+            .catalog()
+            .and_then(|catalog| catalog.user(id))
+            .map_or_else(|| short_id(id.0), |user| user.name.clone())
+    }
+
     /// The task agent `id` holds a lease on, among the tasks read.
     pub fn held_by(&self, id: AgentId) -> Option<&TaskListItem> {
         let loaded = self.loaded_tasks().map(|pages| pages.tasks.as_slice());
@@ -819,12 +827,10 @@ impl App {
         None
     }
 
-    /// Whether the token is the operator's, which reads the reports.
+    /// Whether the token may do what the operator may, such as read the
+    /// reports: the operator token or an administrator's.
     pub fn is_operator(&self) -> bool {
-        matches!(
-            self.store.me().map(|me| me.principal),
-            Some(Principal::Operator)
-        )
+        self.store.me().is_some_and(|me| me.principal.administers())
     }
 
     /// The repository a new task goes to: the one in scope, or the only one

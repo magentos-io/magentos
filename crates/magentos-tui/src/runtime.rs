@@ -15,7 +15,7 @@ use magentos_client::{
 };
 use magentos_contracts::{
     ChangeLogStreamQuery, CompleteOAuthConnectionRequest, ConnectionOwner, ConnectionProvider,
-    ConnectionResponse, OAuthClient, PollDeviceAuthorizationRequest, Principal,
+    ConnectionResponse, OAuthClient, PollDeviceAuthorizationRequest,
     StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
 };
 use ratatui::DefaultTerminal;
@@ -37,9 +37,12 @@ use crate::{
 /// Why the console could not start or had to stop.
 #[derive(Debug, Error)]
 pub enum TuiError {
-    /// The token is an agent's; the change log stream and operator actions
-    /// need the operator token.
-    #[error("the console needs the operator token; MAGENTOS_TOKEN holds an agent token")]
+    /// The token is an agent's or a member's; the change log stream and
+    /// operator actions need the operator or an administrator.
+    #[error(
+        "the console needs the operator token or an administrator's sign-in; \
+         MAGENTOS_TOKEN holds an agent's or a member's"
+    )]
     NotOperator,
     /// The API refused or could not answer the first request.
     #[error("the Magentos API refused the console: {0}")]
@@ -55,7 +58,7 @@ pub enum TuiError {
 /// or URL prints as a plain error.
 pub async fn run(api: ApiClient) -> Result<(), TuiError> {
     let me = api.me().await?;
-    if !matches!(me.principal, Principal::Operator) {
+    if !me.principal.administers() {
         return Err(TuiError::NotOperator);
     }
     let chrome = Chrome {

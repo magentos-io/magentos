@@ -84,7 +84,9 @@ export function describeCommit(
         ? "worker"
         : actorKind === "operator"
           ? "operator"
-          : "manual SQL";
+          : actorKind === "user"
+            ? "user"
+            : "manual SQL";
   return { text, actor: `${operation ?? first?.table ?? "?"} · ${who}`, actorKind };
 }
 
@@ -92,4 +94,5 @@ export const ACTOR_COLORS: Record<string, string> = {
   agent: "var(--status-claimed)",
   worker: "var(--muted-foreground)",
   operator: "var(--status-validating)",
+  user: "var(--status-validating)",
 };

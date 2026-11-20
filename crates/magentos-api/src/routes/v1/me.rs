@@ -5,25 +5,26 @@ use magentos_contracts::{MeResponse, Principal, capability};
 
 use crate::{auth::Caller, state::AppState};
 
-/// Each capability and whether the operator and an agent have it. It mirrors
-/// the route policy and the handlers' own checks.
-const CAPABILITIES: [(&str, bool, bool); 16] = [
-    (capability::TASK_READ, true, true),
-    (capability::TASK_CREATE, true, false),
-    (capability::TASK_DELETE, true, false),
-    (capability::TASK_LEASE, false, true),
-    (capability::TASK_RELEASE_OWN, false, true),
-    (capability::TASK_RELEASE_ANY, true, false),
-    (capability::CHANGE_READ, true, true),
-    (capability::CODE_READ, true, false),
-    (capability::CHANGE_PROPOSE, false, true),
-    (capability::CHANGE_REVIEW, true, false),
-    (capability::TAG_WRITE, true, false),
-    (capability::AGENT_MANAGE, true, false),
-    (capability::LOG_READ, true, false),
-    (capability::TASK_REQUEUE, true, false),
-    (capability::DELIVERY_MANAGE, true, false),
-    (capability::CATALOG_MANAGE, true, false),
+/// Each capability and whether the operator (or an administrator), an agent,
+/// and a member have it. It mirrors the route policy and the handlers' own
+/// checks.
+const CAPABILITIES: [(&str, bool, bool, bool); 16] = [
+    (capability::TASK_READ, true, true, true),
+    (capability::TASK_CREATE, true, false, false),
+    (capability::TASK_DELETE, true, false, false),
+    (capability::TASK_LEASE, false, true, false),
+    (capability::TASK_RELEASE_OWN, false, true, false),
+    (capability::TASK_RELEASE_ANY, true, false, false),
+    (capability::CHANGE_READ, true, true, true),
+    (capability::CODE_READ, true, false, true),
+    (capability::CHANGE_PROPOSE, false, true, false),
+    (capability::CHANGE_REVIEW, true, false, false),
+    (capability::TAG_WRITE, true, false, false),
+    (capability::AGENT_MANAGE, true, false, false),
+    (capability::LOG_READ, true, false, false),
+    (capability::TASK_REQUEUE, true, false, false),
+    (capability::DELIVERY_MANAGE, true, false, false),
+    (capability::CATALOG_MANAGE, true, false, false),
 ];
 
 /// Describes the caller, so a client can adapt to what it may do.
@@ -38,19 +39,19 @@ pub(crate) async fn handler(
     })
 }
 
-/// The web shell is the operator's, and only when the deployment offers it:
-/// agents are untrusted and never get a shell.
+/// The web shell is the operator's and administrators', and only when the
+/// deployment offers it: agents are untrusted and never get a shell.
 fn capabilities(principal: &Principal, shell_enabled: bool) -> Vec<String> {
-    let shell = (shell_enabled && matches!(principal, Principal::Operator))
-        .then_some(capability::SHELL_USE);
+    let shell = (shell_enabled && principal.administers()).then_some(capability::SHELL_USE);
     CAPABILITIES
         .iter()
-        .filter(|(_, operator, agent)| match principal {
-            Principal::Operator => *operator,
+        .filter(|(_, operator, agent, member)| match principal {
             Principal::Agent(_) => *agent,
             Principal::Worker => false,
+            Principal::User(user) if !user.admin => *member,
+            Principal::Operator | Principal::User(_) => *operator,
         })
-        .map(|(name, _, _)| *name)
+        .map(|(name, _, _, _)| *name)
         .chain(shell)
         .map(ToOwned::to_owned)
         .collect()

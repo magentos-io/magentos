@@ -27,6 +27,8 @@ pub enum ActorKind {
     Agent,
     /// The background worker.
     Worker,
+    /// A person signed in through an identity provider.
+    User,
 }
 
 impl ActorKind {
@@ -36,6 +38,7 @@ impl ActorKind {
             Self::Operator => "operator",
             Self::Agent => "agent",
             Self::Worker => "worker",
+            Self::User => "user",
         }
     }
 
@@ -45,6 +48,7 @@ impl ActorKind {
             "operator" => Some(Self::Operator),
             "agent" => Some(Self::Agent),
             "worker" => Some(Self::Worker),
+            "user" => Some(Self::User),
             _ => None,
         }
     }
@@ -73,6 +77,19 @@ pub enum Principal {
     Agent(AgentPrincipal),
     /// The background worker.
     Worker,
+    /// A person signed in through an identity provider.
+    User(UserPrincipal),
+}
+
+/// A signed-in person, and whether they administer the deployment.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct UserPrincipal {
+    /// The user, recorded as the actor of what they change.
+    pub user_id: UserId,
+    /// An instance administrator may do what the operator token may; other
+    /// users only read, until organization roles say more.
+    pub admin: bool,
 }
 
 impl Principal {
@@ -82,23 +99,36 @@ impl Principal {
             Self::Operator => ActorKind::Operator,
             Self::Agent(_) => ActorKind::Agent,
             Self::Worker => ActorKind::Worker,
+            Self::User(_) => ActorKind::User,
         }
     }
 
-    /// Identifier recorded as the change log's `actor`: the agent. The
-    /// operator and the worker have none.
+    /// Identifier recorded as the change log's `actor`: the agent or the
+    /// user. The operator and the worker have none.
     pub fn actor_id(&self) -> Option<uuid::Uuid> {
         match self {
             Self::Agent(agent) => Some(agent.agent_id.0),
+            Self::User(user) => Some(user.user_id.0),
             Self::Operator | Self::Worker => None,
         }
     }
 
-    /// The user acting, recorded on audit events. Only an authenticated user
-    /// has one: the operator token, an agent, and the worker name no user.
+    /// The user acting, recorded on audit events. Only a signed-in user has
+    /// one: the operator token, an agent, and the worker name no user.
     pub fn acting_user(&self) -> Option<UserId> {
         match self {
+            Self::User(user) => Some(user.user_id),
             Self::Operator | Self::Agent(_) | Self::Worker => None,
+        }
+    }
+
+    /// Whether the caller may do what the operator may: the operator token,
+    /// or a user who administers the deployment.
+    pub fn administers(&self) -> bool {
+        match self {
+            Self::Operator => true,
+            Self::User(user) => user.admin,
+            Self::Agent(_) | Self::Worker => false,
         }
     }
 
@@ -111,6 +141,7 @@ impl Principal {
             Self::Operator => "operator".to_owned(),
             Self::Agent(agent) => format!("agent:{}", agent.agent_id.0),
             Self::Worker => "worker".to_owned(),
+            Self::User(user) => format!("user:{}", user.user_id.0),
         }
     }
 }

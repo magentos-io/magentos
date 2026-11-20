@@ -226,5 +226,6 @@ pub(crate) async fn claims_for(
         project,
         idp: None,
         recovery: false,
+        instance_role: None,
     }))
 }

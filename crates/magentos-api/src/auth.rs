@@ -15,8 +15,8 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use magentos_auth_token::{AccessClaims, AuthenticateError, TokenKind};
-use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId};
+use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
+use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId, UserPrincipal};
 use magentos_storage::{ChangeContext, with_change_context};
 
 use crate::{error::ApiError, state::AppState};
@@ -39,9 +39,15 @@ pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
                 "the agent access token names no agent or project".into(),
             )),
         },
-        TokenKind::User => Err(ApiError::Forbidden(
-            "user access tokens are not accepted yet".into(),
-        )),
+        TokenKind::User => claims
+            .subject_id()
+            .map(|user_id| {
+                Principal::User(UserPrincipal {
+                    user_id: UserId(user_id),
+                    admin: claims.instance_role == Some(InstanceRole::Admin),
+                })
+            })
+            .ok_or_else(|| ApiError::Unauthenticated("the user access token names no user".into())),
     }
 }
 
@@ -77,6 +83,43 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
     )
 }
 
+/// Routes a user who does not administer the deployment may call: reading
+/// tasks, changes, code, and the catalog. The change log, dead letters,
+/// reports, and connections stay with administrators, as does every change.
+/// Organization roles will widen this.
+pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
+    let route = route.strip_prefix("/v1").unwrap_or(route);
+    method == Method::GET
+        && matches!(
+            route,
+            "/me"
+                | "/tasks"
+                | "/tasks/{task_id}"
+                | "/changes"
+                | "/changes/{change_id}"
+                | "/changes/{change_id}/integration"
+                | "/changes/{change_id}/diff"
+                | "/dependencies"
+                | "/organizations"
+                | "/organizations/{organization_id}"
+                | "/users"
+                | "/users/{user_id}"
+                | "/groups"
+                | "/groups/{group_id}"
+                | "/groups/{group_id}/members"
+                | "/projects"
+                | "/projects/{project_id}"
+                | "/projects/{project_id}/agents"
+                | "/repositories"
+                | "/repositories/{repository_id}"
+                | "/repositories/{repository_id}/head"
+                | "/repositories/{repository_id}/tree"
+                | "/repositories/{repository_id}/file"
+                | "/tree/{resource}/{id}"
+                | "/tags/{resource}/{id}"
+        )
+}
+
 /// Authenticates the request, applies the route policy, and runs the handler
 /// inside a change context attributed to the caller.
 pub(crate) async fn authenticate(
@@ -104,16 +147,19 @@ async fn authorize(
         .await
         .map_err(authentication_error)?;
     let principal = principal(&claims)?;
-    if matches!(principal, Principal::Agent(_)) {
-        let route = parts
-            .extensions
-            .get::<MatchedPath>()
-            .map_or("", MatchedPath::as_str);
-        if !agent_may_call(&parts.method, route) {
-            return Err(ApiError::Forbidden(
-                "this operation requires the operator".into(),
-            ));
-        }
+    let route = parts
+        .extensions
+        .get::<MatchedPath>()
+        .map_or("", MatchedPath::as_str);
+    let allowed = match principal {
+        Principal::Agent(_) => agent_may_call(&parts.method, route),
+        Principal::User(user) if !user.admin => member_may_call(&parts.method, route),
+        Principal::Operator | Principal::User(_) | Principal::Worker => true,
+    };
+    if !allowed {
+        return Err(ApiError::Forbidden(
+            "this operation requires the operator or an administrator".into(),
+        ));
     }
 
     // Clients may supply this header, so it is only a correlation label.
@@ -154,7 +200,7 @@ impl Caller {
     pub(crate) fn project_scope(&self) -> Option<magentos_contracts::ProjectId> {
         match self.0 {
             Principal::Agent(agent) => Some(agent.project_id),
-            Principal::Operator | Principal::Worker => None,
+            Principal::Operator | Principal::User(_) | Principal::Worker => None,
         }
     }
 }
@@ -195,9 +241,11 @@ impl<S: Send + Sync> FromRequestParts<S> for AgentCaller {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         match Caller::from_request_parts(parts, state).await?.0 {
             Principal::Agent(agent) => Ok(Self(agent)),
-            Principal::Operator | Principal::Worker => Err(ApiError::Forbidden(
-                "only an agent token can hold a lease or propose a change".into(),
-            )),
+            Principal::Operator | Principal::User(_) | Principal::Worker => {
+                Err(ApiError::Forbidden(
+                    "only an agent token can hold a lease or propose a change".into(),
+                ))
+            }
         }
     }
 }
@@ -286,6 +334,7 @@ mod tests {
             project,
             idp: None,
             recovery: false,
+            instance_role: None,
         }
     }
 

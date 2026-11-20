@@ -273,6 +273,7 @@ mod tests {
             project: None,
             idp: None,
             recovery: false,
+            instance_role: None,
         }
     }
 

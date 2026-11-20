@@ -37,8 +37,11 @@ pub(crate) async fn authenticate(
         })?;
     match crate::auth::principal(&claims).map_err(GitError::Api)? {
         Principal::Operator => Ok(GitCaller::Operator),
+        Principal::User(user) if user.admin => Ok(GitCaller::Operator),
         Principal::Agent(agent) => Ok(GitCaller::Agent(agent)),
-        Principal::Worker => Err(GitError::Unauthenticated("the Magentos token is not valid")),
+        Principal::User(_) | Principal::Worker => {
+            Err(GitError::Unauthenticated("the Magentos token is not valid"))
+        }
     }
 }
 

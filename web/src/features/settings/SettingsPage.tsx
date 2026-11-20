@@ -36,6 +36,14 @@ export function SettingsPage() {
               {me.principal.agent_id}
             </Prop>
           )}
+          {me.principal.kind === "user" && (
+            <>
+              <Prop label="User" mono>
+                {me.principal.user_id}
+              </Prop>
+              <Prop label="Role">{me.principal.admin ? "administrator" : "member"}</Prop>
+            </>
+          )}
           <Prop label="Project">{project?.name ?? "—"}</Prop>
           <Prop label="API version" mono>
             {me.server_version}

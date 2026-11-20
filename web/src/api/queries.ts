@@ -223,7 +223,7 @@ export function useTree(resource: ResourceKind, id: string, enabled: boolean) {
 }
 
 export type LogFilters = {
-  actor_kind?: "operator" | "agent" | "worker";
+  actor_kind?: "operator" | "agent" | "worker" | "user";
   table?: string;
   operation?: string;
   resource?: string;

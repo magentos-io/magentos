@@ -22,7 +22,8 @@ import { AGENT_MANAGE, LOG_READ } from "./capabilities";
 
 export type Workspace = {
   me: MeResponse;
-  isOperator: boolean;
+  /** Sees every project, as the operator and signed-in users do; an agent sees its own. */
+  readsCatalog: boolean;
   projects: ProjectResponse[];
   project: ProjectResponse | null;
   projectId: string | null;
@@ -54,8 +55,11 @@ export function WorkspaceProvider({
 }) {
   const queryClient = useQueryClient();
   const me = useMe();
-  const isOperator = me.data?.principal.kind === "operator";
-  const projects = useProjects(isOperator);
+  const principal = me.data?.principal;
+  // A signed-in user reads the catalog as the operator does; only an
+  // agent is confined to its project.
+  const readsCatalog = principal?.kind === "operator" || principal?.kind === "user";
+  const projects = useProjects(readsCatalog);
   const [selected, setSelected] = useState<string | null>(() => getStoredProject());
 
   const projectList = projects.data?.projects ?? [];
@@ -88,7 +92,7 @@ export function WorkspaceProvider({
     const names = new Map(agentList.map((agent) => [agent.id, agent.name]));
     return {
       me: me.data,
-      isOperator,
+      readsCatalog,
       projects: projectList,
       project,
       projectId,
@@ -98,9 +102,9 @@ export function WorkspaceProvider({
       agentName: (id) => (id ? (names.get(id) ?? `agent ${id.slice(0, 8)}`) : "—"),
       agents: agentList,
     };
-  }, [me.data, isOperator, projectList, project, projectId, setProject, capabilities, agentList]);
+  }, [me.data, readsCatalog, projectList, project, projectId, setProject, capabilities, agentList]);
 
-  if (!value || (isOperator && projects.isPending)) {
+  if (!value || (readsCatalog && projects.isPending)) {
     return <>{fallback({ error: me.error ?? projects.error })}</>;
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

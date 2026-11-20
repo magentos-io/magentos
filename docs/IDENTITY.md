@@ -41,8 +41,9 @@ tokens' issuer is the URL clients see.
   names the signing key. Its claims are `iss` (the service's public URL),
   `aud` (`io.magentos`), `sub` (the holder's resource name, such as
   `mrn:io.magentos:agent:<uuid>`), `iat`, `exp`, `jti`, and `kind` (`user`,
-  `agent`, or `operator`), with `project` for agents and `idp` for users
-  signed in through an identity provider.
+  `agent`, or `operator`), with `project` for agents, and for users `idp`,
+  the identity provider they signed in through, and `instance_role`
+  (`admin` or `member`, absent meaning member).
 - Services verify tokens with the `magentos-auth-token` crate. It fetches the
   keys from `<issuer>/.well-known/jwks.json`, `/identity/.well-known/jwks.json`
   on the service, and caches them: an unknown

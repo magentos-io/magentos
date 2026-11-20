@@ -13,6 +13,10 @@
 //!    `POST /identity/v1/token` (`grant_type=authorization_code`) and gets an
 //!    access token and a session token.
 //!
+//! A device without a browser signs in the same way, except that the
+//! attempt answers its device authorization instead of a client (see
+//! [`crate::device`]).
+//!
 //! An identity links to an account by the provider's subject, never by
 //! email: the first sign-in claims an invitation whose email the provider
 //! verified, and only that (provider, subject) signs in to it afterwards.
@@ -41,7 +45,7 @@ use uuid::Uuid;
 use crate::{
     accounts::{self, ACCOUNT_COLUMNS, AccountRow},
     agents::{hash_key, random_base62},
-    db,
+    db, device,
     providers::{Provider, Provisioning},
     routes::AppState,
     sessions::{self, SessionHolder, SessionPolicy},
@@ -215,7 +219,33 @@ pub(crate) async fn start(
     {
         return bad_request("state is too long");
     }
+    let target = Target::Client {
+        redirect_uri: redirect.as_str(),
+        state: query.state.as_deref(),
+        code_challenge: &query.code_challenge,
+    };
+    send_to_provider(&state, provider, target).await
+}
 
+/// Whom a sign-in at a provider answers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Target<'a> {
+    /// A client, sent a one-time code at its redirect.
+    Client {
+        redirect_uri: &'a str,
+        state: Option<&'a str>,
+        code_challenge: &'a str,
+    },
+    /// A device authorization, approved for the device to poll.
+    Device(Uuid),
+}
+
+/// Records a sign-in for `target` and sends the browser to `provider`.
+pub(crate) async fn send_to_provider(
+    state: &AppState,
+    provider: &Provider,
+    target: Target<'_>,
+) -> Response {
     let client = match state
         .providers
         .client(provider, &state.sign_in.callback)
@@ -248,9 +278,7 @@ pub(crate) async fn start(
         &hash_key(csrf.secret()),
         nonce.secret(),
         pkce_verifier.secret(),
-        redirect.as_str(),
-        query.state.as_deref(),
-        &query.code_challenge,
+        target,
     )
     .await;
     if let Err(error) = recorded {
@@ -264,17 +292,22 @@ pub(crate) async fn start(
     Redirect::to(url.as_str()).into_response()
 }
 
-#[expect(clippy::too_many_arguments, reason = "one column each")]
 async fn record_attempt(
     pool: &PgPool,
     provider_id: Uuid,
     state_hash: &str,
     nonce: &str,
     pkce_verifier: &str,
-    redirect_uri: &str,
-    client_state: Option<&str>,
-    code_challenge: &str,
+    target: Target<'_>,
 ) -> Result<(), sqlx::Error> {
+    let (redirect_uri, client_state, code_challenge, device) = match target {
+        Target::Client {
+            redirect_uri,
+            state,
+            code_challenge,
+        } => (Some(redirect_uri), state, Some(code_challenge), None),
+        Target::Device(id) => (None, None, None, Some(id)),
+    };
     let mut transaction = db::begin_change(pool, START_OPERATION, None).await?;
     // Attempts nobody finished are of no use past their expiry.
     sqlx::query("DELETE FROM login_attempts WHERE expires_at < now() - interval '1 day'")
@@ -283,8 +316,8 @@ async fn record_attempt(
     sqlx::query(
         "INSERT INTO login_attempts
             (id, state_hash, provider_id, nonce, pkce_verifier, client_redirect_uri,
-             client_state, client_code_challenge, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))",
+             client_state, client_code_challenge, device_authorization_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10))",
     )
     .bind(Uuid::new_v4())
     .bind(state_hash)
@@ -294,6 +327,7 @@ async fn record_attempt(
     .bind(redirect_uri)
     .bind(client_state)
     .bind(code_challenge)
+    .bind(device)
     .bind(ATTEMPT_SECONDS as f64)
     .execute(&mut *transaction)
     .await?;
@@ -307,7 +341,8 @@ async fn claim_attempt(pool: &PgPool, csrf: &str) -> Result<Option<Attempt>, sql
     let attempt = sqlx::query_as::<_, Attempt>(
         "UPDATE login_attempts SET completed_at = now()
          WHERE state_hash = $1 AND completed_at IS NULL AND expires_at > now()
-         RETURNING id, provider_id, nonce, pkce_verifier, client_redirect_uri, client_state",
+         RETURNING id, provider_id, nonce, pkce_verifier, client_redirect_uri, client_state,
+                   device_authorization_id",
     )
     .bind(hash_key(csrf))
     .fetch_optional(&mut *transaction)
@@ -330,13 +365,14 @@ struct Attempt {
     provider_id: Uuid,
     nonce: String,
     pkce_verifier: String,
-    client_redirect_uri: String,
+    client_redirect_uri: Option<String>,
     client_state: Option<String>,
+    device_authorization_id: Option<Uuid>,
 }
 
 /// Sends the browser back to the client with `pairs` and its state.
 fn back_to_client(attempt: &Attempt, pairs: &[(&str, &str)]) -> Response {
-    let Ok(mut url) = Url::parse(&attempt.client_redirect_uri) else {
+    let Some(Ok(mut url)) = attempt.client_redirect_uri.as_deref().map(Url::parse) else {
         return bad_request("the sign-in's redirect is not valid");
     };
     {
@@ -351,14 +387,18 @@ fn back_to_client(attempt: &Attempt, pairs: &[(&str, &str)]) -> Response {
     Redirect::to(url.as_str()).into_response()
 }
 
-fn refused(attempt: &Attempt, description: &str) -> Response {
-    back_to_client(
-        attempt,
-        &[
-            ("error", "access_denied"),
-            ("error_description", description),
-        ],
-    )
+/// Tells whoever the attempt answers that the sign-in was refused.
+async fn refused(state: &AppState, attempt: &Attempt, description: &str) -> Response {
+    match attempt.device_authorization_id {
+        Some(device) => device::refused(&state.pool, device, description).await,
+        None => back_to_client(
+            attempt,
+            &[
+                ("error", "access_denied"),
+                ("error_description", description),
+            ],
+        ),
+    }
 }
 
 /// `GET /identity/v1/oidc/callback`: where the provider sends the browser.
@@ -379,13 +419,23 @@ pub(crate) async fn callback(
     };
     if let Some(error) = query.error.as_deref() {
         tracing::info!(%error, "the identity provider refused the sign-in");
-        return refused(&attempt, "the identity provider refused the sign-in");
+        return refused(
+            &state,
+            &attempt,
+            "the identity provider refused the sign-in",
+        )
+        .await;
     }
     let Some(code) = query.code else {
-        return refused(&attempt, "the identity provider sent no code");
+        return refused(&state, &attempt, "the identity provider sent no code").await;
     };
     let Some(provider) = state.providers.by_id(attempt.provider_id) else {
-        return refused(&attempt, "this identity provider is no longer enabled");
+        return refused(
+            &state,
+            &attempt,
+            "this identity provider is no longer enabled",
+        )
+        .await;
     };
 
     let identity = match verify(&state, provider, &attempt, code).await {
@@ -393,20 +443,23 @@ pub(crate) async fn callback(
         Err(error) => {
             tracing::warn!(%error, provider = %provider.slug, "a sign-in failed at the identity provider");
             return refused(
+                &state,
                 &attempt,
                 "the identity provider's answer could not be verified",
-            );
+            )
+            .await;
         }
     };
     match complete(&state.pool, &state.sign_in, provider, attempt.id, &identity).await {
-        Ok(Ok(code)) => back_to_client(&attempt, &[("code", &code)]),
+        Ok(Ok(Completion::Code(code))) => back_to_client(&attempt, &[("code", &code)]),
+        Ok(Ok(Completion::Device)) => device::approved(),
         Ok(Err(refusal)) => {
             tracing::info!(%refusal, provider = %provider.slug, "a sign-in was refused");
-            refused(&attempt, &refusal.to_string())
+            refused(&state, &attempt, &refusal.to_string()).await
         }
         Err(error) => {
             tracing::error!(%error, "completing a sign-in failed");
-            refused(&attempt, "the sign-in failed; try again")
+            refused(&state, &attempt, "the sign-in failed; try again").await
         }
     }
 }
@@ -449,19 +502,30 @@ async fn verify(
     })
 }
 
-/// Finds or creates the account of `identity`, and finishes the attempt with
-/// a one-time code for the client. All in one transaction.
+/// How a completed sign-in answers.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// The client's one-time code.
+    Code(String),
+    /// The device authorization is approved; the device gets its tokens on
+    /// its next poll.
+    Device,
+}
+
+/// Finds or creates the account of `identity`, and finishes the attempt:
+/// with a one-time code for its client, or by approving its device. All in
+/// one transaction.
 pub async fn complete(
     pool: &PgPool,
     policy: &SignInPolicy,
     provider: &Provider,
     attempt_id: Uuid,
     identity: &VerifiedIdentity,
-) -> Result<Result<String, SignInRefusal>, sqlx::Error> {
+) -> Result<Result<Completion, SignInRefusal>, sqlx::Error> {
     let mut transaction = db::begin_change(pool, COMPLETE_OPERATION, None).await?;
     // The callback took the attempt; it gets a code once, before it expires.
-    let open: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM login_attempts
+    let open: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, device_authorization_id FROM login_attempts
          WHERE id = $1 AND completed_at IS NOT NULL AND code_hash IS NULL
            AND expires_at > now()
          FOR UPDATE",
@@ -469,13 +533,20 @@ pub async fn complete(
     .bind(attempt_id)
     .fetch_optional(&mut *transaction)
     .await?;
-    if open.is_none() {
+    let Some((_, device)) = open else {
         return Ok(Err(SignInRefusal::Expired));
-    }
+    };
     let user_id = match link(&mut transaction, policy, provider, identity).await? {
         Ok(user_id) => user_id,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if let Some(device) = device {
+        if !device::approve(&mut transaction, device, user_id, provider.id).await? {
+            return Ok(Err(SignInRefusal::Expired));
+        }
+        transaction.commit().await?;
+        return Ok(Ok(Completion::Device));
+    }
     let code = format!("{CODE_MARKER}{}", random_base62(43));
     sqlx::query(
         "UPDATE login_attempts
@@ -490,7 +561,7 @@ pub async fn complete(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok(Ok(code))
+    Ok(Ok(Completion::Code(code)))
 }
 
 /// The account `identity` signs in to, linking or creating it on the first

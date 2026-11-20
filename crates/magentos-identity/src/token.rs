@@ -5,7 +5,8 @@
 //!   or the operator token;
 //! - `authorization_code`, the one-time code a sign-in handed to the client,
 //!   with its PKCE verifier (see [`crate::login`]);
-//! - `refresh_token`, a session token (`mis_…`), spent for the next one.
+//! - `refresh_token`, a session token (`mis_…`), spent for the next one;
+//! - RFC 8628 `device_code`, which a device polls with (see [`crate::device`]).
 //!
 //! The answer and its errors follow RFC 6749 section 5, so any OAuth client
 //! library understands them.
@@ -21,15 +22,20 @@ use magentos_auth_token::{
     ACCESS_TOKEN_AUDIENCE, ACCESS_TOKEN_TYPE, AccessClaims, TOKEN_EXCHANGE_GRANT, TokenKind,
 };
 use magentos_contracts::{
-    AGENT_TOKEN_MARKER, AUTHORIZATION_CODE_GRANT, ProjectId, REFRESH_TOKEN_GRANT, TokenResponse,
+    AGENT_TOKEN_MARKER, AUTHORIZATION_CODE_GRANT, DEVICE_CODE_GRANT, ProjectId,
+    REFRESH_TOKEN_GRANT, TokenResponse,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+use std::borrow::Cow;
+
 use crate::{
-    agents, login,
+    agents,
+    device::{self, PollError},
+    login,
     routes::AppState,
     sessions::{self, SessionHolder},
 };
@@ -66,6 +72,7 @@ pub struct TokenRequest {
     code_verifier: Option<String>,
     redirect_uri: Option<String>,
     refresh_token: Option<String>,
+    device_code: Option<String>,
 }
 
 /// The form of `POST /identity/v1/logout`.
@@ -79,31 +86,31 @@ pub struct LogoutRequest {
 struct OAuthError {
     status: StatusCode,
     error: &'static str,
-    description: &'static str,
+    description: Cow<'static, str>,
 }
 
 impl OAuthError {
-    fn invalid_request(description: &'static str) -> Self {
+    fn bad_request(error: &'static str, description: impl Into<Cow<'static, str>>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
-            error: "invalid_request",
-            description,
+            error,
+            description: description.into(),
         }
     }
 
+    fn invalid_request(description: &'static str) -> Self {
+        Self::bad_request("invalid_request", description)
+    }
+
     fn invalid_grant(description: &'static str) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            error: "invalid_grant",
-            description,
-        }
+        Self::bad_request("invalid_grant", description)
     }
 
     fn server_error() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             error: "server_error",
-            description: "the token could not be issued",
+            description: "the token could not be issued".into(),
         }
     }
 }
@@ -175,11 +182,11 @@ pub(crate) async fn exchange(
         TOKEN_EXCHANGE_GRANT => issue(&state, request).await,
         AUTHORIZATION_CODE_GRANT => sign_in(&state, request, user_agent).await,
         REFRESH_TOKEN_GRANT => refresh(&state, request).await,
-        _ => Err(OAuthError {
-            status: StatusCode::BAD_REQUEST,
-            error: "unsupported_grant_type",
-            description: "the grant type must be token exchange, authorization_code, or refresh_token",
-        }),
+        DEVICE_CODE_GRANT => device_tokens(&state, request, user_agent).await,
+        _ => Err(OAuthError::bad_request(
+            "unsupported_grant_type",
+            "the grant type must be token exchange, authorization_code, refresh_token, or device_code",
+        )),
     };
     match answer {
         Ok(response) => ([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response(),
@@ -275,6 +282,33 @@ async fn refresh(state: &AppState, request: TokenRequest) -> Result<TokenRespons
             OAuthError::invalid_grant("the session ended; sign in again")
         })?;
     user_tokens(state, next, holder).await
+}
+
+async fn device_tokens(
+    state: &AppState,
+    request: TokenRequest,
+    user_agent: Option<&str>,
+) -> Result<TokenResponse, OAuthError> {
+    let device_code = required(&request.device_code, "device_code is required")?;
+    let (token, holder) =
+        device::poll(&state.pool, state.sign_in.sessions, device_code, user_agent)
+            .await
+            .map_err(database)?
+            .map_err(|error| match error {
+                PollError::Pending => OAuthError::bad_request(
+                    "authorization_pending",
+                    "the person has not signed in yet",
+                ),
+                PollError::SlowDown => {
+                    OAuthError::bad_request("slow_down", "poll less often: wait 5 more seconds")
+                }
+                PollError::Expired => {
+                    OAuthError::bad_request("expired_token", "the device code expired; start again")
+                }
+                PollError::Denied(reason) => OAuthError::bad_request("access_denied", reason),
+                PollError::Invalid => OAuthError::invalid_grant("the device code is not valid"),
+            })?;
+    user_tokens(state, token, holder).await
 }
 
 async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {

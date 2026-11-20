@@ -11,6 +11,27 @@ pub const SESSION_TOKEN_MARKER: &str = "mis_";
 pub const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
 /// Grant of a session token, for the next access token (RFC 6749).
 pub const REFRESH_TOKEN_GRANT: &str = "refresh_token";
+/// Grant a device polls with until its person signed in (RFC 8628).
+pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// The answer of `POST /identity/v1/device/authorize` (RFC 8628 section 3.2):
+/// what a device shows its person, and what it polls with.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct DeviceSignInResponse {
+    /// The secret the device polls `POST /identity/v1/token` with.
+    pub device_code: String,
+    /// What the person enters at `verification_uri`, such as `BDFH-JKLM`.
+    pub user_code: String,
+    /// The page where the person enters the code and signs in.
+    pub verification_uri: String,
+    /// The same page with the code filled in.
+    pub verification_uri_complete: String,
+    /// Seconds until the codes expire.
+    pub expires_in: u64,
+    /// Seconds the device waits between polls.
+    pub interval: u64,
+}
 
 /// An identity provider a person may sign in through.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

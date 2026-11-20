@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod agents;
 pub mod config;
 pub mod db;
+pub mod device;
 mod error;
 pub mod events;
 pub mod import;

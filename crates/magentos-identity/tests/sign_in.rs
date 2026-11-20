@@ -742,3 +742,198 @@ async fn the_operator_token_turns_off_once_people_sign_in(pool: PgPool) {
         (&json!("operator"), &json!(true))
     );
 }
+
+/// Has the provider vouch for `subject` at the sign-in `authorize` started,
+/// and returns what its callback answered.
+async fn answer_at_provider(
+    app: &Router,
+    provider: &MockProvider,
+    authorize: &Url,
+    subject: &str,
+    email: &str,
+) -> (StatusCode, Option<Url>, Value) {
+    let state = query(authorize, "state").unwrap();
+    let code = format!("device-code-{subject}");
+    provider.expect_code(
+        &code,
+        subject,
+        email,
+        true,
+        &query(authorize, "nonce").unwrap(),
+    );
+    call(
+        app,
+        get_request(&format!(
+            "/identity/v1/oidc/callback?code={code}&state={state}"
+        )),
+    )
+    .await
+}
+
+async fn poll(app: &Router, pool: &PgPool, device_code: &str) -> (StatusCode, Value) {
+    // The test does not wait out the interval between polls.
+    sqlx::query("UPDATE device_authorizations SET last_polled_at = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, _, body) = call(
+        app,
+        form(
+            "/identity/v1/token",
+            &[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", device_code),
+            ],
+        ),
+    )
+    .await;
+    (status, body)
+}
+
+#[sqlx::test(migrations = "../../migrations/identity")]
+async fn a_device_signs_in_through_a_browser_elsewhere(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    let invited = invite(&pool, "judy@example.com").await;
+
+    let (status, _, codes) = call(&app, form("/identity/v1/device/authorize", &[])).await;
+    assert_eq!(status, StatusCode::OK, "{codes}");
+    assert_eq!(codes["verification_uri"], format!("{ISSUER}/v1/device"));
+    assert_eq!(codes["interval"], 5);
+    let device_code = codes["device_code"].as_str().unwrap();
+    let user_code = codes["user_code"].as_str().unwrap();
+    assert_eq!(user_code.len(), 9);
+
+    // The device waits, and is told to slow down when it polls too often.
+    let (status, error) = poll(&app, &pool, device_code).await;
+    assert_eq!(
+        (status, &error["error"]),
+        (StatusCode::BAD_REQUEST, &json!("authorization_pending"))
+    );
+    let (_, _, error) = call(
+        &app,
+        form(
+            "/identity/v1/token",
+            &[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", device_code),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(error["error"], "slow_down");
+
+    // The person checks the code on the page, however they typed it.
+    let typed = user_code.to_lowercase().replace('-', " ");
+    let (status, _, page) = call(
+        &app,
+        get_request(&format!(
+            "/identity/v1/device?user_code={}",
+            typed.replace(' ', "+")
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let page = page.as_str().unwrap();
+    assert!(page.contains(user_code), "{page}");
+    assert!(page.contains("action=\"device/login/mock\""), "{page}");
+
+    // Only the page itself may approve: not a form posted from elsewhere.
+    let mut request = form(
+        "/identity/v1/device/login/mock",
+        &[("user_code", user_code)],
+    );
+    request
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    let (status, location, _) = call(&app, request).await;
+    assert_eq!((status, location), (StatusCode::FORBIDDEN, None));
+
+    let mut request = form(
+        "/identity/v1/device/login/mock",
+        &[("user_code", user_code)],
+    );
+    request
+        .headers_mut()
+        .insert("sec-fetch-site", "same-origin".parse().unwrap());
+    let (status, location, _) = call(&app, request).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (status, _, page) = answer_at_provider(
+        &app,
+        &provider,
+        &location.unwrap(),
+        "judy-sub",
+        "judy@example.com",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.as_str().unwrap().contains("Device signed in"));
+
+    // The device gets its tokens once.
+    let (status, tokens) = poll(&app, &pool, device_code).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let access = claims(tokens["access_token"].as_str().unwrap());
+    assert_eq!(access["sub"], invited.mrn.as_str());
+    assert!(
+        tokens["refresh_token"]
+            .as_str()
+            .unwrap()
+            .starts_with("mis_")
+    );
+    let (status, error) = poll(&app, &pool, device_code).await;
+    assert_eq!(
+        (status, &error["error"]),
+        (StatusCode::BAD_REQUEST, &json!("invalid_grant"))
+    );
+
+    // The code was used: the page does not offer it again.
+    let (status, _, _) = call(
+        &app,
+        get_request(&format!("/identity/v1/device?user_code={user_code}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "../../migrations/identity")]
+async fn a_refused_device_sign_in_tells_the_device_why(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    let (_, _, codes) = call(&app, form("/identity/v1/device/authorize", &[])).await;
+    let device_code = codes["device_code"].as_str().unwrap();
+    let user_code = codes["user_code"].as_str().unwrap();
+
+    let request = form(
+        "/identity/v1/device/login/mock",
+        &[("user_code", user_code)],
+    );
+    let (_, location, _) = call(&app, request).await;
+    let (status, _, page) = answer_at_provider(
+        &app,
+        &provider,
+        &location.unwrap(),
+        "mallory-sub",
+        "mallory@example.com",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(page.as_str().unwrap().contains("no invitation"));
+
+    let (status, error) = poll(&app, &pool, device_code).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"], "access_denied");
+    assert!(
+        error["error_description"]
+            .as_str()
+            .unwrap()
+            .contains("no invitation"),
+        "{error}"
+    );
+
+    // A code that was never shown is refused, without saying more.
+    let (status, error) = poll(&app, &pool, "mid_unknown").await;
+    assert_eq!(
+        (status, &error["error"]),
+        (StatusCode::BAD_REQUEST, &json!("invalid_grant"))
+    );
+}

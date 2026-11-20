@@ -216,7 +216,30 @@ after `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` unused, at
 field `refresh_token`), or when its account is disabled. Only a hash of each
 session token is stored, and the change log keeps none.
 
-Which account a sign-in reaches:
+### Devices without a browser
+
+A device that cannot open a browser, such as a terminal over SSH, signs in
+with the device flow (RFC 8628):
+
+1. It posts to `POST /identity/v1/device/authorize` and shows the
+   `user_code` (such as `BDFH-JKLM`) and the `verification_uri`
+   (`<public URL>/identity/v1/device`), valid for ten minutes.
+2. On any browser, the person opens that page, enters the code, checks it
+   matches, and continues with a provider. They sign in there as above.
+3. The device polls `POST /identity/v1/token` with
+   `grant_type=urn:ietf:params:oauth:grant-type:device_code` and its
+   `device_code` every `interval` seconds. It hears `authorization_pending`
+   until the person signed in, `slow_down` when it polls too often (each adds
+   5 seconds), `access_denied` with the reason when the sign-in was refused,
+   `expired_token` after ten minutes, and otherwise gets an access token and
+   a session token, once.
+
+Whoever holds a device the person approves acts as them, so the page tells
+them to continue only for a sign-in they started. It cannot be framed, and
+only a form posted from the page itself approves a device.
+
+### Which account a sign-in reaches
+
 
 1. The identity linked before, by the provider's stable subject. The email is
    never used again to find the account.
@@ -282,6 +305,7 @@ prefix unchanged.
 | `POST /identity/v1/logout` | Ends a session; always `204` |
 | `GET /identity/v1/providers` | The providers people may sign in through; public |
 | `GET /identity/v1/login/{slug}`, `GET /identity/v1/oidc/callback` | The [sign-in](#signing-in) flow |
+| `POST /identity/v1/device/authorize`, `GET /identity/v1/device`, `POST /identity/v1/device/login/{slug}` | The [device flow](#devices-without-a-browser) |
 | `/identity/v1/agents/…`, `/identity/v1/agent-tokens/…` | Agent keys (see above) |
 | `GET /healthz` | `ok` |
 

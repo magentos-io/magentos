@@ -136,6 +136,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/providers", get(crate::login::list_providers))
         .route("/v1/login/{slug}", get(crate::login::start))
         .route("/v1/oidc/callback", get(crate::login::callback))
+        .route("/v1/device/authorize", post(crate::device::authorize))
+        .route("/v1/device", get(crate::device::device_page))
+        .route("/v1/device/login/{slug}", post(crate::device::login))
         .route(
             "/v1/agents/{agent_id}/tokens",
             post(issue_agent_token).get(list_agent_tokens),

@@ -18,12 +18,12 @@ pub(crate) enum Command {
     Update(UpdateArgs),
     /// List a project's agents.
     List(ProjectArgs),
-    /// Disable an agent; all of its tokens stop working.
+    /// Disable an agent; the identity service then stops all of its tokens.
     Disable(AgentArgs),
     /// Make an agent ready to work here: find or create it, issue a token
     /// that expires, and write `.env` and `.mcp.json`.
     Enroll(crate::commands::enroll::Args),
-    /// Issue, list, and revoke an agent's API tokens.
+    /// Issue, list, and revoke an agent's API tokens, at the identity service.
     #[command(subcommand)]
     Tokens(TokenCommand),
 }
@@ -214,25 +214,25 @@ async fn disable(client: &ApiClient, args: AgentArgs) -> Result<(), CliError> {
 }
 
 async fn issue(client: &ApiClient, args: IssueArgs) -> Result<(), CliError> {
-    let response = client
-        .http()
-        .post(client.versioned_endpoint(&format!("agents/{}/tokens", args.agent_id))?)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "agent-token-issue"),
+    // The typed call waits for the identity service to learn of a new agent.
+    let token = client
+        .api()
+        .issue_agent_token(
+            magentos_contracts::AgentId(args.agent_id),
+            &IssueAgentTokenRequest {
+                expires_in_seconds: args.expires_in_seconds,
+            },
+            &idempotency_key(args.idempotency_key, "agent-token-issue"),
         )
-        .json(&IssueAgentTokenRequest {
-            expires_in_seconds: args.expires_in_seconds,
-        })
-        .send()
         .await?;
-    client.print_response(response).await
+    println!("{}", serde_json::to_string_pretty(&token)?);
+    Ok(())
 }
 
 async fn list_tokens(client: &ApiClient, args: AgentIdArgs) -> Result<(), CliError> {
     let response = client
         .http()
-        .get(client.versioned_endpoint(&format!("agents/{}/tokens", args.agent_id))?)
+        .get(client.identity_endpoint(&format!("agents/{}/tokens", args.agent_id))?)
         .send()
         .await?;
     client.print_response(response).await
@@ -241,7 +241,7 @@ async fn list_tokens(client: &ApiClient, args: AgentIdArgs) -> Result<(), CliErr
 async fn revoke(client: &ApiClient, args: RevokeArgs) -> Result<(), CliError> {
     let response = client
         .http()
-        .delete(client.versioned_endpoint(&format!("agent-tokens/{}", args.token_id))?)
+        .delete(client.identity_endpoint(&format!("agent-tokens/{}", args.token_id))?)
         .header(
             "Idempotency-Key",
             idempotency_key(args.idempotency_key, "agent-token-revoke"),

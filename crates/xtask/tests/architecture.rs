@@ -25,6 +25,9 @@ const SERVER: [&str; 4] = [
     "magentos-storage",
     "magentos-worker",
 ];
+/// The identity service, which owns its own database, and the library every
+/// other service uses to trust the tokens it issues.
+const IDENTITY: [&str; 2] = ["magentos-auth-token", "magentos-identity"];
 const TOOLING: [&str; 1] = ["xtask"];
 
 /// Crates that do I/O. The core is pure: contracts and domain rules run
@@ -102,7 +105,7 @@ fn every_crate_has_a_layer() {
         .dependencies
         .keys()
         .filter(|name| {
-            ![&FRONT_ENDS[..], &CORE, &SERVER, &TOOLING]
+            ![&FRONT_ENDS[..], &CORE, &SERVER, &IDENTITY, &TOOLING]
                 .iter()
                 .any(|layer| layer.contains(&name.as_str()))
         })
@@ -111,7 +114,7 @@ fn every_crate_has_a_layer() {
         unplaced.is_empty(),
         "place {unplaced:?} in a layer of crates/xtask/tests/architecture.rs: \
          a front end (talks to the REST API only), the core (pure contracts and \
-         rules), or the server (owns the database)"
+         rules), the server (owns the database), or identity (owns its own)"
     );
 }
 
@@ -153,7 +156,12 @@ fn the_core_does_no_io() {
 #[test]
 fn only_the_server_owns_the_database() {
     let workspace = Workspace::load();
-    let owners = ["magentos-api", "magentos-storage", "magentos-worker"];
+    let owners = [
+        "magentos-api",
+        "magentos-identity",
+        "magentos-storage",
+        "magentos-worker",
+    ];
     let others: Vec<&str> = workspace
         .dependencies
         .keys()
@@ -164,7 +172,8 @@ fn only_the_server_owns_the_database() {
     assert!(
         violations.is_empty(),
         "SQL lives in magentos-storage (the API and the worker only open the \
-         pool and run migrations): {violations:?}"
+         pool and run migrations), or in the identity service for its own \
+         database: {violations:?}"
     );
 }
 
@@ -189,6 +198,50 @@ fn nothing_depends_on_the_api() {
         violations.is_empty(),
         "magentos-api is the top of the server; share code through contracts, \
          domain, or storage instead: {violations:?}"
+    );
+}
+
+#[test]
+fn the_identity_service_keeps_to_its_own_database() {
+    let violations = Workspace::load().violations(
+        &["magentos-identity"],
+        &[
+            "magentos-api",
+            "magentos-providers",
+            "magentos-storage",
+            "magentos-worker",
+        ],
+    );
+    assert!(
+        violations.is_empty(),
+        "magentos-identity owns the magentos_identity database and learns about \
+         the control plane from events only: {violations:?}"
+    );
+}
+
+#[test]
+fn trusting_a_token_needs_no_database() {
+    let workspace = Workspace::load();
+    let mut violations = workspace.violations(&["magentos-auth-token"], &["sqlx"]);
+    violations.extend(workspace.violations(&["magentos-auth-token"], &SERVER));
+    violations.extend(workspace.violations(&["magentos-auth-token"], &FRONT_ENDS));
+    violations.extend(workspace.violations(&["magentos-auth-token"], &["magentos-identity"]));
+    assert!(
+        violations.is_empty(),
+        "every service verifies access tokens with magentos-auth-token, front \
+         ends included, so it depends on contracts alone: {violations:?}"
+    );
+}
+
+#[test]
+fn nothing_depends_on_the_identity_service() {
+    let workspace = Workspace::load();
+    let all: Vec<&str> = workspace.dependencies.keys().map(String::as_str).collect();
+    let violations = workspace.violations(&all, &["magentos-identity"]);
+    assert!(
+        violations.is_empty(),
+        "services reach the identity service over HTTP and events, and share \
+         token checks through magentos-auth-token: {violations:?}"
     );
 }
 

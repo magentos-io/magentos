@@ -1,0 +1,290 @@
+//! Sessions: a signed-in person's refresh token, `mis_<prefix>_<secret>`.
+//!
+//! Only the prefix and a SHA-256 of the token are stored. Each refresh
+//! replaces the secret and keeps the hash of the one it replaced: a token
+//! presented again after it was replaced was copied, so the session ends.
+//! A session also ends when unused for its idle timeout, at its maximum
+//! lifetime, on logout, or when its account is disabled.
+
+use chrono::{DateTime, Utc};
+use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, TokenKind};
+use magentos_contracts::{
+    AGENT_TOKEN_PREFIX_LENGTH, AGENT_TOKEN_SECRET_LENGTH, InstanceRole, SESSION_TOKEN_MARKER,
+};
+use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+use crate::{
+    agents::{hash_key, random_base62},
+    db,
+};
+
+const REFRESH_OPERATION: &str = "sessions.refresh";
+const LOGOUT_OPERATION: &str = "sessions.logout";
+
+/// How long sessions last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionPolicy {
+    /// A session unused this long ends.
+    pub idle_timeout: chrono::Duration,
+    /// A session ends this long after sign-in, used or not.
+    pub max_lifetime: chrono::Duration,
+}
+
+/// Who a session signs in, as an access token says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionHolder {
+    /// The session.
+    pub session_id: Uuid,
+    /// Its user.
+    pub user_id: Uuid,
+    /// The provider they signed in through.
+    pub provider_id: Uuid,
+    /// What they may do across the deployment.
+    pub instance_role: InstanceRole,
+}
+
+impl SessionHolder {
+    /// The claims of an access token for this holder.
+    pub fn claims(&self, issuer: &str, ttl_seconds: u64) -> AccessClaims {
+        let now = Utc::now().timestamp();
+        AccessClaims {
+            iss: issuer.to_owned(),
+            aud: ACCESS_TOKEN_AUDIENCE.to_owned(),
+            sub: AccessClaims::subject(TokenKind::User, Some(self.user_id)),
+            iat: now,
+            exp: now + i64::try_from(ttl_seconds).unwrap_or(i64::MAX),
+            jti: Uuid::new_v4(),
+            kind: TokenKind::User,
+            sid: Some(self.session_id),
+            project: None,
+            idp: Some(self.provider_id),
+            recovery: false,
+            instance_role: Some(self.instance_role),
+        }
+    }
+}
+
+/// Why a session token was refused. Every refusal answers `invalid_grant`;
+/// the reasons are for the log.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RefreshError {
+    /// Not a session token, or no session has it.
+    #[error("unknown session token")]
+    Unknown,
+    /// The session ended.
+    #[error("the session ended")]
+    Ended,
+    /// A replaced token came back: the session is now revoked.
+    #[error("a replaced session token was presented again")]
+    Reused,
+}
+
+/// A new session token: the token, its prefix, and its hash.
+fn new_token() -> (String, String, String) {
+    let prefix = random_base62(AGENT_TOKEN_PREFIX_LENGTH);
+    let token = format!(
+        "{SESSION_TOKEN_MARKER}{prefix}_{}",
+        random_base62(AGENT_TOKEN_SECRET_LENGTH)
+    );
+    let hash = hash_key(&token);
+    (token, prefix, hash)
+}
+
+/// The prefix of a well-formed session token.
+fn token_prefix(token: &str) -> Option<&str> {
+    let (prefix, secret) = token.strip_prefix(SESSION_TOKEN_MARKER)?.split_once('_')?;
+    let base62 = |part: &str, length| {
+        part.len() == length && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    (base62(prefix, AGENT_TOKEN_PREFIX_LENGTH) && base62(secret, AGENT_TOKEN_SECRET_LENGTH))
+        .then_some(prefix)
+}
+
+/// Starts a session for `user_id`, in the sign-in's transaction. Returns the
+/// session token, shown to the client once.
+pub async fn create(
+    transaction: &mut Transaction<'_, Postgres>,
+    policy: SessionPolicy,
+    user_id: Uuid,
+    provider_id: Uuid,
+    user_agent: Option<&str>,
+) -> Result<(String, Uuid), sqlx::Error> {
+    let (token, prefix, hash) = new_token();
+    let session_id = Uuid::new_v4();
+    let now = Utc::now();
+    let expires_at = now + policy.max_lifetime;
+    sqlx::query(
+        "INSERT INTO sessions
+            (id, user_id, provider_id, prefix, token_hash, user_agent, idle_expires_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .bind(provider_id)
+    .bind(prefix)
+    .bind(hash)
+    .bind(user_agent.map(|agent| agent.chars().take(256).collect::<String>()))
+    .bind((now + policy.idle_timeout).min(expires_at))
+    .bind(expires_at)
+    .execute(&mut **transaction)
+    .await?;
+    Ok((token, session_id))
+}
+
+#[derive(FromRow)]
+struct SessionRow {
+    id: Uuid,
+    user_id: Uuid,
+    provider_id: Uuid,
+    token_hash: String,
+    previous_token_hash: Option<String>,
+    idle_expires_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    revoked_at: Option<DateTime<Utc>>,
+    status: String,
+    deleted_at: Option<DateTime<Utc>>,
+    instance_role: String,
+}
+
+fn same_hash(left: &str, right: &str) -> bool {
+    left.as_bytes().ct_eq(right.as_bytes()).into()
+}
+
+/// Spends a session token for the next one. Returns the new token and who
+/// it signs in.
+pub async fn refresh(
+    pool: &PgPool,
+    policy: SessionPolicy,
+    token: &str,
+) -> Result<Result<(String, SessionHolder), RefreshError>, sqlx::Error> {
+    let Some(prefix) = token_prefix(token) else {
+        return Ok(Err(RefreshError::Unknown));
+    };
+    let presented = hash_key(token);
+    let mut transaction = db::begin_change(pool, REFRESH_OPERATION, None).await?;
+    let Some(session) = sqlx::query_as::<_, SessionRow>(
+        "SELECT s.id, s.user_id, s.provider_id, s.token_hash, s.previous_token_hash,
+                s.idle_expires_at, s.expires_at, s.revoked_at,
+                a.status, a.deleted_at, a.instance_role
+         FROM sessions s JOIN accounts a ON a.user_id = s.user_id
+         WHERE s.prefix = $1 FOR UPDATE OF s",
+    )
+    .bind(prefix)
+    .fetch_optional(&mut *transaction)
+    .await?
+    else {
+        return Ok(Err(RefreshError::Unknown));
+    };
+
+    if !same_hash(&presented, &session.token_hash) {
+        let reused = session
+            .previous_token_hash
+            .as_deref()
+            .is_some_and(|previous| same_hash(&presented, previous));
+        if !reused {
+            return Ok(Err(RefreshError::Unknown));
+        }
+        if session.revoked_at.is_none() {
+            sqlx::query(
+                "UPDATE sessions SET revoked_at = now(), revoked_reason = 'reused' WHERE id = $1",
+            )
+            .bind(session.id)
+            .execute(&mut *transaction)
+            .await?;
+            transaction.commit().await?;
+            tracing::warn!(session = %session.id, "a replaced session token came back; the session is revoked");
+        }
+        return Ok(Err(RefreshError::Reused));
+    }
+    let now = Utc::now();
+    let ended = session.revoked_at.is_some()
+        || session.idle_expires_at <= now
+        || session.expires_at <= now
+        || session.status != "active"
+        || session.deleted_at.is_some();
+    if ended {
+        return Ok(Err(RefreshError::Ended));
+    }
+
+    let (next, _, hash) = new_token();
+    sqlx::query(
+        "UPDATE sessions
+         SET token_hash = $2, previous_token_hash = token_hash, refreshed_at = now(),
+             idle_expires_at = LEAST(now() + make_interval(secs => $3), expires_at)
+         WHERE id = $1",
+    )
+    .bind(session.id)
+    .bind(hash)
+    .bind(policy.idle_timeout.num_seconds() as f64)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Ok((
+        next,
+        SessionHolder {
+            session_id: session.id,
+            user_id: session.user_id,
+            provider_id: session.provider_id,
+            instance_role: role(&session.instance_role),
+        },
+    )))
+}
+
+/// Ends the session of `token`, if any. Ending it twice changes nothing.
+pub async fn logout(pool: &PgPool, token: &str) -> Result<(), sqlx::Error> {
+    let Some(prefix) = token_prefix(token) else {
+        return Ok(());
+    };
+    let mut transaction = db::begin_change(pool, LOGOUT_OPERATION, None).await?;
+    // Only the current token ends a session: a stranger who knows a prefix
+    // cannot sign someone out.
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now(), revoked_reason = 'logout'
+         WHERE prefix = $1 AND token_hash = $2 AND revoked_at IS NULL",
+    )
+    .bind(prefix)
+    .bind(hash_key(token))
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await
+}
+
+/// Ends every session of `user_id`, in the transaction that disables it.
+pub async fn revoke_all(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now(), revoked_reason = 'account_disabled'
+         WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+/// The stored name of an instance role.
+pub(crate) fn role(stored: &str) -> InstanceRole {
+    match stored {
+        "admin" => InstanceRole::Admin,
+        _ => InstanceRole::Member,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{new_token, token_prefix};
+
+    #[test]
+    fn a_session_token_names_its_prefix() {
+        let (token, prefix, hash) = new_token();
+        assert!(token.starts_with("mis_"));
+        assert_eq!(token_prefix(&token), Some(prefix.as_str()));
+        assert_eq!(hash.len(), 64);
+        assert_eq!(token_prefix("mag_Abcdefgh_x"), None);
+        assert_eq!(token_prefix("mis_short_x"), None);
+    }
+}

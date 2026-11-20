@@ -7,9 +7,9 @@
 
 use magentos_contracts::{
     AgentPrincipal, ClaimTaskRequest, ConnectionId, CreateAgentRequest, CreateGroupRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest,
-    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
-    ProjectOwner, RenameRequest, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, MoveGroupRequest,
+    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
+    RenameRequest, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest,
     UpdateRepositoryRequest, UserId,
 };
 use magentos_storage::{StorageError, Store};
@@ -162,17 +162,8 @@ async fn a_rename_keeps_names_unique_and_replays(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn users_groups_and_connections_can_be_renamed(pool: PgPool) {
+async fn groups_and_connections_can_be_renamed(pool: PgPool) {
     let store = store(&pool).await;
-    let user = store
-        .create_user(
-            CreateUserRequest {
-                name: "alice".to_owned(),
-            },
-            "user",
-        )
-        .await
-        .unwrap();
     let group = |name: &str| CreateGroupRequest {
         organization_id: ACME,
         parent_group_id: None,
@@ -185,10 +176,6 @@ async fn users_groups_and_connections_can_be_renamed(pool: PgPool) {
     store.create_group(group("web"), None, "web").await.unwrap();
     let github = connection(&pool, "organization_id", ACME.0, "github").await;
 
-    let user = store
-        .rename_user(user.id, rename("alice.b"), None, "rename-user")
-        .await
-        .unwrap();
     let clash = store
         .rename_group(platform.id, rename("web"), None, "clash")
         .await;
@@ -201,7 +188,6 @@ async fn users_groups_and_connections_can_be_renamed(pool: PgPool) {
         .await
         .unwrap();
 
-    assert_eq!(user.name, "alice.b");
     assert!(matches!(clash, Err(StorageError::GroupNameTaken)));
     assert_eq!(group.name, "infra");
     assert_eq!(connection.name, "github-acme");

@@ -15,7 +15,8 @@ The initial foundation provides:
 - an Axum API, a Rust CLI, and an MCP server (stdio or Streamable HTTP) through which Claude Code, Codex CLI, and Cursor agents claim tasks and propose changes with their own token ([MCP](docs/MCP.md));
 - an operator console, `magentos tui`, that shows what needs you and acts on tasks, live from the change log ([Console](docs/TUI.md));
 - the same console in a browser, a React app the API serves from its own origin ([Web console](docs/WEB.md));
-- a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
+- a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API, and publishes every event to NATS JetStream ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
+- an identity service with its own database that signs the short-lived access tokens every other service verifies, the foundation for SSO sign-in ([Identity](docs/IDENTITY.md));
 - resource names (`mrn:io.magentos:<resource>:<uuid>`), event types, and queues all live in the `io.magentos` namespace;
 - Docker Compose services for PostgreSQL, NATS JetStream, MinIO, the API, and the worker.
 

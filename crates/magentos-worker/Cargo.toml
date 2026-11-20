@@ -6,13 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-nats.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 clap.workspace = true
+futures-util.workspace = true
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
 magentos-providers = { path = "../magentos-providers" }
 magentos-storage = { path = "../magentos-storage" }
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

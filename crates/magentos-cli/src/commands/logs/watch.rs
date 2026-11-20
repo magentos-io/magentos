@@ -128,7 +128,7 @@ mod tests {
     }
 
     fn client(url: Url) -> ApiClient {
-        ApiClient::new(url, ApiVersion::V1, None, Some("token".to_owned())).unwrap()
+        ApiClient::new(url, ApiVersion::V1, Some("token".to_owned()), None).unwrap()
     }
 
     fn args(limit: u64) -> Args {

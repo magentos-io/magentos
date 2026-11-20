@@ -84,7 +84,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.8.0".to_owned(),
                 capabilities: vec![capability::TASK_RELEASE_ANY.to_owned()],
             }),
@@ -169,7 +169,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.8.0".to_owned(),
                 capabilities: vec![capability::TASK_CREATE.to_owned()],
             }),
@@ -425,7 +425,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.8.0".to_owned(),
                 capabilities: vec![capability::CHANGE_REVIEW.to_owned()],
             }),

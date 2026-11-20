@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use magentos_contracts::ACTOR_HEADER;
 use thiserror::Error;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use url::Url;
@@ -68,7 +67,6 @@ pub(crate) fn cors_layer(origins: Vec<HeaderValue>) -> Option<CorsLayer> {
                 header::AUTHORIZATION,
                 header::CONTENT_TYPE,
                 HeaderName::from_static("idempotency-key"),
-                HeaderName::from_static(ACTOR_HEADER),
                 HeaderName::from_static("last-event-id"),
             ])
             .expose_headers([HeaderName::from_static("x-request-id"), header::RETRY_AFTER])

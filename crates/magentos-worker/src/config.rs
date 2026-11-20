@@ -68,6 +68,10 @@ pub enum ConfigError {
     /// The first retry would wait longer than the longest allowed delay.
     #[error("{RETRY_INITIAL_VARIABLE} must not exceed {RETRY_MAX_VARIABLE}")]
     RetryDelaysOutOfOrder,
+    /// The variable does not name a JetStream stream: it is empty or holds
+    /// whitespace, `.`, `*`, `>`, or a path separator.
+    #[error("{0} must be a JetStream stream name, without spaces, '.', '*', '>', '/' or '\\'")]
+    InvalidStreamName(&'static str),
 }
 
 impl WorkerSettings {
@@ -79,18 +83,7 @@ impl WorkerSettings {
 
     /// Reads the settings through `lookup`, which returns a variable's raw value.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let read = |variable: &'static str, default: u32| match lookup(variable)
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            None => Ok(default),
-            Some(value) => value
-                .parse::<u32>()
-                .ok()
-                .filter(|number| *number > 0)
-                .ok_or(ConfigError::NotAPositiveNumber(variable)),
-        };
+        let read = |variable, default| read_positive(&lookup, variable, default);
 
         let initial_delay = read(RETRY_INITIAL_VARIABLE, DEFAULT_RETRY_INITIAL_SECONDS)?;
         let max_delay = read(RETRY_MAX_VARIABLE, DEFAULT_RETRY_MAX_SECONDS)?;
@@ -114,7 +107,34 @@ impl WorkerSettings {
     }
 }
 
-fn seconds(value: u32) -> Duration {
+/// Reads a whole number above zero from `variable`; unset or blank keeps
+/// `default`.
+pub(crate) fn read_positive(
+    lookup: &impl Fn(&str) -> Option<String>,
+    variable: &'static str,
+    default: u32,
+) -> Result<u32, ConfigError> {
+    match read_text(lookup, variable) {
+        None => Ok(default),
+        Some(value) => value
+            .parse::<u32>()
+            .ok()
+            .filter(|number| *number > 0)
+            .ok_or(ConfigError::NotAPositiveNumber(variable)),
+    }
+}
+
+/// Reads `variable` trimmed; unset or blank reads as `None`.
+pub(crate) fn read_text(
+    lookup: &impl Fn(&str) -> Option<String>,
+    variable: &str,
+) -> Option<String> {
+    lookup(variable)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn seconds(value: u32) -> Duration {
     Duration::from_secs(u64::from(value))
 }
 

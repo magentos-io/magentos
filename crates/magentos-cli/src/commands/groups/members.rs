@@ -14,9 +14,9 @@ pub(crate) struct ChangeArgs {
     /// UUID of the group.
     #[arg(long)]
     group_id: Uuid,
-    /// UUID of the user; defaults to the selected user.
+    /// UUID of the user.
     #[arg(long)]
-    user_id: Option<Uuid>,
+    user_id: Uuid,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -82,6 +82,6 @@ pub(crate) async fn list(client: &ApiClient, args: ListArgs) -> Result<(), CliEr
 }
 
 fn member_url(client: &ApiClient, args: &ChangeArgs) -> Result<url::Url, CliError> {
-    let user_id = client.require_user(args.user_id)?;
+    let user_id = args.user_id;
     client.versioned_endpoint(&format!("groups/{}/members/{user_id}", args.group_id))
 }

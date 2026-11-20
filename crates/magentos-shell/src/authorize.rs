@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
-use magentos_contracts::{ShellErrorCode, UserId, capability};
+use magentos_contracts::{ShellErrorCode, capability};
 use url::Url;
 
 /// How long the API may take to answer.
@@ -29,21 +29,18 @@ impl Refusal {
 }
 
 /// Asks the API who `token` belongs to, and accepts it only if it may use the
-/// shell. `user` is the label an operator acts as, sent like the CLI sends it.
-pub async fn authorize(api_url: &Url, token: &str, user: Option<UserId>) -> Result<(), Refusal> {
+/// shell.
+pub async fn authorize(api_url: &Url, token: &str) -> Result<(), Refusal> {
     if token.trim().is_empty() {
         return Err(Refusal::new(
             ShellErrorCode::Unauthorized,
             "No token was sent.",
         ));
     }
-    let mut builder = ApiClient::builder(api_url.clone())
+    let builder = ApiClient::builder(api_url.clone())
         .user_agent(concat!("magentos-shell/", env!("CARGO_PKG_VERSION")))
         .timeout(TIMEOUT)
         .token(token);
-    if let Some(user) = user {
-        builder = builder.acting_user(user.0);
-    }
     let client = builder.build().map_err(|error: ClientError| {
         Refusal::new(ShellErrorCode::Unauthorized, error.to_string())
     })?;
@@ -109,16 +106,14 @@ mod tests {
     async fn accepts_a_token_the_api_grants_the_shell() {
         let server = api(200, me(&[capability::TASK_READ, capability::SHELL_USE])).await;
 
-        assert_eq!(authorize(&url(&server), "secret-token", None).await, Ok(()));
+        assert_eq!(authorize(&url(&server), "secret-token").await, Ok(()));
     }
 
     #[tokio::test]
     async fn refuses_a_token_without_the_shell_capability() {
         let server = api(200, me(&[capability::TASK_READ])).await;
 
-        let refusal = authorize(&url(&server), "secret-token", None)
-            .await
-            .unwrap_err();
+        let refusal = authorize(&url(&server), "secret-token").await.unwrap_err();
         assert_eq!(refusal.code, ShellErrorCode::Forbidden);
     }
 
@@ -130,15 +125,13 @@ mod tests {
         )
         .await;
 
-        let refusal = authorize(&url(&server), "secret-token", None)
-            .await
-            .unwrap_err();
+        let refusal = authorize(&url(&server), "secret-token").await.unwrap_err();
         assert_eq!(refusal.code, ShellErrorCode::Unauthorized);
     }
 
     #[tokio::test]
     async fn refuses_a_blank_token_without_calling_the_api() {
-        let refusal = authorize(&"http://127.0.0.1:9/".parse().unwrap(), "  ", None)
+        let refusal = authorize(&"http://127.0.0.1:9/".parse().unwrap(), "  ")
             .await
             .unwrap_err();
         assert_eq!(refusal.code, ShellErrorCode::Unauthorized);
@@ -146,13 +139,9 @@ mod tests {
 
     #[tokio::test]
     async fn says_when_the_api_cannot_be_reached() {
-        let refusal = authorize(
-            &"http://127.0.0.1:9/".parse().unwrap(),
-            "secret-token",
-            None,
-        )
-        .await
-        .unwrap_err();
+        let refusal = authorize(&"http://127.0.0.1:9/".parse().unwrap(), "secret-token")
+            .await
+            .unwrap_err();
         assert_eq!(refusal.code, ShellErrorCode::ApiUnavailable);
     }
 }

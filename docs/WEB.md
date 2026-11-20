@@ -50,7 +50,7 @@ Without a build, console paths answer `503` with the commands above. `/v1`,
 ### While working on the console
 
 Run the API as usual on port 8080, then the Vite development server, which
-reloads on every save and forwards `/v1` to the API:
+reloads on every save and forwards `/v1` and `/identity` to the API:
 
 ```bash
 cd web
@@ -59,21 +59,32 @@ npm run dev          # http://localhost:5173
 ```
 
 Set `MAGENTOS_API_URL` to forward to another API. The browser talks to one
-origin, so `MAGENTOS_CORS_ALLOWED_ORIGINS` is not needed.
+origin, so `MAGENTOS_CORS_ALLOWED_ORIGINS` is not needed. To sign in through
+an identity provider from the development server, let it receive sign-ins:
+`MAGENTOS_CONSOLE_URL=http://localhost:5173` for the identity service.
 
 ## Signing in
 
-The console asks for a token and checks it with `GET /v1/me` before keeping
-it. Use the operator token, `MAGENTOS_OPERATOR_TOKEN`. An agent token works too
-and shows only what its project's agent may read; the change log, agent names,
-and every action are then hidden.
+Once the deployment has an [identity provider](IDENTITY.md#signing-in), the
+console offers *Continue with* each one. It sends the browser there with a
+PKCE challenge, and the identity service sends it back to `/auth/callback`
+with a one-time code. The console redeems it in cookie mode: the access token
+is kept in memory only, and the session token in an `HttpOnly;
+SameSite=Strict` cookie scoped to `/identity/v1`, which no script can read.
+Before the access token expires, when the page loads, and after an answer of
+`401`, the console trades the cookie for a new one; when the session has
+ended, it returns to the sign-in screen. *Sign out* ends the session at the
+identity service.
 
-The token is kept in the tab's `sessionStorage`: closing the tab signs out,
-and an answer of `401` returns to the sign-in screen. The pages the API serves
+Until then, the console asks for a token and checks it with `GET /v1/me`
+before keeping it. Use the operator token, `MAGENTOS_OPERATOR_TOKEN`. An agent
+token works too and shows only what its project's agent may read; the change
+log, agent names, and every action are then hidden. The token is kept in the
+tab's `sessionStorage`: closing the tab signs out, and an answer of `401`
+returns to the sign-in screen. The pages the API serves
 carry a Content-Security-Policy that allows no script, style, font, or
-connection from another origin. Settings can name the user the operator acts
-as; it is sent as `X-Magentos-User`, a label for the change log only (see
-[User label](API.md#user-label)).
+connection from another origin. Who acts is the token's holder (see
+[Who acts](API.md#who-acts)).
 
 ## Screens
 

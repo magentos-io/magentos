@@ -9,7 +9,7 @@ use axum::{
 use magentos_contracts::{InterventionReportQuery, ListDeadLettersResponse, report_days};
 use uuid::Uuid;
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Interventions per day against the changes merged.
 pub(crate) async fn interventions(
@@ -33,7 +33,7 @@ pub(crate) async fn dead_letters(
 pub(crate) async fn retry(
     State(state): State<AppState>,
     Path(delivery_id): Path<Uuid>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(

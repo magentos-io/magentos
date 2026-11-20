@@ -76,7 +76,7 @@ pub(crate) struct Filters {
     /// Restrict to changes caused by one command, such as `tasks.claim`.
     #[arg(long)]
     operation: Option<String>,
-    /// Restrict to changes by one caller-selected user.
+    /// Restrict to changes by one actor: an agent, or a signed-in user.
     #[arg(long)]
     actor: Option<Uuid>,
     /// Restrict to changes caused by one request.

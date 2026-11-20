@@ -1,6 +1,5 @@
 //! HTTP server and route composition for the Magentos control plane.
 
-mod actor;
 mod auth;
 mod change_feed;
 #[cfg(feature = "console")]
@@ -9,17 +8,17 @@ mod cors;
 mod error;
 mod git;
 mod idempotency;
+mod identity_proxy;
 mod json;
 mod routes;
 mod state;
 
 use std::{io, net::SocketAddr, sync::Arc};
 
-pub use auth::MIN_OPERATOR_TOKEN_LENGTH;
-use auth::OperatorToken;
 use cors::cors_layer;
 pub use cors::{InvalidOrigin, parse_allowed_origins};
 pub use git::GitProxySettings;
+pub use magentos_auth_token::Authenticator;
 
 /// Runs a hook of the Git proxy's mirrors, as `magentos-api git-hook <hook>`,
 /// and returns the exit code. `args` are the words after `git-hook`.
@@ -31,7 +30,7 @@ use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
 use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
-use magentos_worker::{Worker, WorkerSettings, integration_handlers, shutdown_on_signal};
+use magentos_worker::{WorkerConfig, deployment_workers, run_deployment, shutdown_on_signal};
 use routes::router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use state::AppState;
@@ -49,11 +48,13 @@ use tower_http::{
 /// pre-deployment Job before starting horizontally scaled API replicas.
 ///
 /// `tracker_policy` decides which hosts tracker connections may target; use the
-/// strict default except for local development. `operator_token` is the bearer
-/// token that authorizes operator requests; only its hash is kept.
+/// strict default except for local development. `identity` says where the
+/// identity service runs, which checks every bearer token, and is reached
+/// through the API at `/identity`.
 ///
-/// With `worker` settings, the outbox worker also runs in this process, on
-/// the same pool, for deployments without a separate `magentos-worker`. Ctrl+C
+/// With a `worker` configuration, the outbox workers also run in this process,
+/// on the same pool, for deployments without a separate `magentos-worker`:
+/// change integration, and the event bus publisher when the bus is on. Ctrl+C
 /// or SIGTERM stops both: the server ends its change log streams and drains
 /// its requests, and the worker lets its handlers in flight finish.
 ///
@@ -73,8 +74,8 @@ pub async fn serve(
     bind_address: SocketAddr,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
-    worker: Option<WorkerSettings>,
+    identity: IdentitySettings,
+    worker: Option<WorkerConfig>,
     cors_origins: Vec<HeaderValue>,
     git_proxy: Option<GitProxySettings>,
     shell: bool,
@@ -90,24 +91,35 @@ pub async fn serve(
     sqlx::migrate!("../../migrations").run(&pool).await?;
 
     let shutdown = shutdown_on_signal();
-    let worker = worker.map(|settings| {
-        let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
-        let worker =
-            integration_handlers(store.clone(), GitHostRegistry::with_builtin(tracker_policy))
-                .into_iter()
-                .fold(Worker::new(store, settings), Worker::with_handler);
-        tracing::info!("the outbox worker runs in the API process");
-        let shutdown = shutdown.clone();
-        tokio::spawn(async move { worker.run(shutdown).await })
-    });
+    let worker = match worker {
+        Some(config) => {
+            let store = Store::with_secret_cipher(pool.clone(), secret_cipher.clone());
+            let workers = deployment_workers(
+                store.clone(),
+                GitHostRegistry::with_builtin(tracker_policy),
+                &config,
+            )
+            .await
+            .map_err(|error| sqlx::Error::Io(std::io::Error::other(error)))?;
+            tracing::info!("the outbox workers run in the API process");
+            let shutdown = shutdown.clone();
+            Some(tokio::spawn(async move {
+                run_deployment(store, workers, &config, shutdown).await;
+            }))
+        }
+        None => None,
+    };
 
+    let authenticator = Authenticator::for_identity(&identity.url, &identity.issuer)
+        .map_err(|error| sqlx::Error::Configuration(Box::new(error)))?;
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        Arc::new(authenticator),
         shutdown.clone(),
     )
+    .with_identity_proxy(identity.url)
     .with_shell(shell);
     let state = match git_mirrors {
         Some(mirrors) => state.with_git_mirrors(mirrors),
@@ -132,25 +144,37 @@ pub async fn serve(
     Ok(())
 }
 
+/// Where the identity service runs, and what its tokens carry as `iss`.
+#[derive(Clone, Debug)]
+pub struct IdentitySettings {
+    /// Its base URL from the API, such as `http://identity:8085`: tokens are
+    /// exchanged and keys fetched there, and `/identity` is forwarded there.
+    pub url: url::Url,
+    /// The `iss` of its tokens: its public URL followed by `/identity`.
+    pub issuer: String,
+}
+
 /// Builds the HTTP application over an already migrated pool, without CORS.
 ///
 /// Tests of other adapters, such as the MCP server, use it to run the real API
-/// in-process on a port of their choosing. Nothing shuts it down, so its change
-/// log streams end only when their clients leave. Must be called inside a Tokio
-/// runtime.
+/// in-process on a port of their choosing, with a test identity service from
+/// `magentos-auth-token`'s `testing` feature as `authenticator`. Nothing shuts
+/// it down, so its change log streams end only when their clients leave. Must
+/// be called inside a Tokio runtime.
 pub fn app(
     pool: PgPool,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
+    authenticator: Arc<Authenticator>,
 ) -> Router {
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        authenticator,
         watch::channel(false).1,
-    );
+    )
+    .without_oauth_environment();
     compose(state, None)
 }
 
@@ -159,16 +183,17 @@ pub fn app_with_git_proxy(
     pool: PgPool,
     secret_cipher: SecretCipher,
     tracker_policy: BaseUrlPolicy,
-    operator_token: &str,
+    authenticator: Arc<Authenticator>,
     git_proxy: GitProxySettings,
 ) -> io::Result<Router> {
     let state = AppState::with_policy(
         pool,
         secret_cipher,
         tracker_policy,
-        OperatorToken::new(operator_token),
+        authenticator,
         watch::channel(false).1,
     )
+    .without_oauth_environment()
     .with_git_mirrors(git_mirrors(git_proxy)?);
     Ok(compose(state, None))
 }

@@ -18,11 +18,9 @@ use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
 use super::{
-    TEST_OPERATOR_TOKEN, TEST_ROOT_KEY, app, offline_app, operator_by_default, post, project_body,
-    put, seed_owner,
+    TEST_ROOT_KEY, app, offline_app, operator_by_default, post, project_body, put, seed_owner,
 };
 use crate::{
-    auth::OperatorToken,
     compose,
     cors::{cors_layer, parse_allowed_origins},
     routes::router,
@@ -239,16 +237,15 @@ async fn a_resource_filter_streams_only_the_commits_that_touch_it(pool: PgPool) 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_table_filter_streams_only_that_table(pool: PgPool) {
     seed_owner(&pool).await;
-    let app = app(pool);
+    let app = app(pool.clone());
     let mut stream = EventStream::open(&app, "/v1/logs/stream?table=users", None).await;
 
     create_project(&app, "ignored").await;
-    let (status, user) = post(&app, "/v1/users", Some("user"), json!({"name": "ada"})).await;
-    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let user = super::provision_user(&pool, "ada").await;
 
     let event = stream.next().await.unwrap();
     assert_eq!(tables(&event), ["users"]);
-    assert_eq!(event.data["entries"][0]["record_key"], user["id"]);
+    assert_eq!(event.data["entries"][0]["record_key"], user);
 }
 
 #[tokio::test]
@@ -276,9 +273,10 @@ async fn shutting_down_ends_open_streams(pool: PgPool) {
         pool,
         cipher,
         BaseUrlPolicy::default(),
-        OperatorToken::new(TEST_OPERATOR_TOKEN),
+        crate::routes::test_identity().authenticator(),
         stop,
-    );
+    )
+    .without_oauth_environment();
     let app = router(state).layer(map_request(operator_by_default));
     let mut stream = EventStream::open(&app, "/v1/logs/stream", None).await;
 

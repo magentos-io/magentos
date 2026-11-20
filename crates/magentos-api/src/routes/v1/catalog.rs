@@ -13,18 +13,18 @@ use axum::{
 use magentos_contracts::{
     ConnectionId, GroupId, MoveGroupRequest, MoveProjectQuery, MoveProjectRequest,
     MoveRepositoryQuery, MoveRepositoryRequest, OrganizationId, ProjectId, RenameRequest,
-    RepositoryId, UserId,
+    RepositoryId,
 };
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// `PATCH /v1/organizations/{organization_id}`: renames an organisation.
 pub(crate) async fn rename_organization(
     State(state): State<AppState>,
     Path(id): Path<OrganizationId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<RenameRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -36,24 +36,11 @@ pub(crate) async fn rename_organization(
     ))
 }
 
-/// `PATCH /v1/users/{user_id}`: renames a user.
-pub(crate) async fn rename_user(
-    State(state): State<AppState>,
-    Path(id): Path<UserId>,
-    Actor(actor): Actor,
-    IdempotencyKey(key): IdempotencyKey,
-    ApiJson(request): ApiJson<RenameRequest>,
-) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(
-        state.store.rename_user(id, request, actor, &key).await?,
-    ))
-}
-
 /// `PATCH /v1/groups/{group_id}`: renames a group.
 pub(crate) async fn rename_group(
     State(state): State<AppState>,
     Path(id): Path<GroupId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<RenameRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -66,7 +53,7 @@ pub(crate) async fn rename_group(
 pub(crate) async fn rename_connection(
     State(state): State<AppState>,
     Path(id): Path<ConnectionId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<RenameRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -83,7 +70,7 @@ pub(crate) async fn rename_connection(
 pub(crate) async fn move_group(
     State(state): State<AppState>,
     Path(id): Path<GroupId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<MoveGroupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -106,7 +93,7 @@ pub(crate) async fn preview_project_move(
 pub(crate) async fn move_project(
     State(state): State<AppState>,
     Path(id): Path<ProjectId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<MoveProjectRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -135,7 +122,7 @@ pub(crate) async fn preview_repository_move(
 pub(crate) async fn move_repository(
     State(state): State<AppState>,
     Path(id): Path<RepositoryId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
     ApiJson(request): ApiJson<MoveRepositoryRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

@@ -272,6 +272,7 @@ export function LogPage() {
             { value: "any", label: "Any actor" },
             { value: "agent", label: "Agent" },
             { value: "operator", label: "Operator" },
+            { value: "user", label: "User" },
             { value: "worker", label: "Worker" },
           ]}
         />

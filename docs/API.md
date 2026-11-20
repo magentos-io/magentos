@@ -29,10 +29,12 @@ curl -i http://127.0.0.1:8080/readyz
 |---|---|---|
 | `GET` | `/v1/me` | Describe the caller and the operations its token may call |
 | `POST` | `/v1/organizations` | Create an organization principal |
-| `POST` | `/v1/users` | Create a user principal |
+| `POST` | `/identity/v1/users` | Invite a person: an account of the [identity service](IDENTITY.md#accounts), which becomes a user here |
+| `GET` | `/v1/users`, `/v1/users/{id}` | Read users: the control plane's copy of the accounts |
 | `POST` | `/v1/projects` | Create a project |
 | `PATCH` | `/v1/projects/{project_id}` | Rename the project or set its lease cap (operator only, see [Task leases](#task-leases)) |
-| `PATCH` | `/v1/organizations/{id}`, `/v1/users/{id}`, `/v1/groups/{id}`, `/v1/connections/{id}` | Rename (operator only, see [Organising the catalog](#organising-the-catalog)) |
+| `PATCH` | `/v1/organizations/{id}`, `/v1/groups/{id}`, `/v1/connections/{id}` | Rename (operator only, see [Organising the catalog](#organising-the-catalog)) |
+| `PATCH` | `/identity/v1/users/{id}` | Change a user's display name or email, at the identity service |
 | `POST` | `/v1/groups/{group_id}/move` | Move a group within its organization |
 | `GET`, `POST` | `/v1/projects/{project_id}/move` | Preview, then move a project to another owner |
 | `GET`, `POST` | `/v1/repositories/{repository_id}/move` | Preview, then move a repository to another project |
@@ -267,19 +269,42 @@ Every `/v1` request carries a bearer token; `/healthz` and `/readyz` stay open.
 Authorization: Bearer <token>
 ```
 
-There are two kinds of token:
+The API holds no credential. The [identity service](IDENTITY.md) does, and
+signs short-lived access tokens (EdDSA JWTs, five minutes) that the API checks
+locally against the service's published keys. A client may send either:
 
-- **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the API starts. It
-  may call every route. The API keeps only its SHA-256 and compares it in
-  constant time. It must be at least 32 characters; generate one with
-  `openssl rand -base64 32`.
-- **Agent tokens**, `mag_<8 characters>_<32 characters>`, issued per agent. An
+- **an access token** it got from `POST /identity/v1/token`, which the API
+  verifies without calling the identity service; or
+- **a credential**: the operator token or an agent key. The API exchanges it at
+  the identity service and keeps the access token, under the credential's
+  SHA-256, until shortly before it expires. Clients that send the operator
+  token or an agent key keep working unchanged.
+
+The API forwards `/identity/*` to the identity service
+(`MAGENTOS_IDENTITY_URL`), so clients reach both through one origin. It checks
+the access token's issuer (`MAGENTOS_IDENTITY_ISSUER`, by default
+`<MAGENTOS_IDENTITY_URL>/identity`) and its audience, `io.magentos`.
+
+There are two kinds of credential:
+
+- **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the identity
+  service starts. It may call every route. It must be at least 32 characters;
+  generate one with `openssl rand -base64 32`.
+- **Agent keys**, `mag_<8 characters>_<32 characters>`, issued per agent. An
   agent belongs to one project and may only read and work on that project's
   tasks: `GET /v1/me`, `GET /v1/tasks` and `GET /v1/tasks/{task_id}`,
   `POST /v1/tasks/next`, claim, renew, release, propose a change, `GET /v1/changes`, and
   `GET /v1/changes/{change_id}`. A task or change of another project is
   reported as `404 NOT_FOUND`, as if it did not exist. Agents usually reach
   these routes through the [MCP server](MCP.md).
+
+A **user** signed in through an identity provider sends the access token the
+identity service gave them (see [Identity](IDENTITY.md)). What they change is
+recorded under their own id, as actor kind `user`. Until organization roles
+arrive, a user whose token carries `instance_role: admin` may do everything the
+operator token may, including releasing any lease and using the web shell;
+any other user is a **member**, who reads tasks, changes, code, and the
+catalog (`GET` routes only) and changes nothing.
 
 The agent is the token: next, claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
@@ -291,12 +316,14 @@ the exception: the operator may release a stuck lease (see
 
 | Failure | Answer |
 |---|---|
-| No `Authorization` header, a header that is not `Bearer <token>`, or an unknown, revoked, or expired token, or a token of a disabled agent | `401 UNAUTHENTICATED` |
-| An agent token on any other route, or an agent token with `X-Magentos-User` | `403 FORBIDDEN` |
+| No `Authorization` header, a header that is not `Bearer <token>`, an access token that is expired or not signed by the identity service, or a credential it refuses (unknown, revoked, or expired, or of a disabled agent) | `401 UNAUTHENTICATED` |
+| An agent token on any other route | `403 FORBIDDEN` |
+| A member's access token on a route that changes something, or on the change log, dead letters, reports, or connections | `403 FORBIDDEN` |
+| A credential the identity service could not be asked about | `503 IDENTITY_UNAVAILABLE`, retryable, with `Retry-After` |
 
-Tokens are checked against PostgreSQL on every request, with no cache, so a
-revoked token or a disabled agent is refused from the next request on. Expiry
-uses database time.
+A revoked key or a disabled agent can no longer be exchanged, but an access
+token already issued for it works until it expires: at most five minutes,
+the identity service's `MAGENTOS_ACCESS_TOKEN_TTL_SECONDS`.
 
 ### Who am I
 
@@ -311,32 +338,41 @@ the operations it would be allowed, instead of finding out from a `403`:
 }
 ```
 
-| Capability | Operator | Agent |
-|---|---|---|
-| `io.magentos.task.read`, `io.magentos.change.read` | yes | its project |
-| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.code.read` | yes | no |
-| `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes |
-| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no |
+| Capability | Operator or administrator | Agent | Member |
+|---|---|---|---|
+| `io.magentos.task.read`, `io.magentos.change.read` | yes | its project | yes |
+| `io.magentos.code.read` | yes | no | yes |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no | no |
+| `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes | no |
+| `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no | no |
+
+A user's `principal` is `{"kind": "user", "user_id": "…", "admin": true}`.
 
 The list is advice for user interfaces; every route still checks the token
 itself. A capability a client does not know should be ignored.
 
 ### Agents and tokens
 
-These routes need the operator token.
+These routes need the operator. Agents live in the API; their keys live in the
+identity service, which learns of each agent, its project, and its disabling
+from the API's events, and which the API forwards `/identity` to.
 
 | Method and path | Purpose |
 | --- | --- |
 | `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project, with an optional `harness` and `model` (see [Agent profile](#agent-profile)) |
 | `GET /v1/projects/{project_id}/agents` | List a project's agents |
 | `PATCH /v1/agents/{agent_id}` | Change an agent's `harness` and `model` |
-| `POST /v1/agents/{agent_id}/disable` | Disable an agent; all of its tokens stop working |
-| `POST /v1/agents/{agent_id}/tokens` | Issue a token: `{}` or `{"expires_in_seconds": 86400}` |
-| `GET /v1/agents/{agent_id}/tokens` | List an agent's tokens, without secrets |
-| `DELETE /v1/agent-tokens/{token_id}` | Revoke a token |
+| `POST /v1/agents/{agent_id}/disable` | Disable an agent; its keys can no longer be exchanged |
+| `POST /identity/v1/agents/{agent_id}/tokens` | Issue a key: `{}` or `{"expires_in_seconds": 86400}` |
+| `GET /identity/v1/agents/{agent_id}/tokens` | List an agent's keys, without secrets |
+| `DELETE /identity/v1/agent-tokens/{token_id}` | Revoke a key |
 
-All mutations take an `Idempotency-Key`. The response that issues a token is
-the only place the token ever appears:
+Right after an agent is created, the identity service may not know it yet and
+answers `404 AGENT_UNKNOWN`; the client, the CLI, and the console retry under
+the same `Idempotency-Key` for up to 20 seconds.
+
+All mutations take an `Idempotency-Key`. The response that issues a key is
+the only place the key ever appears:
 
 ```json
 {
@@ -350,7 +386,7 @@ the only place the token ever appears:
 }
 ```
 
-Magentos stores the prefix and a SHA-256 of the token. The change log strips
+The identity service stores the prefix and a SHA-256 of the key. Its change log strips
 the hash, and the stored outcome of the issuing request has no `token`: a retry
 with the same key returns the same metadata without it. A lost token cannot be
 recovered; revoke it and issue another. Revoking or disabling twice keeps the
@@ -397,8 +433,8 @@ read the token from `magentos git-credential`, so no secret goes to
 `.git/config`.
 The web console's Agents page offers the same as **Enroll agent**.
 
-The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
-break a shell may add, and sends `X-Magentos-User` only with the operator token.
+The CLI reads the token from `--token` or `MAGENTOS_TOKEN` and trims the line
+break a shell may add.
 
 ### Agent profile
 
@@ -435,20 +471,17 @@ previous holder's. `io.magentos.task.claimed.v1` carries `harness` and `model`,
 `io.magentos.change.proposed.v1` carries `agent_harness` and `agent_model`, and
 the update emits `io.magentos.agent.updated.v1`.
 
-### User label
+### Who acts
 
-An operator may name the user they act as in the `X-Magentos-User` header, which must be a UUID. The value is **an attribution label**, not an identity: the API records it as `actor` on the operator's [change log](#change-log) entries and on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. A malformed value is rejected with `400`. An agent token with the header is refused with `403`: an agent is its own actor.
+Who acts comes from the bearer token alone; no header names a user. An agent
+token acts as its agent, which the change log records as `actor`. The operator
+token names no user, so the operator's changes are recorded with `actor_kind`
+`operator` and no `actor`. Users who sign in with their own identity, and are
+recorded as `actor`, come with the identity service, which is not part of this
+release yet.
 
-The CLI sends the header with the operator token. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
-
-```bash
-magentos users use <user-id>     # checks the user exists, stores it in the config directory
-magentos users current
-magentos users clear
-MAGENTOS_USER_ID=<user-id> magentos get groups --mine
-```
-
-The selection is stored in `$XDG_CONFIG_HOME/magentos/context.json`, or `~/.config/magentos/context.json`. `groups add-member` and `groups remove-member` default to the selected user, and `get --mine` uses it as `--user-id`. `--mine` on groups returns direct memberships only.
+The `X-Magentos-User` header that earlier versions read as a label is no
+longer read: a request that still sends it is attributed as if it did not.
 
 ### Browser clients
 
@@ -461,8 +494,8 @@ refuses to start on an entry that is not an origin. Unset, it allows no other
 origin.
 
 Pages still authenticate with a bearer token, so cookies are not allowed. CORS
-lets them send `Authorization`, `Content-Type`, `Idempotency-Key`,
-`X-Magentos-User`, and `Last-Event-ID`, and read `X-Request-Id` and
+lets them send `Authorization`, `Content-Type`, `Idempotency-Key`, and
+`Last-Event-ID`, and read `X-Request-Id` and
 `Retry-After`.
 
 ## Change log
@@ -643,9 +676,12 @@ Events that the worker acts on are also queued for that worker's destination
 
 Every route here is operator-only and requires an `Idempotency-Key`.
 
-**Renaming.** `PATCH` an organization, user, group, or connection with
+**Renaming.** `PATCH` an organization, group, or connection with
 `{"name": "..."}`; a project or repository takes `name` in its own `PATCH`. A
-name is 1 to 200 printable characters. Organization and user names are unique,
+user's name is its account's display name, changed at the identity service
+with `PATCH /identity/v1/users/{id}` and `{"display_name": "..."}`; display
+names need not be unique. A
+name is 1 to 200 printable characters. Organization names are unique,
 as are a group's among its siblings, a connection's among its owner's, and a
 repository's within its project; a taken name is `409 CONFLICT`. Each rename
 emits `io.magentos.<aggregate>.renamed.v1` (project and repository renames
@@ -1092,8 +1128,8 @@ magentos changes reject --change-id "$change_id" --note "it deletes the tests"
 
 An approval that completes the policy of an already validated change queues
 `io.magentos.change.approved.v1` for the worker, which merges it. A rejection
-ends the change at once. The `X-Magentos-User` user is recorded on the
-verdict. A change that already ended is `409 CONFLICT`. Both are operator
+ends the change at once. The acting user, when the token names one, is
+recorded on the verdict. A change that already ended is `409 CONFLICT`. Both are operator
 actions (`io.magentos.change.review`): agent tokens get `403 FORBIDDEN`.
 
 ## Stepping in
@@ -1181,7 +1217,7 @@ All current API failures return JSON in this shape:
 |---|---|---|
 | `VALIDATION_FAILED` | 400 | Invalid input, an unknown field such as a leftover `agent_id`, or a missing or oversized idempotency key |
 | `UNAUTHENTICATED` | 401 | No bearer token, a malformed `Authorization` header, or a token that is unknown, revoked, expired, or belongs to a disabled agent |
-| `FORBIDDEN` | 403 | An agent token on an operator route or with `X-Magentos-User`, or the operator on a route that needs an agent |
+| `FORBIDDEN` | 403 | An agent token on an operator route, or the operator on a route that needs an agent |
 | `NOT_FOUND` | 404 | The resource does not exist, or, for an agent token, belongs to another project |
 | `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, an already-linked ticket, a task that cannot take a change or already has one, a result already proposed, or a branch that does not hold the proposed result |
 | `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |

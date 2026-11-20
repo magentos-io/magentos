@@ -8,7 +8,7 @@ use axum::{
 };
 use magentos_contracts::{ListDependenciesQuery, TaskId};
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// The dependencies in scope, with every task they name.
 pub(crate) async fn list(
@@ -22,7 +22,7 @@ pub(crate) async fn list(
 pub(crate) async fn add(
     State(state): State<AppState>,
     Path((task_id, depends_on)): Path<(TaskId, TaskId)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
@@ -37,7 +37,7 @@ pub(crate) async fn add(
 pub(crate) async fn remove(
     State(state): State<AppState>,
     Path((task_id, depends_on)): Path<(TaskId, TaskId)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(

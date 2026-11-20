@@ -23,6 +23,7 @@ url.workspace = true
 
 [dev-dependencies]
 magentos-api = { path = "../magentos-api" }
+magentos-auth-token = { path = "../magentos-auth-token", features = ["testing"] }
 magentos-domain = { path = "../magentos-domain" }
 magentos-storage = { path = "../magentos-storage" }
 reqwest.workspace = true

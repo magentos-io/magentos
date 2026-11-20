@@ -1,10 +1,12 @@
 [workspace]
 members = [
   "crates/magentos-api",
+  "crates/magentos-auth-token",
   "crates/magentos-cli",
   "crates/magentos-client",
   "crates/magentos-contracts",
   "crates/magentos-domain",
+  "crates/magentos-identity",
   "crates/magentos-mcp",
   "crates/magentos-ops",
   "crates/magentos-providers",
@@ -26,13 +28,17 @@ authors = ["Magentos Contributors"]
 
 [workspace.dependencies]
 aes-gcm = { version = "0.10", features = ["getrandom"] }
+async-nats = { version = "0.53", default-features = false, features = ["jetstream", "ring", "server_2_10", "server_2_11"] }
 async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
+ed25519-dalek = { version = "2.1", features = ["pkcs8", "rand_core"] }
 futures-util = "0.3"
+jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 nix = { version = "0.31", features = ["signal"] }
 portable-pty = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

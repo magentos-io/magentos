@@ -11,3 +11,6 @@ web/dist
 # Personal Claude Code settings; .claude/settings.json is shared.
 .claude/settings.local.json
 lcov.info
+
+# Local identity providers; docker/identity/providers.example.toml is the template.
+docker/identity/providers.toml

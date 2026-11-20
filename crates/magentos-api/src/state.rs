@@ -1,7 +1,5 @@
 //! Shared application state injected into route handlers.
 
-use std::env;
-
 use magentos_contracts::{ConnectionId, ConnectionProvider, OAuthClient};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
 use magentos_providers::{
@@ -13,7 +11,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::{auth::OperatorToken, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
+use crate::{auth::Authenticator, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -22,12 +20,46 @@ pub(crate) struct AppState {
     pub(crate) trackers: TrackerRegistry,
     pub(crate) git_hosts: GitHostRegistry,
     pub(crate) http: reqwest::Client,
-    pub(crate) operator_token: OperatorToken,
+    /// Turns bearer tokens into verified claims, with the identity service.
+    pub(crate) authenticator: Arc<Authenticator>,
+    /// Where `/identity` is forwarded, when the API fronts the identity service.
+    pub(crate) identity_url: Option<Url>,
+    /// Calls the identity service for `/identity`, following no redirect: a
+    /// sign-in's redirects are the browser's to follow.
+    pub(crate) identity_http: reqwest::Client,
     pub(crate) change_feed: ChangeFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
     /// Whether operators may open the web shell (see [`AppState::with_shell`]).
     pub(crate) shell_enabled: bool,
+    /// Where the `MAGENTOS_OAUTH_*` fallback settings are read.
+    pub(crate) oauth_environment: OAuthEnvironment,
+}
+
+/// Reads one `MAGENTOS_OAUTH_*` variable: the process environment in a
+/// server, nothing in tests, so a developer's `.env`, which `sqlx::test`
+/// loads, cannot configure the apps a test expects to be missing.
+#[derive(Clone)]
+pub(crate) struct OAuthEnvironment(Arc<Lookup>);
+
+type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+impl OAuthEnvironment {
+    /// The process environment.
+    pub(crate) fn process() -> Self {
+        Self(Arc::new(|name| std::env::var(name).ok()))
+    }
+
+    /// No variable at all.
+    pub(crate) fn empty() -> Self {
+        Self(Arc::new(|_| None))
+    }
+
+    /// A variable's value; one that is set but empty, as Compose passes an
+    /// unset one, is absent.
+    fn read(&self, name: &str) -> Option<String> {
+        (self.0)(name).filter(|value| !value.is_empty())
+    }
 }
 
 /// A connection resolved for a tracker call: its adapter and decrypted credentials.
@@ -44,16 +76,17 @@ pub(crate) struct GitHostConnection {
 
 impl AppState {
     /// Builds application state with the strict tracker host policy and the
-    /// test operator token. Nothing shuts it down.
+    /// test identity service. Nothing shuts it down.
     #[cfg(test)]
     pub(crate) fn new(pool: PgPool, secret_cipher: SecretCipher) -> Self {
         Self::with_policy(
             pool,
             secret_cipher,
             BaseUrlPolicy::default(),
-            OperatorToken::new(crate::routes::TEST_OPERATOR_TOKEN),
+            crate::routes::test_identity().authenticator(),
             watch::channel(false).1,
         )
+        .without_oauth_environment()
     }
 
     /// Builds application state from the authoritative PostgreSQL pool.
@@ -66,7 +99,7 @@ impl AppState {
         pool: PgPool,
         secret_cipher: SecretCipher,
         tracker_policy: BaseUrlPolicy,
-        operator_token: OperatorToken,
+        authenticator: Arc<Authenticator>,
         shutdown: watch::Receiver<bool>,
     ) -> Self {
         let store = Store::with_secret_cipher(pool, secret_cipher);
@@ -77,15 +110,32 @@ impl AppState {
             trackers: TrackerRegistry::with_builtin(tracker_policy),
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
-            operator_token,
+            authenticator,
+            identity_url: None,
+            identity_http: crate::identity_proxy::client(),
             git_mirrors: None,
             shell_enabled: false,
+            oauth_environment: OAuthEnvironment::process(),
         }
+    }
+
+    /// Ignores the `MAGENTOS_OAUTH_*` variables: OAuth apps come from the
+    /// database only. For tests, which must not depend on the environment.
+    pub(crate) fn without_oauth_environment(mut self) -> Self {
+        self.oauth_environment = OAuthEnvironment::empty();
+        self
     }
 
     /// Enables the Git proxy, serving the mirrors of `mirrors`.
     pub(crate) fn with_git_mirrors(mut self, mirrors: Arc<Mirrors>) -> Self {
         self.git_mirrors = Some(mirrors);
+        self
+    }
+
+    /// Forwards `/identity` to the identity service at `url`, so clients and
+    /// the browser console reach it through the API's origin.
+    pub(crate) fn with_identity_proxy(mut self, url: Url) -> Self {
+        self.identity_url = Some(url);
         self
     }
 
@@ -173,8 +223,7 @@ impl AppState {
                 }
             ))
         };
-        // A variable that is set but empty, as Compose passes an unset one, is absent.
-        let read = |name: String| env::var(name).ok().filter(|value| !value.is_empty());
+        let read = |name: String| self.oauth_environment.read(&name);
         let own = |suffix: &str| read(format!("{prefix}_{suffix}")).ok_or_else(not_configured);
         // The endpoints and scopes a second client shares with the first.
         let shared = |suffix: &str| match own(suffix) {
@@ -207,6 +256,7 @@ impl AppState {
     /// as GitHub's and GitHub Enterprise Server's do, has it beside it at
     /// `/login/device/code`.
     pub(crate) fn device_code_url(
+        &self,
         provider: &ConnectionProvider,
         configuration: &OAuthProviderConfiguration,
     ) -> Result<Url, ApiError> {
@@ -214,7 +264,7 @@ impl AppState {
             "MAGENTOS_OAUTH_{}_DEVICE_CODE_URL",
             provider.as_str().to_ascii_uppercase()
         );
-        if let Some(value) = env::var(&name).ok().filter(|value| !value.is_empty()) {
+        if let Some(value) = self.oauth_environment.read(&name) {
             return value
                 .parse()
                 .map_err(|error: url::ParseError| ApiError::OAuthConfiguration(error.to_string()));

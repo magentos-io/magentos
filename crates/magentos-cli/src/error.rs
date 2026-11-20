@@ -24,7 +24,8 @@ pub enum CliError {
     /// OAuth authorization did not complete successfully.
     #[error("OAuth authorization failed: {0}")]
     OAuth(String),
-    /// The selected-user context could not be resolved.
+    /// Local state, such as the working copy's Magentos files, is missing or
+    /// unusable.
     #[error("{0}")]
     Context(String),
     /// The configured API URL is not an http or https URL.
@@ -33,9 +34,6 @@ pub enum CliError {
     /// The configured bearer token cannot be sent in an HTTP header.
     #[error("the token contains characters that cannot be sent; check MAGENTOS_TOKEN or --token")]
     InvalidToken,
-    /// A command needs a user and none was given or selected.
-    #[error("no user selected; run `magentos users use <id>` or set MAGENTOS_USER_ID")]
-    NoUserSelected,
     /// API returned a structured non-success response.
     #[error("API request failed with {status}: {body}")]
     Api { status: StatusCode, body: String },

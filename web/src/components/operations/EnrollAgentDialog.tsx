@@ -12,7 +12,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,36 @@ const LONGEST = 100;
 type Enrolled = { agent: AgentResponse; token: AgentTokenResponse };
 
 /** Makes an agent ready to work in a working copy. */
+/** How long to wait for the identity service to learn of a new agent. */
+const AGENT_KNOWN_WITHIN_MS = 20_000;
+
+/**
+ * Issues a key at the identity service. It learns of a new agent from the
+ * control plane's events, seconds after it was created, and answers
+ * `AGENT_UNKNOWN` until then: retry under the same idempotency key.
+ */
+async function issueKey(
+  agentId: string,
+  seconds: number | null,
+  key: string,
+): Promise<AgentTokenResponse> {
+  const deadline = Date.now() + AGENT_KNOWN_WITHIN_MS;
+  for (let wait = 250; ; wait = Math.min(wait * 2, 2_000)) {
+    try {
+      return await api.post<AgentTokenResponse>(
+        `/identity/v1/agents/${agentId}/tokens`,
+        { expires_in_seconds: seconds },
+        key,
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "AGENT_UNKNOWN" || Date.now() > deadline) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 export function EnrollAgentDialog({
   projectId,
   agents,
@@ -96,11 +126,7 @@ function EnrollAgent({ projectId, agents }: { projectId: string; agents: AgentRe
           },
           createKey,
         ));
-      const token = await api.post<AgentTokenResponse>(
-        `/v1/agents/${agent.id}/tokens`,
-        { expires_in_seconds: lifetime.seconds },
-        tokenKey,
-      );
+      const token = await issueKey(agent.id, lifetime.seconds, tokenKey);
       return { agent, token };
     },
     onSuccess: ({ agent }) => {

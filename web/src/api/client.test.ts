@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, buildHeaders, buildUrl, decodeError, isAgentToken, request } from "./client";
+import { ApiError, buildHeaders, buildUrl, decodeError, request } from "./client";
 import { newIdempotencyKey, uuid } from "./idempotency";
 
 const OPERATOR = "operator-token-0123456789abcdef0123";
@@ -17,7 +17,7 @@ describe("buildUrl", () => {
 describe("buildHeaders", () => {
   it("sends the key as Idempotency-Key and, when short enough, as X-Request-Id", () => {
     const key = newIdempotencyKey("io.magentos.task.release");
-    const headers = buildHeaders({ idempotencyKey: key, body: {} }, OPERATOR, null);
+    const headers = buildHeaders({ idempotencyKey: key, body: {} }, OPERATOR);
 
     expect(headers.get("Authorization")).toBe(`Bearer ${OPERATOR}`);
     expect(headers.get("Idempotency-Key")).toBe(key);
@@ -27,19 +27,16 @@ describe("buildHeaders", () => {
 
   it("keeps a key over 128 characters out of X-Request-Id", () => {
     const key = "k".repeat(129);
-    const headers = buildHeaders({ idempotencyKey: key }, OPERATOR, null);
+    const headers = buildHeaders({ idempotencyKey: key }, OPERATOR);
 
     expect(headers.get("Idempotency-Key")).toBe(key);
     expect(headers.has("X-Request-Id")).toBe(false);
   });
 
-  it("labels only the operator's requests with the user", () => {
-    const user = "6c1f0000-0000-4000-8000-000000000000";
-
-    expect(buildHeaders({}, OPERATOR, user).get("X-Magentos-User")).toBe(user);
-    // The API refuses an agent token that sends the header.
-    expect(buildHeaders({}, AGENT, user).has("X-Magentos-User")).toBe(false);
-    expect(isAgentToken(AGENT)).toBe(true);
+  it("names no acting user: the token's holder acts", () => {
+    for (const token of [OPERATOR, AGENT]) {
+      expect(buildHeaders({}, token).has("X-Magentos-User")).toBe(false);
+    }
   });
 });
 

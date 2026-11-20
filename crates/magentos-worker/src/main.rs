@@ -5,7 +5,7 @@ use magentos_domain::BaseUrlPolicy;
 use magentos_providers::GitHostRegistry;
 use magentos_storage::{SecretCipher, Store};
 use magentos_worker::{
-    Worker, WorkerSettings, init_logging, integration_handlers, shutdown_on_signal,
+    WorkerConfig, deployment_workers, init_logging, run_deployment, shutdown_on_signal,
 };
 use sqlx::postgres::PgPoolOptions;
 
@@ -43,10 +43,17 @@ async fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
             SecretCipher::from_base64(&secret_key, version).ok()
         })
         .ok_or("MAGENTOS_SECRET_KEY must be a base64-encoded 32-byte root key")?;
-    let settings = WorkerSettings::from_env()?;
+    let config = WorkerConfig::from_env()?;
+    let workers_per_process = if config.bus.is_some() { 2 } else { 1 };
 
     let pool = PgPoolOptions::new()
-        .max_connections(settings.concurrency.saturating_add(2))
+        .max_connections(
+            config
+                .settings
+                .concurrency
+                .saturating_mul(workers_per_process)
+                .saturating_add(2),
+        )
         .connect(&database_url)
         .await?;
     // Same embedded development migrations as the API; sqlx serializes
@@ -59,14 +66,20 @@ async fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
             .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true")),
     };
     let store = Store::with_secret_cipher(pool, secret_cipher);
-    let worker = integration_handlers(store.clone(), GitHostRegistry::with_builtin(policy))
-        .into_iter()
-        .fold(Worker::new(store, settings), Worker::with_handler);
+    let workers = deployment_workers(
+        store.clone(),
+        GitHostRegistry::with_builtin(policy),
+        &config,
+    )
+    .await
+    .map_err(|error| -> Box<dyn Error> { error })?;
     if arguments.once {
-        let report = worker.drain().await?;
-        tracing::info!(?report, "outbox drained");
+        for worker in &workers {
+            let report = worker.drain().await?;
+            tracing::info!(?report, "outbox drained");
+        }
     } else {
-        worker.run(shutdown_on_signal()).await;
+        run_deployment(store, workers, &config, shutdown_on_signal()).await;
     }
     Ok(())
 }

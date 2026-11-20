@@ -29,7 +29,7 @@ async fn set_task(pool: &PgPool, task: TaskId, status: &str, attempts: i32) {
 
 fn operator() -> ChangeContext {
     ChangeContext {
-        principal: Some(Principal::Operator { label: None }),
+        principal: Some(Principal::Operator),
         request_id: None,
     }
 }

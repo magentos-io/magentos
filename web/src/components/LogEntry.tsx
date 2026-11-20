@@ -14,6 +14,8 @@ export function actorLabel(
       return "outbox worker";
     case "operator":
       return entry.actor ? `operator · ${entry.actor.slice(0, 8)}` : "operator";
+    case "user":
+      return entry.actor ? `user · ${entry.actor.slice(0, 8)}` : "user";
     default:
       return "manual SQL";
   }

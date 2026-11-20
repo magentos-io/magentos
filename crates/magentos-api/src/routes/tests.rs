@@ -21,8 +21,8 @@ use wiremock::{
     matchers::{header, method, path, query_param},
 };
 
-use super::{TEST_OPERATOR_TOKEN, router};
-use crate::{auth::OperatorToken, state::AppState};
+use super::{TEST_OPERATOR_TOKEN, router, test_identity};
+use crate::state::AppState;
 
 mod agents;
 mod browser;
@@ -108,7 +108,9 @@ async fn get_as(app: &Router, token: &str, path: &str) -> (StatusCode, Value) {
     send(app, Method::GET, path, Some(token), None, None).await
 }
 
-/// Registers an agent in `project_id` and returns `(agent_id, token)`.
+/// Registers an agent in `project_id` and returns `(agent_id, key)`: a key
+/// the test identity service exchanges for the agent's access tokens, as the
+/// identity service would one it issued.
 async fn agent_token(app: &Router, project_id: &str, name: &str) -> (String, String) {
     let (status, agent) = post(
         app,
@@ -119,15 +121,13 @@ async fn agent_token(app: &Router, project_id: &str, name: &str) -> (String, Str
     .await;
     assert_eq!(status, StatusCode::CREATED, "{agent}");
     let agent_id = agent["id"].as_str().unwrap().to_owned();
-    let (status, issued) = post(
-        app,
-        &format!("/v1/agents/{agent_id}/tokens"),
-        Some(&format!("token-{name}")),
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{issued}");
-    (agent_id, issued["token"].as_str().unwrap().to_owned())
+    let key = format!("mag_{}", Uuid::new_v4().simple());
+    test_identity().accept_agent_credential(
+        &key,
+        Uuid::parse_str(&agent_id).unwrap(),
+        magentos_contracts::ProjectId(Uuid::parse_str(project_id).unwrap()),
+    );
+    (agent_id, key)
 }
 
 /// Request body for a project owned by the test organization.
@@ -147,6 +147,27 @@ async fn seed_owner(pool: &PgPool) {
         .unwrap();
 }
 
+/// A user, as the identity service's account events create one; returns its id.
+async fn provision_user(pool: &PgPool, name: &str) -> String {
+    let id = Uuid::new_v4();
+    let account = magentos_contracts::AccountResponse {
+        id: magentos_contracts::UserId(id),
+        mrn: magentos_contracts::Mrn::new("user", id),
+        email: Some(format!("{id}@example.com")),
+        display_name: name.to_owned(),
+        status: magentos_contracts::AccountStatus::Invited,
+        instance_role: magentos_contracts::InstanceRole::Member,
+        created_at: chrono::Utc::now(),
+        activated_at: None,
+        disabled_at: None,
+    };
+    magentos_storage::Store::new(pool.clone())
+        .provision_user(&account)
+        .await
+        .unwrap();
+    id.to_string()
+}
+
 /// App whose database pool never connects, for requests rejected up front.
 fn offline_app() -> Router {
     app(PgPool::connect_lazy("postgres://offline.invalid/magentos").unwrap())
@@ -164,7 +185,11 @@ async fn post(app: &Router, path: &str, key: Option<&str>, body: Value) -> (Stat
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    // A route that is gone answers with no body.
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -191,7 +216,6 @@ async fn every_mutation_requires_an_idempotency_key() {
             json!({"repository_id": id, "title": "t", "base_sha": "a".repeat(40)}),
         ),
         ("/v1/organizations".to_owned(), json!({"name": "org"})),
-        ("/v1/users".to_owned(), json!({"name": "user"})),
         (
             "/v1/connections".to_owned(),
             json!({
@@ -322,6 +346,7 @@ async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
+    let user_id = &provision_user(&pool, "read-user").await;
     let app = app(pool);
     let (status, organization) = post(
         &app,
@@ -333,15 +358,9 @@ async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     let organization_id = organization["id"].as_str().unwrap();
 
-    let (status, user) = post(
-        &app,
-        "/v1/users",
-        Some(&Uuid::new_v4().to_string()),
-        json!({"name": "read-user"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let user_id = user["id"].as_str().unwrap();
+    // Users are the identity service's: the control plane no longer creates them.
+    let (status, _) = post(&app, "/v1/users", Some("u"), json!({"name": "ada"})).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
     let (status, project) = post(
         &app,
@@ -775,21 +794,6 @@ async fn group_requests_are_validated_before_storage() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "VALIDATION_FAILED");
-
-    let response = app
-        .oneshot(
-            Request::post("/v1/groups")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("Idempotency-Key", "bad-actor")
-                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
-                .body(Body::from(
-                    json!({"organization_id": Uuid::nil(), "name": "team"}).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -836,13 +840,16 @@ fn tracker_app(pool: PgPool) -> Router {
     let policy = BaseUrlPolicy {
         allow_private_hosts: true,
     };
-    router(AppState::with_policy(
-        pool,
-        cipher,
-        policy,
-        OperatorToken::new(TEST_OPERATOR_TOKEN),
-        tokio::sync::watch::channel(false).1,
-    ))
+    router(
+        AppState::with_policy(
+            pool,
+            cipher,
+            policy,
+            test_identity().authenticator(),
+            tokio::sync::watch::channel(false).1,
+        )
+        .without_oauth_environment(),
+    )
     .layer(map_request(operator_by_default))
 }
 
@@ -1107,14 +1114,14 @@ async fn the_default_policy_rejects_connections_that_target_private_hosts() {
 #[sqlx::test(migrations = "../../migrations")]
 async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     let app = app(pool);
-    let actor = Uuid::new_v4();
     let response = app
         .clone()
         .oneshot(
             Request::post("/v1/organizations")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("Idempotency-Key", "create-organization")
-                .header(magentos_contracts::ACTOR_HEADER, actor.to_string())
+                // A request cannot name who acts: the header is ignored.
+                .header("x-magentos-user", Uuid::new_v4().to_string())
                 .header("x-request-id", "request-1")
                 .body(Body::from(json!({"name": "org"}).to_string()))
                 .unwrap(),
@@ -1131,7 +1138,9 @@ async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     let entry = &log["entries"][0];
     assert_eq!(entry["table"], "organizations");
     assert_eq!(entry["change"], "insert");
-    assert_eq!(entry["actor"], actor.to_string());
+    // The operator token names no user, so the change is attributed to no one.
+    assert!(entry["actor"].is_null(), "{entry}");
+    assert_eq!(entry["actor_kind"], "operator");
     assert_eq!(entry["operation"], "organizations.create");
     assert_eq!(entry["delta"]["name"]["after"], "org");
 
@@ -1179,21 +1188,6 @@ async fn log_reads_are_validated_before_storage() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(body["code"], "VALIDATION_FAILED", "{path}");
     }
-}
-
-#[tokio::test]
-async fn a_malformed_actor_is_rejected_on_every_v1_route() {
-    let response = offline_app()
-        .oneshot(
-            Request::get("/v1/logs")
-                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 async fn put(app: &Router, path: &str, key: Option<&str>, body: Value) -> (StatusCode, Value) {

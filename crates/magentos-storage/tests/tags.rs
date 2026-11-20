@@ -319,7 +319,7 @@ async fn tagging_leaves_the_task_version_alone(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn the_selected_user_is_recorded_on_tag_events(pool: PgPool) {
+async fn the_acting_user_is_recorded_on_tag_events(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
     let actor = UserId(Uuid::new_v4());

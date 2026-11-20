@@ -7,11 +7,13 @@
     reason = "raw transactions stand in for manual SQL sessions the log must still record"
 )]
 
+mod common;
+
 use magentos_contracts::{
-    ActorKind, ChangeKind, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeLogPosition,
-    ChangeLogQuery, ChangeLogStreamQuery, ConnectionAuthMethod, ConnectionOwner,
-    ConnectionProvider, CreateConnectionRequest, CreateOrganizationRequest, CreateUserRequest,
-    OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId, UserId,
+    ActorKind, AgentId, AgentPrincipal, ChangeKind, ChangeLogCommit, ChangeLogEntry,
+    ChangeLogEntryId, ChangeLogPosition, ChangeLogQuery, ChangeLogStreamQuery,
+    ConnectionAuthMethod, ConnectionOwner, ConnectionProvider, CreateConnectionRequest,
+    CreateOrganizationRequest, OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId,
 };
 use magentos_storage::{ChangeContext, SecretCipher, StorageError, Store, with_change_context};
 use serde_json::json;
@@ -22,10 +24,11 @@ use uuid::Uuid;
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 /// Tables that are bookkeeping rather than state, plus the log itself.
-const UNLOGGED_TABLES: [&str; 6] = [
+const UNLOGGED_TABLES: [&str; 7] = [
     "_sqlx_migrations",
     "change_log",
     "change_log_commits",
+    "consumed_events",
     "events",
     "idempotency_keys",
     "outbox",
@@ -329,15 +332,7 @@ async fn the_log_cannot_be_rewritten(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn secret_material_never_reaches_the_log(pool: PgPool) {
     let store = store(&pool);
-    let owner = store
-        .create_user(
-            CreateUserRequest {
-                name: "owner".to_owned(),
-            },
-            &Uuid::new_v4().to_string(),
-        )
-        .await
-        .unwrap();
+    let owner = common::user(&store, "owner").await;
     let credential = "super-secret-token";
     store
         .create_connection(
@@ -392,9 +387,12 @@ fn hex(bytes: &[u8]) -> String {
 async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
-    let actor = UserId(Uuid::new_v4());
+    let actor = AgentId(Uuid::new_v4());
     let context = ChangeContext {
-        principal: Some(Principal::Operator { label: Some(actor) }),
+        principal: Some(Principal::Agent(AgentPrincipal {
+            agent_id: actor,
+            project_id: ProjectId(fixture.project),
+        })),
         request_id: Some("request-1".to_owned()),
     };
 
@@ -417,7 +415,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
 
     let query = ChangeLogQuery {
         actor: Some(actor.0),
-        actor_kind: Some(ActorKind::Operator),
+        actor_kind: Some(ActorKind::Agent),
         request_id: Some("request-1".to_owned()),
         ..ChangeLogQuery::default()
     };
@@ -426,7 +424,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     assert!(
         entries
             .iter()
-            .all(|entry| entry.actor_kind == Some(ActorKind::Operator))
+            .all(|entry| entry.actor_kind == Some(ActorKind::Agent))
     );
     assert_eq!(
         entries[0].operation.as_deref(),
@@ -459,9 +457,7 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
         .unwrap();
     let store = store(&pool_of_one);
     let context = ChangeContext {
-        principal: Some(Principal::Operator {
-            label: Some(UserId(Uuid::new_v4())),
-        }),
+        principal: Some(Principal::Operator),
         request_id: Some("request-1".to_owned()),
     };
     with_change_context(
@@ -498,15 +494,7 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
 async fn pages_walk_the_log_newest_first_without_gaps(pool: PgPool) {
     let store = store(&pool);
     for index in 0..5 {
-        store
-            .create_user(
-                CreateUserRequest {
-                    name: format!("user-{index}"),
-                },
-                &Uuid::new_v4().to_string(),
-            )
-            .await
-            .unwrap();
+        common::user(&store, &format!("user-{index}")).await;
     }
 
     let mut query = ChangeLogQuery {

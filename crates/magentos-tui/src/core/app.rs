@@ -7,11 +7,12 @@ use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
     ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse, DeadLetterResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, Principal,
-    RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue,
-    capability,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, RepositoryId,
+    ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue, capability,
 };
-use magentos_contracts::{ProjectOwner, validate_max_lease_seconds, validate_name};
+use magentos_contracts::{
+    ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
+};
 use magentos_ops::{Danger, IssueLink, NewResource, Operation};
 use serde_json::Value;
 use url::Url;
@@ -525,6 +526,15 @@ impl App {
             .map_or_else(|| short_id(id.0), |agent| agent.name.clone())
     }
 
+    /// How the console names user `id`: their name, or their short ID until
+    /// the catalog is read.
+    pub fn user_name(&self, id: magentos_contracts::UserId) -> String {
+        self.store
+            .catalog()
+            .and_then(|catalog| catalog.user(id))
+            .map_or_else(|| short_id(id.0), |user| user.name.clone())
+    }
+
     /// The task agent `id` holds a lease on, among the tasks read.
     pub fn held_by(&self, id: AgentId) -> Option<&TaskListItem> {
         let loaded = self.loaded_tasks().map(|pages| pages.tasks.as_slice());
@@ -817,12 +827,10 @@ impl App {
         None
     }
 
-    /// Whether the token is the operator's, which reads the reports.
+    /// Whether the token may do what the operator may, such as read the
+    /// reports: the operator token or an administrator's.
     pub fn is_operator(&self) -> bool {
-        matches!(
-            self.store.me().map(|me| me.principal),
-            Some(Principal::Operator { .. })
-        )
+        self.store.me().is_some_and(|me| me.principal.administers())
     }
 
     /// The repository a new task goes to: the one in scope, or the only one
@@ -2774,12 +2782,19 @@ fn new_resource(
     if !kinds.contains(&kind) {
         return Err(format!("start with what to create: {}", kinds.join(", ")));
     }
+    if kind == "user" {
+        // `user <email> <display name…>`: an invitation to the identity service.
+        let email = words.next().ok_or("give their email, then their name")?;
+        let email = normalize_email(email).map_err(|error| error.to_string())?;
+        let name = words.collect::<Vec<_>>().join(" ");
+        validate_name(&name).map_err(|error| error.to_string())?;
+        return Ok(NewResource::User { email, name });
+    }
     let name = words.next().ok_or("give it a name")?.to_owned();
     validate_name(&name).map_err(|error| error.to_string())?;
     let catalog = catalog.ok_or("the catalog is still loading")?;
     Ok(match (kind, parent) {
         ("organization", _) => NewResource::Organization { name },
-        ("user", _) => NewResource::User { name },
         ("group", Some(Node::Organization(organization_id))) => NewResource::Group {
             organization_id,
             parent_group_id: None,
@@ -2917,6 +2932,19 @@ mod tests {
     use url::Url;
     use uuid::Uuid;
 
+    #[test]
+    fn a_new_user_is_an_invitation_by_email() {
+        assert_eq!(
+            super::new_resource(None, "user Alice@Example.com Alice Smith", None),
+            Ok(NewResource::User {
+                email: "alice@example.com".to_owned(),
+                name: "Alice Smith".to_owned(),
+            })
+        );
+        assert!(super::new_resource(None, "user alice", None).is_err());
+        assert!(super::new_resource(None, "user alice@example.com", None).is_err());
+    }
+
     use super::{
         App, ChangeFocus, ChangeView, DESTRUCTIVE_WORD, Effect, Msg, Prompt, Purpose, Screen,
         StreamEvent, StreamStatus,
@@ -2950,7 +2978,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.7.0".to_owned(),
                 capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
             }),
@@ -4191,7 +4219,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.7.0".to_owned(),
                 capabilities: Vec::new(),
             }),

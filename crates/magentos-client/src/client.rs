@@ -1,18 +1,18 @@
 //! Connection settings, typed calls, and raw access to the API.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, AgentTokenResponse,
-    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
-    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
-    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest, DeadLetterResponse,
+    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
+    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
+    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
     DeleteResourceResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId,
     GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
     ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
@@ -23,8 +23,8 @@ use magentos_contracts::{
     ReviewChangeRequest, SetTagRequest, StartDeviceAuthorizationRequest,
     StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
     TaskDetailResponse, TaskId, TaskResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, UserResponse,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -36,7 +36,7 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{error::ApiError, stream::ChangeLogStream};
+use crate::{error::ApiError, session::Session, stream::ChangeLogStream};
 
 /// Path prefix of the API version the typed calls speak.
 const API_VERSION: &str = "v1";
@@ -44,6 +44,11 @@ const API_VERSION: &str = "v1";
 const REQUEST_ID_HEADER: &str = "x-request-id";
 /// Longest request ID the API records; it ignores longer ones.
 const MAX_REQUEST_ID_LENGTH: usize = 128;
+/// The identity service's answer for an agent it has not learned of yet.
+const AGENT_UNKNOWN: &str = "AGENT_UNKNOWN";
+/// How long [`ApiClient::issue_agent_token`] waits for the identity service
+/// to learn of a new agent.
+pub const AGENT_KNOWN_WITHIN: Duration = Duration::from_secs(20);
 
 /// Why a client cannot be built. Messages never include the token.
 #[derive(Debug, Error)]
@@ -63,7 +68,7 @@ pub enum ClientError {
 pub struct ClientBuilder {
     base_url: Url,
     token: Option<String>,
-    acting_user: Option<Uuid>,
+    session: Option<Arc<Session>>,
     user_agent: String,
     timeout: Option<Duration>,
 }
@@ -80,13 +85,13 @@ impl ClientBuilder {
         self
     }
 
-    /// Labels every request with the user the operator acts for.
-    ///
-    /// Ignored with an agent token: the API refuses the label from agents,
-    /// which act as themselves.
+    /// Sends the access tokens of a signed-in person's `session` with the
+    /// typed calls and the change log stream, refreshing them as they expire.
+    /// [`ApiClient::http`] sends only [`ClientBuilder::token`], so give it an
+    /// access token of the session too when raw requests are made.
     #[must_use]
-    pub fn acting_user(mut self, user_id: Uuid) -> Self {
-        self.acting_user = Some(user_id);
+    pub fn session(mut self, session: Arc<Session>) -> Self {
+        self.session = Some(session);
         self
     }
 
@@ -123,17 +128,11 @@ impl ClientBuilder {
             .as_deref()
             .map(str::trim)
             .filter(|token| !token.is_empty());
-        let is_agent = token.is_some_and(|token| token.starts_with(AGENT_TOKEN_MARKER));
         if let Some(token) = token {
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
                 .map_err(|_| ClientError::InvalidToken)?;
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
-        }
-        if let Some(user_id) = self.acting_user.filter(|_| !is_agent) {
-            let value = HeaderValue::from_str(&user_id.to_string())
-                .expect("a UUID is a valid header value");
-            headers.insert(ACTOR_HEADER, value);
         }
 
         let http = reqwest::Client::builder()
@@ -145,6 +144,7 @@ impl ClientBuilder {
             http,
             timeout: self.timeout,
             bearer: None,
+            session: self.session,
         })
     }
 }
@@ -180,6 +180,8 @@ pub struct ApiClient {
     timeout: Option<Duration>,
     /// Token of [`ApiClient::with_token`], sent in place of the default one.
     bearer: Option<HeaderValue>,
+    /// The signed-in person whose access tokens the typed calls send.
+    session: Option<Arc<Session>>,
 }
 
 impl ApiClient {
@@ -188,7 +190,7 @@ impl ApiClient {
         ClientBuilder {
             base_url,
             token: None,
-            acting_user: None,
+            session: None,
             user_agent: concat!("magentos-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             timeout: None,
         }
@@ -207,6 +209,7 @@ impl ApiClient {
         value.set_sensitive(true);
         Ok(Self {
             bearer: Some(value),
+            session: None,
             ..self.clone()
         })
     }
@@ -237,6 +240,12 @@ impl ApiClient {
     pub(crate) fn route(&self, path: &str) -> Url {
         self.endpoint(&format!("{API_VERSION}/{path}"))
             .expect("relative API paths always join")
+    }
+
+    /// Resolves a path of the identity service, which the API forwards.
+    pub(crate) fn identity_route(&self, path: &str) -> Url {
+        self.endpoint(&format!("identity/{API_VERSION}/{path}"))
+            .expect("relative identity paths always join")
     }
 
     /// `GET /v1/me`: who the token belongs to and what it may do.
@@ -674,17 +683,50 @@ impl ApiClient {
             .await
     }
 
-    /// `POST /v1/agents/{agent_id}/tokens`: issues a token, whose secret only
-    /// the first answer carries; a replay under the same key omits it.
-    /// Operator only.
+    /// `POST /identity/v1/agents/{agent_id}/tokens`, at the identity service
+    /// through the API: issues a key, whose secret only the first answer
+    /// carries; a replay under the same key omits it. Operator only.
+    ///
+    /// The identity service learns of an agent from the control plane's
+    /// events, seconds after it is created, and answers `AGENT_UNKNOWN` until
+    /// then, so this retries under the same key for up to
+    /// [`AGENT_KNOWN_WITHIN`].
     pub async fn issue_agent_token(
         &self,
         agent_id: AgentId,
         request: &IssueAgentTokenRequest,
         key: &str,
     ) -> Result<AgentTokenResponse, ApiError> {
-        self.mutate(&format!("agents/{}/tokens", agent_id.0), request, key)
-            .await
+        let deadline = tokio::time::Instant::now() + AGENT_KNOWN_WITHIN;
+        let mut wait = Duration::from_millis(250);
+        loop {
+            let call = self
+                .http
+                .post(self.identity_route(&format!("agents/{}/tokens", agent_id.0)))
+                .json(request);
+            match self.keyed(call, key).await {
+                Err(error)
+                    if error.code == AGENT_UNKNOWN && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(Duration::from_secs(2));
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// `DELETE /identity/v1/agent-tokens/{token_id}`: revokes a key; access
+    /// tokens already exchanged from it last until they expire. Operator only.
+    pub async fn revoke_agent_token(
+        &self,
+        token_id: AgentTokenId,
+        key: &str,
+    ) -> Result<AgentTokenResponse, ApiError> {
+        let request = self
+            .http
+            .delete(self.identity_route(&format!("agent-tokens/{}", token_id.0)));
+        self.keyed(request, key).await
     }
 
     /// `GET /v1/projects/{project_id}/agents`: a project's agents, oldest
@@ -697,8 +739,8 @@ impl ApiClient {
         .await
     }
 
-    /// `POST /v1/agents/{agent_id}/disable`: stops every token of an agent.
-    /// Operator only.
+    /// `POST /v1/agents/{agent_id}/disable`: the identity service then stops
+    /// every key of the agent. Operator only.
     pub async fn disable_agent(
         &self,
         agent_id: AgentId,
@@ -710,15 +752,15 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
-    /// `GET /v1/agents/{agent_id}/tokens`: an agent's tokens, oldest first,
-    /// without their secrets. Operator only.
+    /// `GET /identity/v1/agents/{agent_id}/tokens`: an agent's keys, oldest
+    /// first, without their secrets. Operator only.
     pub async fn list_agent_tokens(
         &self,
         agent_id: AgentId,
     ) -> Result<ListAgentTokensResponse, ApiError> {
         self.send(
             self.http
-                .get(self.route(&format!("agents/{}/tokens", agent_id.0))),
+                .get(self.identity_route(&format!("agents/{}/tokens", agent_id.0))),
         )
         .await
     }
@@ -826,13 +868,49 @@ impl ApiClient {
         self.mutate("organizations", request, key).await
     }
 
-    /// `POST /v1/users`.
-    pub async fn create_user(
+    /// `POST /identity/v1/users`, at the identity service through the API:
+    /// invites a person by email. The control plane's user follows within
+    /// seconds, from the account's event. Operator only.
+    pub async fn create_account(
         &self,
-        request: &CreateUserRequest,
+        request: &CreateAccountRequest,
         key: &str,
-    ) -> Result<UserResponse, ApiError> {
-        self.mutate("users", request, key).await
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self.http.post(self.identity_route("users")).json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `GET /identity/v1/users`: every account, oldest first. Operator only.
+    pub async fn list_accounts(&self) -> Result<ListAccountsResponse, ApiError> {
+        self.send(self.http.get(self.identity_route("users"))).await
+    }
+
+    /// `PATCH /identity/v1/users/{user_id}`: changes an account's email or
+    /// display name. Operator only.
+    pub async fn update_account(
+        &self,
+        user_id: UserId,
+        request: &UpdateAccountRequest,
+        key: &str,
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.identity_route(&format!("users/{}", user_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /identity/v1/users/{user_id}/disable`: the account can no longer
+    /// sign in. Operator only.
+    pub async fn disable_account(
+        &self,
+        user_id: UserId,
+        key: &str,
+    ) -> Result<AccountResponse, ApiError> {
+        let request = self
+            .http
+            .post(self.identity_route(&format!("users/{}/disable", user_id.0)));
+        self.keyed(request, key).await
     }
 
     /// `POST /v1/groups`.
@@ -862,8 +940,9 @@ impl ApiClient {
         self.mutate("repositories", request, key).await
     }
 
-    /// `PATCH /v1/{resource}/{id}` with a new name: an organisation, user,
-    /// group, connection, project, or repository. Operator only.
+    /// `PATCH /v1/{resource}/{id}` with a new name: an organisation, group,
+    /// connection, project, or repository. A user's name is its account's
+    /// display name, changed at the identity service. Operator only.
     pub async fn rename(
         &self,
         resource: ResourceKind,
@@ -871,6 +950,16 @@ impl ApiClient {
         name: &str,
         key: &str,
     ) -> Result<Value, ApiError> {
+        if resource == ResourceKind::User {
+            let request = self
+                .http
+                .patch(self.identity_route(&format!("users/{id}")))
+                .json(&UpdateAccountRequest {
+                    display_name: Some(name.to_owned()),
+                    ..UpdateAccountRequest::default()
+                });
+            return self.keyed(request, key).await;
+        }
         let request = self
             .http
             .patch(self.route(&format!("{}/{id}", resource.path())))
@@ -1061,17 +1150,33 @@ impl ApiClient {
         })
     }
 
+    /// Adds the bearer of [`ApiClient::with_token`], or else a current access
+    /// token of the session; without either, the default header stays.
+    pub(crate) async fn authorize(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<RequestBuilder, ApiError> {
+        if let Some(bearer) = &self.bearer {
+            return Ok(request.header(AUTHORIZATION, bearer.clone()));
+        }
+        let Some(session) = &self.session else {
+            return Ok(request);
+        };
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", session.access_token().await?))
+            .map_err(|_| ApiError::validation("the access token cannot be sent in a header"))?;
+        value.set_sensitive(true);
+        Ok(request.header(AUTHORIZATION, value))
+    }
+
     /// Sends a request and decodes the success body or the API's error envelope.
     async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, ApiError> {
         let request = match self.timeout {
             Some(timeout) => request.timeout(timeout),
             None => request,
         };
-        let request = match &self.bearer {
-            Some(bearer) => request.header(AUTHORIZATION, bearer.clone()),
-            None => request,
-        };
-        let response = request
+        let response = self
+            .authorize(request)
+            .await?
             .send()
             .await
             .map_err(|error| ApiError::unreachable(error.is_timeout()))?;

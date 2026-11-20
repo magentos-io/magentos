@@ -1,4 +1,5 @@
-//! Agents and their tokens. Operator-only: the route policy refuses agent tokens.
+//! Agents. Operator-only: the route policy refuses agent tokens. Their keys
+//! are the identity service's (`/identity/v1/agents/{agent_id}/tokens`).
 
 use axum::{
     Json,
@@ -7,20 +8,19 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AgentId, AgentTokenId, CreateAgentRequest, IssueAgentTokenRequest, ListAgentTokensResponse,
-    ListAgentsResponse, ProjectId, UpdateAgentRequest, validate_create_agent,
-    validate_update_agent,
+    AgentId, CreateAgentRequest, ListAgentsResponse, ProjectId, UpdateAgentRequest,
+    validate_create_agent, validate_update_agent,
 };
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// `POST /v1/projects/{project_id}/agents`: registers an agent in a project.
 pub(crate) async fn create(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<CreateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -49,7 +49,7 @@ pub(crate) async fn list(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -66,60 +66,13 @@ pub(crate) async fn update(
 pub(crate) async fn disable(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
         state
             .store
             .disable_agent(agent_id, actor, &idempotency_key)
-            .await?,
-    ))
-}
-
-/// `POST /v1/agents/{agent_id}/tokens`: issues a token, shown in this response only.
-///
-/// The body is optional: an empty one issues a token that never expires.
-pub(crate) async fn issue_token(
-    State(state): State<AppState>,
-    Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
-    IdempotencyKey(idempotency_key): IdempotencyKey,
-    body: axum::body::Bytes,
-) -> Result<impl IntoResponse, ApiError> {
-    let request = if body.iter().all(u8::is_ascii_whitespace) {
-        IssueAgentTokenRequest::default()
-    } else {
-        serde_json::from_slice(&body).map_err(ApiError::validation)?
-    };
-    let token = state
-        .store
-        .issue_agent_token(agent_id, request, actor, &idempotency_key)
-        .await?;
-    Ok((StatusCode::CREATED, Json(token)))
-}
-
-/// `GET /v1/agents/{agent_id}/tokens`: lists an agent's tokens without secrets.
-pub(crate) async fn list_tokens(
-    State(state): State<AppState>,
-    Path(agent_id): Path<AgentId>,
-) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(ListAgentTokensResponse {
-        tokens: state.store.list_agent_tokens(agent_id).await?,
-    }))
-}
-
-/// `DELETE /v1/agent-tokens/{token_id}`: revokes a token, from the next request on.
-pub(crate) async fn revoke_token(
-    State(state): State<AppState>,
-    Path(token_id): Path<AgentTokenId>,
-    Actor(actor): Actor,
-    IdempotencyKey(idempotency_key): IdempotencyKey,
-) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(
-        state
-            .store
-            .revoke_agent_token(token_id, actor, &idempotency_key)
             .await?,
     ))
 }

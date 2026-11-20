@@ -263,6 +263,13 @@ pub(super) fn history_table<'a>(
                 theme.accent,
             ),
             Some(ActorKind::Worker) => Span::styled("worker", theme.dim),
+            Some(ActorKind::User) => Span::styled(
+                entry.actor.map_or_else(
+                    || "user".to_owned(),
+                    |id| app.user_name(magentos_contracts::UserId(id)),
+                ),
+                theme.warn,
+            ),
             None => Span::styled("—", theme.dim),
         };
         Row::new([

@@ -8,7 +8,7 @@ use axum::{
 use magentos_contracts::{ProjectId, UpdateProjectRequest, validate_update_project};
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// Renames a project or sets the longest lease an agent of it may hold.
@@ -18,7 +18,7 @@ use crate::{
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateProjectRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

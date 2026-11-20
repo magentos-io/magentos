@@ -1,9 +1,10 @@
 //! Who calls a Git route. Git sends the token as the password of Basic
-//! authentication; a Bearer header works too.
+//! authentication; a Bearer header works too. Either an access token or a
+//! credential the identity service exchanges, as on `/v1`.
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use magentos_contracts::AgentPrincipal;
+use magentos_contracts::{AgentPrincipal, Principal};
 
 use super::error::GitError;
 use crate::state::AppState;
@@ -24,16 +25,24 @@ pub(crate) async fn authenticate(
 ) -> Result<GitCaller, GitError> {
     let token = presented_token(headers)
         .ok_or(GitError::Unauthenticated("a Magentos token is required"))?;
-    if state.operator_token.matches(&token) {
-        return Ok(GitCaller::Operator);
-    }
-    state
-        .store
-        .authenticate_agent(&token)
+    let claims = state
+        .authenticator
+        .authenticate(&token)
         .await
-        .map_err(|error| GitError::Api(error.into()))?
-        .map(GitCaller::Agent)
-        .ok_or(GitError::Unauthenticated("the Magentos token is not valid"))
+        .map_err(|error| match crate::auth::authentication_error(error) {
+            crate::error::ApiError::Unauthenticated(_) => {
+                GitError::Unauthenticated("the Magentos token is not valid")
+            }
+            other => GitError::Api(other),
+        })?;
+    match crate::auth::principal(&claims).map_err(GitError::Api)? {
+        Principal::Operator => Ok(GitCaller::Operator),
+        Principal::User(user) if user.admin => Ok(GitCaller::Operator),
+        Principal::Agent(agent) => Ok(GitCaller::Agent(agent)),
+        Principal::User(_) | Principal::Worker => {
+            Err(GitError::Unauthenticated("the Magentos token is not valid"))
+        }
+    }
 }
 
 fn presented_token(headers: &HeaderMap) -> Option<String> {

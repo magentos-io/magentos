@@ -11,10 +11,10 @@ use std::fmt;
 
 use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
-    AgentId, ChangeId, ConnectionId, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest, GroupId,
-    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
-    ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
+    AgentId, ChangeId, ConnectionId, CreateAccountRequest, CreateGroupRequest,
+    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
+    GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId,
+    ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
     ReviewChangeRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
     UpdateRepositoryRequest, UpdateTaskRequest, capability,
 };
@@ -363,7 +363,10 @@ pub enum NewResource {
     Organization {
         name: String,
     },
+    /// A person, invited by email to the identity service: `name` is their
+    /// display name.
     User {
+        email: String,
         name: String,
     },
     Group {
@@ -398,7 +401,7 @@ impl NewResource {
     pub fn name(&self) -> &str {
         match self {
             Self::Organization { name }
-            | Self::User { name }
+            | Self::User { name, .. }
             | Self::Group { name, .. }
             | Self::Project { name, .. }
             | Self::Repository { name, .. } => name,
@@ -806,7 +809,16 @@ async fn create(api: &ApiClient, resource: &NewResource, key: &str) -> Result<Va
             api.create_organization(&CreateOrganizationRequest { name }, key)
                 .await,
         ),
-        NewResource::User { name } => json(api.create_user(&CreateUserRequest { name }, key).await),
+        NewResource::User { email, name } => json(
+            api.create_account(
+                &CreateAccountRequest {
+                    email,
+                    display_name: name,
+                },
+                key,
+            )
+            .await,
+        ),
         NewResource::Group {
             organization_id,
             parent_group_id,
@@ -846,7 +858,11 @@ fn create_command(resource: &NewResource) -> String {
         NewResource::Organization { name } => {
             format!("magentos organizations create --name {}", quoted(name))
         }
-        NewResource::User { name } => format!("magentos users create --name {}", quoted(name)),
+        NewResource::User { email, name } => format!(
+            "magentos users create --email {} --name {}",
+            quoted(email),
+            quoted(name)
+        ),
         NewResource::Group {
             organization_id,
             parent_group_id,

@@ -1,6 +1,7 @@
 //! CLI command registration.
 
 pub(crate) mod agents;
+pub(crate) mod auth;
 pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod dead_letters;
@@ -36,6 +37,15 @@ use crate::{client::ApiClient, error::CliError};
 /// Top-level resource commands.
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Sign in through the deployment's identity provider, in the browser,
+    /// with a code on another device (--device), or keep a token
+    /// (--with-token).
+    Login(auth::LoginArgs),
+    /// Sign out: end the session and forget the kept credential.
+    Logout(auth::LogoutArgs),
+    /// Show how this CLI signs in.
+    #[command(subcommand)]
+    Auth(auth::AuthCommand),
     /// Check API process liveness.
     Health,
     /// Bind this working copy to a GitHub repository: organisation, project,
@@ -67,7 +77,7 @@ pub(crate) enum Command {
     /// Manage organizations.
     #[command(subcommand)]
     Organizations(organizations::Command),
-    /// Manage users and the selected user.
+    /// Manage users.
     #[command(subcommand)]
     Users(users::Command),
     /// Manage nested groups and their members.
@@ -110,9 +120,18 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    /// Whether the command sends the kept credential. Health checks need
+    /// none, and the Git credential helper prints the agent token only.
+    pub(crate) fn uses_kept_credential(&self) -> bool {
+        !matches!(self, Self::Health | Self::GitCredential(_))
+    }
+
     /// Runs one top-level command.
     pub(crate) async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
+            Self::Login(_) | Self::Logout(_) | Self::Auth(_) => Err(CliError::Context(
+                "signing in and out runs before a client is built".to_owned(),
+            )),
             Self::Health => health::run(client).await,
             Self::Init(args) => init::run(client, args).await,
             Self::Get(args) => get::run(client, args).await,

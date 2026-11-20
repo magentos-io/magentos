@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 axum.workspace = true
 clap.workspace = true
+keyring.workspace = true
 magentos-client = { path = "../magentos-client", features = ["loopback"] }
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-ops = { path = "../magentos-ops" }
@@ -18,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+toml = { workspace = true, features = ["display"] }
 url.workspace = true
 uuid.workspace = true
 

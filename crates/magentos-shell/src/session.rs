@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, ffi::OsString, sync::Arc, time::Duration};
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use magentos_contracts::{
-    ShellClientMessage, ShellErrorCode, ShellServerMessage, UserId, validate_shell_size,
+    ShellClientMessage, ShellErrorCode, ShellServerMessage, validate_shell_size,
 };
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 
@@ -44,13 +44,7 @@ pub async fn run(
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(text.as_str()).ok(),
         _ => None,
     };
-    let Some(ShellClientMessage::Start {
-        token,
-        user,
-        cols,
-        rows,
-    }) = start
-    else {
+    let Some(ShellClientMessage::Start { token, cols, rows }) = start else {
         refuse(
             &mut socket,
             ShellErrorCode::InvalidMessage,
@@ -68,7 +62,7 @@ pub async fn run(
         .await;
         return;
     }
-    if let Err(Refusal { code, message }) = authorize(&config.api_url, &token, user).await {
+    if let Err(Refusal { code, message }) = authorize(&config.api_url, &token).await {
         refuse(&mut socket, code, &message).await;
         return;
     }
@@ -89,7 +83,7 @@ pub async fn run(
     let launch = Launch {
         program: config.program.clone(),
         home: home.path().to_owned(),
-        env: environment(&config, &home, &token, user),
+        env: environment(&config, &home, &token),
         cols,
         rows,
     };
@@ -203,13 +197,8 @@ async fn relay(socket: &mut WebSocket, mut pty: Pty, exit: Exit, idle_timeout: D
 
 /// The session's whole environment: what the command line needs, and none of
 /// the server's own variables.
-fn environment(
-    config: &ShellConfig,
-    home: &Home,
-    token: &str,
-    user: Option<UserId>,
-) -> BTreeMap<String, OsString> {
-    let mut env = BTreeMap::from([
+fn environment(config: &ShellConfig, home: &Home, token: &str) -> BTreeMap<String, OsString> {
+    BTreeMap::from([
         ("HOME".to_owned(), home.path().as_os_str().to_owned()),
         // The server's own search path, so that a `magentos` it can run, as
         // in a source checkout, sessions can run too. It holds no secret.
@@ -232,11 +221,7 @@ fn environment(
             home.path().join(".history").into_os_string(),
         ),
         ("PS1".to_owned(), "magentos:\\w$ ".into()),
-    ]);
-    if let Some(user) = user {
-        env.insert("MAGENTOS_USER_ID".to_owned(), user.0.to_string().into());
-    }
-    env
+    ])
 }
 
 async fn send(socket: &mut WebSocket, message: &ShellServerMessage) -> Result<(), axum::Error> {

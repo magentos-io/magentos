@@ -8,11 +8,14 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  useLocation,
+  useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/api/client";
 import { queryClient } from "@/api/query-client";
 import { getToken, onTokenChange } from "@/api/session";
+import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
 import { RANGES, type Range } from "@/domain/buckets";
@@ -27,11 +30,42 @@ function useToken() {
   return useSyncExternalStore(onTokenChange, getToken);
 }
 
+/** Where an identity provider's sign-in comes back: redeems its code, then
+ * goes to the overview. */
+function SignInCallback() {
+  const navigate = useNavigate();
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    completeSignIn(new URLSearchParams(window.location.search))
+      .then(() => {
+        if (current) void navigate({ to: "/", replace: true });
+      })
+      .catch((failure: unknown) => {
+        if (current) setError(failure instanceof Error ? failure.message : String(failure));
+      });
+    return () => {
+      current = false;
+    };
+  }, [navigate]);
+  if (error) return <LoginPage reason={error} />;
+  return <Empty className="py-24">Signing in…</Empty>;
+}
+
 function Root() {
   const token = useToken();
+  const { pathname } = useLocation();
+  // A session survives reloads in its cookie: try it before asking to sign in.
+  const [restoring, setRestoring] = useState(() => !token && pathname !== CALLBACK_PATH);
+  useEffect(() => {
+    if (!restoring) return;
+    void refreshSession().finally(() => setRestoring(false));
+  }, [restoring]);
   useEffect(() => {
     if (!token) queryClient.clear();
   }, [token]);
+  if (pathname === CALLBACK_PATH) return <SignInCallback />;
+  if (restoring) return <Empty className="py-24">Connecting to the Magentos API…</Empty>;
   if (!token) return <LoginPage />;
   return (
     <WorkspaceProvider

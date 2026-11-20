@@ -34,12 +34,11 @@ pub fn header(frame: &mut Frame, area: Rect, app: &App, chrome: &Chrome, theme: 
     let [left, right] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(10)]).areas(area);
     let who = match app.store.me().map(|me| me.principal) {
-        Some(Principal::Operator { label: Some(user) }) => {
-            format!("operator as {}", super::format::short(&user.0.to_string()))
-        }
-        Some(Principal::Operator { label: None }) => "operator".to_owned(),
+        Some(Principal::Operator) => "operator".to_owned(),
         Some(Principal::Agent(_)) => "agent token".to_owned(),
         Some(Principal::Worker) => "worker".to_owned(),
+        Some(Principal::User(user)) if user.admin => "admin".to_owned(),
+        Some(Principal::User(_)) => "member".to_owned(),
         None => "…".to_owned(),
     };
     let (dot, live, style) = match &app.stream {
@@ -391,6 +390,7 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                         .iter()
                         .map(|kind| match *kind {
                             "repository" => "repository <name> <remote-url> [branch]".to_owned(),
+                            "user" => "user <email> <name>".to_owned(),
                             kind => format!("{kind} <name>"),
                         })
                         .collect::<Vec<_>>()

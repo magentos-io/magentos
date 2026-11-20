@@ -167,10 +167,12 @@ provider or Git adapter.
 
 Create the owner principal first. The API returns both an internal `id` and an
 MRN. The creation APIs currently use the UUID `id` for resource references.
+A user is a person invited at the [identity service](IDENTITY.md#accounts);
+the control plane learns of them from its events, within seconds.
 
 ```bash
 magentos organizations create --name platform
-magentos users create --name quentin
+magentos users create --email quentin@example.com --name Quentin
 ```
 
 Create a project with exactly one owner:

@@ -15,6 +15,7 @@ axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+magentos-auth-token = { path = "../magentos-auth-token" }
 magentos-contracts = { path = "../magentos-contracts" }
 magentos-domain = { path = "../magentos-domain" }
 magentos-providers = { path = "../magentos-providers" }
@@ -37,6 +38,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+magentos-auth-token = { path = "../magentos-auth-token", features = ["testing"] }
 tower.workspace = true
 wiremock.workspace = true
 

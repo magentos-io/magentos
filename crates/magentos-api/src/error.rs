@@ -23,6 +23,9 @@ pub(crate) enum ApiError {
     /// The caller is authenticated but may not make this request.
     #[error("{0}")]
     Forbidden(String),
+    /// The identity service could not check the bearer token.
+    #[error("the identity service is unavailable; retry shortly")]
+    IdentityUnavailable,
     /// A durable coordination operation failed.
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -81,6 +84,10 @@ impl IntoResponse for ApiError {
             Self::Branch(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
+            Self::IdentityUnavailable => {
+                retry_after = Some(1);
+                (StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE")
+            }
             Self::Validation(_)
             | Self::ConnectionProvider(_)
             | Self::OAuthConfiguration(_)

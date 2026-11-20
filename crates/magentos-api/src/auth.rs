@@ -1,10 +1,13 @@
 //! Bearer-token authentication, the route policy, and change attribution.
 //!
-//! Every `/v1` request carries `Authorization: Bearer <token>`. The operator
-//! token comes from the deployment (`MAGENTOS_OPERATOR_TOKEN`) and is compared
-//! by hash; any other token must be an agent token stored in PostgreSQL. An
-//! agent may only call the routes in [`agent_may_call`], and only on its own
-//! project, which storage enforces.
+//! Every `/v1` request carries `Authorization: Bearer <token>`: an access
+//! token of the identity service, verified here against its published keys,
+//! or a credential (an agent key, the operator token) that the identity
+//! service exchanges for one (see [`Authenticator`]). The API never stores or
+//! checks a credential itself. An agent may only call the routes in
+//! [`agent_may_call`], and only on its own project, which storage enforces.
+//!
+//! Who acts comes from the token alone: no header names a user.
 
 use axum::{
     extract::{FromRequestParts, MatchedPath, Request, State},
@@ -12,32 +15,50 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use magentos_contracts::{ACTOR_HEADER, AgentPrincipal, Principal};
+use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
+use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId, UserPrincipal};
 use magentos_storage::{ChangeContext, with_change_context};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
-use crate::{actor::Actor, error::ApiError, state::AppState};
+use crate::{error::ApiError, state::AppState};
+
+pub use magentos_auth_token::Authenticator;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 const MAX_REQUEST_ID_LENGTH: usize = 128;
-/// Shortest operator token the API accepts at startup.
-pub const MIN_OPERATOR_TOKEN_LENGTH: usize = 32;
 
-/// SHA-256 of the operator token, so the token itself is not kept in memory
-/// longer than startup and is compared in constant time.
-#[derive(Clone)]
-pub(crate) struct OperatorToken([u8; 32]);
-
-impl OperatorToken {
-    /// Hashes a configured operator token.
-    pub(crate) fn new(token: &str) -> Self {
-        Self(Sha256::digest(token.as_bytes()).into())
+/// The principal a verified access token stands for.
+pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
+    match claims.kind {
+        TokenKind::Operator => Ok(Principal::Operator),
+        TokenKind::Agent => match (claims.subject_id(), claims.project) {
+            (Some(agent_id), Some(project_id)) => Ok(Principal::Agent(AgentPrincipal {
+                agent_id: AgentId(agent_id),
+                project_id,
+            })),
+            _ => Err(ApiError::Unauthenticated(
+                "the agent access token names no agent or project".into(),
+            )),
+        },
+        TokenKind::User => claims
+            .subject_id()
+            .map(|user_id| {
+                Principal::User(UserPrincipal {
+                    user_id: UserId(user_id),
+                    admin: claims.instance_role == Some(InstanceRole::Admin),
+                })
+            })
+            .ok_or_else(|| ApiError::Unauthenticated("the user access token names no user".into())),
     }
+}
 
-    pub(crate) fn matches(&self, presented: &str) -> bool {
-        let presented: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
-        presented.ct_eq(&self.0).into()
+/// Maps a refused bearer to 401, and an unreachable identity service to 503.
+pub(crate) fn authentication_error(error: AuthenticateError) -> ApiError {
+    match error {
+        AuthenticateError::Invalid(reason) => ApiError::Unauthenticated(reason),
+        AuthenticateError::Unavailable(reason) => {
+            tracing::warn!(%reason, "the identity service is unavailable");
+            ApiError::IdentityUnavailable
+        }
     }
 }
 
@@ -62,6 +83,43 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
     )
 }
 
+/// Routes a user who does not administer the deployment may call: reading
+/// tasks, changes, code, and the catalog. The change log, dead letters,
+/// reports, and connections stay with administrators, as does every change.
+/// Organization roles will widen this.
+pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
+    let route = route.strip_prefix("/v1").unwrap_or(route);
+    method == Method::GET
+        && matches!(
+            route,
+            "/me"
+                | "/tasks"
+                | "/tasks/{task_id}"
+                | "/changes"
+                | "/changes/{change_id}"
+                | "/changes/{change_id}/integration"
+                | "/changes/{change_id}/diff"
+                | "/dependencies"
+                | "/organizations"
+                | "/organizations/{organization_id}"
+                | "/users"
+                | "/users/{user_id}"
+                | "/groups"
+                | "/groups/{group_id}"
+                | "/groups/{group_id}/members"
+                | "/projects"
+                | "/projects/{project_id}"
+                | "/projects/{project_id}/agents"
+                | "/repositories"
+                | "/repositories/{repository_id}"
+                | "/repositories/{repository_id}/head"
+                | "/repositories/{repository_id}/tree"
+                | "/repositories/{repository_id}/file"
+                | "/tree/{resource}/{id}"
+                | "/tags/{resource}/{id}"
+        )
+}
+
 /// Authenticates the request, applies the route policy, and runs the handler
 /// inside a change context attributed to the caller.
 pub(crate) async fn authenticate(
@@ -83,32 +141,26 @@ async fn authorize(
 ) -> Result<(ChangeContext, Request), ApiError> {
     let (mut parts, body) = request.into_parts();
     let token = bearer_token(&parts.headers)?;
-    let principal = if state.operator_token.matches(token) {
-        let Actor(label) = Actor::from_request_parts(&mut parts, state).await?;
-        Principal::Operator { label }
-    } else {
-        let agent = state
-            .store
-            .authenticate_agent(token)
-            .await?
-            .ok_or_else(|| ApiError::Unauthenticated("the bearer token is not valid".into()))?;
-        // The user label is an operator's attribution; an agent is its own actor.
-        if parts.headers.contains_key(ACTOR_HEADER) {
-            return Err(ApiError::Forbidden(format!(
-                "an agent token cannot set {ACTOR_HEADER}"
-            )));
-        }
-        let route = parts
-            .extensions
-            .get::<MatchedPath>()
-            .map_or("", MatchedPath::as_str);
-        if !agent_may_call(&parts.method, route) {
-            return Err(ApiError::Forbidden(
-                "this operation requires the operator token".into(),
-            ));
-        }
-        Principal::Agent(agent)
+    let claims = state
+        .authenticator
+        .authenticate(token)
+        .await
+        .map_err(authentication_error)?;
+    let principal = principal(&claims)?;
+    let route = parts
+        .extensions
+        .get::<MatchedPath>()
+        .map_or("", MatchedPath::as_str);
+    let allowed = match principal {
+        Principal::Agent(_) => agent_may_call(&parts.method, route),
+        Principal::User(user) if !user.admin => member_may_call(&parts.method, route),
+        Principal::Operator | Principal::User(_) | Principal::Worker => true,
     };
+    if !allowed {
+        return Err(ApiError::Forbidden(
+            "this operation requires the operator or an administrator".into(),
+        ));
+    }
 
     // Clients may supply this header, so it is only a correlation label.
     let request_id = parts
@@ -148,8 +200,21 @@ impl Caller {
     pub(crate) fn project_scope(&self) -> Option<magentos_contracts::ProjectId> {
         match self.0 {
             Principal::Agent(agent) => Some(agent.project_id),
-            Principal::Operator { .. } | Principal::Worker => None,
+            Principal::Operator | Principal::User(_) | Principal::Worker => None,
         }
+    }
+}
+
+/// The user acting on a request, recorded on audit events: the user the
+/// token was issued to, never one the request names.
+pub(crate) struct ActingUser(pub(crate) Option<UserId>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ActingUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Caller(principal) = Caller::from_request_parts(parts, state).await?;
+        Ok(Self(principal.acting_user()))
     }
 }
 
@@ -176,9 +241,11 @@ impl<S: Send + Sync> FromRequestParts<S> for AgentCaller {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         match Caller::from_request_parts(parts, state).await?.0 {
             Principal::Agent(agent) => Ok(Self(agent)),
-            Principal::Operator { .. } | Principal::Worker => Err(ApiError::Forbidden(
-                "only an agent token can hold a lease or propose a change".into(),
-            )),
+            Principal::Operator | Principal::User(_) | Principal::Worker => {
+                Err(ApiError::Forbidden(
+                    "only an agent token can hold a lease or propose a change".into(),
+                ))
+            }
         }
     }
 }
@@ -187,7 +254,11 @@ impl<S: Send + Sync> FromRequestParts<S> for AgentCaller {
 mod tests {
     use axum::http::Method;
 
-    use super::{OperatorToken, agent_may_call};
+    use magentos_auth_token::{AccessClaims, TokenKind};
+    use magentos_contracts::{Principal, ProjectId};
+    use uuid::Uuid;
+
+    use super::{agent_may_call, principal};
 
     #[test]
     fn agents_reach_only_their_lease_and_change_routes() {
@@ -213,7 +284,6 @@ mod tests {
             (Method::PATCH, "/v1/tasks/{task_id}"),
             (Method::GET, "/v1/connections/{connection_id}"),
             (Method::PUT, "/v1/repositories/{repository_id}/connection"),
-            (Method::POST, "/v1/agents/{agent_id}/tokens"),
             (Method::PATCH, "/v1/agents/{agent_id}"),
             (Method::PATCH, "/v1/projects/{project_id}"),
             (Method::PATCH, "/v1/repositories/{repository_id}"),
@@ -251,13 +321,36 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_operator_token_is_compared_exactly() {
-        let token = OperatorToken::new("operator-secret");
+    fn claims(kind: TokenKind, id: Option<Uuid>, project: Option<ProjectId>) -> AccessClaims {
+        AccessClaims {
+            iss: "http://identity.test/identity".to_owned(),
+            aud: "io.magentos".to_owned(),
+            sub: AccessClaims::subject(kind, id),
+            iat: 0,
+            exp: 0,
+            jti: Uuid::new_v4(),
+            kind,
+            sid: None,
+            project,
+            idp: None,
+            recovery: false,
+            instance_role: None,
+        }
+    }
 
-        assert!(token.matches("operator-secret"));
-        assert!(!token.matches("operator-secret "));
-        assert!(!token.matches("operator-secreT"));
-        assert!(!token.matches(""));
+    #[test]
+    fn an_agent_token_must_name_its_agent_and_project() {
+        let (agent, project) = (Uuid::new_v4(), ProjectId(Uuid::new_v4()));
+
+        assert!(matches!(
+            principal(&claims(TokenKind::Agent, Some(agent), Some(project))),
+            Ok(Principal::Agent(found)) if found.agent_id.0 == agent && found.project_id == project
+        ));
+        assert!(principal(&claims(TokenKind::Agent, Some(agent), None)).is_err());
+        assert!(principal(&claims(TokenKind::Agent, None, Some(project))).is_err());
+        assert!(matches!(
+            principal(&claims(TokenKind::Operator, None, None)),
+            Ok(Principal::Operator)
+        ));
     }
 }

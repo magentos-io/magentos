@@ -1,10 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { toast } from "sonner";
-import { getUserLabel, setToken, setUserLabel } from "@/api/session";
+import { signOut } from "@/api/sign-in";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Prop } from "@/components/ui/prop";
 import { CATALOG, type Danger } from "@/gen/ops";
 import { useWorkspace } from "@/workspace/context";
@@ -18,12 +15,10 @@ const DANGER: Record<Danger, { label: string; color: string; how: string }> = {
     how: "asks and names the loss",
   },
 };
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function SettingsPage() {
-  const { me, can, isOperator, project } = useWorkspace();
+  const { me, can, project } = useWorkspace();
   const queryClient = useQueryClient();
-  const [label, setLabel] = useState(getUserLabel() ?? "");
 
   return (
     <div className="flex max-w-[1100px] flex-col gap-4 px-[22px] pt-[18px] pb-8">
@@ -41,6 +36,14 @@ export function SettingsPage() {
               {me.principal.agent_id}
             </Prop>
           )}
+          {me.principal.kind === "user" && (
+            <>
+              <Prop label="User" mono>
+                {me.principal.user_id}
+              </Prop>
+              <Prop label="Role">{me.principal.admin ? "administrator" : "member"}</Prop>
+            </>
+          )}
           <Prop label="Project">{project?.name ?? "—"}</Prop>
           <Prop label="API version" mono>
             {me.server_version}
@@ -52,51 +55,13 @@ export function SettingsPage() {
             variant="danger"
             onClick={() => {
               queryClient.clear();
-              setToken(null);
+              void signOut();
             }}
           >
             Sign out
           </Button>
         </div>
       </Card>
-
-      {isOperator && (
-        <Card aria-label="User label">
-          <CardHeader>
-            <CardTitle>Acting as</CardTitle>
-            <CardDescription>
-              sent as X-Magentos-User: a label for the change log, never an access decision
-            </CardDescription>
-          </CardHeader>
-          <form
-            className="flex flex-wrap items-center gap-2 px-3.5 py-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const value = label.trim();
-              if (value && !UUID.test(value)) {
-                toast.error("The label is a user ID (a UUID).");
-                return;
-              }
-              setUserLabel(value || null);
-              toast.success(value ? "Your writes are labelled with this user" : "Label cleared");
-            }}
-          >
-            <label htmlFor="user-label" className="sr-only">
-              User ID
-            </label>
-            <Input
-              id="user-label"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder="user UUID, from magentos get users"
-              className="w-[340px] max-w-full font-mono"
-            />
-            <Button type="submit" size="lg">
-              Save
-            </Button>
-          </form>
-        </Card>
-      )}
 
       <Card aria-label="Operations catalog">
         <CardHeader>

@@ -2,7 +2,7 @@
 
 mod client;
 mod commands;
-mod context;
+mod credentials;
 mod error;
 mod workspace;
 
@@ -26,8 +26,9 @@ pub struct Cli {
     /// API version used to construct command endpoints.
     #[arg(long, env = "MAGENTOS_API_VERSION", default_value = "v1")]
     api_version: ApiVersion,
-    /// Bearer token: the operator token, or an agent token (`mag_...`).
-    /// Prefer the environment variable, which keeps it out of shell history.
+    /// Bearer token: an agent token (`mag_...`), or the operator token. Without
+    /// one, the credential `magentos login` kept is used. Prefer the
+    /// environment variable, which keeps it out of shell history.
     #[arg(long, env = "MAGENTOS_TOKEN", hide_env_values = true)]
     token: Option<String>,
     #[command(subcommand)]
@@ -37,10 +38,41 @@ pub struct Cli {
 impl Cli {
     /// Dispatches a parsed CLI command through the versioned command hierarchy.
     pub async fn run(self) -> Result<(), CliError> {
-        let selected_user = context::selected_user()?;
-        let client =
-            client::ApiClient::new(self.api_url, self.api_version, selected_user, self.token)?;
-        self.command.run(&client).await
+        let dir = std::env::current_dir()?;
+        let token = self.token.filter(|token| !token.trim().is_empty());
+        let connection = |token| commands::auth::Connection {
+            api_url: &self.api_url,
+            api_version: self.api_version,
+            token,
+            dir: &dir,
+        };
+        let command = match self.command {
+            commands::Command::Login(args) => {
+                return commands::auth::login(args, connection(token)).await;
+            }
+            commands::Command::Logout(args) => {
+                return commands::auth::logout(args, connection(token)).await;
+            }
+            commands::Command::Auth(commands::auth::AuthCommand::Status) => {
+                return commands::auth::status(connection(token)).await;
+            }
+            command => command,
+        };
+        let resolved = if command.uses_kept_credential() {
+            credentials::resolve(&self.api_url, token, &dir).await?
+        } else {
+            credentials::Resolved {
+                token,
+                session: None,
+            }
+        };
+        let client = client::ApiClient::new(
+            self.api_url,
+            self.api_version,
+            resolved.token,
+            resolved.session,
+        )?;
+        command.run(&client).await
     }
 }
 
@@ -390,13 +422,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_group_and_user_selection_commands() {
+    fn parses_group_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
 
         for args in [
-            vec!["users", "use", id],
-            vec!["users", "current"],
-            vec!["users", "clear"],
             vec!["groups", "create", "--name", "a", "--organization-id", id],
             vec![
                 "groups",
@@ -408,7 +437,7 @@ mod tests {
                 "--parent-group-id",
                 id,
             ],
-            vec!["groups", "add-member", "--group-id", id],
+            vec!["groups", "add-member", "--group-id", id, "--user-id", id],
             vec!["groups", "remove-member", "--group-id", id, "--user-id", id],
             vec![
                 "groups",
@@ -421,6 +450,10 @@ mod tests {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
         }
+        // No user is selected anymore, so a membership names its user.
+        assert!(
+            Cli::try_parse_from(["magentos", "groups", "add-member", "--group-id", id]).is_err()
+        );
     }
 
     #[test]
@@ -457,7 +490,7 @@ mod tests {
             ])
             .is_ok()
         );
-        assert!(Cli::try_parse_from(["magentos", "get", "groups", "--mine"]).is_ok());
+        assert!(Cli::try_parse_from(["magentos", "get", "groups", "--mine"]).is_err());
         assert!(
             Cli::try_parse_from([
                 "magentos",

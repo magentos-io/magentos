@@ -1,13 +1,15 @@
 /**
  * The token the console calls the API with.
  *
- * The API authenticates browsers with a bearer token, like every client. The
- * console keeps it in sessionStorage: it goes away with the tab, and the
+ * The API authenticates browsers with a bearer token, like every client. A
+ * pasted token is kept in sessionStorage: it goes away with the tab, and the
  * page's Content-Security-Policy lets no script from elsewhere run to read it.
+ * A person who signed in through an identity provider has a session instead
+ * (see `sign-in.ts`): its access token lives in memory only, and the session
+ * token that renews it in an HttpOnly cookie no script can read.
  */
 
 const TOKEN_KEY = "magentos.token";
-const USER_KEY = "magentos.user";
 const PROJECT_KEY = "magentos.project";
 
 function read(storage: () => Storage, key: string): string | null {
@@ -30,6 +32,7 @@ function write(storage: () => Storage, key: string, value: string | null) {
 const session = () => sessionStorage;
 const local = () => localStorage;
 let memoryToken: string | null | undefined;
+let signedIn = false;
 const listeners = new Set<() => void>();
 
 export function getToken(): string | null {
@@ -37,10 +40,26 @@ export function getToken(): string | null {
   return memoryToken;
 }
 
+/** Keeps a pasted token, or forgets the token and any session with `null`. */
 export function setToken(token: string | null) {
   memoryToken = token;
+  signedIn = false;
   write(session, TOKEN_KEY, token);
   for (const listener of listeners) listener();
+}
+
+/** Uses the access token of a session, in memory only. */
+export function setSessionToken(token: string) {
+  const changed = memoryToken !== token;
+  memoryToken = token;
+  signedIn = true;
+  write(session, TOKEN_KEY, null);
+  if (changed) for (const listener of listeners) listener();
+}
+
+/** Whether the token comes from a session, renewed through its cookie. */
+export function isSignedIn(): boolean {
+  return signedIn;
 }
 
 /** Called when the token changes, such as on sign-out or an expired token. */
@@ -49,16 +68,6 @@ export function onTokenChange(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
-}
-
-/** The user an operator says they act as, sent as `X-Magentos-User`. It is an
- * attribution label for the change log, never an access decision. */
-export function getUserLabel(): string | null {
-  return read(local, USER_KEY);
-}
-
-export function setUserLabel(user: string | null) {
-  write(local, USER_KEY, user);
 }
 
 /** The project the console is scoped to, remembered per browser. */

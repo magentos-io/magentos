@@ -13,18 +13,24 @@ dependencies and API:
 
 ```bash
 cp .env.example .env
-# Replace MAGENTOS_SECRET_KEY and MAGENTOS_OPERATOR_TOKEN in .env,
-# each with the output of: openssl rand -base64 32
+# Replace MAGENTOS_SECRET_KEY, MAGENTOS_IDENTITY_SECRET_KEY, and
+# MAGENTOS_OPERATOR_TOKEN in .env, each with the output of: openssl rand -base64 32
 docker compose up --build
 ```
 
-Every `/v1` request needs a bearer token. Point the CLI at the operator token
+Every `/v1` request needs a bearer token, which the API has the
+[identity service](IDENTITY.md) check. Point the CLI at the operator token
 from `.env` (in PowerShell, `$env:MAGENTOS_TOKEN = "..."`):
 
 ```bash
 export MAGENTOS_TOKEN="<MAGENTOS_OPERATOR_TOKEN from .env>"
 magentos get projects
 ```
+
+Or keep it with `magentos login --with-token`, which reads it from standard
+input. Once an identity provider is configured, people sign in with
+`magentos login` instead (see
+[Signing in from the CLI](IDENTITY.md#signing-in-from-the-cli)).
 
 Agents get their own project-scoped tokens; see
 [Authentication](API.md#authentication).
@@ -34,10 +40,44 @@ The local services are available on:
 | Service | Address |
 |---|---|
 | API | `http://127.0.0.1:8080` |
+| Identity service (also at `/identity` on the API) | `http://127.0.0.1:8085` |
 | PostgreSQL | `127.0.0.1:5432` |
 | NATS monitoring | `http://127.0.0.1:8222` |
 | MinIO API (`--profile storage`) | `http://127.0.0.1:9000` |
 | MinIO console | `http://127.0.0.1:9001` |
+
+### With portless
+
+[portless](https://portless.sh) (Node.js 24 or later) gives each HTTP
+service a stable name instead of a port, served over HTTPS with a certificate
+it trusts locally. Start the stack through it, and point the public URL at
+the API's name so sign-ins come back through portless:
+
+```bash
+npm install -g portless
+echo "MAGENTOS_PUBLIC_URL=https://api.magentos.localhost" >> .env
+portless compose up --build -d     # first run: creates the certificate, may ask for sudo
+export MAGENTOS_API_URL=https://api.magentos.localhost
+portless compose down              # stops the stack and removes its routes
+```
+
+| Service | Address |
+|---|---|
+| API | `https://api.magentos.localhost` |
+| Identity service (also at `/identity` on the API) | `https://identity.magentos.localhost` |
+| Web console | `https://web.magentos.localhost` |
+| CLI downloads | `https://downloader.magentos.localhost` |
+| NATS monitoring | `https://nats.magentos.localhost` |
+| MCP (`--profile mcp`) | `https://mcp.magentos.localhost` |
+| MinIO API and console (`--profile storage`) | `https://9000.minio.magentos.localhost`, `https://9001.minio.magentos.localhost` |
+| PostgreSQL, NATS clients | `127.0.0.1:5432`, `127.0.0.1:4222`, as without portless |
+
+The names end in the Compose project, the directory's name, so a checkout in
+another directory gets other names; `-p magentos` keeps these. Start the
+stack with `portless compose` each time: a plain `docker compose up`
+publishes the original ports again. The web console's name may receive
+sign-ins (`MAGENTOS_CONSOLE_URL`), and the MCP server accepts its name
+(`MAGENTOS_MCP_ALLOWED_HOSTS`).
 
 The local PostgreSQL connection string is:
 
@@ -128,9 +168,12 @@ encryption keys and must be retained for as long as existing connection
 credentials need to be read. `MAGENTOS_SECRET_KEY_VERSION` defaults to `v1`
 and identifies the root key used for newly stored credentials.
 
-Set `MAGENTOS_OPERATOR_TOKEN` too: the API refuses to start without an operator
-token of at least 32 characters. Unlike the secret key it may be changed at any
-restart.
+Set `MAGENTOS_IDENTITY_URL` too, to a running [identity service](IDENTITY.md#local-development)
+(`http://127.0.0.1:8085`): the API refuses to start without it, and checks
+every bearer token against it. The operator token,
+`MAGENTOS_OPERATOR_TOKEN`, is the identity service's setting now. Set
+`MAGENTOS_NATS_URL` and `MAGENTOS_EMBEDDED_WORKER=1` (or run the worker) so
+the identity service learns of the agents you create.
 
 Starting the API with a different key still works, but every credential stored
 under the previous key then fails with `500 INTERNAL_ERROR` and the message
@@ -379,6 +422,49 @@ Both forms read these settings:
 | `MAGENTOS_WORKER_MAX_ATTEMPTS` | `8` | Attempts before a row is dead-lettered |
 | `MAGENTOS_WORKER_RETRY_INITIAL_SECONDS` | `5` | Delay after the first failure; it doubles after each one |
 | `MAGENTOS_WORKER_RETRY_MAX_SECONDS` | `600` | Longest delay between two attempts |
+
+### Event bus
+
+With `MAGENTOS_NATS_URL`, the worker (in either form) also publishes every
+recorded event to NATS JetStream, for services outside the control plane such
+as the identity service. On startup it creates the stream if it is missing;
+an existing stream keeps its own settings. Without the variable, no event is
+published and the rows wait in the outbox, so turning the bus on later
+publishes the history first.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAGENTOS_NATS_URL` | unset (bus off) | NATS server, such as `nats://127.0.0.1:4222` |
+| `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | JetStream stream holding every `io.magentos.>` subject |
+| `MAGENTOS_EVENT_RETENTION_DAYS` | `30` | How long the stream keeps an event |
+
+Each message is a [CloudEvents 1.0](https://cloudevents.io) event in structured
+JSON, published on the subject named by its type:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "42",
+  "source": "/io.magentos/control-plane",
+  "type": "io.magentos.organization.created.v1",
+  "subject": "mrn:io.magentos:organization:0d6d3ecf-1ac0-49db-a22d-504d03e1bc44",
+  "time": "2026-11-20T12:00:00Z",
+  "datacontenttype": "application/json",
+  "aggregatetype": "organization",
+  "aggregateid": "0d6d3ecf-1ac0-49db-a22d-504d03e1bc44",
+  "sequence": 1,
+  "data": { "name": "acme" }
+}
+```
+
+`id` is the event's position in the history and also the JetStream message id,
+so JetStream drops a redelivery within an hour. Delivery is still at least
+once and in no guaranteed order: a consumer applies each `id` once and orders
+one aggregate's events by `sequence`. Watch the stream with the NATS CLI:
+
+```bash
+nats --server nats://127.0.0.1:4222 sub 'io.magentos.>'
+```
 
 Inspect dead letters, and once the cause is fixed, send one back:
 

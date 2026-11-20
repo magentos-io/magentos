@@ -10,7 +10,7 @@ FROM rust:1.94-bookworm AS builder
 WORKDIR /workspace
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-mcp --package magentos-worker --features magentos-api/console
+RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console
 
 # Listed before `api` so that a build without --target still produces the API.
 FROM debian:bookworm-slim AS worker
@@ -19,6 +19,19 @@ RUN useradd --create-home --uid 10001 magentos
 COPY --from=builder /workspace/target/release/magentos-worker /usr/local/bin/magentos-worker
 USER magentos
 ENTRYPOINT ["magentos-worker"]
+
+# The identity service: sign-in, credentials, and the access tokens every
+# other service verifies. Listed before `api`, like `worker`.
+FROM debian:bookworm-slim AS identity
+LABEL io.magentos.component="identity"
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 magentos
+COPY --from=builder /workspace/target/release/magentos-identity /usr/local/bin/magentos-identity
+USER magentos
+EXPOSE 8085
+ENTRYPOINT ["magentos-identity"]
 
 # The agent tools over Streamable HTTP. Listed before `api`, like `worker`, so
 # that a build without --target still produces the API.

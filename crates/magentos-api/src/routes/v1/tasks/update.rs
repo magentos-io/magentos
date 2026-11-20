@@ -8,7 +8,7 @@ use axum::{
 use magentos_contracts::{TaskId, UpdateTaskRequest, validate_update_task};
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// Changes a task's title, description, or priority, in any state.
@@ -17,7 +17,7 @@ use crate::{
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Path(task_id): Path<TaskId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateTaskRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

@@ -9,7 +9,7 @@ use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    StorageError, Store, UserRow,
+    StorageError, Store, USER_COLUMNS, UserRow,
     command::{Audited, Executed, NewEvent, request_hash},
     list_limit,
 };
@@ -248,7 +248,7 @@ impl Store {
         limit: Option<u32>,
     ) -> Result<Vec<UserResponse>, StorageError> {
         self.get_group(group_id).await?;
-        let rows = sqlx::query_as::<_, UserRow>(
+        let rows = sqlx::query_as::<_, UserRow>(&format!(
             "WITH RECURSIVE subtree AS (
                  SELECT $1::uuid AS id
                  UNION ALL
@@ -256,7 +256,7 @@ impl Store {
                  JOIN subtree ON child.parent_group_id = subtree.id
                  WHERE $2::boolean
              )
-             SELECT id, name, created_at
+             SELECT {USER_COLUMNS}
              FROM users
              WHERE EXISTS (
                  SELECT 1 FROM group_members member
@@ -264,8 +264,8 @@ impl Store {
                  WHERE member.user_id = users.id
              )
              ORDER BY created_at, id
-             LIMIT $3",
-        )
+             LIMIT $3"
+        ))
         .bind(group_id.0)
         .bind(include_descendants)
         .bind(i64::from(list_limit(limit)))

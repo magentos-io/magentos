@@ -5,15 +5,14 @@ use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
-    ACTOR_HEADER, AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest,
-    NextTaskRequest, ProjectId, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest,
-    UpdateTaskRequest,
+    AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, NextTaskRequest,
+    ProjectId, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
-    Mock, MockServer, Request, ResponseTemplate,
+    Mock, MockServer, ResponseTemplate,
     matchers::{body_json, header, method, path, query_param},
 };
 
@@ -330,43 +329,6 @@ async fn listing_tags_reads_the_resource_by_its_singular_name() {
     assert_eq!(listed.tags[0].value, "payments");
 }
 
-#[tokio::test]
-async fn the_operator_labels_requests_with_the_acting_user_and_an_agent_never_does() {
-    let server = MockServer::start().await;
-    let user = Uuid::new_v4();
-    Mock::given(method("GET"))
-        .and(path("/v1/tasks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tasks": []})))
-        .mount(&server)
-        .await;
-    let url = Url::parse(&server.uri()).unwrap();
-
-    for token in ["operator-token", TOKEN] {
-        ApiClient::builder(url.clone())
-            .token(token)
-            .acting_user(user)
-            .build()
-            .unwrap()
-            .list_tasks(&Default::default())
-            .await
-            .unwrap();
-    }
-
-    let labels: Vec<Option<String>> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|request: &Request| {
-            request
-                .headers
-                .get(ACTOR_HEADER)
-                .map(|value| value.to_str().unwrap().to_owned())
-        })
-        .collect();
-    assert_eq!(labels, [Some(user.to_string()), None]);
-}
-
 #[test]
 fn a_base_url_keeps_its_path_prefix() {
     let api = ApiClient::builder(Url::parse("https://example.com/magentos").unwrap())
@@ -489,7 +451,7 @@ async fn enrolling_creates_an_agent_and_issues_a_token_under_their_keys() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path(format!("/v1/agents/{}/tokens", agent.0)))
+        .and(path(format!("/identity/v1/agents/{}/tokens", agent.0)))
         .and(header("idempotency-key", "token-1"))
         .and(body_json(json!({"expires_in_seconds": 28_800})))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({

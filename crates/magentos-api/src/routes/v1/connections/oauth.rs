@@ -106,7 +106,7 @@ pub(crate) async fn start_device(
     let configuration = state
         .oauth_provider_configuration(&request.provider, magentos_contracts::OAuthClient::Cli)
         .await?;
-    let url = AppState::device_code_url(&request.provider, &configuration)?;
+    let url = state.device_code_url(&request.provider, &configuration)?;
 
     let issued = state
         .http

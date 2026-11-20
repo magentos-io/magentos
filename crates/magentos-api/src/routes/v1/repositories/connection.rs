@@ -7,7 +7,7 @@ use axum::{
 };
 use magentos_contracts::{RepositoryId, SetRepositoryConnectionRequest};
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Points a repository at another connection, or detaches it with `null`.
 ///
@@ -15,7 +15,7 @@ use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::A
 pub(crate) async fn set(
     State(state): State<AppState>,
     Path(repository_id): Path<RepositoryId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     request: Result<Json<SetRepositoryConnectionRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {

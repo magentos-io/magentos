@@ -27,6 +27,8 @@ pub enum ActorKind {
     Agent,
     /// The background worker.
     Worker,
+    /// A person signed in through an identity provider.
+    User,
 }
 
 impl ActorKind {
@@ -36,6 +38,7 @@ impl ActorKind {
             Self::Operator => "operator",
             Self::Agent => "agent",
             Self::Worker => "worker",
+            Self::User => "user",
         }
     }
 
@@ -45,6 +48,7 @@ impl ActorKind {
             "operator" => Some(Self::Operator),
             "agent" => Some(Self::Agent),
             "worker" => Some(Self::Worker),
+            "user" => Some(Self::User),
             _ => None,
         }
     }
@@ -65,48 +69,79 @@ pub struct AgentPrincipal {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum Principal {
-    /// A person holding the operator token. `label` is the user the operator
-    /// says they act as: an attribution label, never an access decision.
-    Operator {
-        /// Caller-selected user, from `X-Magentos-User`.
-        label: Option<UserId>,
-    },
+    /// A person holding the operator token. The token names no user, so the
+    /// operator's changes are attributed to no one; only an identity issued
+    /// by the identity service names who acts.
+    Operator,
     /// An agent authenticated by its token.
     Agent(AgentPrincipal),
     /// The background worker.
     Worker,
+    /// A person signed in through an identity provider.
+    User(UserPrincipal),
+}
+
+/// A signed-in person, and whether they administer the deployment.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct UserPrincipal {
+    /// The user, recorded as the actor of what they change.
+    pub user_id: UserId,
+    /// An instance administrator may do what the operator token may; other
+    /// users only read, until organization roles say more.
+    pub admin: bool,
 }
 
 impl Principal {
     /// Kind recorded in the change log.
     pub fn actor_kind(&self) -> ActorKind {
         match self {
-            Self::Operator { .. } => ActorKind::Operator,
+            Self::Operator => ActorKind::Operator,
             Self::Agent(_) => ActorKind::Agent,
             Self::Worker => ActorKind::Worker,
+            Self::User(_) => ActorKind::User,
         }
     }
 
-    /// Identifier recorded as the change log's `actor`: the operator's label or
-    /// the agent. The worker has none.
+    /// Identifier recorded as the change log's `actor`: the agent or the
+    /// user. The operator and the worker have none.
     pub fn actor_id(&self) -> Option<uuid::Uuid> {
         match self {
-            Self::Operator { label } => label.map(|id| id.0),
             Self::Agent(agent) => Some(agent.agent_id.0),
-            Self::Worker => None,
+            Self::User(user) => Some(user.user_id.0),
+            Self::Operator | Self::Worker => None,
+        }
+    }
+
+    /// The user acting, recorded on audit events. Only a signed-in user has
+    /// one: the operator token, an agent, and the worker name no user.
+    pub fn acting_user(&self) -> Option<UserId> {
+        match self {
+            Self::User(user) => Some(user.user_id),
+            Self::Operator | Self::Agent(_) | Self::Worker => None,
+        }
+    }
+
+    /// Whether the caller may do what the operator may: the operator token,
+    /// or a user who administers the deployment.
+    pub fn administers(&self) -> bool {
+        match self {
+            Self::Operator => true,
+            Self::User(user) => user.admin,
+            Self::Agent(_) | Self::Worker => false,
         }
     }
 
     /// Namespace of this caller's idempotency keys.
     ///
     /// Two principals never share a namespace, so one cannot replay another's
-    /// stored response. The operator's label is not part of it: the label is
-    /// attribution, not identity.
+    /// stored response.
     pub fn idempotency_namespace(&self) -> String {
         match self {
-            Self::Operator { .. } => "operator".to_owned(),
+            Self::Operator => "operator".to_owned(),
             Self::Agent(agent) => format!("agent:{}", agent.agent_id.0),
             Self::Worker => "worker".to_owned(),
+            Self::User(user) => format!("user:{}", user.user_id.0),
         }
     }
 }
@@ -307,7 +342,7 @@ mod tests {
         AgentPrincipal, CreateAgentRequest, Principal, UpdateAgentRequest, agent_token_prefix,
         validate_agent_name, validate_create_agent, validate_update_agent,
     };
-    use crate::{AgentId, ProjectId, UserId};
+    use crate::{AgentId, ProjectId};
 
     #[test]
     fn agent_tokens_have_a_fixed_shape() {
@@ -340,19 +375,23 @@ mod tests {
         };
         let first = agent(Uuid::new_v4()).idempotency_namespace();
         let second = agent(Uuid::new_v4()).idempotency_namespace();
-        let operator = Principal::Operator { label: None }.idempotency_namespace();
+        let operator = Principal::Operator.idempotency_namespace();
 
         assert_ne!(first, second);
         assert_ne!(first, operator);
         assert_ne!(operator, Principal::Worker.idempotency_namespace());
-        assert_eq!(
-            operator,
-            Principal::Operator {
-                label: Some(UserId(Uuid::new_v4()))
-            }
-            .idempotency_namespace(),
-            "the label is attribution, not identity"
-        );
+    }
+
+    #[test]
+    fn no_principal_without_a_user_identity_names_an_acting_user() {
+        let agent = Principal::Agent(AgentPrincipal {
+            agent_id: AgentId(Uuid::new_v4()),
+            project_id: ProjectId(Uuid::nil()),
+        });
+
+        for principal in [Principal::Operator, agent, Principal::Worker] {
+            assert_eq!(principal.acting_user(), None, "{principal:?}");
+        }
     }
 
     #[test]

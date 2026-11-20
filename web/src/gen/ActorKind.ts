@@ -3,4 +3,4 @@
 /**
  * Kind of caller that caused a change, as recorded in the change log.
  */
-export type ActorKind = "operator" | "agent" | "worker";
+export type ActorKind = "operator" | "agent" | "worker" | "user";

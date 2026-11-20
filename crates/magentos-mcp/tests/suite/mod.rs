@@ -60,6 +60,8 @@ pub struct World {
     pub token_b: String,
     /// The one HTTP server every agent of this world shares, started on first use.
     http_server: OnceCell<HttpServer>,
+    /// Stands in for the identity service, which issues and exchanges keys.
+    identity: std::sync::Arc<magentos_auth_token::testing::TestIssuer>,
 }
 
 impl World {
@@ -73,7 +75,9 @@ impl World {
         let policy = BaseUrlPolicy {
             allow_private_hosts: true,
         };
-        let app = magentos_api::app(pool.clone(), cipher, policy, OPERATOR_TOKEN);
+        let identity = magentos_auth_token::testing::TestIssuer::new();
+        identity.accept_operator_credential(OPERATOR_TOKEN);
+        let app = magentos_api::app(pool.clone(), cipher, policy, identity.authenticator());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -90,6 +94,7 @@ impl World {
             agent_b: String::new(),
             token_b: String::new(),
             http_server: OnceCell::new(),
+            identity,
         };
         let project = world
             .operator(
@@ -164,7 +169,8 @@ impl World {
         task["id"].as_str().unwrap().to_owned()
     }
 
-    /// A new agent of the project: its ID and its token.
+    /// A new agent of the project: its ID and a key the identity service
+    /// exchanges for its access tokens.
     async fn agent_token(&self, project_id: &str, name: &str) -> (String, String) {
         let agent = self
             .operator(
@@ -172,16 +178,14 @@ impl World {
                 json!({"name": name}),
             )
             .await;
-        let issued = self
-            .operator(
-                &format!("/v1/agents/{}/tokens", agent["id"].as_str().unwrap()),
-                json!({}),
-            )
-            .await;
-        (
-            agent["id"].as_str().unwrap().to_owned(),
-            issued["token"].as_str().unwrap().to_owned(),
-        )
+        let agent_id = agent["id"].as_str().unwrap().to_owned();
+        let key = format!("mag_{}", Uuid::new_v4().simple());
+        self.identity.accept_agent_credential(
+            &key,
+            Uuid::parse_str(&agent_id).unwrap(),
+            magentos_contracts::ProjectId(Uuid::parse_str(project_id).unwrap()),
+        );
+        (agent_id, key)
     }
 
     /// An agent session on the transport under test.

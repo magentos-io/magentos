@@ -10,6 +10,8 @@ use std::{
 };
 
 use magentos_api::{GitProxySettings, app_with_git_proxy};
+use magentos_auth_token::testing::TestIssuer;
+use magentos_contracts::ProjectId;
 use magentos_domain::BaseUrlPolicy;
 use magentos_storage::SecretCipher;
 use serde_json::{Value, json};
@@ -82,6 +84,7 @@ struct World {
     task_id: String,
     token: String,
     base_sha: String,
+    identity: std::sync::Arc<TestIssuer>,
 }
 
 impl World {
@@ -100,6 +103,8 @@ impl World {
         ok(&seed, &["push", "--quiet", upstream_url.as_str(), "main"]).await;
 
         let cipher = SecretCipher::from_base64(ROOT_KEY, "test".to_owned()).unwrap();
+        let identity = TestIssuer::new();
+        identity.accept_operator_credential(OPERATOR_TOKEN);
         let mut settings = GitProxySettings::new(
             scratch.0.join("mirrors"),
             PathBuf::from(env!("CARGO_BIN_EXE_magentos-api")),
@@ -110,7 +115,7 @@ impl World {
             pool.clone(),
             cipher,
             BaseUrlPolicy::default(),
-            OPERATOR_TOKEN,
+            identity.authenticator(),
             settings,
         )
         .unwrap();
@@ -135,6 +140,7 @@ impl World {
             task_id: String::new(),
             token: String::new(),
             base_sha: base_sha.clone(),
+            identity,
         };
         let owner = json!({"owner_type": "organization", "owner_id": Uuid::nil()});
         let project = world
@@ -178,13 +184,9 @@ impl World {
                 json!({"name": "holder"}),
             )
             .await;
-        let agent_id = agent["id"].as_str().unwrap();
-        let issued = world
-            .operator(&format!("/v1/agents/{agent_id}/tokens"), json!({}))
-            .await;
         world.repository_id = repository["id"].as_str().unwrap().to_owned();
         world.task_id = task["id"].as_str().unwrap().to_owned();
-        world.token = issued["token"].as_str().unwrap().to_owned();
+        world.token = world.agent_key(&agent, project_id);
         let token = world.token.clone();
         let claimed = world
             .post(
@@ -213,6 +215,17 @@ impl World {
             .unwrap();
         let status = response.status().as_u16();
         (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    /// A key the test identity service exchanges for `agent`'s access tokens.
+    fn agent_key(&self, agent: &Value, project_id: &str) -> String {
+        let key = format!("mag_{}", Uuid::new_v4().simple());
+        self.identity.accept_agent_credential(
+            &key,
+            Uuid::parse_str(agent["id"].as_str().unwrap()).unwrap(),
+            ProjectId(Uuid::parse_str(project_id).unwrap()),
+        );
+        key
     }
 
     async fn operator(&self, path: &str, body: Value) -> Value {
@@ -460,13 +473,7 @@ async fn an_agent_of_another_project_does_not_see_the_repository(pool: PgPool) {
             json!({"name": "stranger"}),
         )
         .await;
-    let issued = world
-        .operator(
-            &format!("/v1/agents/{}/tokens", agent["id"].as_str().unwrap()),
-            json!({}),
-        )
-        .await;
-    let stranger = issued["token"].as_str().unwrap();
+    let stranger = &world.agent_key(&agent, project["id"].as_str().unwrap());
 
     let error = git(&world.work, &["ls-remote", &world.remote_with(stranger)])
         .await

@@ -17,8 +17,7 @@ cargo run --package magentos-cli --features tui -- tui
 The console needs the operator token. It checks it with `GET /v1/me` before it
 takes over the terminal, so a wrong URL or an agent token fails with an error
 (`NotOperator`, `API_UNREACHABLE`) and leaves the terminal as it was.
-`magentos users use <id>` labels its actions with a user, as for every other
-command. `NO_COLOR` turns colors off.
+`NO_COLOR` turns colors off.
 
 ## Screens
 

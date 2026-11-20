@@ -14,3 +14,7 @@ lcov.info
 
 # Local identity providers; docker/identity/providers.example.toml is the template.
 docker/identity/providers.toml
+
+# Local Dex sign-in
+compose.override.yaml
+docker/dex/

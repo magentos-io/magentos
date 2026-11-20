@@ -256,12 +256,14 @@ only a form posted from the page itself approves a device.
    activates the account.
 3. An account that is already active refuses a new identity with its email:
    one provider cannot take over an account another one signs in to.
-4. With `provisioning = "jit"`, an account is created, active.
+4. With `provisioning = "jit"`, or for a bootstrap admin, an account is created, active.
 5. Otherwise the sign-in is refused.
 
 People whose email is in `MAGENTOS_BOOTSTRAP_ADMIN_EMAILS` become
 administrators (`instance_role` `admin`) when they sign in; everyone else is a
-`member`. Administrators may do what the operator token did, including
+`member`. They need no invitation, only an email the provider verified: their
+first sign-in creates their account, so a deployment that has just turned
+sign-in on, and refuses the operator token, has someone to invite the rest. Administrators may do what the operator token did, including
 inviting people and managing agent keys. Each change to an account is sent to the control plane as an event.
 
 ## Signing in from the CLI

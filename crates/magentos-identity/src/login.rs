@@ -599,7 +599,11 @@ async fn link(
                     account
                 }
                 Some(_) => return Ok(Err(SignInRefusal::EmailLinkedElsewhere)),
-                None if provider.config.provisioning == Provisioning::Jit => {
+                // A bootstrap admin needs no invitation: in an instance that
+                // has just turned sign-in on, nobody could send one.
+                None if provider.config.provisioning == Provisioning::Jit
+                    || policy.bootstrap_admins.contains(&email) =>
+                {
                     provision(transaction, &email, identity.name.as_deref()).await?
                 }
                 None => return Ok(Err(SignInRefusal::NotInvited)),

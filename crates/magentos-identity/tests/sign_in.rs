@@ -472,11 +472,21 @@ async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
     .await;
     assert!(refused(&back).contains("verified email"));
 
-    // A provider that creates accounts does, and bootstrap admins administer.
+    // A bootstrap admin needs no invitation, but still a verified email.
     let back = sign_in_at(
         &app,
         &provider,
-        "mock-jit",
+        "mock",
+        "carol-sub",
+        "carol@example.com",
+        false,
+    )
+    .await;
+    assert!(refused(&back).contains("verified email"));
+    let back = sign_in_at(
+        &app,
+        &provider,
+        "mock",
         "carol-sub",
         "carol@example.com",
         true,
@@ -506,12 +516,29 @@ async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
         ]
     );
 
+    // A provider that creates accounts does, for members.
+    let back = sign_in_at(
+        &app,
+        &provider,
+        "mock-jit",
+        "eve-sub",
+        "eve@example.com",
+        true,
+    )
+    .await;
+    let (status, tokens) = redeem(&app, &query(&back, "code").unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(
+        account(&pool, "eve@example.com").await,
+        ("active".to_owned(), "member".to_owned())
+    );
+
     // An account is reached only through the identity it was linked to: the
     // same email at another provider is refused.
     let back = sign_in_at(
         &app,
         &provider,
-        "mock",
+        "mock-jit",
         "other-sub",
         "carol@example.com",
         true,

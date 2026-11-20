@@ -3,7 +3,7 @@
 //! Everything that changes while the service runs, such as identity
 //! providers, lives in its database instead.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use thiserror::Error;
 use url::Url;
@@ -39,6 +39,18 @@ pub const EVENT_CONSUMER_VARIABLE: &str = "MAGENTOS_EVENT_CONSUMER";
 pub const ACCESS_TOKEN_TTL_VARIABLE: &str = "MAGENTOS_ACCESS_TOKEN_TTL_SECONDS";
 /// Variable holding how long one key signs before the next takes over.
 pub const KEY_ROTATION_VARIABLE: &str = "MAGENTOS_SIGNING_KEY_ROTATION_DAYS";
+/// Variable naming the TOML file of the deployment's identity providers.
+pub const PROVIDERS_FILE_VARIABLE: &str = "MAGENTOS_IDENTITY_PROVIDERS_FILE";
+/// Variable holding the comma-separated emails of those who administer the
+/// deployment once they sign in.
+pub const BOOTSTRAP_ADMINS_VARIABLE: &str = "MAGENTOS_BOOTSTRAP_ADMIN_EMAILS";
+/// Variable holding the comma-separated URLs of web consoles served from
+/// another origin, which may receive sign-in codes.
+pub const CONSOLE_URL_VARIABLE: &str = "MAGENTOS_CONSOLE_URL";
+/// Variable holding how long an unused session lasts.
+pub const SESSION_IDLE_TIMEOUT_VARIABLE: &str = "MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS";
+/// Variable holding how long a session lasts at most.
+pub const SESSION_MAX_LIFETIME_VARIABLE: &str = "MAGENTOS_SESSION_MAX_LIFETIME_SECONDS";
 
 const DEFAULT_BIND_ADDRESS: &str = "0.0.0.0:8085";
 const DEFAULT_SECRET_KEY_VERSION: &str = "v1";
@@ -51,6 +63,8 @@ const DEFAULT_EVENT_STREAM: &str = "MAGENTOS_EVENTS";
 /// Shortest operator token accepted, as in the control plane before.
 pub const MIN_OPERATOR_TOKEN_LENGTH: usize = 32;
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+const DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS: u64 = 14 * SECONDS_PER_DAY;
+const DEFAULT_SESSION_MAX_LIFETIME_SECONDS: u64 = 90 * SECONDS_PER_DAY;
 
 /// Why the environment does not describe a usable service.
 ///
@@ -90,6 +104,17 @@ pub struct IdentitySettings {
     pub access_token_ttl: Duration,
     /// How long one signing key signs before the next takes over.
     pub key_rotation: Duration,
+    /// The TOML file of the deployment's identity providers; none turns
+    /// sign-in off.
+    pub providers_file: Option<PathBuf>,
+    /// Lower-cased emails of those who administer the deployment.
+    pub bootstrap_admins: Vec<String>,
+    /// Origins besides the public URL's that may receive sign-in codes.
+    pub console_origins: Vec<url::Origin>,
+    /// How long an unused session lasts.
+    pub session_idle_timeout: Duration,
+    /// How long a session lasts at most.
+    pub session_max_lifetime: Duration,
 }
 
 impl IdentitySettings {
@@ -174,6 +199,55 @@ impl IdentitySettings {
             "must be a whole number of days above zero",
         )?;
 
+        let bootstrap_admins = text(BOOTSTRAP_ADMINS_VARIABLE)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+            .map(|email| {
+                magentos_contracts::normalize_email(email).map_err(|_| {
+                    invalid(
+                        BOOTSTRAP_ADMINS_VARIABLE,
+                        "must be emails separated by commas",
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let console_origins = text(CONSOLE_URL_VARIABLE)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(|url| {
+                Url::parse(url)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+                    .map(|url| url.origin())
+                    .ok_or_else(|| {
+                        invalid(
+                            CONSOLE_URL_VARIABLE,
+                            "must be http or https URLs separated by commas",
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let idle = number(
+            SESSION_IDLE_TIMEOUT_VARIABLE,
+            DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS,
+            "must be a number of seconds above zero",
+        )?;
+        let lifetime = number(
+            SESSION_MAX_LIFETIME_VARIABLE,
+            DEFAULT_SESSION_MAX_LIFETIME_SECONDS,
+            "must be a number of seconds above zero, and at least the idle timeout",
+        )?;
+        if lifetime < idle {
+            return Err(invalid(
+                SESSION_MAX_LIFETIME_VARIABLE,
+                "must be a number of seconds above zero, and at least the idle timeout",
+            ));
+        }
+
         Ok(Self {
             database_url: required(DATABASE_URL_VARIABLE)?,
             secrets,
@@ -183,6 +257,11 @@ impl IdentitySettings {
             events,
             access_token_ttl: Duration::from_secs(ttl),
             key_rotation: Duration::from_secs(rotation_days.saturating_mul(SECONDS_PER_DAY)),
+            providers_file: text(PROVIDERS_FILE_VARIABLE).map(PathBuf::from),
+            bootstrap_admins,
+            console_origins,
+            session_idle_timeout: Duration::from_secs(idle),
+            session_max_lifetime: Duration::from_secs(lifetime),
         })
     }
 }
@@ -192,9 +271,10 @@ mod tests {
     use std::{collections::HashMap, time::Duration};
 
     use super::{
-        ACCESS_TOKEN_TTL_VARIABLE, ConfigError, DATABASE_URL_VARIABLE, IdentitySettings,
-        KEY_ROTATION_VARIABLE, NATS_URL_VARIABLE, OPERATOR_TOKEN_VARIABLE, PUBLIC_URL_VARIABLE,
-        SECRET_KEY_VARIABLE,
+        ACCESS_TOKEN_TTL_VARIABLE, BOOTSTRAP_ADMINS_VARIABLE, CONSOLE_URL_VARIABLE, ConfigError,
+        DATABASE_URL_VARIABLE, IdentitySettings, KEY_ROTATION_VARIABLE, NATS_URL_VARIABLE,
+        OPERATOR_TOKEN_VARIABLE, PUBLIC_URL_VARIABLE, SECRET_KEY_VARIABLE,
+        SESSION_IDLE_TIMEOUT_VARIABLE, SESSION_MAX_LIFETIME_VARIABLE,
     };
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -233,6 +313,39 @@ mod tests {
             settings.key_rotation,
             Duration::from_secs(30 * 24 * 60 * 60)
         );
+        assert_eq!(settings.providers_file, None);
+        assert!(settings.bootstrap_admins.is_empty());
+        assert_eq!(
+            settings.session_idle_timeout,
+            Duration::from_secs(14 * 24 * 60 * 60)
+        );
+        assert_eq!(
+            settings.session_max_lifetime,
+            Duration::from_secs(90 * 24 * 60 * 60)
+        );
+    }
+
+    #[test]
+    fn reads_the_sign_in_settings() {
+        let settings = settings(&[
+            (
+                BOOTSTRAP_ADMINS_VARIABLE,
+                " Alice@Example.com , bob@example.com",
+            ),
+            (CONSOLE_URL_VARIABLE, "https://console.example.com/app"),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            settings.bootstrap_admins,
+            ["alice@example.com", "bob@example.com"]
+        );
+        assert_eq!(
+            settings.console_origins,
+            [url::Url::parse("https://console.example.com")
+                .unwrap()
+                .origin()]
+        );
     }
 
     #[test]
@@ -260,6 +373,10 @@ mod tests {
             (ACCESS_TOKEN_TTL_VARIABLE, "soon"),
             (KEY_ROTATION_VARIABLE, "0"),
             (OPERATOR_TOKEN_VARIABLE, "too-short"),
+            (BOOTSTRAP_ADMINS_VARIABLE, "alice@example.com,not-an-email"),
+            (CONSOLE_URL_VARIABLE, "ftp://console.example.com"),
+            (SESSION_IDLE_TIMEOUT_VARIABLE, "0"),
+            (SESSION_MAX_LIFETIME_VARIABLE, "60"),
         ] {
             let error = settings(&[(variable, value)]).unwrap_err();
 

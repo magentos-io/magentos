@@ -32,6 +32,18 @@ pub enum AccountStatus {
     Disabled,
 }
 
+/// What a person may do across the deployment, before organization roles.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum InstanceRole {
+    /// May do everything the operator token may.
+    Admin,
+    /// Reads only.
+    #[default]
+    Member,
+}
+
 /// Request for inviting a person.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +80,9 @@ pub struct AccountResponse {
     pub display_name: String,
     /// Where the account stands.
     pub status: AccountStatus,
+    /// What they may do across the deployment, before organization roles.
+    #[serde(default)]
+    pub instance_role: InstanceRole,
     /// When it was created.
     pub created_at: DateTime<Utc>,
     /// When they first signed in.

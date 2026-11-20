@@ -253,7 +253,7 @@ pub(crate) fn hash_key(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
-fn random_base62(length: usize) -> String {
+pub(crate) fn random_base62(length: usize) -> String {
     rand::thread_rng()
         .sample_iter(&Alphanumeric)
         .take(length)

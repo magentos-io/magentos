@@ -11,8 +11,6 @@ use jsonwebtoken::{
 };
 use thiserror::Error;
 
-use crate::AccessClaims;
-
 /// Why a token could not be signed.
 #[derive(Debug, Error)]
 pub enum SignError {
@@ -83,8 +81,8 @@ impl SigningKey {
         }
     }
 
-    /// Signs `claims` into a compact JWT.
-    pub fn sign(&self, claims: &AccessClaims) -> Result<String, SignError> {
+    /// Signs `claims`, usually [`crate::AccessClaims`], into a compact JWT.
+    pub fn sign(&self, claims: &impl serde::Serialize) -> Result<String, SignError> {
         let mut header = Header::new(Algorithm::EdDSA);
         header.kid = Some(self.kid.clone());
         Ok(jsonwebtoken::encode(&header, claims, &self.encoding)?)

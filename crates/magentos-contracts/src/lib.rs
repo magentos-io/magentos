@@ -20,6 +20,7 @@ mod oauth;
 mod operations;
 mod session;
 mod shell;
+mod sign_in;
 mod tags;
 mod tasks;
 mod tracker;
@@ -37,6 +38,7 @@ pub use oauth::*;
 pub use operations::*;
 pub use session::*;
 pub use shell::*;
+pub use sign_in::*;
 pub use tags::*;
 pub use tasks::*;
 pub use tracker::{

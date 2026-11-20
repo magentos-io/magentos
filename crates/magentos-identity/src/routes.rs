@@ -27,6 +27,9 @@ use crate::{
     agents,
     error::IdentityError,
     keys::KeyRing,
+    login::SignInPolicy,
+    providers::Providers,
+    sessions::SessionPolicy,
     token::OperatorToken,
 };
 
@@ -52,6 +55,10 @@ pub struct AppState {
     pub access_token_ttl: Duration,
     /// The operator token, when one is configured.
     pub operator_token: Option<OperatorToken>,
+    /// The identity providers people sign in through.
+    pub providers: Arc<Providers>,
+    /// Where sign-ins may send codes, who administers, and session lengths.
+    pub sign_in: Arc<SignInPolicy>,
 }
 
 impl AppState {
@@ -67,6 +74,17 @@ impl AppState {
             &issuer,
             Arc::new(OwnKeys(keys.clone())),
         ));
+        let sign_in = Arc::new(SignInPolicy {
+            callback: format!("{issuer}/v1/oidc/callback"),
+            redirect_origins: url::Url::parse(&issuer)
+                .map(|url| vec![url.origin()])
+                .unwrap_or_default(),
+            bootstrap_admins: Vec::new(),
+            sessions: SessionPolicy {
+                idle_timeout: chrono::Duration::days(14),
+                max_lifetime: chrono::Duration::days(90),
+            },
+        });
         Self {
             pool,
             keys,
@@ -74,7 +92,16 @@ impl AppState {
             issuer,
             access_token_ttl,
             operator_token,
+            providers: Arc::new(Providers::none()),
+            sign_in,
         }
+    }
+
+    /// The same state, signing people in through `providers` under `policy`.
+    pub fn with_sign_in(mut self, providers: Arc<Providers>, policy: SignInPolicy) -> Self {
+        self.providers = providers;
+        self.sign_in = Arc::new(policy);
+        self
     }
 }
 
@@ -94,6 +121,10 @@ pub fn router(state: AppState) -> Router {
     let identity = Router::new()
         .route(&format!("/{JWKS_PATH}"), get(jwks))
         .route("/v1/token", post(crate::token::exchange))
+        .route("/v1/logout", post(crate::token::logout))
+        .route("/v1/providers", get(crate::login::list_providers))
+        .route("/v1/login/{slug}", get(crate::login::start))
+        .route("/v1/oidc/callback", get(crate::login::callback))
         .route(
             "/v1/agents/{agent_id}/tokens",
             post(issue_agent_token).get(list_agent_tokens),

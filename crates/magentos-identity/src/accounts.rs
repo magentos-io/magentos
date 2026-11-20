@@ -8,7 +8,7 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     ACCOUNT_DISABLED_EVENT, ACCOUNT_PROVISIONED_EVENT, ACCOUNT_UPDATED_EVENT, AccountResponse,
-    AccountStatus, CreateAccountRequest, Mrn, UpdateAccountRequest, UserId,
+    AccountStatus, CreateAccountRequest, InstanceRole, Mrn, UpdateAccountRequest, UserId,
     validate_create_account, validate_update_account,
 };
 use sha2::{Digest, Sha256};
@@ -21,8 +21,8 @@ use crate::db::{self, CommandError};
 const CREATE_SCOPE: &str = "accounts.create";
 const UPDATE_SCOPE: &str = "accounts.update";
 const DISABLE_SCOPE: &str = "accounts.disable";
-const ACCOUNT_COLUMNS: &str =
-    "user_id, email, display_name, status, created_at, activated_at, disabled_at";
+pub(crate) const ACCOUNT_COLUMNS: &str =
+    "user_id, email, display_name, status, instance_role, created_at, activated_at, disabled_at";
 const EMAIL_CONSTRAINT: &str = "accounts_email_key";
 /// The aggregate the account events belong to.
 const AGGREGATE_TYPE: &str = "account";
@@ -148,6 +148,7 @@ pub async fn disable_account(
             .await?
             .ok_or(CommandError::Refused(AccountError::NotFound))?;
             let account = AccountResponse::try_from(row)?;
+            crate::sessions::revoke_all(transaction, user_id.0).await?;
             enqueue(transaction, ACCOUNT_DISABLED_EVENT, &account).await?;
             Ok(account)
         },
@@ -223,7 +224,7 @@ pub async fn adopt_user(
 }
 
 /// Queues an account event, next in that account's history.
-async fn enqueue(
+pub(crate) async fn enqueue(
     transaction: &mut Transaction<'_, Postgres>,
     event_type: &str,
     account: &AccountResponse,
@@ -255,17 +256,18 @@ fn email_taken(error: sqlx::Error) -> CommandError<AccountError> {
     }
 }
 
-fn hash(value: &impl serde::Serialize) -> String {
+pub(crate) fn hash(value: &impl serde::Serialize) -> String {
     let bytes = serde_json::to_vec(value).expect("a request always serializes");
     format!("{:x}", Sha256::digest(bytes))
 }
 
 #[derive(FromRow)]
-struct AccountRow {
+pub(crate) struct AccountRow {
     user_id: Uuid,
     email: Option<String>,
     display_name: String,
     status: String,
+    instance_role: String,
     created_at: DateTime<Utc>,
     activated_at: Option<DateTime<Utc>>,
     disabled_at: Option<DateTime<Utc>>,
@@ -285,12 +287,17 @@ impl TryFrom<AccountRow> for AccountResponse {
                 ));
             }
         };
+        let instance_role = match row.instance_role.as_str() {
+            "admin" => InstanceRole::Admin,
+            _ => InstanceRole::Member,
+        };
         Ok(Self {
             id: UserId(row.user_id),
             mrn: Mrn::new("user", row.user_id),
             email: row.email,
             display_name: row.display_name,
             status,
+            instance_role,
             created_at: row.created_at,
             activated_at: row.activated_at,
             disabled_at: row.disabled_at,

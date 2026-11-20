@@ -12,8 +12,10 @@ publishes as a JWKS, holds agent keys, and exchanges agent keys and the
 operator token for access tokens. The API holds no credential any more: it
 accepts only access tokens, and exchanges here the credentials clients still
 send. People are [accounts](#accounts) here, invited by email, and the control
-plane's users follow them by events. Signing in with SSO, and organization
-roles, come next (see [Roadmap](#roadmap)).
+plane's users follow them by events. They [sign in](#signing-in) through the
+deployment's OIDC providers, at the service's routes; the CLI and console
+flows that use them, and organization roles, come next (see
+[Roadmap](#roadmap)).
 
 ## How services trust it
 
@@ -156,6 +158,74 @@ magentos users disable --user-id "$user_id"
 before accounts moved here, as invited accounts without an email: give each
 one with `PATCH /identity/v1/users/{id}` before its holder signs in.
 
+## Signing in
+
+People sign in through the deployment's **identity providers**, OIDC for now.
+They are listed in a TOML file named by `MAGENTOS_IDENTITY_PROVIDERS_FILE`,
+read at startup and recorded by slug, so a provider keeps its id (the `idp`
+of its users' tokens) across restarts. A provider removed from the file is
+disabled. Client secrets never go in the file: it names the variable or the
+file that holds each one.
+
+```toml
+[[providers]]
+slug = "dex"                       # in URLs: /identity/v1/login/dex
+name = "Dex"                       # shown on sign-in pages
+issuer = "http://127.0.0.1:5556/dex"
+client_id = "magentos"
+client_secret_env = "MAGENTOS_DEX_CLIENT_SECRET"  # or client_secret_file; neither for a public client
+scopes = ["email", "profile"]      # besides openid; this is the default
+provisioning = "invite_only"       # or "jit": a first sign-in creates the account
+trust_email = false                # count emails as verified even when the provider does not say so
+```
+
+Register `<public URL>/identity/v1/oidc/callback` as the redirect URI at each
+provider.
+
+A client signs a person in with the authorization code flow and PKCE:
+
+1. It sends the browser to `GET /identity/v1/login/{slug}` with its
+   `redirect_uri`, a `code_challenge` (S256), and an optional `state`. Codes
+   go only to loopback addresses (`127.0.0.1`, `localhost`, `[::1]`, any
+   port), to the public URL's origin, and to the origins of
+   `MAGENTOS_CONSOLE_URL`.
+2. The service sends the browser to the provider with a state, nonce, and
+   PKCE challenge of its own. The provider sends it back to
+   `/identity/v1/oidc/callback`, which redeems the provider's code and
+   verifies the ID token: issuer, audience, expiry, signature, and nonce. A
+   state answers one callback.
+3. The service sends the browser to the client's `redirect_uri` with a
+   one-time `code` (`mic_…`, valid for a minute) and the client's `state`, or
+   with `error=access_denied` and an `error_description`.
+4. The client posts `grant_type=authorization_code`, `code`, `code_verifier`,
+   and `redirect_uri` to `POST /identity/v1/token`. A wrong verifier spends
+   the code.
+
+The answer carries an access token and a **session token**
+(`refresh_token`, `mis_…`). `grant_type=refresh_token` spends it for a new
+access token and the next session token. Presenting a session token that was
+already replaced means it was copied: the session ends. A session also ends
+after `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` unused, at
+`MAGENTOS_SESSION_MAX_LIFETIME_SECONDS`, on `POST /identity/v1/logout` (form
+field `refresh_token`), or when its account is disabled. Only a hash of each
+session token is stored, and the change log keeps none.
+
+Which account a sign-in reaches:
+
+1. The identity linked before, by the provider's stable subject. The email is
+   never used again to find the account.
+2. Otherwise, the **invited** account whose email the provider verified (or
+   any email, with `trust_email`). The sign-in links the identity and
+   activates the account.
+3. An account that is already active refuses a new identity with its email:
+   one provider cannot take over an account another one signs in to.
+4. With `provisioning = "jit"`, an account is created, active.
+5. Otherwise the sign-in is refused.
+
+People whose email is in `MAGENTOS_BOOTSTRAP_ADMIN_EMAILS` become
+administrators (`instance_role` `admin`) when they sign in; everyone else is a
+`member`. Each change to an account is sent to the control plane as an event.
+
 ## Database
 
 The service owns the PostgreSQL database `magentos_identity`. No other service
@@ -186,6 +256,11 @@ Everything is read from the environment at startup.
 | `MAGENTOS_IDENTITY_BIND_ADDRESS` | `0.0.0.0:8085` | Where the HTTP server listens |
 | `MAGENTOS_ACCESS_TOKEN_TTL_SECONDS` | `300` | Lifetime of an access token, from 60 to 3600 |
 | `MAGENTOS_SIGNING_KEY_ROTATION_DAYS` | `30` | How long one key signs before the next takes over |
+| `MAGENTOS_IDENTITY_PROVIDERS_FILE` | unset | TOML file of the [identity providers](#signing-in); unset, nobody signs in |
+| `MAGENTOS_BOOTSTRAP_ADMIN_EMAILS` | unset | Comma-separated emails of those who administer the deployment once signed in |
+| `MAGENTOS_CONSOLE_URL` | unset | Comma-separated URLs of consoles on another origin, which may receive sign-in codes |
+| `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` | `1209600` (14 days) | A session unused this long ends |
+| `MAGENTOS_SESSION_MAX_LIFETIME_SECONDS` | `7776000` (90 days) | A session ends this long after sign-in |
 
 ## Endpoints
 
@@ -195,7 +270,10 @@ prefix unchanged.
 | Route | Answer |
 |---|---|
 | `GET /identity/.well-known/jwks.json` | The published public keys, cacheable for 60 seconds |
-| `POST /identity/v1/token` | An access token for a credential (see above) |
+| `POST /identity/v1/token` | An access token for a credential, a sign-in code, or a session token (see above) |
+| `POST /identity/v1/logout` | Ends a session; always `204` |
+| `GET /identity/v1/providers` | The providers people may sign in through; public |
+| `GET /identity/v1/login/{slug}`, `GET /identity/v1/oidc/callback` | The [sign-in](#signing-in) flow |
 | `/identity/v1/agents/…`, `/identity/v1/agent-tokens/…` | Agent keys (see above) |
 | `GET /healthz` | `ok` |
 
@@ -234,7 +312,8 @@ Then start the API with `MAGENTOS_IDENTITY_URL=http://127.0.0.1:8085` (see
 
 ## Roadmap
 
-1. Sign-in with OIDC, from the CLI (`magentos login`: browser, device code,
-   or token) and the web console.
+1. Sign-in from the CLI (`magentos login`: browser, device code, or token)
+   and the web console, a local OIDC provider in Compose, and the operator
+   token turning off once sign-in is configured.
 2. Organization roles and per-organization identity providers.
 3. SAML.

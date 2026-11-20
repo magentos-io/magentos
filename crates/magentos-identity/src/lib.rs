@@ -14,9 +14,12 @@ mod error;
 pub mod events;
 pub mod import;
 pub mod keys;
+pub mod login;
+pub mod providers;
 pub mod publish;
 mod routes;
 pub mod secrets;
+pub mod sessions;
 pub mod token;
 
 use std::{sync::Arc, time::Duration};
@@ -50,6 +53,9 @@ pub enum RunError {
     /// The signing keys could not be prepared.
     #[error("signing keys: {0}")]
     Keys(#[from] KeyError),
+    /// The identity providers file is not usable.
+    #[error("identity providers: {0}")]
+    Providers(#[from] providers::ProvidersError),
     /// The HTTP server failed.
     #[error("server: {0}")]
     Io(#[from] std::io::Error),
@@ -103,13 +109,22 @@ pub async fn run(
         tracing::warn!("the operator token is enabled: it exchanges for operator access tokens");
     }
 
+    let providers = providers::load(&pool, settings.providers_file.as_deref(), |variable| {
+        std::env::var(variable).ok()
+    })
+    .await?;
+    for provider in providers.list() {
+        tracing::info!(provider = %provider.slug, issuer = %provider.config.issuer, "sign-in enabled");
+    }
+
     let state = AppState::new(
         pool,
         keys,
         settings.issuer.to_string(),
         settings.access_token_ttl,
         settings.operator_token.clone(),
-    );
+    )
+    .with_sign_in(providers, login::SignInPolicy::from_settings(&settings));
     let app = router(state).layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
     tracing::info!(

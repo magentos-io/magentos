@@ -1,26 +1,38 @@
 //! `POST /identity/v1/token`: credentials in, access tokens out.
 //!
-//! The one grant so far is RFC 8693 token exchange: the subject token is an
-//! agent key (`mag_…`) or the operator token. The answer and its errors
-//! follow RFC 6749 section 5, so any OAuth client library understands them.
+//! Three grants:
+//! - RFC 8693 token exchange, whose subject token is an agent key (`mag_…`)
+//!   or the operator token;
+//! - `authorization_code`, the one-time code a sign-in handed to the client,
+//!   with its PKCE verifier (see [`crate::login`]);
+//! - `refresh_token`, a session token (`mis_…`), spent for the next one.
+//!
+//! The answer and its errors follow RFC 6749 section 5, so any OAuth client
+//! library understands them.
 
 use axum::{
     Form, Json,
     extract::State,
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
 use magentos_auth_token::{
     ACCESS_TOKEN_AUDIENCE, ACCESS_TOKEN_TYPE, AccessClaims, TOKEN_EXCHANGE_GRANT, TokenKind,
 };
-use magentos_contracts::{AGENT_TOKEN_MARKER, ProjectId};
-use serde::{Deserialize, Serialize};
+use magentos_contracts::{
+    AGENT_TOKEN_MARKER, AUTHORIZATION_CODE_GRANT, ProjectId, REFRESH_TOKEN_GRANT, TokenResponse,
+};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use crate::{agents, routes::AppState};
+use crate::{
+    agents, login,
+    routes::AppState,
+    sessions::{self, SessionHolder},
+};
 
 /// SHA-256 of the operator token, compared in constant time.
 #[derive(Clone)]
@@ -50,19 +62,16 @@ pub struct TokenRequest {
     grant_type: String,
     subject_token: Option<String>,
     subject_token_type: Option<String>,
+    code: Option<String>,
+    code_verifier: Option<String>,
+    redirect_uri: Option<String>,
+    refresh_token: Option<String>,
 }
 
-/// A successful answer.
-#[derive(Debug, Deserialize, Serialize)]
-pub struct TokenResponse {
-    /// The access token.
-    pub access_token: String,
-    /// Always [`ACCESS_TOKEN_TYPE`].
-    pub issued_token_type: String,
-    /// Always `Bearer`.
-    pub token_type: String,
-    /// Seconds until it expires.
-    pub expires_in: u64,
+/// The form of `POST /identity/v1/logout`.
+#[derive(Debug, Deserialize)]
+pub struct LogoutRequest {
+    refresh_token: String,
 }
 
 /// An OAuth error answer.
@@ -78,6 +87,14 @@ impl OAuthError {
         Self {
             status: StatusCode::BAD_REQUEST,
             error: "invalid_request",
+            description,
+        }
+    }
+
+    fn invalid_grant(description: &'static str) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            error: "invalid_grant",
             description,
         }
     }
@@ -114,22 +131,119 @@ enum Holder {
 /// `POST /identity/v1/token`.
 pub(crate) async fn exchange(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Form(request): Form<TokenRequest>,
 ) -> Response {
-    match issue(&state, request).await {
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    let answer = match request.grant_type.as_str() {
+        TOKEN_EXCHANGE_GRANT => issue(&state, request).await,
+        AUTHORIZATION_CODE_GRANT => sign_in(&state, request, user_agent).await,
+        REFRESH_TOKEN_GRANT => refresh(&state, request).await,
+        _ => Err(OAuthError {
+            status: StatusCode::BAD_REQUEST,
+            error: "unsupported_grant_type",
+            description: "the grant type must be token exchange, authorization_code, or refresh_token",
+        }),
+    };
+    match answer {
         Ok(response) => ([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response(),
         Err(error) => error.into_response(),
     }
 }
 
-async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {
-    if request.grant_type != TOKEN_EXCHANGE_GRANT {
-        return Err(OAuthError {
-            status: StatusCode::BAD_REQUEST,
-            error: "unsupported_grant_type",
-            description: "the grant type must be token exchange",
-        });
+/// `POST /identity/v1/logout`: ends the session of a session token. Always
+/// `204`, so it says nothing about the token.
+pub(crate) async fn logout(
+    State(state): State<AppState>,
+    Form(request): Form<LogoutRequest>,
+) -> Response {
+    match sessions::logout(&state.pool, request.refresh_token.trim()).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "ending a session failed");
+            OAuthError::server_error().into_response()
+        }
     }
+}
+
+fn required<'a>(value: &'a Option<String>, name: &'static str) -> Result<&'a str, OAuthError> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| OAuthError::invalid_request(name))
+}
+
+fn database(error: sqlx::Error) -> OAuthError {
+    tracing::error!(%error, "a session query failed");
+    OAuthError::server_error()
+}
+
+/// The access token of a signed-in person, with their next session token.
+async fn user_tokens(
+    state: &AppState,
+    refresh_token: String,
+    holder: SessionHolder,
+) -> Result<TokenResponse, OAuthError> {
+    let ttl = state.access_token_ttl.as_secs();
+    let access_token = state
+        .keys
+        .signing_key()
+        .await
+        .sign(&holder.claims(&state.issuer, ttl))
+        .map_err(|error| {
+            tracing::error!(%error, "signing an access token failed");
+            OAuthError::server_error()
+        })?;
+    Ok(TokenResponse {
+        access_token,
+        issued_token_type: None,
+        token_type: "Bearer".to_owned(),
+        expires_in: ttl,
+        refresh_token: Some(refresh_token),
+    })
+}
+
+async fn sign_in(
+    state: &AppState,
+    request: TokenRequest,
+    user_agent: Option<&str>,
+) -> Result<TokenResponse, OAuthError> {
+    let code = required(&request.code, "code is required")?;
+    let verifier = required(&request.code_verifier, "code_verifier is required")?;
+    let redirect_uri = required(&request.redirect_uri, "redirect_uri is required")?;
+    let (token, holder) = login::redeem(
+        &state.pool,
+        state.sign_in.sessions,
+        code,
+        verifier,
+        redirect_uri,
+        user_agent,
+    )
+    .await
+    .map_err(database)?
+    .map_err(|error| {
+        tracing::info!(%error, "a sign-in code was refused");
+        OAuthError::invalid_grant("the code is not valid")
+    })?;
+    user_tokens(state, token, holder).await
+}
+
+async fn refresh(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {
+    let token = required(&request.refresh_token, "refresh_token is required")?;
+    let (next, holder) = sessions::refresh(&state.pool, state.sign_in.sessions, token)
+        .await
+        .map_err(database)?
+        .map_err(|error| {
+            tracing::info!(%error, "a session token was refused");
+            OAuthError::invalid_grant("the session ended; sign in again")
+        })?;
+    user_tokens(state, next, holder).await
+}
+
+async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {
     if request
         .subject_token_type
         .as_deref()
@@ -167,9 +281,10 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
         })?;
     Ok(TokenResponse {
         access_token,
-        issued_token_type: ACCESS_TOKEN_TYPE.to_owned(),
+        issued_token_type: Some(ACCESS_TOKEN_TYPE.to_owned()),
         token_type: "Bearer".to_owned(),
         expires_in: state.access_token_ttl.as_secs(),
+        refresh_token: None,
     })
 }
 

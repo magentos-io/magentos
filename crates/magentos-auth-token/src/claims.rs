@@ -1,5 +1,6 @@
 //! What an access token says about its holder.
 
+pub use magentos_contracts::InstanceRole;
 use magentos_contracts::{MRN_PREFIX, ProjectId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,16 +18,6 @@ pub enum TokenKind {
     /// The holder of the bootstrap operator token. `sub` is
     /// `mrn:io.magentos:operator`: the token names no person.
     Operator,
-}
-
-/// What a user may do across the deployment, before any organization role.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InstanceRole {
-    /// May do everything the operator token may.
-    Admin,
-    /// Reads only, until organization roles grant more.
-    Member,
 }
 
 impl TokenKind {

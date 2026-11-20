@@ -169,6 +169,7 @@ pub fn account(name: &str) -> magentos_contracts::AccountResponse {
         email: Some(format!("{name}@example.com")),
         display_name: name.to_owned(),
         status: magentos_contracts::AccountStatus::Invited,
+        instance_role: magentos_contracts::InstanceRole::Member,
         created_at: chrono::Utc::now(),
         activated_at: None,
         disabled_at: None,

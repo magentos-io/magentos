@@ -292,7 +292,7 @@ the exception: the operator may release a stuck lease (see
 | Failure | Answer |
 |---|---|
 | No `Authorization` header, a header that is not `Bearer <token>`, or an unknown, revoked, or expired token, or a token of a disabled agent | `401 UNAUTHENTICATED` |
-| An agent token on any other route, or an agent token with `X-Magentos-User` | `403 FORBIDDEN` |
+| An agent token on any other route | `403 FORBIDDEN` |
 
 Tokens are checked against PostgreSQL on every request, with no cache, so a
 revoked token or a disabled agent is refused from the next request on. Expiry
@@ -397,8 +397,8 @@ read the token from `magentos git-credential`, so no secret goes to
 `.git/config`.
 The web console's Agents page offers the same as **Enroll agent**.
 
-The CLI reads the token from `--token` or `MAGENTOS_TOKEN`, trims the line
-break a shell may add, and sends `X-Magentos-User` only with the operator token.
+The CLI reads the token from `--token` or `MAGENTOS_TOKEN` and trims the line
+break a shell may add.
 
 ### Agent profile
 
@@ -435,20 +435,17 @@ previous holder's. `io.magentos.task.claimed.v1` carries `harness` and `model`,
 `io.magentos.change.proposed.v1` carries `agent_harness` and `agent_model`, and
 the update emits `io.magentos.agent.updated.v1`.
 
-### User label
+### Who acts
 
-An operator may name the user they act as in the `X-Magentos-User` header, which must be a UUID. The value is **an attribution label**, not an identity: the API records it as `actor` on the operator's [change log](#change-log) entries and on group, membership, and tag audit events, does not check that the user exists, and never uses it for access decisions. A malformed value is rejected with `400`. An agent token with the header is refused with `403`: an agent is its own actor.
+Who acts comes from the bearer token alone; no header names a user. An agent
+token acts as its agent, which the change log records as `actor`. The operator
+token names no user, so the operator's changes are recorded with `actor_kind`
+`operator` and no `actor`. Users who sign in with their own identity, and are
+recorded as `actor`, come with the identity service, which is not part of this
+release yet.
 
-The CLI sends the header with the operator token. Select a user once, or set `MAGENTOS_USER_ID`, which takes precedence:
-
-```bash
-magentos users use <user-id>     # checks the user exists, stores it in the config directory
-magentos users current
-magentos users clear
-MAGENTOS_USER_ID=<user-id> magentos get groups --mine
-```
-
-The selection is stored in `$XDG_CONFIG_HOME/magentos/context.json`, or `~/.config/magentos/context.json`. `groups add-member` and `groups remove-member` default to the selected user, and `get --mine` uses it as `--user-id`. `--mine` on groups returns direct memberships only.
+The `X-Magentos-User` header that earlier versions read as a label is no
+longer read: a request that still sends it is attributed as if it did not.
 
 ### Browser clients
 
@@ -461,8 +458,8 @@ refuses to start on an entry that is not an origin. Unset, it allows no other
 origin.
 
 Pages still authenticate with a bearer token, so cookies are not allowed. CORS
-lets them send `Authorization`, `Content-Type`, `Idempotency-Key`,
-`X-Magentos-User`, and `Last-Event-ID`, and read `X-Request-Id` and
+lets them send `Authorization`, `Content-Type`, `Idempotency-Key`, and
+`Last-Event-ID`, and read `X-Request-Id` and
 `Retry-After`.
 
 ## Change log
@@ -1092,8 +1089,8 @@ magentos changes reject --change-id "$change_id" --note "it deletes the tests"
 
 An approval that completes the policy of an already validated change queues
 `io.magentos.change.approved.v1` for the worker, which merges it. A rejection
-ends the change at once. The `X-Magentos-User` user is recorded on the
-verdict. A change that already ended is `409 CONFLICT`. Both are operator
+ends the change at once. The acting user, when the token names one, is
+recorded on the verdict. A change that already ended is `409 CONFLICT`. Both are operator
 actions (`io.magentos.change.review`): agent tokens get `403 FORBIDDEN`.
 
 ## Stepping in
@@ -1181,7 +1178,7 @@ All current API failures return JSON in this shape:
 |---|---|---|
 | `VALIDATION_FAILED` | 400 | Invalid input, an unknown field such as a leftover `agent_id`, or a missing or oversized idempotency key |
 | `UNAUTHENTICATED` | 401 | No bearer token, a malformed `Authorization` header, or a token that is unknown, revoked, expired, or belongs to a disabled agent |
-| `FORBIDDEN` | 403 | An agent token on an operator route or with `X-Magentos-User`, or the operator on a route that needs an agent |
+| `FORBIDDEN` | 403 | An agent token on an operator route, or the operator on a route that needs an agent |
 | `NOT_FOUND` | 404 | The resource does not exist, or, for an agent token, belongs to another project |
 | `CONFLICT` | 409 | Active lease, non-claimable state, exhausted retry budget, lease not held or expired, unusable or inactive (revoked, reconnect-required) connection, an already-linked ticket, a task that cannot take a change or already has one, a result already proposed, or a branch that does not hold the proposed result |
 | `STALE_LEASE` | 409 | The presented fencing epoch is not the current one |

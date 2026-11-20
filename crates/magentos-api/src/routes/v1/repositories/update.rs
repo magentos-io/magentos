@@ -8,7 +8,7 @@ use axum::{
 use magentos_contracts::{RepositoryId, UpdateRepositoryRequest};
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// Changes a repository's integration policy: the approvals a change needs
@@ -16,7 +16,7 @@ use crate::{
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Path(repository_id): Path<RepositoryId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateRepositoryRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

@@ -821,7 +821,7 @@ impl App {
     pub fn is_operator(&self) -> bool {
         matches!(
             self.store.me().map(|me| me.principal),
-            Some(Principal::Operator { .. })
+            Some(Principal::Operator)
         )
     }
 
@@ -2950,7 +2950,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.7.0".to_owned(),
                 capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
             }),
@@ -4191,7 +4191,7 @@ mod tests {
         app.store.seed(
             Query::Me,
             Answer::Me(MeResponse {
-                principal: Principal::Operator { label: None },
+                principal: Principal::Operator,
                 server_version: "1.7.0".to_owned(),
                 capabilities: Vec::new(),
             }),

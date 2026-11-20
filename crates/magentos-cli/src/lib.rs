@@ -2,7 +2,6 @@
 
 mod client;
 mod commands;
-mod context;
 mod error;
 mod workspace;
 
@@ -37,9 +36,7 @@ pub struct Cli {
 impl Cli {
     /// Dispatches a parsed CLI command through the versioned command hierarchy.
     pub async fn run(self) -> Result<(), CliError> {
-        let selected_user = context::selected_user()?;
-        let client =
-            client::ApiClient::new(self.api_url, self.api_version, selected_user, self.token)?;
+        let client = client::ApiClient::new(self.api_url, self.api_version, self.token)?;
         self.command.run(&client).await
     }
 }
@@ -390,13 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_group_and_user_selection_commands() {
+    fn parses_group_commands() {
         let id = "00000000-0000-0000-0000-000000000000";
 
         for args in [
-            vec!["users", "use", id],
-            vec!["users", "current"],
-            vec!["users", "clear"],
             vec!["groups", "create", "--name", "a", "--organization-id", id],
             vec![
                 "groups",
@@ -408,7 +402,7 @@ mod tests {
                 "--parent-group-id",
                 id,
             ],
-            vec!["groups", "add-member", "--group-id", id],
+            vec!["groups", "add-member", "--group-id", id, "--user-id", id],
             vec!["groups", "remove-member", "--group-id", id, "--user-id", id],
             vec![
                 "groups",
@@ -421,6 +415,10 @@ mod tests {
             let command = std::iter::once("magentos").chain(args.iter().copied());
             assert!(Cli::try_parse_from(command).is_ok(), "{args:?}");
         }
+        // No user is selected anymore, so a membership names its user.
+        assert!(
+            Cli::try_parse_from(["magentos", "groups", "add-member", "--group-id", id]).is_err()
+        );
     }
 
     #[test]
@@ -457,7 +455,7 @@ mod tests {
             ])
             .is_ok()
         );
-        assert!(Cli::try_parse_from(["magentos", "get", "groups", "--mine"]).is_ok());
+        assert!(Cli::try_parse_from(["magentos", "get", "groups", "--mine"]).is_err());
         assert!(
             Cli::try_parse_from([
                 "magentos",

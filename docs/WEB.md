@@ -71,9 +71,8 @@ and every action are then hidden.
 The token is kept in the tab's `sessionStorage`: closing the tab signs out,
 and an answer of `401` returns to the sign-in screen. The pages the API serves
 carry a Content-Security-Policy that allows no script, style, font, or
-connection from another origin. Settings can name the user the operator acts
-as; it is sent as `X-Magentos-User`, a label for the change log only (see
-[User label](API.md#user-label)).
+connection from another origin. Who acts is the token's holder (see
+[Who acts](API.md#who-acts)).
 
 ## Screens
 

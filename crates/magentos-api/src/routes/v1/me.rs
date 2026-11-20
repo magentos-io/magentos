@@ -41,12 +41,12 @@ pub(crate) async fn handler(
 /// The web shell is the operator's, and only when the deployment offers it:
 /// agents are untrusted and never get a shell.
 fn capabilities(principal: &Principal, shell_enabled: bool) -> Vec<String> {
-    let shell = (shell_enabled && matches!(principal, Principal::Operator { .. }))
+    let shell = (shell_enabled && matches!(principal, Principal::Operator))
         .then_some(capability::SHELL_USE);
     CAPABILITIES
         .iter()
         .filter(|(_, operator, agent)| match principal {
-            Principal::Operator { .. } => *operator,
+            Principal::Operator => *operator,
             Principal::Agent(_) => *agent,
             Principal::Worker => false,
         })
@@ -65,7 +65,7 @@ mod tests {
 
     #[test]
     fn offers_the_shell_to_operators_only_when_enabled() {
-        let operator = Principal::Operator { label: None };
+        let operator = Principal::Operator;
         let agent = Principal::Agent(AgentPrincipal {
             agent_id: AgentId(Uuid::new_v4()),
             project_id: ProjectId(Uuid::new_v4()),

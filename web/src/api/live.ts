@@ -14,7 +14,7 @@ import type { ChangeLogCommit } from "@/gen/ChangeLogCommit";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import { buildHeaders, decodeError } from "./client";
 import { keys, scopes } from "./queries";
-import { getToken, getUserLabel } from "./session";
+import { getToken } from "./session";
 
 const COMMITTED_EVENT = "io.magentos.change_log.committed.v1";
 /** Commits kept for the live panels; older ones are read over REST. */
@@ -143,7 +143,7 @@ export function startLive(queryClient: QueryClient) {
   void fetchEventSource("/v1/logs/stream", {
     signal: abort.signal,
     openWhenHidden: true,
-    headers: Object.fromEntries(buildHeaders({}, getToken(), getUserLabel()).entries()),
+    headers: Object.fromEntries(buildHeaders({}, getToken()).entries()),
     async onopen(response) {
       if (!response.ok) {
         const error = await decodeError(response, null);

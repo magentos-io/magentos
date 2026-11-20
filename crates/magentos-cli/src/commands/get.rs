@@ -72,9 +72,6 @@ pub(crate) struct Args {
     /// Restrict projects or connections to this user owner, or groups to this direct member.
     #[arg(long)]
     pub(crate) user_id: Option<Uuid>,
-    /// Use the selected user as --user-id.
-    #[arg(long, conflicts_with = "user_id")]
-    pub(crate) mine: bool,
     /// Restrict groups to the direct children of this group.
     #[arg(long)]
     pub(crate) parent_group_id: Option<Uuid>,
@@ -105,11 +102,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         None => args.resource.path().to_owned(),
     };
     let mut url = client.versioned_endpoint(&path)?;
-    let user_id = if args.mine {
-        Some(client.require_user(None)?)
-    } else {
-        args.user_id
-    };
+    let user_id = args.user_id;
     if args.id.is_none() {
         match args.resource {
             Resource::Projects => {

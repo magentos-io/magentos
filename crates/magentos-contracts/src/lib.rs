@@ -67,10 +67,6 @@ id_type!(ConnectionId);
 id_type!(GroupId);
 id_type!(ChangeId);
 
-/// Header carrying the caller-selected user. It is an unverified claim until
-/// authentication exists, so it may label audit records but never grant access.
-pub const ACTOR_HEADER: &str = "x-magentos-user";
-
 /// Public resource kinds supported by destructive and context operations.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

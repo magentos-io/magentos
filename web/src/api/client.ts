@@ -5,7 +5,7 @@
  * arrive as the API's error envelope and become an `ApiError` with the same
  * `code`, so screens decide on codes, never on messages.
  */
-import { getToken, getUserLabel, setToken } from "./session";
+import { getToken, setToken } from "./session";
 
 /** Codes the API answers with, plus `API_UNREACHABLE`, which this client adds. */
 export type ErrorCode =
@@ -68,16 +68,8 @@ export function buildUrl(path: string, query?: Query): string {
   return search ? `${path}?${search}` : path;
 }
 
-/** Agent tokens have this shape; the API refuses them `X-Magentos-User`. */
-export function isAgentToken(token: string | null): boolean {
-  return token?.startsWith("mag_") ?? false;
-}
-
-export function buildHeaders(
-  options: RequestOptions,
-  token: string | null,
-  userLabel: string | null,
-): Headers {
+/** Who acts is the token's holder: no header names a user. */
+export function buildHeaders(options: RequestOptions, token: string | null): Headers {
   const headers = new Headers({ Accept: "application/json" });
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
@@ -87,7 +79,6 @@ export function buildHeaders(
       headers.set("X-Request-Id", options.idempotencyKey);
     }
   }
-  if (userLabel && token && !isAgentToken(token)) headers.set("X-Magentos-User", userLabel);
   return headers;
 }
 
@@ -133,7 +124,7 @@ export async function request<T>(
   try {
     response = await fetch(buildUrl(path, options.query), {
       method,
-      headers: buildHeaders(options, token, getUserLabel()),
+      headers: buildHeaders(options, token),
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal,
       credentials: "omit",

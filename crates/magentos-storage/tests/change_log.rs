@@ -8,10 +8,11 @@
 )]
 
 use magentos_contracts::{
-    ActorKind, ChangeKind, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId, ChangeLogPosition,
-    ChangeLogQuery, ChangeLogStreamQuery, ConnectionAuthMethod, ConnectionOwner,
-    ConnectionProvider, CreateConnectionRequest, CreateOrganizationRequest, CreateUserRequest,
-    OrganizationId, Principal, ProjectId, TagKey, TagTarget, TaskId, UserId,
+    ActorKind, AgentId, AgentPrincipal, ChangeKind, ChangeLogCommit, ChangeLogEntry,
+    ChangeLogEntryId, ChangeLogPosition, ChangeLogQuery, ChangeLogStreamQuery,
+    ConnectionAuthMethod, ConnectionOwner, ConnectionProvider, CreateConnectionRequest,
+    CreateOrganizationRequest, CreateUserRequest, OrganizationId, Principal, ProjectId, TagKey,
+    TagTarget, TaskId,
 };
 use magentos_storage::{ChangeContext, SecretCipher, StorageError, Store, with_change_context};
 use serde_json::json;
@@ -392,9 +393,12 @@ fn hex(bytes: &[u8]) -> String {
 async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
-    let actor = UserId(Uuid::new_v4());
+    let actor = AgentId(Uuid::new_v4());
     let context = ChangeContext {
-        principal: Some(Principal::Operator { label: Some(actor) }),
+        principal: Some(Principal::Agent(AgentPrincipal {
+            agent_id: actor,
+            project_id: ProjectId(fixture.project),
+        })),
         request_id: Some("request-1".to_owned()),
     };
 
@@ -417,7 +421,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
 
     let query = ChangeLogQuery {
         actor: Some(actor.0),
-        actor_kind: Some(ActorKind::Operator),
+        actor_kind: Some(ActorKind::Agent),
         request_id: Some("request-1".to_owned()),
         ..ChangeLogQuery::default()
     };
@@ -426,7 +430,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     assert!(
         entries
             .iter()
-            .all(|entry| entry.actor_kind == Some(ActorKind::Operator))
+            .all(|entry| entry.actor_kind == Some(ActorKind::Agent))
     );
     assert_eq!(
         entries[0].operation.as_deref(),
@@ -459,9 +463,7 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
         .unwrap();
     let store = store(&pool_of_one);
     let context = ChangeContext {
-        principal: Some(Principal::Operator {
-            label: Some(UserId(Uuid::new_v4())),
-        }),
+        principal: Some(Principal::Operator),
         request_id: Some("request-1".to_owned()),
     };
     with_change_context(

@@ -9,7 +9,7 @@ use magentos_contracts::{
     GroupId, ListGroupMembersQuery, ListGroupMembersResponse, UserId, validate_list_limit,
 };
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Lists a group's members, optionally including its nested groups.
 pub(crate) async fn list(
@@ -31,7 +31,7 @@ pub(crate) async fn list(
 pub(crate) async fn add(
     State(state): State<AppState>,
     Path((group_id, user_id)): Path<(GroupId, UserId)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
@@ -46,7 +46,7 @@ pub(crate) async fn add(
 pub(crate) async fn remove(
     State(state): State<AppState>,
     Path((group_id, user_id)): Path<(GroupId, UserId)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(

@@ -108,7 +108,7 @@ async fn profiled_agent(
 
 fn as_operator() -> ChangeContext {
     ChangeContext {
-        principal: Some(Principal::Operator { label: None }),
+        principal: Some(Principal::Operator),
         request_id: None,
     }
 }

@@ -7,7 +7,6 @@
  */
 
 const TOKEN_KEY = "magentos.token";
-const USER_KEY = "magentos.user";
 const PROJECT_KEY = "magentos.project";
 
 function read(storage: () => Storage, key: string): string | null {
@@ -49,16 +48,6 @@ export function onTokenChange(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
-}
-
-/** The user an operator says they act as, sent as `X-Magentos-User`. It is an
- * attribution label for the change log, never an access decision. */
-export function getUserLabel(): string | null {
-  return read(local, USER_KEY);
-}
-
-export function setUserLabel(user: string | null) {
-  write(local, USER_KEY, user);
 }
 
 /** The project the console is scoped to, remembered per browser. */

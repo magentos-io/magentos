@@ -67,7 +67,6 @@ async fn connect(url: &str) -> Socket {
 async fn start(socket: &mut Socket) {
     let start = ShellClientMessage::Start {
         token: TOKEN.to_owned(),
-        user: None,
         cols: 80,
         rows: 24,
     };

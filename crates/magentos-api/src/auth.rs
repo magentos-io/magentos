@@ -5,6 +5,8 @@
 //! by hash; any other token must be an agent token stored in PostgreSQL. An
 //! agent may only call the routes in [`agent_may_call`], and only on its own
 //! project, which storage enforces.
+//!
+//! Who acts comes from the token alone: no header names a user.
 
 use axum::{
     extract::{FromRequestParts, MatchedPath, Request, State},
@@ -12,12 +14,12 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use magentos_contracts::{ACTOR_HEADER, AgentPrincipal, Principal};
+use magentos_contracts::{AgentPrincipal, Principal, UserId};
 use magentos_storage::{ChangeContext, with_change_context};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::{actor::Actor, error::ApiError, state::AppState};
+use crate::{error::ApiError, state::AppState};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 const MAX_REQUEST_ID_LENGTH: usize = 128;
@@ -84,20 +86,13 @@ async fn authorize(
     let (mut parts, body) = request.into_parts();
     let token = bearer_token(&parts.headers)?;
     let principal = if state.operator_token.matches(token) {
-        let Actor(label) = Actor::from_request_parts(&mut parts, state).await?;
-        Principal::Operator { label }
+        Principal::Operator
     } else {
         let agent = state
             .store
             .authenticate_agent(token)
             .await?
             .ok_or_else(|| ApiError::Unauthenticated("the bearer token is not valid".into()))?;
-        // The user label is an operator's attribution; an agent is its own actor.
-        if parts.headers.contains_key(ACTOR_HEADER) {
-            return Err(ApiError::Forbidden(format!(
-                "an agent token cannot set {ACTOR_HEADER}"
-            )));
-        }
         let route = parts
             .extensions
             .get::<MatchedPath>()
@@ -148,8 +143,21 @@ impl Caller {
     pub(crate) fn project_scope(&self) -> Option<magentos_contracts::ProjectId> {
         match self.0 {
             Principal::Agent(agent) => Some(agent.project_id),
-            Principal::Operator { .. } | Principal::Worker => None,
+            Principal::Operator | Principal::Worker => None,
         }
+    }
+}
+
+/// The user acting on a request, recorded on audit events: the user the
+/// token was issued to, never one the request names.
+pub(crate) struct ActingUser(pub(crate) Option<UserId>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ActingUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Caller(principal) = Caller::from_request_parts(parts, state).await?;
+        Ok(Self(principal.acting_user()))
     }
 }
 
@@ -176,7 +184,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AgentCaller {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         match Caller::from_request_parts(parts, state).await?.0 {
             Principal::Agent(agent) => Ok(Self(agent)),
-            Principal::Operator { .. } | Principal::Worker => Err(ApiError::Forbidden(
+            Principal::Operator | Principal::Worker => Err(ApiError::Forbidden(
                 "only an agent token can hold a lease or propose a change".into(),
             )),
         }

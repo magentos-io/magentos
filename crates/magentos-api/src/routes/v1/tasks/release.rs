@@ -31,7 +31,7 @@ pub(crate) async fn handler(
                 .release_task(task_id, agent, request, &idempotency_key)
                 .await?
         }
-        Principal::Operator { .. } => {
+        Principal::Operator => {
             state
                 .store
                 .release_task_as_operator(task_id, request, &idempotency_key)

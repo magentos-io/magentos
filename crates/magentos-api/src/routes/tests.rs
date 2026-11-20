@@ -775,21 +775,6 @@ async fn group_requests_are_validated_before_storage() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "VALIDATION_FAILED");
-
-    let response = app
-        .oneshot(
-            Request::post("/v1/groups")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("Idempotency-Key", "bad-actor")
-                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
-                .body(Body::from(
-                    json!({"organization_id": Uuid::nil(), "name": "team"}).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -1107,14 +1092,14 @@ async fn the_default_policy_rejects_connections_that_target_private_hosts() {
 #[sqlx::test(migrations = "../../migrations")]
 async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     let app = app(pool);
-    let actor = Uuid::new_v4();
     let response = app
         .clone()
         .oneshot(
             Request::post("/v1/organizations")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("Idempotency-Key", "create-organization")
-                .header(magentos_contracts::ACTOR_HEADER, actor.to_string())
+                // A request cannot name who acts: the header is ignored.
+                .header("x-magentos-user", Uuid::new_v4().to_string())
                 .header("x-request-id", "request-1")
                 .body(Body::from(json!({"name": "org"}).to_string()))
                 .unwrap(),
@@ -1131,7 +1116,9 @@ async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     let entry = &log["entries"][0];
     assert_eq!(entry["table"], "organizations");
     assert_eq!(entry["change"], "insert");
-    assert_eq!(entry["actor"], actor.to_string());
+    // The operator token names no user, so the change is attributed to no one.
+    assert!(entry["actor"].is_null(), "{entry}");
+    assert_eq!(entry["actor_kind"], "operator");
     assert_eq!(entry["operation"], "organizations.create");
     assert_eq!(entry["delta"]["name"]["after"], "org");
 
@@ -1179,21 +1166,6 @@ async fn log_reads_are_validated_before_storage() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(body["code"], "VALIDATION_FAILED", "{path}");
     }
-}
-
-#[tokio::test]
-async fn a_malformed_actor_is_rejected_on_every_v1_route() {
-    let response = offline_app()
-        .oneshot(
-            Request::get("/v1/logs")
-                .header(magentos_contracts::ACTOR_HEADER, "not-a-uuid")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 async fn put(app: &Router, path: &str, key: Option<&str>, body: Value) -> (StatusCode, Value) {

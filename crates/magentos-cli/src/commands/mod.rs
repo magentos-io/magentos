@@ -67,7 +67,7 @@ pub(crate) enum Command {
     /// Manage organizations.
     #[command(subcommand)]
     Organizations(organizations::Command),
-    /// Manage users and the selected user.
+    /// Manage users.
     #[command(subcommand)]
     Users(users::Command),
     /// Manage nested groups and their members.

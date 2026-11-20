@@ -357,7 +357,7 @@ async fn the_tree_shows_nested_groups_below_the_organization(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn the_selected_user_is_recorded_on_audit_events(pool: PgPool) {
+async fn the_acting_user_is_recorded_on_audit_events(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
     let actor = user(&pool, "actor").await;

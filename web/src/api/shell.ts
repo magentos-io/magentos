@@ -5,7 +5,7 @@
 import { SHELL_CONNECTING, type ShellState, shellReducer, shellUrl } from "@/domain/shell";
 import type { ShellClientMessage } from "@/gen/ShellClientMessage";
 import type { ShellServerMessage } from "@/gen/ShellServerMessage";
-import { getToken, getUserLabel } from "./session";
+import { getToken } from "./session";
 
 /** WebSocket subprotocol, `SHELL_PROTOCOL` in magentos-contracts. */
 const SHELL_PROTOCOL = "io.magentos.shell.v1";
@@ -41,7 +41,7 @@ export function openShell({
   };
 
   socket.addEventListener("open", () => {
-    control({ type: "start", token: getToken() ?? "", user: getUserLabel(), cols, rows });
+    control({ type: "start", token: getToken() ?? "", cols, rows });
   });
   socket.addEventListener("message", (event: MessageEvent<ArrayBuffer | string>) => {
     if (typeof event.data === "string") {

@@ -91,8 +91,7 @@ is `magentos-cli`: run it under that name, or link it as `magentos`.
    lists `io.magentos.shell.use`.
 4. It starts the program in a new terminal, in a fresh home directory, with
    an environment built from nothing: `MAGENTOS_API_URL`, `MAGENTOS_TOKEN`,
-   `MAGENTOS_USER_ID` when the operator acts as a user, `TERM`, `HOME`, and
-   the server's `PATH`. No other variable of the server reaches it.
+   `TERM`, `HOME`, and the server's `PATH`. No other variable of the server reaches it.
 5. Keystrokes go as binary frames, output comes back as binary frames, and
    `{"type":"resize"}` follows the browser's window. `{"type":"exit","code"}`
    or `{"type":"error","code","message"}` ends the session.

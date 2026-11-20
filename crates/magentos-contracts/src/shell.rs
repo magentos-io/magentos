@@ -7,8 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::UserId;
-
 /// WebSocket subprotocol of this version of the protocol.
 pub const SHELL_PROTOCOL: &str = "io.magentos.shell.v1";
 /// Narrowest and widest terminal the shell accepts, in columns.
@@ -25,9 +23,6 @@ pub enum ShellClientMessage {
     Start {
         /// The caller's token, which the session's command line runs under.
         token: String,
-        /// The user an operator acts as, as in `X-Magentos-User`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        user: Option<UserId>,
         /// Terminal width in columns.
         cols: u16,
         /// Terminal height in rows.
@@ -98,7 +93,7 @@ mod tests {
     use super::{ShellClientMessage, ShellErrorCode, ShellServerMessage, validate_shell_size};
 
     #[test]
-    fn reads_a_start_message_without_a_user() {
+    fn reads_a_start_message() {
         let message: ShellClientMessage = serde_json::from_value(
             json!({"type": "start", "token": "secret", "cols": 80, "rows": 24}),
         )
@@ -108,7 +103,6 @@ mod tests {
             message,
             ShellClientMessage::Start {
                 token: "secret".to_owned(),
-                user: None,
                 cols: 80,
                 rows: 24,
             }

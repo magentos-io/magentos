@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use magentos_contracts::{
-    ACTOR_HEADER, AGENT_TOKEN_MARKER, AgentId, AgentResponse, AgentTokenResponse,
-    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
-    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
-    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, CreateUserRequest, DeadLetterResponse,
-    DeleteResourceResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId,
-    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAgentRequest,
+    CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
+    CreateTaskRequest, CreateUserRequest, DeadLetterResponse, DeleteResourceResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
     ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
     ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
@@ -63,7 +63,6 @@ pub enum ClientError {
 pub struct ClientBuilder {
     base_url: Url,
     token: Option<String>,
-    acting_user: Option<Uuid>,
     user_agent: String,
     timeout: Option<Duration>,
 }
@@ -77,16 +76,6 @@ impl ClientBuilder {
     #[must_use]
     pub fn token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
-        self
-    }
-
-    /// Labels every request with the user the operator acts for.
-    ///
-    /// Ignored with an agent token: the API refuses the label from agents,
-    /// which act as themselves.
-    #[must_use]
-    pub fn acting_user(mut self, user_id: Uuid) -> Self {
-        self.acting_user = Some(user_id);
         self
     }
 
@@ -123,17 +112,11 @@ impl ClientBuilder {
             .as_deref()
             .map(str::trim)
             .filter(|token| !token.is_empty());
-        let is_agent = token.is_some_and(|token| token.starts_with(AGENT_TOKEN_MARKER));
         if let Some(token) = token {
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
                 .map_err(|_| ClientError::InvalidToken)?;
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
-        }
-        if let Some(user_id) = self.acting_user.filter(|_| !is_agent) {
-            let value = HeaderValue::from_str(&user_id.to_string())
-                .expect("a UUID is a valid header value");
-            headers.insert(ACTOR_HEADER, value);
         }
 
         let http = reqwest::Client::builder()
@@ -188,7 +171,6 @@ impl ApiClient {
         ClientBuilder {
             base_url,
             token: None,
-            acting_user: None,
             user_agent: concat!("magentos-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             timeout: None,
         }

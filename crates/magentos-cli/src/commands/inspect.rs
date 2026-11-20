@@ -27,7 +27,6 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             id: Some(args.id),
             organization_id: None,
             user_id: None,
-            mine: false,
             parent_group_id: None,
             project_id: None,
             repository_id: None,

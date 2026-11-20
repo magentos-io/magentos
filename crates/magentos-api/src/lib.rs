@@ -1,6 +1,5 @@
 //! HTTP server and route composition for the Magentos control plane.
 
-mod actor;
 mod auth;
 mod change_feed;
 #[cfg(feature = "console")]

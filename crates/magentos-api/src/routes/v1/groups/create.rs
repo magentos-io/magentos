@@ -3,12 +3,12 @@
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use magentos_contracts::{CreateGroupRequest, validate_required};
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Creates a top-level or nested group inside an organization.
 pub(crate) async fn handler(
     State(state): State<AppState>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     Json(request): Json<CreateGroupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

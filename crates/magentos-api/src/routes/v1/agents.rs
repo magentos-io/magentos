@@ -13,14 +13,14 @@ use magentos_contracts::{
 };
 
 use crate::{
-    actor::Actor, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
 /// `POST /v1/projects/{project_id}/agents`: registers an agent in a project.
 pub(crate) async fn create(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<CreateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -49,7 +49,7 @@ pub(crate) async fn list(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -66,7 +66,7 @@ pub(crate) async fn update(
 pub(crate) async fn disable(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
@@ -83,7 +83,7 @@ pub(crate) async fn disable(
 pub(crate) async fn issue_token(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -113,7 +113,7 @@ pub(crate) async fn list_tokens(
 pub(crate) async fn revoke_token(
     State(state): State<AppState>,
     Path(token_id): Path<AgentTokenId>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(

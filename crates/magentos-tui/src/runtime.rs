@@ -55,7 +55,7 @@ pub enum TuiError {
 /// or URL prints as a plain error.
 pub async fn run(api: ApiClient) -> Result<(), TuiError> {
     let me = api.me().await?;
-    if !matches!(me.principal, Principal::Operator { .. }) {
+    if !matches!(me.principal, Principal::Operator) {
         return Err(TuiError::NotOperator);
     }
     let chrome = Chrome {

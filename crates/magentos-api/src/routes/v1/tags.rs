@@ -11,7 +11,7 @@ use magentos_contracts::{
 };
 use uuid::Uuid;
 
-use crate::{actor::Actor, error::ApiError, idempotency::IdempotencyKey, state::AppState};
+use crate::{auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Parses an optional `tag` list filter.
 pub(crate) fn selector(tag: Option<&str>) -> Result<Option<TagSelector>, ApiError> {
@@ -35,7 +35,7 @@ pub(crate) async fn list(
 pub(crate) async fn set(
     State(state): State<AppState>,
     Path((resource, id, key)): Path<(ResourceKind, Uuid, String)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     Json(request): Json<SetTagRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -54,7 +54,7 @@ pub(crate) async fn set(
 pub(crate) async fn remove(
     State(state): State<AppState>,
     Path((resource, id, key)): Path<(ResourceKind, Uuid, String)>,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     let target = TagTarget::new(resource, id).map_err(ApiError::validation)?;

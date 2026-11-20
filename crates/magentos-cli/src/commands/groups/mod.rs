@@ -12,9 +12,9 @@ use crate::{client::ApiClient, error::CliError};
 pub(crate) enum Command {
     /// Create a top-level or nested group.
     Create(create::Args),
-    /// Add a user to a group; defaults to the selected user.
+    /// Add a user to a group.
     AddMember(members::ChangeArgs),
-    /// Remove a user from a group; defaults to the selected user.
+    /// Remove a user from a group.
     RemoveMember(members::ChangeArgs),
     /// List a group's members.
     Members(members::ListArgs),

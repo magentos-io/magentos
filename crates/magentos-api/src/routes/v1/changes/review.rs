@@ -8,7 +8,10 @@ use axum::{
 use magentos_contracts::{ChangeId, ReviewChangeRequest};
 
 use crate::{
-    actor::Actor, auth::Caller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson,
+    auth::{ActingUser, Caller},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
     state::AppState,
 };
 
@@ -18,7 +21,7 @@ pub(crate) async fn approve(
     State(state): State<AppState>,
     Path(change_id): Path<ChangeId>,
     caller: Caller,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<ReviewChangeRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -42,7 +45,7 @@ pub(crate) async fn reject(
     State(state): State<AppState>,
     Path(change_id): Path<ChangeId>,
     caller: Caller,
-    Actor(actor): Actor,
+    ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<ReviewChangeRequest>,
 ) -> Result<impl IntoResponse, ApiError> {

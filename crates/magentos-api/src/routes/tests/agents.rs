@@ -272,19 +272,6 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
         assert_eq!(error["code"], "FORBIDDEN");
     }
 
-    // An agent is its own actor and cannot borrow a user label.
-    let response = tower::ServiceExt::oneshot(
-        world.app.clone(),
-        axum::http::Request::get("/v1/tasks")
-            .header("authorization", format!("Bearer {}", world.token))
-            .header(magentos_contracts::ACTOR_HEADER, Uuid::new_v4().to_string())
-            .body(axum::body::Body::empty())
-            .unwrap(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-
     // The operator holds no lease: claiming needs an agent token.
     let (status, error) = post(
         &world.app,
@@ -641,12 +628,10 @@ async fn agent_requests_are_validated_before_storage() {
 #[sqlx::test(migrations = "../../migrations")]
 async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
     let world = world(pool).await;
-    let user = Uuid::new_v4();
 
     let response = tower::ServiceExt::oneshot(
         world.app.clone(),
         axum::http::Request::get("/v1/me")
-            .header(magentos_contracts::ACTOR_HEADER, user.to_string())
             .body(axum::body::Body::empty())
             .unwrap(),
     )
@@ -659,10 +644,7 @@ async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        operator["principal"],
-        json!({"kind": "operator", "label": user})
-    );
+    assert_eq!(operator["principal"], json!({"kind": "operator"}));
     assert_eq!(operator["server_version"], env!("CARGO_PKG_VERSION"));
     let capabilities =
         |me: &Value| -> Vec<String> { serde_json::from_value(me["capabilities"].clone()).unwrap() };

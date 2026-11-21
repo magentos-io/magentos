@@ -132,7 +132,7 @@ async fn count(pool: &PgPool, query: &str, id: Uuid) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_rename_keeps_names_unique_and_replays(pool: PgPool) {
     let store = store(&pool).await;
 
@@ -161,7 +161,7 @@ async fn a_rename_keeps_names_unique_and_replays(pool: PgPool) {
     assert!(matches!(blank, Err(StorageError::InvalidRequest(_))));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn groups_and_connections_can_be_renamed(pool: PgPool) {
     let store = store(&pool).await;
     let group = |name: &str| CreateGroupRequest {
@@ -193,7 +193,7 @@ async fn groups_and_connections_can_be_renamed(pool: PgPool) {
     assert_eq!(connection.name, "github-acme");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_project_and_a_repository_can_be_edited(pool: PgPool) {
     let store = store(&pool).await;
     let app = project(&store, "app", ACME).await;
@@ -250,7 +250,7 @@ async fn a_project_and_a_repository_can_be_edited(pool: PgPool) {
     assert!(matches!(clash, Err(StorageError::NameTaken)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_group_moves_within_its_organisation_but_never_under_itself(pool: PgPool) {
     let store = store(&pool).await;
     let group = |organization_id, parent: Option<_>, name: &str| CreateGroupRequest {
@@ -307,7 +307,7 @@ async fn a_group_moves_within_its_organisation_but_never_under_itself(pool: PgPo
     assert_eq!(top.parent_group_id, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_project_move_detaches_what_its_new_owner_may_not_use(pool: PgPool) {
     let store = store(&pool).await;
     let app = project(&store, "app", ACME).await;
@@ -393,7 +393,7 @@ async fn a_project_move_detaches_what_its_new_owner_may_not_use(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_project_cannot_move_to_its_own_owner_or_nobody(pool: PgPool) {
     let store = store(&pool).await;
     let app = project(&store, "app", ACME).await;
@@ -410,7 +410,7 @@ async fn a_project_cannot_move_to_its_own_owner_or_nobody(pool: PgPool) {
     assert!(matches!(nobody, Err(StorageError::UserNotFound)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_move_cuts_dependencies_across_projects(pool: PgPool) {
     let store = store(&pool).await;
     let app = project(&store, "app", ACME).await;
@@ -494,7 +494,7 @@ async fn a_repository_move_cuts_dependencies_across_projects(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_cannot_move_while_leased_or_into_a_name_clash(pool: PgPool) {
     let store = store(&pool).await;
     let app = project(&store, "app", ACME).await;

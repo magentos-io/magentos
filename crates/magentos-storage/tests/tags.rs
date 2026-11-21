@@ -84,7 +84,7 @@ async fn tag(store: &Store, target: TagTarget, name: &str, value: &str) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn setting_a_key_again_replaces_its_value(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -102,7 +102,7 @@ async fn setting_a_key_again_replaces_its_value(pool: PgPool) {
     assert_eq!(tags[1].value, "billing");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn each_resource_kind_has_its_own_tags(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -125,7 +125,7 @@ async fn each_resource_kind_has_its_own_tags(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn missing_targets_report_their_own_kind(pool: PgPool) {
     let store = Store::new(pool);
     let id = Uuid::new_v4();
@@ -153,7 +153,7 @@ async fn missing_targets_report_their_own_kind(pool: PgPool) {
     assert!(matches!(agent, Err(StorageError::AgentNotFound)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn removal_replays_and_reports_missing_tags(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -177,7 +177,7 @@ async fn removal_replays_and_reports_missing_tags(pool: PgPool) {
     assert!(matches!(missing, Err(StorageError::TagNotFound)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn key_reuse_with_another_value_is_rejected(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -194,7 +194,7 @@ async fn key_reuse_with_another_value_is_rejected(pool: PgPool) {
     assert!(matches!(reused, Err(StorageError::IdempotencyKeyReused)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn lists_filter_by_key_or_exact_value(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -273,7 +273,7 @@ async fn lists_filter_by_key_or_exact_value(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn tags_never_block_deletion_and_leave_nothing_behind(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -303,7 +303,7 @@ async fn tags_never_block_deletion_and_leave_nothing_behind(pool: PgPool) {
     assert_eq!(remaining, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn tagging_leaves_the_task_version_alone(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -318,7 +318,7 @@ async fn tagging_leaves_the_task_version_alone(pool: PgPool) {
     assert_eq!(version, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_acting_user_is_recorded_on_tag_events(pool: PgPool) {
     let store = Store::new(pool.clone());
     let fixture = fixture(&pool).await;
@@ -368,7 +368,7 @@ async fn insert_agent_tag(pool: &PgPool, agent: Uuid, key: &str) -> Result<(), s
         .map(drop)
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_schema_gives_an_agent_tag_one_target_and_one_key(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let agent = insert_agent(&pool, fixture.project).await;
@@ -393,7 +393,7 @@ async fn the_schema_gives_an_agent_tag_one_target_and_one_key(pool: PgPool) {
     assert!(both.is_err(), "a tag has exactly one target");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_tag_change_is_filed_under_its_agent(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let agent = insert_agent(&pool, fixture.project).await;

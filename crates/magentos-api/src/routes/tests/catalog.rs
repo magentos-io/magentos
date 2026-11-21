@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{app, get, offline_app, post, project_body, seed_owner, seed_repository, send};
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_organisation_is_renamed_to_a_free_name_only(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -45,7 +45,7 @@ async fn an_organisation_is_renamed_to_a_free_name_only(pool: PgPool) {
     assert_eq!(error["code"], "CONFLICT");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_move_is_previewed_refused_then_forced(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);

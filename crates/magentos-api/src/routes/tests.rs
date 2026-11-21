@@ -306,7 +306,7 @@ async fn tasks_require_a_full_git_object_id() {
     assert_eq!(error["code"], "VALIDATION_FAILED");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn creating_a_project_replays_for_the_same_key(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -321,7 +321,7 @@ async fn creating_a_project_replays_for_the_same_key(pool: PgPool) {
     assert_eq!(first, second);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn reusing_a_key_for_different_input_conflicts(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -344,7 +344,7 @@ async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn resources_can_be_fetched_and_filtered(pool: PgPool) {
     let user_id = &provision_user(&pool, "read-user").await;
     let app = app(pool);
@@ -506,7 +506,7 @@ async fn blank_tracker_ticket_ids_are_rejected() {
     assert_eq!(error["code"], "VALIDATION_FAILED");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn creating_a_task_for_a_missing_repository_is_not_found(pool: PgPool) {
     let (status, error) = post(
         &app(pool),
@@ -520,7 +520,7 @@ async fn creating_a_task_for_a_missing_repository_is_not_found(pool: PgPool) {
     assert_eq!(error["code"], "NOT_FOUND");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_exposes_the_chain_from_owner_to_git_connection(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -557,7 +557,7 @@ async fn a_task_exposes_the_chain_from_owner_to_git_connection(pool: PgPool) {
     assert_eq!(detail["external_link"]["external_id"], "PROJ-1");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn tracker_links_reject_connections_the_project_cannot_use(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -594,7 +594,7 @@ async fn tracker_links_reject_connections_the_project_cannot_use(pool: PgPool) {
     assert_eq!(error["code"], "CONFLICT");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_lease_lifecycle_is_fenced_by_epoch(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -681,7 +681,7 @@ async fn the_lease_lifecycle_is_fenced_by_epoch(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listing_filters_by_repository_and_status(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -721,7 +721,7 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
     assert!(next.get("next_after").is_none(), "{next}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listing_filters_by_project(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -741,7 +741,7 @@ async fn listing_filters_by_project(pool: PgPool) {
     assert!(other["tasks"].as_array().unwrap().is_empty(), "{other}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn groups_nest_and_report_conflicts_over_http(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -885,7 +885,7 @@ async fn seed_tracker_connection(app: &Router, provider: &str, provider_config: 
     connection["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn tracker_reads_use_the_connection_and_never_expose_its_credential(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -958,7 +958,7 @@ async fn tracker_reads_use_the_connection_and_never_expose_its_credential(pool: 
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn provider_rate_limits_surface_as_retryable_service_errors(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -979,7 +979,7 @@ async fn provider_rate_limits_surface_as_retryable_service_errors(pool: PgPool) 
     assert_eq!(headers["retry-after"], "12");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn rejected_provider_credentials_are_a_bad_gateway_that_retrying_cannot_fix(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -999,7 +999,7 @@ async fn rejected_provider_credentials_are_a_bad_gateway_that_retrying_cannot_fi
     assert_eq!(error["retryable"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_missing_provider_issue_is_not_found(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -1021,7 +1021,7 @@ async fn a_missing_provider_issue_is_not_found(pool: PgPool) {
     assert_eq!(error["code"], "NOT_FOUND");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn connections_without_a_tracker_adapter_are_unsupported(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -1034,7 +1034,7 @@ async fn connections_without_a_tracker_adapter_are_unsupported(pool: PgPool) {
     assert_eq!(error["code"], "UNSUPPORTED_OPERATION");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn unknown_and_inactive_connections_cannot_serve_tracker_reads(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool.clone());
@@ -1111,7 +1111,7 @@ async fn the_default_policy_rejects_connections_that_target_private_hosts() {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     let app = app(pool);
     let response = app
@@ -1167,7 +1167,7 @@ async fn logs_attribute_a_request_and_outlive_the_resource(pool: PgPool) {
     assert!(log["next_before"].is_null());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_missing_log_entry_is_not_found(pool: PgPool) {
     let (status, body) = get(&app(pool), "/v1/logs/999").await;
 
@@ -1224,7 +1224,7 @@ async fn seed_project_connection(app: &Router, project_id: &Value, name: &str) -
     connection["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_can_be_pointed_at_another_connection(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -1268,7 +1268,7 @@ async fn a_repository_can_be_pointed_at_another_connection(pool: PgPool) {
     assert!(detached["connection_id"].is_null());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_refuses_a_connection_its_project_cannot_use(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -1331,7 +1331,7 @@ async fn repository_connection_requests_are_validated_before_storage() {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_waits_on_its_dependencies_before_an_agent_may_claim_it(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);

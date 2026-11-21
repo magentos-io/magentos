@@ -111,7 +111,7 @@ async fn insert_change(pool: &PgPool, task_id: TaskId, result_sha: &str, status:
     .unwrap_or_else(|error| panic!("inserting a {status} change failed: {error}"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn proposing_records_the_change_and_moves_the_task(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let version_before: i64 = sqlx::query_scalar("SELECT version FROM tasks WHERE id = $1")
@@ -154,7 +154,7 @@ async fn proposing_records_the_change_and_moves_the_task(pool: PgPool) {
     assert_eq!(stored.result_sha, change.result_sha);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_result_is_stored_in_lower_case(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -171,7 +171,7 @@ async fn the_result_is_stored_in_lower_case(pool: PgPool) {
     assert_eq!(change.result_sha, "abcdef0123".repeat(4));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_proposal_appends_change_and_task_events_to_the_outbox(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -225,7 +225,7 @@ async fn a_proposal_appends_change_and_task_events_to_the_outbox(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_change_log_attributes_the_change_to_the_operation(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -248,7 +248,7 @@ async fn the_change_log_attributes_the_change_to_the_operation(pool: PgPool) {
     assert_eq!(operations, vec![Some("changes.propose".to_owned())]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn repeating_a_key_replays_the_first_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let request = || proposal(1, &sha(1));
@@ -285,7 +285,7 @@ async fn repeating_a_key_replays_the_first_change(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn reusing_a_key_with_another_result_is_rejected(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -312,7 +312,7 @@ async fn reusing_a_key_with_another_result_is_rejected(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_calls_with_one_key_create_one_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -342,7 +342,7 @@ async fn concurrent_calls_with_one_key_create_one_change(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn competing_proposals_have_exactly_one_winner(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -377,7 +377,7 @@ async fn competing_proposals_have_exactly_one_winner(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_second_proposal_with_a_new_key_is_refused(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -404,7 +404,7 @@ async fn a_second_proposal_with_a_new_key_is_refused(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_superseded_epoch_cannot_propose(pool: PgPool) {
     let (store, task_id, first_agent) = claimed(&pool).await;
     expire_lease(&pool, task_id).await;
@@ -448,7 +448,7 @@ async fn a_superseded_epoch_cannot_propose(pool: PgPool) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_the_holder_can_propose(pool: PgPool) {
     let (store, task_id, _holder) = claimed(&pool).await;
 
@@ -466,7 +466,7 @@ async fn only_the_holder_can_propose(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_that_was_never_claimed_cannot_receive_a_change(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
 
@@ -483,7 +483,7 @@ async fn a_task_that_was_never_claimed_cannot_receive_a_change(pool: PgPool) {
     assert!(matches!(error, StorageError::LeaseNotHeld));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_expired_lease_cannot_propose(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     expire_lease(&pool, task_id).await;
@@ -502,7 +502,7 @@ async fn an_expired_lease_cannot_propose(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_released_task_cannot_receive_a_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -528,7 +528,7 @@ async fn a_released_task_cannot_receive_a_change(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotProposable));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unknown_task_is_not_found(pool: PgPool) {
     let store = Store::new(pool.clone());
 
@@ -545,7 +545,7 @@ async fn an_unknown_task_is_not_found(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotFound));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_result_equal_to_the_base_is_refused(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -575,7 +575,7 @@ async fn a_result_equal_to_the_base_is_refused(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_result_must_use_the_hash_algorithm_of_the_base(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -595,7 +595,7 @@ async fn a_result_must_use_the_hash_algorithm_of_the_base(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn malformed_proposals_are_refused_before_touching_the_task(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let cases = [
@@ -629,7 +629,7 @@ async fn malformed_proposals_are_refused_before_touching_the_task(pool: PgPool) 
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_result_can_be_proposed_only_once_per_task(pool: PgPool) {
     let (store, task_id, first_agent) = claimed(&pool).await;
     store
@@ -687,7 +687,7 @@ async fn a_result_can_be_proposed_only_once_per_task(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_database_refuses_a_second_open_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -723,7 +723,7 @@ async fn the_database_refuses_a_second_open_change(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unknown_change_is_not_found(pool: PgPool) {
     let store = Store::new(pool);
 
@@ -735,7 +735,7 @@ async fn an_unknown_change_is_not_found(pool: PgPool) {
     assert!(matches!(error, StorageError::ChangeNotFound));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_tasks_changes_are_listed_oldest_first(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
     // A second task in the same repository, whose changes must not show up.
@@ -777,7 +777,7 @@ async fn a_tasks_changes_are_listed_oldest_first(pool: PgPool) {
     assert!(changes.iter().all(|change| change.task_id == task_id));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_without_changes_lists_none(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
     let project = store.get_task(task_id, None).await.unwrap().project_id;
@@ -790,7 +790,7 @@ async fn a_task_without_changes_lists_none(pool: PgPool) {
     assert!(changes.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listing_another_projects_task_or_an_unknown_one_is_not_found(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
     insert_change(&pool, task_id, &sha(1), "proposed").await;
@@ -804,7 +804,7 @@ async fn listing_another_projects_task_or_an_unknown_one_is_not_found(pool: PgPo
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let change = store
@@ -845,7 +845,7 @@ async fn only_the_lifecycle_columns_can_change(pool: PgPool) {
     assert_eq!(stored.result_sha, sha(1));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_with_changes_needs_force_to_be_deleted(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -876,7 +876,7 @@ async fn a_task_with_changes_needs_force_to_be_deleted(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn deleting_a_repository_by_force_removes_its_tasks_changes(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -899,7 +899,7 @@ async fn deleting_a_repository_by_force_removes_its_tasks_changes(pool: PgPool) 
     assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_database_accepts_exactly_the_domain_change_statuses(pool: PgPool) {
     let (_store, task_id) = setup(&pool).await;
     insert_change(&pool, task_id, &sha(1), "proposed").await;
@@ -920,7 +920,7 @@ async fn the_database_accepts_exactly_the_domain_change_statuses(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_open_change_index_matches_the_domain(pool: PgPool) {
     let (_store, task_id) = setup(&pool).await;
 
@@ -952,7 +952,7 @@ async fn the_open_change_index_matches_the_domain(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn preparing_a_proposal_returns_the_target_and_writes_nothing(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let events_before = count(&pool, "SELECT count(*) FROM events").await;
@@ -990,7 +990,7 @@ async fn preparing_a_proposal_returns_the_target_and_writes_nothing(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn preparing_refuses_a_caller_who_could_not_propose(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
 
@@ -1034,7 +1034,7 @@ async fn preparing_refuses_a_caller_who_could_not_propose(pool: PgPool) {
     assert!(matches!(expired, StorageError::LeaseExpired));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn preparing_refuses_a_task_that_never_had_a_lease(pool: PgPool) {
     let (store, task_id) = setup(&pool).await;
 
@@ -1050,7 +1050,7 @@ async fn preparing_refuses_a_task_that_never_had_a_lease(pool: PgPool) {
     assert!(matches!(error, StorageError::LeaseNotHeld));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn preparing_refuses_a_task_that_already_has_a_change(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     store
@@ -1075,7 +1075,7 @@ async fn preparing_refuses_a_task_that_already_has_a_change(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotProposable));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn preparing_refuses_malformed_input_and_a_result_equal_to_the_base(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
 
@@ -1106,7 +1106,7 @@ async fn preparing_refuses_malformed_input_and_a_result_equal_to_the_base(pool: 
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stored_proposal_is_replayed_without_proposing(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let request = proposal(1, &sha(1));
@@ -1169,7 +1169,7 @@ async fn a_stored_proposal_is_replayed_without_proposing(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM changes").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_expired_record_is_not_replayed(pool: PgPool) {
     let (store, task_id, agent) = claimed(&pool).await;
     let request = proposal(1, &sha(1));
@@ -1212,7 +1212,7 @@ async fn repository_of(store: &Store, task_id: TaskId) -> magentos_contracts::Re
         .repository_id
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_push_is_prepared_for_the_holder_of_the_lease(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
     let log_before = count(&pool, "SELECT count(*) FROM change_log").await;
@@ -1240,7 +1240,7 @@ async fn a_push_is_prepared_for_the_holder_of_the_lease(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_push_is_refused_without_the_lease(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
     let repository_id = repository_of(&store, task_id).await;
@@ -1289,7 +1289,7 @@ async fn a_push_is_refused_without_the_lease(pool: PgPool) {
     assert!(matches!(expired, StorageError::LeaseExpired));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_push_is_refused_once_the_lease_is_taken_over(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
     expire_lease(&pool, task_id).await;
@@ -1327,7 +1327,7 @@ async fn a_push_is_refused_once_the_lease_is_taken_over(pool: PgPool) {
     assert!(current.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_change_cannot_name_the_branch_of_another_lease(pool: PgPool) {
     let (store, task_id, holder) = claimed(&pool).await;
     let request = ProposeChangeRequest {

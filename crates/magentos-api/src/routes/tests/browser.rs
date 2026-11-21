@@ -150,7 +150,7 @@ async fn get_with(app: &Router, path: &str, headers: &[(&str, &str)]) -> (Status
     )
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stream_delivers_each_commit_made_after_it_opened(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -172,7 +172,7 @@ async fn a_stream_delivers_each_commit_made_after_it_opened(pool: PgPool) {
     assert_eq!(entry["transaction_id"], event.data["transaction_id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stream_opens_with_the_position_it_starts_after(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -190,7 +190,7 @@ async fn a_stream_opens_with_the_position_it_starts_after(pool: PgPool) {
     assert_eq!(resumed.next_frame().await.unwrap().id.as_deref(), Some("0"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stream_resumes_after_the_last_event_it_delivered(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -212,7 +212,7 @@ async fn a_stream_resumes_after_the_last_event_it_delivered(pool: PgPool) {
     assert_eq!(replay.next().await.unwrap().id, delivered.id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_resource_filter_streams_only_the_commits_that_touch_it(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);
@@ -234,7 +234,7 @@ async fn a_resource_filter_streams_only_the_commits_that_touch_it(pool: PgPool) 
     assert_eq!(tables(&event), ["resource_tags"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_table_filter_streams_only_that_table(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool.clone());
@@ -265,7 +265,7 @@ async fn stream_positions_must_be_non_negative_integers() {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn shutting_down_ends_open_streams(pool: PgPool) {
     let (shutdown, stop) = watch::channel(false);
     let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();

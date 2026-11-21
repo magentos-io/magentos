@@ -156,7 +156,7 @@ impl Proposal {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_proposal_is_verified_with_the_host_then_recorded(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -193,7 +193,7 @@ async fn a_proposal_is_verified_with_the_host_then_recorded(pool: PgPool) {
     assert_eq!(read, change);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_lost_proposal_is_found_by_listing_the_tasks_changes(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -209,7 +209,7 @@ async fn a_lost_proposal_is_found_by_listing_the_tasks_changes(pool: PgPool) {
     assert_eq!(listed["changes"], json!([change]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listing_changes_needs_a_task_of_the_callers_project(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let (_, other) = post(
@@ -240,7 +240,7 @@ async fn listing_changes_needs_a_task_of_the_callers_project(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repeated_key_returns_the_stored_change_without_asking_the_host(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -262,7 +262,7 @@ async fn a_repeated_key_returns_the_stored_change_without_asking_the_host(pool: 
     assert_eq!(fixture.change_count().await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_key_reused_for_another_request_conflicts(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -279,7 +279,7 @@ async fn a_key_reused_for_another_request_conflicts(pool: PgPool) {
     assert_eq!(error["code"], "IDEMPOTENCY_KEY_REUSED");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_branch_that_moved_is_a_conflict_and_records_nothing(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let elsewhere = "c".repeat(40);
@@ -297,7 +297,7 @@ async fn a_branch_that_moved_is_a_conflict_and_records_nothing(pool: PgPool) {
     assert_eq!(fixture.task_status().await, "claimed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_branch_that_does_not_build_on_the_base_is_a_conflict(pool: PgPool) {
     for relation in ["diverged", "behind", "identical"] {
         let fixture = Proposal::github(pool.clone()).await;
@@ -319,7 +319,7 @@ async fn a_branch_that_does_not_build_on_the_base_is_a_conflict(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_branch_missing_at_the_host_is_not_found(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     Mock::given(method("GET"))
@@ -335,7 +335,7 @@ async fn a_branch_missing_at_the_host_is_not_found(pool: PgPool) {
     assert_eq!(fixture.change_count().await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_caller_without_a_valid_lease_cannot_make_the_host_answer(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -355,7 +355,7 @@ async fn a_caller_without_a_valid_lease_cannot_make_the_host_answer(pool: PgPool
     assert_eq!(fixture.change_count().await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_expired_lease_cannot_make_the_host_answer(pool: PgPool) {
     let fixture = Proposal::github(pool.clone()).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -370,7 +370,7 @@ async fn an_expired_lease_cannot_make_the_host_answer(pool: PgPool) {
     assert_eq!(fixture.host_calls().await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_second_proposal_for_the_task_is_refused_before_the_host_is_asked(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -384,7 +384,7 @@ async fn a_second_proposal_for_the_task_is_refused_before_the_host_is_asked(pool
     assert_eq!(fixture.change_count().await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_without_a_connection_cannot_have_its_branch_verified(pool: PgPool) {
     let fixture = Proposal::new(pool, None).await;
 
@@ -396,7 +396,7 @@ async fn a_repository_without_a_connection_cannot_have_its_branch_verified(pool:
     assert_eq!(fixture.task_status().await, "claimed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_provider_without_git_host_support_cannot_have_its_branch_verified(pool: PgPool) {
     // GitLab accepts a token connection but has no Git host adapter yet.
     let fixture = Proposal::new(pool, Some("gitlab")).await;
@@ -408,7 +408,7 @@ async fn a_provider_without_git_host_support_cannot_have_its_branch_verified(poo
     assert_eq!(fixture.change_count().await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn another_agent_with_the_holders_epoch_cannot_act_or_reach_the_host(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     // Any call to the host fails the test when the server is dropped.
@@ -468,7 +468,7 @@ async fn another_agent_with_the_holders_epoch_cannot_act_or_reach_the_host(pool:
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn changes_are_listed_across_tasks_by_state_and_repository(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     fixture.host_reports(RESULT_SHA, "ahead").await;
@@ -608,7 +608,7 @@ impl Proposal {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_approved_change_is_merged_at_its_result_once_its_checks_pass(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let change_id = fixture.proposed().await;
@@ -669,7 +669,7 @@ async fn an_approved_change_is_merged_at_its_result_once_its_checks_pass(pool: P
     assert_eq!(fixture.task_status().await, "completed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_failed_check_rejects_the_change_and_requeues_the_task(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let change_id = fixture.proposed().await;
@@ -696,7 +696,7 @@ async fn a_failed_check_rejects_the_change_and_requeues_the_task(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "{late}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_diff_is_what_the_host_compares_between_base_and_result(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let change_id = fixture.proposed().await;
@@ -727,7 +727,7 @@ async fn the_diff_is_what_the_host_compares_between_base_and_result(pool: PgPool
     assert_eq!(diff["truncated"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repositorys_head_is_read_from_its_host(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let (_, repositories) = get(&fixture.app, "/v1/repositories").await;
@@ -760,7 +760,7 @@ async fn a_repositorys_head_is_read_from_its_host(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN, "agents do not create tasks");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_operator_sets_a_repositorys_integration_policy(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let (_, repositories) = get(&fixture.app, "/v1/repositories").await;
@@ -829,7 +829,7 @@ async fn host_has_main_at(fixture: &Proposal, sha: &str) {
         .await;
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_directory_is_listed_at_the_commit_its_branch_pointed_to(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -865,7 +865,7 @@ async fn a_directory_is_listed_at_the_commit_its_branch_pointed_to(pool: PgPool)
     assert_eq!(tree["truncated"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_commit_given_as_the_ref_is_used_as_it_is(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -895,7 +895,7 @@ async fn a_commit_given_as_the_ref_is_used_as_it_is(pool: PgPool) {
     assert_eq!(file["size"], 13);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_file_too_large_to_show_says_so_instead_of_failing(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -920,7 +920,7 @@ async fn a_file_too_large_to_show_says_so_instead_of_failing(pool: PgPool) {
     assert_eq!(file["size"], 3_000_000);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn reading_code_is_for_operators_and_never_for_agents(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -937,7 +937,7 @@ async fn reading_code_is_for_operators_and_never_for_agents(pool: PgPool) {
     assert!(fixture.server.received_requests().await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn unsafe_paths_and_refs_are_refused_before_the_host_is_asked(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -963,7 +963,7 @@ async fn unsafe_paths_and_refs_are_refused_before_the_host_is_asked(pool: PgPool
     assert!(fixture.server.received_requests().await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_without_a_connection_cannot_be_browsed(pool: PgPool) {
     let fixture = Proposal::new(pool, None).await;
     let repository_id = first_repository_id(&fixture).await;
@@ -978,7 +978,7 @@ async fn a_repository_without_a_connection_cannot_be_browsed(pool: PgPool) {
     assert_eq!(error["code"], "UNSUPPORTED_OPERATION");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_path_that_does_not_exist_is_not_found(pool: PgPool) {
     let fixture = Proposal::github(pool).await;
     let repository_id = first_repository_id(&fixture).await;

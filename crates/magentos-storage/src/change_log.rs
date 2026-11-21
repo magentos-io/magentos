@@ -397,7 +397,7 @@ mod tests {
 
     use crate::Store;
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn a_read_transaction_refuses_writes(pool: PgPool) {
         let store = Store::new(pool);
         let mut transaction = store.begin_read().await.unwrap();

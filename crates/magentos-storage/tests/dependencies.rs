@@ -11,7 +11,7 @@ use magentos_contracts::{ClaimTaskRequest, ListDependenciesQuery};
 use magentos_storage::StorageError;
 use sqlx::PgPool;
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_cannot_be_claimed_until_what_it_depends_on_completed(pool: PgPool) {
     let store = store(&pool).await;
     let project = project(&store, "acme").await;
@@ -58,7 +58,7 @@ async fn a_task_cannot_be_claimed_until_what_it_depends_on_completed(pool: PgPoo
     assert!(claimed.is_ok(), "{claimed:?}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_dependency_that_closes_a_cycle_is_refused(pool: PgPool) {
     let store = store(&pool).await;
     let project = project(&store, "acme").await;
@@ -83,7 +83,7 @@ async fn a_dependency_that_closes_a_cycle_is_refused(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn dependencies_stay_within_a_project_and_are_listed_with_their_tasks(pool: PgPool) {
     let store = store(&pool).await;
     let (acme, globex) = (

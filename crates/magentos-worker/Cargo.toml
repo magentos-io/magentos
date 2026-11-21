@@ -11,10 +11,10 @@ async-trait.workspace = true
 chrono.workspace = true
 clap.workspace = true
 futures-util.workspace = true
-magentos-contracts = { path = "../magentos-contracts" }
-magentos-domain = { path = "../magentos-domain" }
-magentos-providers = { path = "../magentos-providers" }
-magentos-storage = { path = "../magentos-storage" }
+magentos-contracts.workspace = true
+magentos-domain.workspace = true
+magentos-providers.workspace = true
+magentos-storage.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

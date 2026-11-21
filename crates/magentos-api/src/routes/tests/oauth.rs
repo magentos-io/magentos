@@ -151,7 +151,7 @@ fn query(url: &Url, name: &str) -> String {
         .unwrap_or_else(|| panic!("{name} missing from {url}"))
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn each_client_authorizes_with_its_own_app_and_redirect(pool: PgPool) {
     let provider = Provider::new(pool).await;
 
@@ -165,7 +165,7 @@ async fn each_client_authorizes_with_its_own_app_and_redirect(pool: PgPool) {
     assert_eq!(query(&web, "code_challenge_method"), "S256");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_web_authorization_is_exchanged_with_the_web_apps_redirect_and_secret(pool: PgPool) {
     let provider = Provider::new(pool).await;
     let state = query(&provider.authorize(Some("web")).await, "state");
@@ -213,7 +213,7 @@ async fn a_web_authorization_is_exchanged_with_the_web_apps_redirect_and_secret(
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_code_the_provider_refuses_is_a_validation_error_not_a_crash(pool: PgPool) {
     let provider = Provider::new(pool).await;
     let state = query(&provider.authorize(None).await, "state");
@@ -245,7 +245,7 @@ async fn a_code_the_provider_refuses_is_a_validation_error_not_a_crash(pool: PgP
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_web_client_needs_an_app_of_its_own(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);
@@ -265,7 +265,7 @@ async fn the_web_client_needs_an_app_of_its_own(pool: PgPool) {
     assert!(error["message"].as_str().unwrap().contains("web"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_device_authorization_keeps_the_device_code_on_the_server(pool: PgPool) {
     let provider = Provider::new(pool.clone()).await;
     provider.device_code_is_issued().await;
@@ -300,7 +300,7 @@ async fn a_device_authorization_keeps_the_device_code_on_the_server(pool: PgPool
     assert_eq!(leaked, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn polling_waits_for_the_operator_then_creates_the_connection_once(pool: PgPool) {
     let provider = Provider::new(pool.clone()).await;
     provider.device_code_is_issued().await;
@@ -388,7 +388,7 @@ async fn polling_waits_for_the_operator_then_creates_the_connection_once(pool: P
     assert_eq!(secrets, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_refused_device_authorization_ends_with_a_reason_the_operator_can_act_on(pool: PgPool) {
     let provider = Provider::new(pool.clone()).await;
     provider.device_code_is_issued().await;
@@ -412,7 +412,7 @@ async fn a_refused_device_authorization_ends_with_a_reason_the_operator_can_act_
     assert_eq!(remaining, 0, "a code that can never succeed is not kept");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_app_without_the_device_flow_says_to_enable_it(pool: PgPool) {
     let provider = Provider::new(pool).await;
     Mock::given(method("POST"))
@@ -429,7 +429,7 @@ async fn an_app_without_the_device_flow_says_to_enable_it(pool: PgPool) {
     assert!(error["message"].as_str().unwrap().contains("enable it"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unknown_or_expired_device_authorization_cannot_be_polled(pool: PgPool) {
     let provider = Provider::new(pool.clone()).await;
     provider.device_code_is_issued().await;
@@ -447,7 +447,7 @@ async fn an_unknown_or_expired_device_authorization_cannot_be_polled(pool: PgPoo
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn agents_cannot_start_or_poll_an_authorization(pool: PgPool) {
     let provider = Provider::new(pool).await;
     let (_, project) = post(

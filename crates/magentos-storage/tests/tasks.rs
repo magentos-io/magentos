@@ -60,7 +60,7 @@ fn create(
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_keeps_its_description_and_priority(pool: PgPool) {
     let (store, repository_id) = repository(&pool).await;
 
@@ -91,7 +91,7 @@ async fn a_task_keeps_its_description_and_priority(pool: PgPool) {
     assert!(matches!(error, StorageError::InvalidRequest(_)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
     let (store, repository_id) = repository(&pool).await;
     let task = store
@@ -167,7 +167,7 @@ async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_history_says_why_each_change_stopped(pool: PgPool) {
     let (store, repository_id) = repository(&pool).await;
     let task = store
@@ -267,7 +267,7 @@ async fn the_history_says_why_each_change_stopped(pool: PgPool) {
     assert_eq!((third.lease_epoch, third.status.as_str()), (3, "proposed"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_list_carries_an_excerpt_and_a_read_the_whole_description(pool: PgPool) {
     let (store, repository_id) = repository(&pool).await;
     let long = "é".repeat(TASK_LIST_DESCRIPTION_LENGTH + 20);

@@ -119,7 +119,7 @@ fn as_agent(agent: AgentPrincipal) -> ChangeContext {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_cannot_reach_another_projects_task(pool: PgPool) {
     let store = store(&pool).await;
     let first = project(&store, "p1").await;
@@ -153,7 +153,7 @@ async fn an_agent_cannot_reach_another_projects_task(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn one_agent_never_receives_another_agents_stored_response(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -178,7 +178,7 @@ async fn one_agent_never_receives_another_agents_stored_response(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskAlreadyClaimed));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agents_claim_is_attributed_to_the_agent(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -207,7 +207,7 @@ async fn an_agents_claim_is_attributed_to_the_agent(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -243,7 +243,7 @@ async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: Pg
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_profile_is_snapshotted_on_the_lease_and_the_change(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -312,7 +312,7 @@ async fn an_agent_profile_is_snapshotted_on_the_lease_and_the_change(pool: PgPoo
     assert_eq!(stored.agent_model.as_deref(), Some("qwen3-coder-30b"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_next_claim_snapshots_its_own_holder_after_an_operator_release(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -346,7 +346,7 @@ async fn the_next_claim_snapshots_its_own_holder_after_an_operator_release(pool:
     assert_eq!(lease.holder_model, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_update_changes_only_the_fields_it_names(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -376,7 +376,7 @@ async fn an_update_changes_only_the_fields_it_names(pool: PgPool) {
     assert_eq!(listed[0].model.as_deref(), Some("model-b"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn invalid_profiles_are_refused_and_an_unknown_agent_is_not_found(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -428,7 +428,7 @@ async fn invalid_profiles_are_refused_and_an_unknown_agent_is_not_found(pool: Pg
     assert_eq!(kept.harness.as_deref(), Some("opencode"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn replaying_an_update_acts_once_and_the_operator_is_attributed(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -484,7 +484,7 @@ async fn replaying_an_update_acts_once_and_the_operator_is_attributed(pool: PgPo
     assert_eq!(after["harness"], "goose");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_new_agent_registered_without_a_profile_has_none(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;

@@ -9,8 +9,8 @@ license.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 chrono.workspace = true
-magentos-contracts = { path = "../magentos-contracts" }
-magentos-domain = { path = "../magentos-domain" }
+magentos-contracts.workspace = true
+magentos-domain.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -88,7 +88,7 @@ pub async fn serve(
         .max_connections(10)
         .connect(database_url)
         .await?;
-    sqlx::migrate!("../../migrations").run(&pool).await?;
+    magentos_storage::MIGRATOR.run(&pool).await?;
 
     let shutdown = shutdown_on_signal();
     let worker = match worker {

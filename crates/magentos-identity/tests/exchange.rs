@@ -133,7 +133,7 @@ impl Service {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_operator_token_exchanges_for_an_operator_access_token(pool: PgPool) {
     let service = service(&pool, Some(OPERATOR_TOKEN)).await;
 
@@ -148,7 +148,7 @@ async fn the_operator_token_exchanges_for_an_operator_access_token(pool: PgPool)
     assert_eq!(claims.iss, ISSUER);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn an_unknown_credential_or_grant_is_refused_in_oauth_terms(pool: PgPool) {
     let service = service(&pool, None).await;
 
@@ -168,7 +168,7 @@ async fn an_unknown_credential_or_grant_is_refused_in_oauth_terms(pool: PgPool) 
     assert_eq!(body["error"], "unsupported_grant_type");
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn an_agent_key_exchanges_until_its_agent_is_disabled(pool: PgPool) {
     let service = service(&pool, Some(OPERATOR_TOKEN)).await;
     let operator = service.operator().await;
@@ -204,7 +204,7 @@ async fn an_agent_key_exchanges_until_its_agent_is_disabled(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_revoked_key_or_a_deleted_project_exchanges_for_nothing(pool: PgPool) {
     let service = service(&pool, Some(OPERATOR_TOKEN)).await;
     let operator = service.operator().await;
@@ -248,7 +248,7 @@ async fn a_revoked_key_or_a_deleted_project_exchanges_for_nothing(pool: PgPool) 
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_redelivered_event_changes_nothing(pool: PgPool) {
     let service = service(&pool, None).await;
     let agent = Uuid::new_v4();
@@ -276,7 +276,7 @@ async fn a_redelivered_event_changes_nothing(pool: PgPool) {
     assert!(!events::apply(&service.pool, &unrelated).await.unwrap());
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn issuing_a_key_replays_without_the_secret_and_refuses_other_requests(pool: PgPool) {
     let service = service(&pool, Some(OPERATOR_TOKEN)).await;
     let operator = service.operator().await;
@@ -299,7 +299,7 @@ async fn issuing_a_key_replays_without_the_secret_and_refuses_other_requests(poo
     assert_eq!(body["code"], "IDEMPOTENCY_KEY_REUSED");
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn only_the_operator_manages_keys_and_the_log_never_shows_a_hash(pool: PgPool) {
     let service = service(&pool, Some(OPERATOR_TOKEN)).await;
     let operator = service.operator().await;
@@ -330,7 +330,7 @@ async fn only_the_operator_manages_keys_and_the_log_never_shows_a_hash(pool: PgP
     assert!(logged[0].1.get("prefix").is_some());
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_import_keeps_every_issued_key_working(pool: PgPool) {
     let service = service(&pool, None).await;
     // A stand-in for the control plane's tables, in a schema of this database.

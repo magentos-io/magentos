@@ -9,10 +9,10 @@ license.workspace = true
 chrono.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
-magentos-client = { path = "../magentos-client", features = ["loopback"] }
-magentos-contracts = { path = "../magentos-contracts" }
-magentos-domain = { path = "../magentos-domain" }
-magentos-ops = { path = "../magentos-ops" }
+magentos-client = { workspace = true, features = ["loopback"] }
+magentos-contracts.workspace = true
+magentos-domain.workspace = true
+magentos-ops.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

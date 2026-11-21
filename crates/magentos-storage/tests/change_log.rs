@@ -105,7 +105,7 @@ async fn count(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn every_state_table_records_its_changes(pool: PgPool) {
     let uncovered: Vec<String> = sqlx::query_scalar(
         "SELECT tablename::text FROM pg_tables
@@ -128,7 +128,7 @@ async fn every_state_table_records_its_changes(pool: PgPool) {
     assert_eq!(uncovered, Vec::<String>::new());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_update_keeps_both_states_and_its_delta(pool: PgPool) {
     let fixture = fixture(&pool).await;
     sqlx::query("UPDATE tasks SET status='blocked', version=version+1 WHERE id=$1")
@@ -157,7 +157,7 @@ async fn an_update_keeps_both_states_and_its_delta(pool: PgPool) {
     assert_eq!(insert.delta["title"].after, "task");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_update_that_changes_nothing_is_not_recorded(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let before = count(&pool).await;
@@ -171,7 +171,7 @@ async fn an_update_that_changes_nothing_is_not_recorded(pool: PgPool) {
     assert_eq!(count(&pool).await, before);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn child_rows_are_filed_under_their_parent(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -193,7 +193,7 @@ async fn child_rows_are_filed_under_their_parent(pool: PgPool) {
     assert_eq!(entries[0].operation.as_deref(), Some("tags.set"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_detached_reference_stays_in_the_old_parents_history(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let connection = Uuid::new_v4();
@@ -226,7 +226,7 @@ async fn a_detached_reference_stays_in_the_old_parents_history(pool: PgPool) {
     assert!(entries[0].delta["connection_id"].after.is_null());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_forced_delete_records_every_cascaded_row_and_survives_it(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -279,7 +279,7 @@ async fn a_forced_delete_records_every_cascaded_row_and_survives_it(pool: PgPool
     assert!(task_delete.after.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_failed_command_leaves_nothing_in_the_log(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let before = count(&pool).await;
@@ -292,7 +292,7 @@ async fn a_failed_command_leaves_nothing_in_the_log(pool: PgPool) {
     assert_eq!(count(&pool).await, before);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn replaying_a_command_records_it_once(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -312,7 +312,7 @@ async fn replaying_a_command_records_it_once(pool: PgPool) {
     assert_eq!(store.list_changes(&query).await.unwrap().entries.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_log_cannot_be_rewritten(pool: PgPool) {
     fixture(&pool).await;
 
@@ -329,7 +329,7 @@ async fn the_log_cannot_be_rewritten(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn secret_material_never_reaches_the_log(pool: PgPool) {
     let store = store(&pool);
     let owner = common::user(&store, "owner").await;
@@ -383,7 +383,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -434,7 +434,7 @@ async fn the_change_context_attributes_commands_and_plain_writes(pool: PgPool) {
     assert_eq!(entries[1].operation.as_deref(), Some("tasks.delete"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn manual_sql_is_recorded_without_attribution(pool: PgPool) {
     let fixture = fixture(&pool).await;
 
@@ -448,7 +448,7 @@ async fn manual_sql_is_recorded_without_attribution(pool: PgPool) {
     assert!(insert.operation.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
     let pool_of_one = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -490,7 +490,7 @@ async fn context_does_not_leak_to_the_next_user_of_a_connection(pool: PgPool) {
     assert!(entries[0].operation.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn pages_walk_the_log_newest_first_without_gaps(pool: PgPool) {
     let store = store(&pool);
     for index in 0..5 {
@@ -518,7 +518,7 @@ async fn pages_walk_the_log_newest_first_without_gaps(pool: PgPool) {
     assert!(seen.windows(2).all(|pair| pair[0] > pair[1]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_time_window_bounds_the_log(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -540,7 +540,7 @@ async fn a_time_window_bounds_the_log(pool: PgPool) {
     assert_eq!(store.list_changes(&since).await.unwrap().entries.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_missing_entry_is_not_found(pool: PgPool) {
     assert!(matches!(
         store(&pool).get_change(ChangeLogEntryId(i64::MAX)).await,
@@ -576,7 +576,7 @@ async fn commits_after(
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn commits_stream_in_commit_order_not_insert_order(pool: PgPool) {
     let store = store(&pool);
     let start = store.change_log_head().await.unwrap();
@@ -610,7 +610,7 @@ async fn commits_stream_in_commit_order_not_insert_order(pool: PgPool) {
     assert_eq!(store.change_log_head().await.unwrap(), resumed.position);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_transaction_is_one_commit_with_its_entries_in_order(pool: PgPool) {
     let store = store(&pool);
     let start = store.change_log_head().await.unwrap();
@@ -639,7 +639,7 @@ async fn a_transaction_is_one_commit_with_its_entries_in_order(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_rolled_back_transaction_takes_no_position(pool: PgPool) {
     let store = store(&pool);
     let start = store.change_log_head().await.unwrap();
@@ -657,7 +657,7 @@ async fn a_rolled_back_transaction_takes_no_position(pool: PgPool) {
     assert_eq!(batch.scanned_to, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn stream_filters_skip_commits_without_moving_the_cursor_back(pool: PgPool) {
     let fixture = fixture(&pool).await;
     let store = store(&pool);
@@ -697,7 +697,7 @@ async fn stream_filters_skip_commits_without_moving_the_cursor_back(pool: PgPool
     assert_eq!(batch.scanned_to, Some(head));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listeners_hear_of_commits_once_they_are_visible(pool: PgPool) {
     let store = store(&pool);
     let mut listener = store.listen_for_commits().await.unwrap();
@@ -727,7 +727,7 @@ async fn listeners_hear_of_commits_once_they_are_visible(pool: PgPool) {
     assert!(next > position);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_listener_stops_when_its_store_closes(pool: PgPool) {
     let store = store(&pool);
     let mut listener = store.listen_for_commits().await.unwrap();

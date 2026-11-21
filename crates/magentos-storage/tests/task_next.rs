@@ -77,7 +77,7 @@ async fn set(pool: &PgPool, assignment: &str, task: TaskId) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_highest_priority_goes_first_then_the_oldest(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -93,7 +93,7 @@ async fn the_highest_priority_goes_first_then_the_oldest(pool: PgPool) {
     assert_eq!(next(&store, runner, "4").await, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_claim_returns_the_lease_and_the_task_detail(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -122,7 +122,7 @@ async fn the_claim_returns_the_lease_and_the_task_detail(pool: PgPool) {
     assert_eq!(claimed.task.lease.unwrap().holder_id, runner.agent_id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_waiting_on_a_prerequisite_is_skipped_until_it_completed(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -141,7 +141,7 @@ async fn a_task_waiting_on_a_prerequisite_is_skipped_until_it_completed(pool: Pg
     assert_eq!(next(&store, runner, "3").await, Some(api));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn exhausted_leased_and_foreign_tasks_are_skipped(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -160,7 +160,7 @@ async fn exhausted_leased_and_foreign_tasks_are_skipped(pool: PgPool) {
     assert_eq!(next(&store, second, "next").await, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_filter_skips_the_tasks_of_other_repositories(pool: PgPool) {
     let store = store(&pool).await;
     let (project, app) = project(&store, "acme").await;
@@ -190,7 +190,7 @@ async fn a_repository_filter_skips_the_tasks_of_other_repositories(pool: PgPool)
     assert_eq!(next_in(docs, "docs-1").await, Some(urgent_docs));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_whose_lease_expired_is_taken_with_the_next_epoch(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -217,7 +217,7 @@ async fn a_task_whose_lease_expired_is_taken_with_the_next_epoch(pool: PgPool) {
     assert_eq!(claimed.lease.lease_epoch, 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn requirement_tags_must_be_met_by_the_agent_tags(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -251,7 +251,7 @@ async fn requirement_tags_must_be_met_by_the_agent_tags(pool: PgPool) {
     assert_eq!(next(&store, rustacean, "rust-2").await, Some(gpu));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_empty_answer_is_stored_and_replayed(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -263,7 +263,7 @@ async fn an_empty_answer_is_stored_and_replayed(pool: PgPool) {
     assert_eq!(next(&store, runner, "next").await, None, "replayed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_replay_returns_the_same_task_and_another_body_is_refused(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -301,7 +301,7 @@ async fn a_replay_returns_the_same_task_and_another_body_is_refused(pool: PgPool
     assert!(matches!(reused, Err(StorageError::IdempotencyKeyReused)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_zero_lease_is_refused(pool: PgPool) {
     let store = store(&pool).await;
     let (project, _) = project(&store, "acme").await;
@@ -321,7 +321,7 @@ async fn a_zero_lease_is_refused(pool: PgPool) {
     assert!(matches!(result, Err(StorageError::InvalidLeaseDuration)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_agents_never_get_the_same_task(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -356,7 +356,7 @@ async fn concurrent_agents_never_get_the_same_task(pool: PgPool) {
     assert_eq!(claimed.into_iter().collect::<HashSet<_>>(), tasks);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_agents_get_only_the_prerequisite(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;
@@ -400,7 +400,7 @@ struct Case {
     eligible: bool,
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_pick_agrees_with_the_domain_rules(pool: PgPool) {
     let store = store(&pool).await;
     let (project, repository) = project(&store, "acme").await;

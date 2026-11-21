@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 const STREAM: &str = "MAGENTOS_EVENTS";
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_consumer_records_agents_published_on_the_stream(pool: PgPool) {
     let Ok(url) = std::env::var("MAGENTOS_TEST_NATS_URL") else {
         return;
@@ -88,7 +88,7 @@ async fn the_consumer_records_agents_published_on_the_stream(pool: PgPool) {
     assert!(known, "the published agent was never recorded");
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_publisher_stores_the_outbox_on_the_stream_once(pool: PgPool) {
     let Ok(url) = std::env::var("MAGENTOS_TEST_NATS_URL") else {
         return;

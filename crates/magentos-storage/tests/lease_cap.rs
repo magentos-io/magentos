@@ -53,7 +53,7 @@ async fn lease_seconds(pool: &PgPool, task_id: TaskId) -> i64 {
     .unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_project_that_never_set_a_cap_keeps_the_old_default(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -79,7 +79,7 @@ async fn a_project_that_never_set_a_cap_keeps_the_old_default(pool: PgPool) {
     assert!((299..=300).contains(&lease_seconds(&pool, task_id).await));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn claim_and_renew_follow_the_project_cap(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -114,7 +114,7 @@ async fn claim_and_renew_follow_the_project_cap(pool: PgPool) {
     assert!((899..=900).contains(&lease_seconds(&pool, task_id).await));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_new_cap_applies_to_the_next_call_and_leaves_granted_leases_alone(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -140,7 +140,7 @@ async fn a_new_cap_applies_to_the_next_call_and_leaves_granted_leases_alone(pool
     assert!((59..=60).contains(&lease_seconds(&pool, task_id).await));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_cap_belongs_to_one_project(pool: PgPool) {
     let store = store(&pool).await;
     let slow = project(&store, "slow").await;
@@ -157,7 +157,7 @@ async fn the_cap_belongs_to_one_project(pool: PgPool) {
     assert_eq!(granted.max_lease_seconds, 300);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -228,7 +228,7 @@ async fn an_update_is_validated_replayed_and_recorded(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_schema_refuses_a_cap_outside_the_range(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
@@ -243,7 +243,7 @@ async fn the_schema_refuses_a_cap_outside_the_range(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_lease_shows_when_it_was_last_renewed_and_the_task_its_attempts(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;

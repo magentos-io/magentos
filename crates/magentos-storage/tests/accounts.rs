@@ -25,7 +25,7 @@ fn event(position: i64, event_type: &str, account: &AccountResponse) -> EventEnv
     envelope
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_account_becomes_a_user_and_follows_its_changes(pool: PgPool) {
     let store = Store::new(pool);
     let mut account = common::account("alice");
@@ -65,7 +65,7 @@ async fn an_account_becomes_a_user_and_follows_its_changes(pool: PgPool) {
     assert!(user.disabled_at.is_some());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_redelivered_or_foreign_event_changes_nothing(pool: PgPool) {
     let store = Store::new(pool);
     let account = common::account("alice");
@@ -91,7 +91,7 @@ async fn a_redelivered_or_foreign_event_changes_nothing(pool: PgPool) {
     assert!(!store.apply_account_event(&other).await.unwrap());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_account_event_without_an_account_is_refused(pool: PgPool) {
     let store = Store::new(pool);
     let mut broken = event(
@@ -107,7 +107,7 @@ async fn an_account_event_without_an_account_is_refused(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn users_share_display_names_but_not_emails(pool: PgPool) {
     let store = Store::new(pool);
     let first = common::user(&store, "alice").await;

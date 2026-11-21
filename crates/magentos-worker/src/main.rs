@@ -58,7 +58,7 @@ async fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
         .await?;
     // Same embedded development migrations as the API; sqlx serializes
     // concurrent runs with an advisory lock.
-    sqlx::migrate!("../../migrations").run(&pool).await?;
+    magentos_storage::MIGRATOR.run(&pool).await?;
 
     // The same switch as the API's, for a Git host on a private network.
     let policy = BaseUrlPolicy {

@@ -137,7 +137,7 @@ async fn a_request_for_another_host_is_refused() {
     assert_eq!(response.status(), 403);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn each_request_acts_as_the_agent_that_sent_it(pool: PgPool) {
     let world = World::new(pool).await;
     let mut a = world.agent(&world.token_a).await;
@@ -161,7 +161,7 @@ async fn each_request_acts_as_the_agent_that_sent_it(pool: PgPool) {
     assert!(!log.contains(&world.token_b), "{log}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn many_concurrent_calls_never_cross_identities(pool: PgPool) {
     let world = World::new(pool).await;
     let task = world.task_id.as_str();
@@ -196,7 +196,7 @@ async fn many_concurrent_calls_never_cross_identities(pool: PgPool) {
     assert_eq!(detail["lease"]["holder_id"], world.agent_a);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_session_id_grants_no_identity(pool: PgPool) {
     let world = World::new(pool).await;
     let server = world.http_server().await;
@@ -236,7 +236,7 @@ async fn a_session_id_grants_no_identity(pool: PgPool) {
     assert_eq!(detail["lease"]["holder_id"], world.agent_a);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_operator_token_is_refused_even_when_the_api_would_know_it(pool: PgPool) {
     let world = World::new(pool).await;
     let server = world.http_server().await;

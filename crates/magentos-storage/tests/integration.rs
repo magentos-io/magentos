@@ -148,7 +148,7 @@ fn check(name: &str, status: &'static str, conclusion: Option<&'static str>) -> 
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_pull_request_then_passing_checks_validate_the_change(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
 
@@ -186,7 +186,7 @@ async fn a_pull_request_then_passing_checks_validate_the_change(pool: PgPool) {
     assert_eq!(integration.checks[0].conclusion.as_deref(), Some("success"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn observing_the_same_checks_again_writes_nothing(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     fixture.open_pull_request().await;
@@ -211,7 +211,7 @@ async fn observing_the_same_checks_again_writes_nothing(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn approving_a_validated_change_queues_its_merge(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     fixture.open_pull_request().await;
@@ -235,7 +235,7 @@ async fn approving_a_validated_change_queues_its_merge(pool: PgPool) {
     assert_eq!(integration.reviews[0].verdict, "approved");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_approval_given_during_validation_lets_the_checks_merge(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     fixture.open_pull_request().await;
@@ -258,7 +258,7 @@ async fn an_approval_given_during_validation_lets_the_checks_merge(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_integrated_change_completes_its_task_once(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     fixture.open_pull_request().await;
@@ -304,7 +304,7 @@ async fn an_integrated_change_completes_its_task_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_a_validated_change_can_be_integrated(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     fixture.open_pull_request().await;
@@ -323,7 +323,7 @@ async fn only_a_validated_change_can_be_integrated(pool: PgPool) {
     assert_eq!(fixture.change_status().await, "validating");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_rejected_change_sends_its_task_back_while_attempts_remain(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
 
@@ -360,7 +360,7 @@ async fn a_rejected_change_sends_its_task_back_while_attempts_remain(pool: PgPoo
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stale_change_fails_a_task_without_attempts_left(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     sqlx::query("UPDATE tasks SET max_attempts = attempts WHERE id = $1")
@@ -384,7 +384,7 @@ async fn a_stale_change_fails_a_task_without_attempts_left(pool: PgPool) {
     assert_eq!(fixture.task_status().await, "failed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_change_of_another_project_is_not_found(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
     let elsewhere = Some(ProjectId(Uuid::new_v4()));
@@ -415,7 +415,7 @@ async fn a_change_of_another_project_is_not_found(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_repository_without_required_approvals_merges_on_its_evidence(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
 
@@ -452,7 +452,7 @@ async fn a_repository_without_required_approvals_merges_on_its_evidence(pool: Pg
     assert_eq!(target.target_branch(), "main");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unknown_merge_method_is_refused(pool: PgPool) {
     let fixture = Proposed::new(pool).await;
 

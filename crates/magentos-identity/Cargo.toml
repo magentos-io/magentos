@@ -14,8 +14,8 @@ base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 jsonwebtoken.workspace = true
-magentos-auth-token = { path = "../magentos-auth-token" }
-magentos-contracts = { path = "../magentos-contracts" }
+magentos-auth-token.workspace = true
+magentos-contracts.workspace = true
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls", "timing-resistant-secret-traits"] }
 rand.workspace = true
 serde.workspace = true

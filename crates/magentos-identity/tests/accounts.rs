@@ -94,7 +94,7 @@ async fn outbox(pool: &PgPool) -> Vec<(String, i64, String)> {
     .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn an_invitation_creates_an_account_and_tells_the_control_plane(pool: PgPool) {
     let app = service(&pool).await;
     let invite = json!({"email": "  Alice@Example.com ", "display_name": "Alice"});
@@ -130,7 +130,7 @@ async fn an_invitation_creates_an_account_and_tells_the_control_plane(pool: PgPo
     assert_eq!(listed["accounts"], json!([account]));
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn an_email_belongs_to_one_account_and_must_look_like_one(pool: PgPool) {
     let app = service(&pool).await;
     let alice = json!({"email": "alice@example.com", "display_name": "Alice"});
@@ -162,7 +162,7 @@ async fn an_email_belongs_to_one_account_and_must_look_like_one(pool: PgPool) {
     assert_eq!(outbox(&pool).await.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn each_change_is_the_next_event_of_the_account(pool: PgPool) {
     let app = service(&pool).await;
     let invite = json!({"email": "alice@example.com", "display_name": "Alice"});
@@ -235,7 +235,7 @@ async fn each_change_is_the_next_event_of_the_account(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_user_the_control_plane_deletes_has_no_account_any_more(pool: PgPool) {
     let app = service(&pool).await;
     let invite = json!({"email": "alice@example.com", "display_name": "Alice"});

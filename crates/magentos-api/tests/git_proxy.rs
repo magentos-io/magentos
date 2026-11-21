@@ -283,7 +283,7 @@ impl World {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_clones_and_pushes_the_branch_of_its_lease(pool: PgPool) {
     let world = World::new(pool).await;
     assert_eq!(
@@ -314,7 +314,7 @@ async fn an_agent_clones_and_pushes_the_branch_of_its_lease(pool: PgPool) {
     assert_eq!(world.upstream_head(&branch).await, Some(replaced));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_push_outside_the_lease_never_reaches_the_host(pool: PgPool) {
     let world = World::new(pool).await;
     world.commit("a.txt").await;
@@ -341,7 +341,7 @@ async fn a_push_outside_the_lease_never_reaches_the_host(pool: PgPool) {
     assert_eq!(world.upstream_head(&world.branch(2)).await, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_pushed_commit_must_descend_from_the_task_base(pool: PgPool) {
     let world = World::new(pool).await;
     ok(
@@ -361,7 +361,7 @@ async fn the_pushed_commit_must_descend_from_the_task_base(pool: PgPool) {
     assert_eq!(world.upstream_head(&branch).await, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_branch_cannot_be_deleted(pool: PgPool) {
     let world = World::new(pool).await;
     world.commit("a.txt").await;
@@ -380,7 +380,7 @@ async fn a_task_branch_cannot_be_deleted(pool: PgPool) {
     assert!(world.upstream_head(&branch).await.is_some());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_push_after_the_lease_expired_is_refused(pool: PgPool) {
     let world = World::new(pool).await;
     world.commit("a.txt").await;
@@ -399,7 +399,7 @@ async fn a_push_after_the_lease_expired_is_refused(pool: PgPool) {
     assert_eq!(world.upstream_head(&branch).await, None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_proxy_authenticates_every_request(pool: PgPool) {
     let world = World::new(pool).await;
     let refs = format!(
@@ -460,7 +460,7 @@ async fn the_proxy_authenticates_every_request(pool: PgPool) {
     assert_eq!(unknown.status(), 404);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_of_another_project_does_not_see_the_repository(pool: PgPool) {
     let world = World::new(pool).await;
     let owner = json!({"owner_type": "organization", "owner_id": Uuid::nil()});

@@ -66,7 +66,7 @@ async fn github_connection(store: &Store, owner: ConnectionOwner) -> ConnectionI
         .id
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_connection_credential_round_trips_through_encryption(pool: PgPool) {
     let store = store(pool.clone());
     let organization = organization(&store, "platform").await;
@@ -97,7 +97,7 @@ async fn a_connection_credential_round_trips_through_encryption(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn credential_debug_output_never_reveals_the_secret(pool: PgPool) {
     let store = store(pool);
     let organization = organization(&store, "platform").await;
@@ -110,7 +110,7 @@ async fn credential_debug_output_never_reveals_the_secret(pool: PgPool) {
     assert!(rendered.contains("<redacted>"), "{rendered}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn public_connections_have_no_secret(pool: PgPool) {
     let store = store(pool.clone());
     let organization = organization(&store, "platform").await;
@@ -130,7 +130,7 @@ async fn public_connections_have_no_secret(pool: PgPool) {
     assert_eq!(credential.secret(), None);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn unknown_connections_are_not_found(pool: PgPool) {
     let store = store(pool);
 
@@ -142,7 +142,7 @@ async fn unknown_connections_are_not_found(pool: PgPool) {
     assert!(matches!(error, StorageError::ConnectionNotFound));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn revoked_and_reconnect_required_connections_are_rejected(pool: PgPool) {
     let store = store(pool.clone());
     let organization = organization(&store, "platform").await;
@@ -165,7 +165,7 @@ async fn revoked_and_reconnect_required_connections_are_rejected(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_store_without_a_cipher_cannot_decrypt(pool: PgPool) {
     let id = {
         let store = store(pool.clone());
@@ -181,7 +181,7 @@ async fn a_store_without_a_cipher_cannot_decrypt(pool: PgPool) {
     assert!(matches!(error, StorageError::SecretCipherNotConfigured));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_project_may_only_use_connections_of_its_owner_or_itself(pool: PgPool) {
     let store = store(pool);
     let platform = organization(&store, "platform").await;
@@ -203,7 +203,7 @@ async fn a_project_may_only_use_connections_of_its_owner_or_itself(pool: PgPool)
     assert!(matches!(denied, StorageError::ConnectionNotUsable));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn jira_and_other_registered_providers_can_be_stored(pool: PgPool) {
     let store = store(pool);
     let organization = organization(&store, "platform").await;

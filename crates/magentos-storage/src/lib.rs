@@ -46,6 +46,12 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+/// The control plane's schema, embedded at compile time. The API and the
+/// worker apply it at startup, and tests apply it through
+/// `#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]`, so that no crate
+/// spells out where `migrations/` lies relative to it.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
 pub(crate) const TASK_LEASE_RESOURCE_TYPE: &str = "task";
 const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";
 const ACCOUNT_APPLY_OPERATION: &str = "events.apply_account";

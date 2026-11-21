@@ -42,7 +42,7 @@ async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn repeated_create_replays_the_original_result(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -62,7 +62,7 @@ async fn repeated_create_replays_the_original_result(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM events").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn key_reuse_with_different_input_is_rejected(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -80,7 +80,7 @@ async fn key_reuse_with_different_input_is_rejected(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM projects").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_same_key_is_independent_across_operations(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -105,7 +105,7 @@ async fn the_same_key_is_independent_across_operations(pool: PgPool) {
     assert!(repository.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn force_deleting_a_project_removes_its_owned_context_and_keeps_audit_events(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -160,7 +160,7 @@ async fn force_deleting_a_project_removes_its_owned_context_and_keeps_audit_even
     assert_eq!(count(&pool, "SELECT count(*) FROM events").await, 4);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn resource_trees_follow_project_repository_task_ownership(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -205,7 +205,7 @@ async fn resource_trees_follow_project_repository_task_ownership(pool: PgPool) {
     assert_eq!(tree.root.children[0].children[0].id, task.id.0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_calls_with_one_key_create_one_record(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -230,7 +230,7 @@ async fn concurrent_calls_with_one_key_create_one_record(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn expired_keys_are_discarded_and_the_command_runs_again(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -252,7 +252,7 @@ async fn expired_keys_are_discarded_and_the_command_runs_again(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM projects").await, 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn repeated_claim_replays_the_same_lease(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -283,7 +283,7 @@ async fn repeated_claim_replays_the_same_lease(pool: PgPool) {
     assert_eq!(first.expires_at, second.expires_at);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_rejected_claim_leaves_no_idempotency_record(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -316,7 +316,7 @@ async fn a_rejected_claim_leaves_no_idempotency_record(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn commands_append_ordered_events_and_outbox_rows(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -445,7 +445,7 @@ async fn expire_lease(pool: &PgPool, task_id: TaskId) {
     .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn forcing_the_delete_of_a_leased_task_removes_it_and_its_lease(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -472,7 +472,7 @@ async fn forcing_the_delete_of_a_leased_task_removes_it_and_its_lease(pool: PgPo
     assert_eq!(count(&pool, "SELECT count(*) FROM leases").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_needs_an_existing_repository(pool: PgPool) {
     let store = Store::new(pool.clone());
 
@@ -485,7 +485,7 @@ async fn a_task_needs_an_existing_repository(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_tracker_link_records_the_connection_provider(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -508,7 +508,7 @@ async fn a_tracker_link_records_the_connection_provider(pool: PgPool) {
     assert_eq!(detail.project_id, project_id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_tracker_link_needs_a_connection_the_project_may_use(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -528,7 +528,7 @@ async fn a_tracker_link_needs_a_connection_the_project_may_use(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_ticket_links_to_one_task_only(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -554,7 +554,7 @@ async fn a_ticket_links_to_one_task_only(pool: PgPool) {
     assert_eq!(count(&pool, "SELECT count(*) FROM tasks").await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unexpired_lease_blocks_its_own_holder(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -583,7 +583,7 @@ async fn an_unexpired_lease_blocks_its_own_holder(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskAlreadyClaimed));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn competing_claims_have_exactly_one_winner(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -616,7 +616,7 @@ async fn competing_claims_have_exactly_one_winner(pool: PgPool) {
     assert_eq!(winners, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn renewing_extends_the_lease_and_keeps_the_epoch(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -647,7 +647,7 @@ async fn renewing_extends_the_lease_and_keeps_the_epoch(pool: PgPool) {
     assert_eq!(renewed.status, "claimed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn repeated_renew_replays_the_same_result(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -691,7 +691,7 @@ async fn repeated_renew_replays_the_same_result(pool: PgPool) {
     assert_eq!(events, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_superseded_epoch_cannot_renew_or_release(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -741,7 +741,7 @@ async fn a_superseded_epoch_cannot_renew_or_release(pool: PgPool) {
     assert!(matches!(released, StorageError::StaleLeaseEpoch));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_expired_lease_cannot_be_renewed(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -771,7 +771,7 @@ async fn an_expired_lease_cannot_be_renewed(pool: PgPool) {
     assert!(matches!(error, StorageError::LeaseExpired));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_the_holder_can_renew_or_release(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -809,7 +809,7 @@ async fn only_the_holder_can_renew_or_release(pool: PgPool) {
     assert!(matches!(released, StorageError::LeaseNotHeld));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unclaimed_task_has_no_lease_to_renew_or_release(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -838,7 +838,7 @@ async fn an_unclaimed_task_has_no_lease_to_renew_or_release(pool: PgPool) {
     assert!(matches!(released, StorageError::LeaseNotHeld));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn releasing_keeps_the_epoch_so_the_next_claim_continues_it(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -887,7 +887,7 @@ async fn releasing_keeps_the_epoch_so_the_next_claim_continues_it(pool: PgPool) 
     assert!(matches!(renewed, StorageError::StaleLeaseEpoch));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn repeated_release_replays_the_first_outcome(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -935,7 +935,7 @@ async fn repeated_release_replays_the_first_outcome(pool: PgPool) {
     assert_eq!(second.status, "ready");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_retry_budget_limits_how_often_a_task_is_claimed(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -980,7 +980,7 @@ async fn the_retry_budget_limits_how_often_a_task_is_claimed(pool: PgPool) {
     assert!(matches!(error, StorageError::RetryBudgetExhausted));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn listing_filters_by_repository_and_status(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -1056,7 +1056,7 @@ async fn listing_filters_by_repository_and_status(pool: PgPool) {
     assert!(second_page.next.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_missing_task_cannot_be_read(pool: PgPool) {
     let store = Store::new(pool);
 
@@ -1068,7 +1068,7 @@ async fn a_missing_task_cannot_be_read(pool: PgPool) {
     assert!(matches!(error, StorageError::TaskNotFound));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_reports_its_lease_and_repository_connection(pool: PgPool) {
     let store = Store::new(pool.clone());
     organization(&pool).await;
@@ -1093,7 +1093,7 @@ async fn a_task_reports_its_lease_and_repository_connection(pool: PgPool) {
     assert!(detail.repository.connection_id.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_connection_switches_serialize_on_the_repository(pool: PgPool) {
     organization(&pool).await;
     let store = Store::new(pool.clone());

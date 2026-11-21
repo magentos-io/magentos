@@ -186,7 +186,7 @@ impl World {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_sees_and_claims_only_its_own_projects_tasks(pool: PgPool) {
     let world = world(pool).await;
     let (_, other_project) = post(
@@ -217,7 +217,7 @@ async fn an_agent_sees_and_claims_only_its_own_projects_tasks(pool: PgPool) {
     assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
     let world = world(pool).await;
     let (agent_id, _) = agent_token(&world.app, &world.project_id, "second").await;
@@ -275,7 +275,7 @@ async fn an_agent_token_is_refused_on_operator_routes(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_agent_asks_for_the_next_task_and_the_operator_cannot(pool: PgPool) {
     let world = world(pool).await;
 
@@ -328,7 +328,7 @@ async fn an_agent_asks_for_the_next_task_and_the_operator_cannot(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_the_operator_tags_an_agent(pool: PgPool) {
     let world = world(pool).await;
     let (agent_id, _) = agent_token(&world.app, &world.project_id, "second").await;
@@ -360,7 +360,7 @@ async fn only_the_operator_tags_an_agent(pool: PgPool) {
     assert_eq!(listed["tags"][0]["key"], "requires.lang");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_tokens_the_identity_service_vouches_for_are_accepted(pool: PgPool) {
     let world = world(pool.clone()).await;
     // A key the identity service never issued, revoked, or whose agent it
@@ -400,7 +400,7 @@ impl magentos_auth_token::CredentialExchange for Unreachable {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_unreachable_identity_service_is_a_retryable_outage(pool: PgPool) {
     let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
     let authenticator = std::sync::Arc::new(magentos_auth_token::Authenticator::new(
@@ -425,7 +425,7 @@ async fn an_unreachable_identity_service_is_a_retryable_outage(pool: PgPool) {
     assert_eq!(get_as(&app, &operator, "/v1/tasks").await.0, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn one_agent_never_replays_another_agents_key(pool: PgPool) {
     let world = world(pool).await;
     let (_, other) = agent_token(&world.app, &world.project_id, "other").await;
@@ -442,7 +442,7 @@ async fn one_agent_never_replays_another_agents_key(pool: PgPool) {
     assert_eq!(error["code"], "CONFLICT");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn lease_and_proposal_requests_are_validated(pool: PgPool) {
     let world = world(pool).await;
     let task = format!("/v1/tasks/{}", world.task_id);
@@ -574,7 +574,7 @@ async fn agent_requests_are_validated_before_storage() {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
     let world = world(pool).await;
 
@@ -616,7 +616,7 @@ async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_operator_releases_a_stuck_agents_lease_by_its_current_epoch(pool: PgPool) {
     let world = world(pool).await;
     let (status, claimed) = world.claim_as(&world.token, "claim").await;
@@ -683,7 +683,7 @@ async fn the_operator_releases_a_stuck_agents_lease_by_its_current_epoch(pool: P
     assert_eq!(claimed["lease_epoch"], 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_operator_records_a_profile_and_leases_snapshot_it(pool: PgPool) {
     let world = world(pool).await;
     let (status, created) = post(
@@ -742,7 +742,7 @@ async fn the_operator_records_a_profile_and_leases_snapshot_it(pool: PgPool) {
     assert_eq!(payload["model"], "qwen3-coder-30b");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_profile_update_is_validated_idempotent_and_operator_only(pool: PgPool) {
     let world = world(pool).await;
     let (agent_id, agent_token) = agent_token(&world.app, &world.project_id, "second").await;
@@ -825,7 +825,7 @@ break"}),
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_operator_sets_a_project_lease_cap_that_claims_and_renewals_follow(pool: PgPool) {
     let world = world(pool).await;
     let path = format!("/v1/projects/{}", world.project_id);
@@ -942,7 +942,7 @@ async fn the_operator_sets_a_project_lease_cap_that_claims_and_renewals_follow(p
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_edit_is_validated_idempotent_and_operator_only(pool: PgPool) {
     let world = world(pool).await;
     let path = format!("/v1/tasks/{}", world.task_id);
@@ -1018,7 +1018,7 @@ async fn a_task_edit_is_validated_idempotent_and_operator_only(pool: PgPool) {
     assert_eq!(detail["history"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_is_created_with_its_description_and_a_bounded_priority(pool: PgPool) {
     let world = world(pool).await;
     let body = |priority: i32| {
@@ -1038,7 +1038,7 @@ async fn a_task_is_created_with_its_description_and_a_bounded_priority(pool: PgP
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn identity_routes_are_forwarded_unchanged(pool: PgPool) {
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
@@ -1090,7 +1090,7 @@ async fn identity_routes_are_forwarded_unchanged(pool: PgPool) {
     assert_eq!(body["error"], "unsupported_grant_type");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_administrator_acts_as_themselves(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool.clone());
@@ -1123,7 +1123,7 @@ async fn an_administrator_acts_as_themselves(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_member_only_reads(pool: PgPool) {
     seed_owner(&pool).await;
     let app = app(pool);

@@ -67,7 +67,7 @@ async fn add(store: &Store, group_id: GroupId, user_id: UserId) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn names_are_unique_among_siblings_only(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -91,7 +91,7 @@ async fn names_are_unique_among_siblings_only(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_duplicates_have_exactly_one_winner(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -108,7 +108,7 @@ async fn concurrent_duplicates_have_exactly_one_winner(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_parent_must_exist_in_the_same_organization(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -136,7 +136,7 @@ async fn a_parent_must_exist_in_the_same_organization(pool: PgPool) {
     assert!(matches!(missing, Err(StorageError::OrganizationNotFound)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn creation_replays_and_rejects_key_reuse(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -157,7 +157,7 @@ async fn creation_replays_and_rejects_key_reuse(pool: PgPool) {
     assert!(matches!(reused, Err(StorageError::IdempotencyKeyReused)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn members_can_include_nested_groups_without_duplicates(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -186,7 +186,7 @@ async fn members_can_include_nested_groups_without_duplicates(pool: PgPool) {
     assert_eq!(below.len(), 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn membership_changes_are_repeatable_and_checked(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -230,7 +230,7 @@ async fn membership_changes_are_repeatable_and_checked(pool: PgPool) {
     assert!(matches!(again, Err(StorageError::GroupMemberNotFound)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn lists_filter_by_organization_parent_and_direct_member(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -261,7 +261,7 @@ async fn lists_filter_by_organization_parent_and_direct_member(pool: PgPool) {
     assert_eq!(joined[0].id, child.id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn deleting_a_group_requires_force_when_it_has_dependents(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -298,7 +298,7 @@ async fn deleting_a_group_requires_force_when_it_has_dependents(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn deleting_a_user_only_removes_their_memberships(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -318,7 +318,7 @@ async fn deleting_a_user_only_removes_their_memberships(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn deleting_an_organization_is_gated_on_its_groups(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -339,7 +339,7 @@ async fn deleting_an_organization_is_gated_on_its_groups(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_tree_shows_nested_groups_below_the_organization(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;
@@ -356,7 +356,7 @@ async fn the_tree_shows_nested_groups_below_the_organization(pool: PgPool) {
     assert_eq!(tree.root.children[0].children[0].id, child.id.0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_acting_user_is_recorded_on_audit_events(pool: PgPool) {
     let store = Store::new(pool.clone());
     let org = organization(&pool, "org").await;

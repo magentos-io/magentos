@@ -39,6 +39,11 @@ pub use routes::{AppState, PATH_PREFIX, router};
 
 use crate::keys::{KeyError, KeyPolicy, KeyRing};
 
+/// The schema of the `magentos_identity` database, embedded at compile time.
+/// [`connect`] applies it, and tests apply it through
+/// `#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]`.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/identity");
+
 /// How often each replica checks whether a signing key is due.
 const ROTATION_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -74,9 +79,7 @@ pub async fn connect(database_url: &str) -> Result<PgPool, RunError> {
         .max_connections(10)
         .connect(database_url)
         .await?;
-    sqlx::migrate!("../../migrations/identity")
-        .run(&pool)
-        .await?;
+    MIGRATOR.run(&pool).await?;
     Ok(pool)
 }
 

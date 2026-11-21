@@ -156,7 +156,7 @@ fn worker(pool: &PgPool, behaviour: Behaviour) -> Worker {
     }))
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn two_workers_handle_every_row_exactly_once(pool: PgPool) {
     create_handled_table(&pool).await;
     for _ in 0..50 {
@@ -183,7 +183,7 @@ async fn two_workers_handle_every_row_exactly_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_retryable_failure_backs_off_then_dead_letters(pool: PgPool) {
     create_handled_table(&pool).await;
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
@@ -239,7 +239,7 @@ async fn a_retryable_failure_backs_off_then_dead_letters(pool: PgPool) {
     assert_eq!(worker.drain().await.unwrap(), DrainReport::default());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn waiting_looks_again_later_without_using_up_attempts(pool: PgPool) {
     create_handled_table(&pool).await;
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
@@ -272,7 +272,7 @@ async fn waiting_looks_again_later_without_using_up_attempts(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_permanent_failure_dead_letters_at_once(pool: PgPool) {
     create_handled_table(&pool).await;
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
@@ -294,7 +294,7 @@ async fn a_permanent_failure_dead_letters_at_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_row_whose_worker_died_is_redelivered_and_the_dead_worker_is_fenced_off(pool: PgPool) {
     create_handled_table(&pool).await;
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
@@ -333,7 +333,7 @@ async fn a_row_whose_worker_died_is_redelivered_and_the_dead_worker_is_fenced_of
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_row_that_keeps_losing_its_worker_is_dead_lettered_without_running(pool: PgPool) {
     create_handled_table(&pool).await;
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
@@ -354,7 +354,7 @@ async fn a_row_that_keeps_losing_its_worker_is_dead_lettered_without_running(poo
     assert!(row.last_error.unwrap().contains("claimed 4 times"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn other_destinations_and_unhandled_event_types_are_left_alone(pool: PgPool) {
     create_handled_table(&pool).await;
     let event_bus = queue(&pool, EVENT_TYPE, OutboxDestination::EventBus).await;
@@ -381,7 +381,7 @@ async fn other_destinations_and_unhandled_event_types_are_left_alone(pool: PgPoo
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_worker_of_every_event_handles_all_types_of_its_destination(pool: PgPool) {
     create_handled_table(&pool).await;
     let happened = queue(&pool, EVENT_TYPE, OutboxDestination::EventBus).await;
@@ -411,7 +411,7 @@ async fn a_worker_of_every_event_handles_all_types_of_its_destination(pool: PgPo
     assert_eq!(row(&pool, integration).await.attempts, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_worker_without_handlers_claims_nothing(pool: PgPool) {
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
     let worker = Worker::new(Store::new(pool.clone()), settings());
@@ -446,7 +446,7 @@ impl Handler for CreatesOrganization {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn handler_writes_are_attributed_to_the_worker(pool: PgPool) {
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
     let store = Store::new(pool.clone());
@@ -489,7 +489,7 @@ impl Handler for Blocking {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn shutdown_waits_for_the_handlers_in_flight(pool: PgPool) {
     let id = queue(&pool, EVENT_TYPE, OutboxDestination::Integration).await;
     let handler = Arc::new(Blocking {
@@ -518,7 +518,7 @@ async fn shutdown_waits_for_the_handlers_in_flight(pool: PgPool) {
     assert!(row(&pool, id).await.published);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_running_worker_picks_up_rows_queued_later(pool: PgPool) {
     create_handled_table(&pool).await;
     let worker = worker(&pool, Behaviour::Succeed);

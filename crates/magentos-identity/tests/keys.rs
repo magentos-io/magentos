@@ -80,7 +80,7 @@ fn claims() -> AccessClaims {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_first_load_creates_one_key_that_signs_and_is_published(pool: PgPool) {
     let ring = Arc::new(ring(&pool).await);
     ring.rotate().await.unwrap();
@@ -94,7 +94,7 @@ async fn the_first_load_creates_one_key_that_signs_and_is_published(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_secret_is_stored_only_sealed(pool: PgPool) {
     let ring = ring(&pool).await;
     let secret = ring.signing_key().await.secret_bytes();
@@ -107,7 +107,7 @@ async fn the_secret_is_stored_only_sealed(pool: PgPool) {
     assert!(!stored.windows(secret.len()).any(|window| window == secret));
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_successor_is_published_before_it_signs_and_the_old_key_retires_after_the_grace(
     pool: PgPool,
 ) {
@@ -134,7 +134,7 @@ async fn a_successor_is_published_before_it_signs_and_the_old_key_retires_after_
     assert_eq!(kids(&pool).await, [both[1].clone()]);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn replicas_rotating_together_create_one_key(pool: PgPool) {
     let first = ring(&pool).await;
     let second = ring(&pool).await;

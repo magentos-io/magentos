@@ -70,7 +70,7 @@ async fn let_the_interval_pass(pool: &PgPool) {
     .unwrap();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_device_code_is_stored_encrypted_and_read_back(pool: PgPool) {
     let store = store(pool.clone());
     let (id, _) = started(&store).await;
@@ -95,7 +95,7 @@ async fn the_device_code_is_stored_encrypted_and_read_back(pool: PgPool) {
     assert_eq!(pending.interval, 5);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_poll_inside_the_interval_is_not_let_through(pool: PgPool) {
     let store = store(pool.clone());
     let (id, _) = started(&store).await;
@@ -119,7 +119,7 @@ async fn a_poll_inside_the_interval_is_not_let_through(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn slowing_down_lengthens_the_interval_and_never_shortens_it(pool: PgPool) {
     let store = store(pool.clone());
     let (id, _) = started(&store).await;
@@ -139,7 +139,7 @@ async fn slowing_down_lengthens_the_interval_and_never_shortens_it(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn two_polls_that_both_got_a_token_make_one_connection(pool: PgPool) {
     let store = store(pool.clone());
     let (id, owner) = started(&store).await;
@@ -169,7 +169,7 @@ async fn two_polls_that_both_got_a_token_make_one_connection(pool: PgPool) {
     assert_eq!(secrets, 1, "only the connection's own credential remains");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_abandoned_authorization_leaves_nothing_behind(pool: PgPool) {
     let store = store(pool.clone());
     let (id, _) = started(&store).await;
@@ -189,7 +189,7 @@ async fn an_abandoned_authorization_leaves_nothing_behind(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn polling_does_not_grow_the_change_log(pool: PgPool) {
     let store = store(pool.clone());
     let (id, _) = started(&store).await;

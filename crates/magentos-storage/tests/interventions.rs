@@ -38,7 +38,7 @@ fn requeue(extra_attempts: u32) -> RequeueTaskRequest {
     RequeueTaskRequest { extra_attempts }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_failed_task_goes_back_to_the_queue_with_more_attempts(pool: PgPool) {
     let (store, task) = setup(&pool).await;
     set_task(&pool, task, "failed", 3).await;
@@ -61,7 +61,7 @@ async fn a_failed_task_goes_back_to_the_queue_with_more_attempts(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn only_a_stopped_task_can_be_requeued(pool: PgPool) {
     let (store, task) = setup(&pool).await;
 
@@ -72,7 +72,7 @@ async fn only_a_stopped_task_can_be_requeued(pool: PgPool) {
     assert!(matches!(ready, Err(StorageError::TaskNotRequeueable)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_report_counts_operator_interventions_against_merged_changes(pool: PgPool) {
     let (store, task) = setup(&pool).await;
     set_task(&pool, task, "blocked", 1).await;
@@ -130,7 +130,7 @@ async fn the_report_counts_operator_interventions_against_merged_changes(pool: P
     assert_eq!((today.interventions, today.integrated), (1, 1));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_dead_letter_is_listed_until_it_is_sent_back(pool: PgPool) {
     let store = Store::new(pool.clone());
     let event_id: i64 = sqlx::query_scalar(

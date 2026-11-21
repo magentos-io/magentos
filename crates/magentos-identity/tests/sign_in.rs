@@ -337,7 +337,7 @@ async fn account(pool: &PgPool, email: &str) -> (String, String) {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
@@ -445,7 +445,7 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
     assert_eq!(hidden, 0, "the change log keeps no session token hash");
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &["carol@example.com"]).await;
@@ -547,7 +547,7 @@ async fn only_invited_or_provisioned_people_sign_in(pool: PgPool) {
     assert!(refused(&back).contains("another identity"));
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn disabling_an_account_ends_its_sessions(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
@@ -582,7 +582,7 @@ async fn disabling_an_account_ends_its_sessions(pool: PgPool) {
     assert_eq!(query(&back, "error").as_deref(), Some("access_denied"));
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_sign_in_is_bound_to_its_client_and_its_nonce(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
@@ -686,7 +686,7 @@ async fn a_sign_in_is_bound_to_its_client_and_its_nonce(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn the_operator_token_turns_off_once_people_sign_in(pool: PgPool) {
     let provider = MockProvider::start().await;
     let exchange = || {
@@ -817,7 +817,7 @@ async fn poll(app: &Router, pool: &PgPool, device_code: &str) -> (StatusCode, Va
     (status, body)
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_device_signs_in_through_a_browser_elsewhere(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
@@ -922,7 +922,7 @@ async fn a_device_signs_in_through_a_browser_elsewhere(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_refused_device_sign_in_tells_the_device_why(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;
@@ -973,7 +973,7 @@ fn set_cookie(response: &axum::response::Response) -> (String, String) {
     (value, attributes.trim().to_owned())
 }
 
-#[sqlx::test(migrations = "../../migrations/identity")]
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
 async fn a_browser_keeps_its_session_in_an_http_only_cookie(pool: PgPool) {
     let provider = MockProvider::start().await;
     let app = service(&pool, &provider, &[]).await;

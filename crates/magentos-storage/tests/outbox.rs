@@ -70,7 +70,7 @@ async fn attempts(pool: &PgPool, id: Uuid) -> i32 {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_claim_takes_only_due_rows_of_its_destination_and_event_types(pool: PgPool) {
     let store = Store::new(pool.clone());
     let wanted = queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -100,7 +100,7 @@ async fn a_claim_takes_only_due_rows_of_its_destination_and_event_types(pool: Pg
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_claim_of_every_event_takes_all_types_of_its_destination_only(pool: PgPool) {
     let store = Store::new(pool.clone());
     let handled = queue(&pool, HANDLED, OutboxDestination::EventBus).await;
@@ -127,7 +127,7 @@ async fn a_claim_of_every_event_takes_all_types_of_its_destination_only(pool: Pg
     assert_eq!(attempts(&pool, integration).await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_claim_without_event_types_or_room_takes_nothing(pool: PgPool) {
     let store = Store::new(pool.clone());
     let id = queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -145,7 +145,7 @@ async fn a_claim_without_event_types_or_room_takes_nothing(pool: PgPool) {
     assert_eq!(attempts(&pool, id).await, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn concurrent_claims_never_share_a_row(pool: PgPool) {
     let store = Store::new(pool.clone());
     let mut queued = HashSet::new();
@@ -173,7 +173,7 @@ async fn race_four_claims(store: &Store) -> [Vec<OutboxDelivery>; 4] {
     [a, b, c, d]
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_lapsed_claim_is_redelivered_and_fenced_off(pool: PgPool) {
     let store = Store::new(pool.clone());
     queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -203,7 +203,7 @@ async fn a_lapsed_claim_is_redelivered_and_fenced_off(pool: PgPool) {
     assert!(published);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_lapsed_claim_cannot_settle_even_before_anyone_reclaims(pool: PgPool) {
     let store = Store::new(pool.clone());
     queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -222,7 +222,7 @@ async fn a_lapsed_claim_cannot_settle_even_before_anyone_reclaims(pool: PgPool) 
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_retry_records_the_error_and_the_next_attempt(pool: PgPool) {
     let store = Store::new(pool.clone());
     let id = queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -256,7 +256,7 @@ async fn a_retry_records_the_error_and_the_next_attempt(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn settled_rows_are_never_claimed_again(pool: PgPool) {
     let store = Store::new(pool.clone());
     queue(&pool, HANDLED, OutboxDestination::Integration).await;
@@ -277,7 +277,7 @@ async fn settled_rows_are_never_claimed_again(pool: PgPool) {
     assert_eq!(dead_letter, (true, Some("poison".to_owned())));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn identifiers_outside_the_io_magentos_namespace_are_refused(pool: PgPool) {
     let bare_event = sqlx::query(
         "INSERT INTO events (aggregate_type, aggregate_id, sequence, event_type, payload)
@@ -317,7 +317,7 @@ async fn identifiers_outside_the_io_magentos_namespace_are_refused(pool: PgPool)
 #[sqlx::test(migrations = false)]
 async fn the_namespace_migration_renames_legacy_identifiers(pool: PgPool) {
     const NAMESPACE_MIGRATION: i64 = 15;
-    let migrator = sqlx::migrate!("../../migrations");
+    let migrator = &magentos_storage::MIGRATOR;
     let legacy = Migrator {
         migrations: Cow::Owned(
             migrator

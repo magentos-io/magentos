@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-magentos-client = { path = "../magentos-client" }
-magentos-contracts = { path = "../magentos-contracts" }
+magentos-client.workspace = true
+magentos-contracts.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

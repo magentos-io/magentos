@@ -65,6 +65,20 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 wiremock = "0.6"
 
+# The workspace crates other crates depend on. Manifests take them from here,
+# so that a crate's folder is written once and moving it changes one line.
+magentos-api = { path = "crates/magentos-api" }
+magentos-auth-token = { path = "crates/magentos-auth-token" }
+magentos-client = { path = "crates/magentos-client" }
+magentos-contracts = { path = "crates/magentos-contracts" }
+magentos-domain = { path = "crates/magentos-domain" }
+magentos-ops = { path = "crates/magentos-ops" }
+magentos-providers = { path = "crates/magentos-providers" }
+magentos-runner = { path = "crates/magentos-runner" }
+magentos-storage = { path = "crates/magentos-storage" }
+magentos-tui = { path = "crates/magentos-tui" }
+magentos-worker = { path = "crates/magentos-worker" }
+
 # Lints every crate inherits with `[lints] workspace = true`, which the
 # architecture test in crates/xtask requires. Rules that only need a path are
 # in clippy.toml.

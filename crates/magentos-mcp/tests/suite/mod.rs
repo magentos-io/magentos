@@ -522,7 +522,7 @@ async fn read_response(response: reqwest::Response, id: i64) -> Value {
         .unwrap_or_else(|| panic!("no response to request {id}: {body:?}"))
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_tool_list_is_exactly_the_nine_agent_tools(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -552,7 +552,7 @@ async fn the_tool_list_is_exactly_the_nine_agent_tools(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn task_next_claims_a_task_then_says_to_wait_on_an_empty_queue(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -576,7 +576,7 @@ async fn task_next_claims_a_task_then_says_to_wait_on_an_empty_queue(pool: PgPoo
     assert!(empty["idempotency_key"].is_string());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn two_agents_racing_on_task_next_get_different_tasks(pool: PgPool) {
     let world = World::new(pool).await;
     let second = world.add_task("second").await;
@@ -602,7 +602,7 @@ async fn two_agents_racing_on_task_next_get_different_tasks(pool: PgPool) {
     assert_eq!(claimed, expected);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn claim_renew_and_release_succeed(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -641,7 +641,7 @@ async fn claim_renew_and_release_succeed(pool: PgPool) {
     assert!(!agent.stderr().await.contains(&world.token_a));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn two_agents_racing_to_claim_yield_exactly_one_lease(pool: PgPool) {
     let world = World::new(pool).await;
     let mut a = world.agent(&world.token_a).await;
@@ -661,7 +661,7 @@ async fn two_agents_racing_to_claim_yield_exactly_one_lease(pool: PgPool) {
     assert_eq!(loser.value["http_status"], 409);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_superseded_epoch_is_refused_as_stale(pool: PgPool) {
     let world = World::new(pool).await;
     let mut a = world.agent(&world.token_a).await;
@@ -686,7 +686,7 @@ async fn a_superseded_epoch_is_refused_as_stale(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_lost_answer_retried_with_its_key_returns_the_same_lease(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -711,7 +711,7 @@ async fn a_lost_answer_retried_with_its_key_returns_the_same_lease(pool: PgPool)
     assert_eq!(retried["idempotency_key"], "claim-1");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_fresh_key_after_release_claims_anew_instead_of_replaying(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -734,7 +734,7 @@ async fn a_fresh_key_after_release_claims_anew_instead_of_replaying(pool: PgPool
     assert_ne!(second["idempotency_key"], first["idempotency_key"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn change_list_finds_the_change_after_a_lost_proposal(pool: PgPool) {
     let world = World::new(pool).await;
     world.host_reports_the_result().await;
@@ -772,7 +772,7 @@ async fn change_list_finds_the_change_after_a_lost_proposal(pool: PgPool) {
     assert_eq!(read, changes[0]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn bad_arguments_are_validation_failures_without_calling_the_api(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -799,7 +799,7 @@ async fn bad_arguments_are_validation_failures_without_calling_the_api(pool: PgP
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn api_errors_keep_their_code(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -838,7 +838,7 @@ async fn task_state(agent: &mut Agent, task: &str) -> (String, Option<i64>) {
     )
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_epoch_sent_as_a_string_is_refused_naming_the_argument(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -872,7 +872,7 @@ async fn an_epoch_sent_as_a_string_is_refused_naming_the_argument(pool: PgPool) 
         .ok();
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_missing_epoch_is_reported_as_missing_and_the_lease_is_kept(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -899,7 +899,7 @@ async fn a_missing_epoch_is_reported_as_missing_and_the_lease_is_kept(pool: PgPo
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_smuggled_argument_is_named_and_its_value_never_echoed(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -926,7 +926,7 @@ async fn a_smuggled_argument_is_named_and_its_value_never_echoed(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_task_id_that_is_not_a_uuid_is_named_with_what_it_should_be(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -946,7 +946,7 @@ async fn a_task_id_that_is_not_a_uuid_is_named_with_what_it_should_be(pool: PgPo
     assert_eq!(refused.value["received"], "string \"the first task\"");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_proposal_before_a_claim_says_to_claim_first(pool: PgPool) {
     let world = World::new(pool).await;
     world.host_reports_the_result().await;
@@ -973,7 +973,7 @@ async fn a_proposal_before_a_claim_says_to_claim_first(pool: PgPool) {
     assert_eq!(listed["changes"].as_array().unwrap().len(), 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_new_key_after_an_uncertain_proposal_points_at_change_list(pool: PgPool) {
     let world = World::new(pool).await;
     world.host_reports_the_result().await;
@@ -1020,7 +1020,7 @@ async fn a_new_key_after_an_uncertain_proposal_points_at_change_list(pool: PgPoo
     assert_eq!(listed["changes"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_renewal_after_expiry_says_to_claim_again_and_the_next_step_works(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -1060,7 +1060,7 @@ async fn a_renewal_after_expiry_says_to_claim_again_and_the_next_step_works(pool
     assert_eq!(renewed["lease_epoch"], 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_stale_epoch_says_to_stop_and_look_for_other_work(pool: PgPool) {
     let world = World::new(pool).await;
     let mut a = world.agent(&world.token_a).await;
@@ -1082,7 +1082,7 @@ async fn a_stale_epoch_says_to_stop_and_look_for_other_work(pool: PgPool) {
     assert!(hint.contains("task_list"), "{hint}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn every_mutation_says_what_to_call_next(pool: PgPool) {
     let world = World::new(pool).await;
     world.host_reports_the_result().await;
@@ -1125,7 +1125,7 @@ async fn every_mutation_says_what_to_call_next(pool: PgPool) {
     assert_eq!(read["id"], change["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_release_points_at_the_ready_tasks(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -1148,7 +1148,7 @@ async fn a_release_points_at_the_ready_tasks(pool: PgPool) {
     assert_eq!(listed["tasks"][0]["id"], task);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_working_loop_is_served_as_instructions_and_as_a_prompt(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
@@ -1190,7 +1190,7 @@ async fn the_working_loop_is_served_as_instructions_and_as_a_prompt(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn the_tool_list_over_the_wire_fits_the_budget_and_has_no_output_schemas(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;

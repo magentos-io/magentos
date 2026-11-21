@@ -1,0 +1,24 @@
+[package]
+name = "magentos-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+magentos-client = { workspace = true, features = ["loopback"] }
+magentos-contracts.workspace = true
+magentos-domain.workspace = true
+magentos-ops.workspace = true
+ratatui.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

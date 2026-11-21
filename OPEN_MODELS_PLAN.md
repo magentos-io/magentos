@@ -33,10 +33,10 @@ code quality (required checks do that), fine-tuning, and a first-party agent har
    docs about MCP client setup (`docs/MCP.md`).
 2. **An agent is only a name.** `agents` has `id`, `project_id`, `name`, `created_at`,
    and `disabled_at` (`migrations/0014_agent_auth.sql`); `CreateAgentRequest` carries only
-   `name` (`crates/magentos-contracts/src/agents.rs`). Nothing records the harness or the
+   `name` (`crates/core/magentos-contracts/src/agents.rs`). Nothing records the harness or the
    model, so neither can be reported on today.
 3. **The lease cap is a constant: 300 s** (`MAX_LEASE_DURATION_SECONDS`,
-   `crates/magentos-storage/src/lib.rs:61`, applied in claim and in renew), and the MCP
+   `crates/server/magentos-storage/src/lib.rs:61`, applied in claim and in renew), and the MCP
    default is the same value. A local
    model that spends several minutes on one generation can miss a renewal: harnesses call
    tools only between model turns.
@@ -58,7 +58,7 @@ code quality (required checks do that), fine-tuning, and a first-party agent har
    both run. A new API route therefore needs a typed client method first; the CLI and the
    console add their screens on top. The `agents` CLI commands are not in the `magentos-ops`
    catalog yet (it holds release, delete, and tags).
-9. **`GET /v1/me` lists capabilities** (`crates/magentos-api/src/routes/v1/me.rs`, 11 today,
+9. **`GET /v1/me` lists capabilities** (`crates/server/magentos-api/src/routes/v1/me.rs`, 11 today,
    mirrored in `docs/API.md`). Agent management sits under `io.magentos.agent.manage`, so
    `PATCH /v1/agents/{agent_id}` needs no new capability. A new operator route that a
    console should offer does need one, and a test that the table and the route policy agree.
@@ -162,7 +162,7 @@ capability `io.magentos.agent.manage`) only when the console gets an agents scre
    follow it without re-reading the instructions.
 4. **MCP prompt `magentos_workflow`.** The working loop, served as a prompt for harnesses
    that support prompts. The server instructions keep the same text for those that don't.
-5. **Conformance transcripts.** Scripted MCP sessions (`crates/magentos-mcp/tests`) replay
+5. **Conformance transcripts.** Scripted MCP sessions (`crates/front-ends/magentos-mcp/tests`) replay
    the typical mistakes we expect from weaker models:
    - an epoch passed as a string;
    - a missing `lease_epoch`;

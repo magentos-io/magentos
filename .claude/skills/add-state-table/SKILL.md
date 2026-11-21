@@ -8,7 +8,7 @@ description: Write a PostgreSQL migration for Magentos that adds a state table o
 Every row change in Magentos is recorded in `change_log` by a database
 trigger, so nothing can bypass the log: not a cascade, not manual SQL. A new
 table without the trigger is a hole in the audit trail. The test
-`every_state_table_records_its_changes` (`crates/magentos-storage/tests/change_log.rs`)
+`every_state_table_records_its_changes` (`crates/server/magentos-storage/tests/change_log.rs`)
 fails until the trigger exists.
 
 ## The migration file
@@ -73,10 +73,11 @@ in the review. That is rare: the default is the trigger.
 - Events use `io.magentos.<aggregate>.<event>.v<n>`; the database rejects any
   other name.
 
-## Tests: `crates/magentos-storage/tests/`
+## Tests: `crates/server/magentos-storage/tests/`
 
-Each test runs in its own migrated database (`#[sqlx::test(migrations = "../../migrations")]`)
-and needs `DATABASE_URL` (see `docs/LOCAL_DEVELOPMENT.md`).
+Each test runs in its own migrated database
+(`#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]`, or `"crate::MIGRATOR"`
+inside `magentos-storage`) and needs `DATABASE_URL` (see `docs/LOCAL_DEVELOPMENT.md`).
 
 - The schema refuses invalid rows (one test per `CHECK`), as
   `the_schema_refuses_a_cap_outside_the_range` does.

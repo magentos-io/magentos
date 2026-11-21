@@ -190,7 +190,7 @@ Presets, used when no `[harness.<name>]` has the agent's harness name:
 
 `{{name}}` inserts a variable; an unknown one is refused when the
 configuration loads. The built-in template is
-[`default_prompt.md`](../crates/magentos-runner/src/default_prompt.md).
+[`default_prompt.md`](../crates/front-ends/magentos-runner/src/default_prompt.md).
 
 | Variable | Value |
 | --- | --- |
@@ -243,10 +243,10 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
 ## Code
 
-`crates/magentos-runner` is a front end on `magentos-client` and never touches
+`crates/front-ends/magentos-runner` is a front end on `magentos-client` and never touches
 the database. `config`, `presets`, `prompt`, `lease`, and `activity` are pure;
 `process`, `git`, `harness`, and `checks` start processes; `session` is the
 per-agent state machine and `supervisor` starts the sessions. The integration
-tests in `crates/magentos-runner/tests/session.rs` run sessions against a
+tests in `crates/front-ends/magentos-runner/tests/session.rs` run sessions against a
 wiremock API, a real Git repository with a bare `origin`, and a shell script as
 the harness.

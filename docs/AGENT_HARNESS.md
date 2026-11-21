@@ -50,12 +50,14 @@ magentos-mcp.exe`. Give the check its own build directory:
 | Rule | Enforced by |
 |---|---|
 | Writing transactions start with `Store::begin_change` | `clippy.toml` (`disallowed-methods` on `Pool::begin` and `begin` on connections); reads use `Store::begin_read`, which PostgreSQL keeps read-only |
-| Every state table has a `record_change` trigger | `every_state_table_records_its_changes` in `crates/magentos-storage/tests/change_log.rs` |
+| Every state table has a `record_change` trigger | `every_state_table_records_its_changes` in `crates/server/magentos-storage/tests/change_log.rs` |
 | Event types are in the `io.magentos` namespace | a database constraint (migration `0015`) |
-| Front ends never touch the database | `crates/xtask/tests/architecture.rs` |
-| Contracts and domain rules do no I/O | `crates/xtask/tests/architecture.rs` |
-| Only the server crates use `sqlx`; nothing depends on `magentos-api` | `crates/xtask/tests/architecture.rs` |
-| Every crate is in a layer and inherits the workspace lints | `crates/xtask/tests/architecture.rs` |
+| Front ends never touch the database | `xtask/tests/architecture.rs` |
+| Contracts and domain rules do no I/O | `xtask/tests/architecture.rs` |
+| Only the server crates use `sqlx`; nothing depends on `magentos-api` | `xtask/tests/architecture.rs` |
+| Every crate is in a layer and inherits the workspace lints | `xtask/tests/architecture.rs` |
+| Every crate sits in its layer's folder, `crates/<layer>/<package>/` | `xtask/tests/architecture.rs` |
+| Manifests take workspace crates from `[workspace.dependencies]`, never by `path` | `xtask/tests/architecture.rs` |
 | A lint suppression says why | `clippy::allow_attributes_without_reason` in `[workspace.lints]` |
 | No `unsafe`, `dbg!`, `todo!`, or `unimplemented!` | `[workspace.lints]` |
 | `web/src/gen` matches the Rust contracts | CI's drift check |
@@ -77,7 +79,7 @@ They need Node.js on the `PATH`.
   template in the message. The agent passes the message with `-m` instead.
 - *Asks the developer* before an edit to the verification layer: `clippy.toml`,
   the lint sections of any `Cargo.toml`, `.cargo/config.toml`, `.github/`,
-  `.claude/settings.json` and `.claude/hooks/`, `crates/xtask/`, and the web
+  `.claude/settings.json` and `.claude/hooks/`, `xtask/`, and the web
   console's `biome.json`, `tsconfig*.json`, and `vite.config.ts`.
 - *Asks the developer* before an edit adds a suppression: `#[allow]`,
   `#[expect]`, `#[ignore]`, `eslint-disable` or `biome-ignore`, `@ts-ignore`,

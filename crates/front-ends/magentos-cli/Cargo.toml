@@ -1,0 +1,35 @@
+[package]
+name = "magentos-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+keyring.workspace = true
+magentos-client = { workspace = true, features = ["loopback"] }
+magentos-contracts.workspace = true
+magentos-ops.workspace = true
+magentos-runner = { workspace = true, optional = true }
+magentos-tui = { workspace = true, optional = true }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml = { workspace = true, features = ["display"] }
+url.workspace = true
+uuid.workspace = true
+
+[features]
+# The operator console, `magentos tui`. Off by default, so agent hosts and
+# scripts build without a terminal UI.
+tui = ["dep:magentos-tui"]
+# The agent runner, `magentos run`. Off by default, so hosts that only run
+# the API or a single agent build without it.
+runner = ["dep:magentos-runner"]
+
+[lints]
+workspace = true

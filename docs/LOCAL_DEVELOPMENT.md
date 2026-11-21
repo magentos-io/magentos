@@ -353,7 +353,7 @@ routes.
 calls one tool over stdio, and fails if standard output carries anything but
 JSON-RPC.
 
-The `magentos-mcp` integration tests (`crates/magentos-mcp/tests/stdio.rs` and
+The `magentos-mcp` integration tests (`crates/front-ends/magentos-mcp/tests/stdio.rs` and
 `http.rs`) run the API in-process and drive the same scenarios over stdio (one
 server process per agent) and over HTTP (one server for all agents); like the
 other database tests, they need `DATABASE_URL`.

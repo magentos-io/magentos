@@ -1,21 +1,21 @@
 [workspace]
 members = [
-  "crates/magentos-api",
-  "crates/magentos-auth-token",
-  "crates/magentos-cli",
-  "crates/magentos-client",
-  "crates/magentos-contracts",
-  "crates/magentos-domain",
-  "crates/magentos-identity",
-  "crates/magentos-mcp",
-  "crates/magentos-ops",
-  "crates/magentos-providers",
-  "crates/magentos-runner",
-  "crates/magentos-shell",
-  "crates/magentos-storage",
-  "crates/magentos-tui",
-  "crates/magentos-worker",
-  "crates/xtask",
+  "crates/core/magentos-contracts",
+  "crates/core/magentos-domain",
+  "crates/server/magentos-api",
+  "crates/server/magentos-providers",
+  "crates/server/magentos-storage",
+  "crates/server/magentos-worker",
+  "crates/identity/magentos-auth-token",
+  "crates/identity/magentos-identity",
+  "crates/front-ends/magentos-cli",
+  "crates/front-ends/magentos-client",
+  "crates/front-ends/magentos-mcp",
+  "crates/front-ends/magentos-ops",
+  "crates/front-ends/magentos-runner",
+  "crates/front-ends/magentos-shell",
+  "crates/front-ends/magentos-tui",
+  "xtask",
 ]
 resolver = "3"
 
@@ -65,8 +65,22 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 wiremock = "0.6"
 
+# The workspace crates other crates depend on. Manifests take them from here,
+# so that a crate's folder is written once and moving it changes one line.
+magentos-api = { path = "crates/server/magentos-api" }
+magentos-auth-token = { path = "crates/identity/magentos-auth-token" }
+magentos-client = { path = "crates/front-ends/magentos-client" }
+magentos-contracts = { path = "crates/core/magentos-contracts" }
+magentos-domain = { path = "crates/core/magentos-domain" }
+magentos-ops = { path = "crates/front-ends/magentos-ops" }
+magentos-providers = { path = "crates/server/magentos-providers" }
+magentos-runner = { path = "crates/front-ends/magentos-runner" }
+magentos-storage = { path = "crates/server/magentos-storage" }
+magentos-tui = { path = "crates/front-ends/magentos-tui" }
+magentos-worker = { path = "crates/server/magentos-worker" }
+
 # Lints every crate inherits with `[lints] workspace = true`, which the
-# architecture test in crates/xtask requires. Rules that only need a path are
+# architecture test in xtask requires. Rules that only need a path are
 # in clippy.toml.
 [workspace.lints.rust]
 unsafe_code = "forbid"

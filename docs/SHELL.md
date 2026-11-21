@@ -7,7 +7,7 @@ container and what it prints comes back, over one WebSocket.
 
 It is a **service of its own**, `magentos-shell`, with its own image and
 release. The API and the console know nothing of it at build time; they share
-only the protocol in `crates/magentos-contracts/src/shell.rs`:
+only the protocol in `crates/core/magentos-contracts/src/shell.rs`:
 
 ```text
 browser ──/shell/ws──► console's origin (nginx in `web`, Vite in dev)
@@ -99,7 +99,7 @@ is `magentos-cli`: run it under that name, or link it as `magentos`.
    shell ends the program, hangs up its terminal, and deletes its home.
 
 The messages are `ShellClientMessage` and `ShellServerMessage` in
-`crates/magentos-contracts/src/shell.rs`, generated into `web/src/gen`.
+`crates/core/magentos-contracts/src/shell.rs`, generated into `web/src/gen`.
 Error codes: `UNAUTHORIZED`, `FORBIDDEN`, `TOO_MANY_SESSIONS`,
 `INVALID_MESSAGE`, `IDLE_TIMEOUT`, `API_UNAVAILABLE`, `SPAWN_FAILED`.
 
@@ -122,10 +122,10 @@ Error codes: `UNAUTHORIZED`, `FORBIDDEN`, `TOO_MANY_SESSIONS`,
 
 ## Code
 
-- `crates/magentos-shell`: the server (`authorize` asks the API, `pty` runs
+- `crates/front-ends/magentos-shell`: the server (`authorize` asks the API, `pty` runs
   the program, `session` relays the socket). A front end: it depends on
   `magentos-client` and `magentos-contracts`, never on the server crates.
-- `crates/magentos-api`: `MAGENTOS_SHELL_ENABLED`, read in `main.rs`, and
+- `crates/server/magentos-api`: `MAGENTOS_SHELL_ENABLED`, read in `main.rs`, and
   the capability in `routes/v1/me.rs`.
 - `docker/shell/Dockerfile`: the service's image, built apart from the
   others.

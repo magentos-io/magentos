@@ -262,4 +262,4 @@ direction dependencies take between them, and where a new file goes.
 | `web/src/api/` | The API client and error envelope, queries and their keys, the change log stream, the session, idempotency keys |
 | `web/src/domain/` | Pure helpers reading API data (status, formats, buckets, lease spans, descriptions), each with tests |
 | `web/src/gen/` | Generated from Rust; never edited |
-| `crates/magentos-api/src/console.rs` | Serves `web/dist` with the `console` feature |
+| `crates/server/magentos-api/src/console.rs` | Serves `web/dist` with the `console` feature |

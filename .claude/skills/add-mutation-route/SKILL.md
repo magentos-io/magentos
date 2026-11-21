@@ -11,12 +11,12 @@ it instead of acting twice. Agents are untrusted and their networks are
 unreliable, so this is not optional.
 
 Reference: commit `ccbcd6e` (`PATCH /v1/projects/{project_id}`), and the
-shape of `update_project` in `crates/magentos-storage/src/lib.rs`.
+shape of `update_project` in `crates/server/magentos-storage/src/lib.rs`.
 
 ## 1. Contract
 
 The request and response types, and the `validate_*` function, go in
-`crates/magentos-contracts`. Follow `.claude/skills/add-contract-field`.
+`crates/core/magentos-contracts`. Follow `.claude/skills/add-contract-field`.
 
 ## 2. Storage: the command
 
@@ -55,7 +55,7 @@ pub async fn update_thing(
 - Return `Executed { response, events }`. The stored response is what a replay
   returns, so put everything the caller needs in it.
 
-## 3. API handler: `crates/magentos-api/src/routes/v1/…`
+## 3. API handler: `crates/server/magentos-api/src/routes/v1/…`
 
 ```rust
 pub(crate) async fn handler(
@@ -76,7 +76,7 @@ pub(crate) async fn handler(
 - Register the route in `routes/v1/mod.rs`. Map new `StorageError` variants in
   `src/error.rs`.
 
-## 4. Authorization: `crates/magentos-api/src/auth.rs`
+## 4. Authorization: `crates/server/magentos-api/src/auth.rs`
 
 Every route is operator-only unless `agent_may_call` lists it. Add the route to
 the test `agents_reach_only_their_lease_and_change_routes`: in the agent list
@@ -85,7 +85,7 @@ route must check that the agent holds the lease (`lease_epoch`) or owns the
 resource. Runners are untrusted: never give them a repository-wide or
 protected-ref capability.
 
-## 5. Operations catalog: `crates/magentos-ops`
+## 5. Operations catalog: `crates/front-ends/magentos-ops`
 
 If an operator triggers the mutation from the CLI, the TUI, or the web console,
 add a `Spec` with:
@@ -99,7 +99,7 @@ Then run `cargo test -p magentos-ops` to regenerate `web/src/gen`, and commit it
 
 ## 6. Client and CLI
 
-- `crates/magentos-client/src/client.rs`: a method that ends with
+- `crates/front-ends/magentos-client/src/client.rs`: a method that ends with
   `self.keyed(request, key)`. Test it in `tests/calls.rs`.
 - CLI command: an `--idempotency-key` option, defaulting to
   `idempotency_key(args.idempotency_key, "<operation>")`, and the same
@@ -109,7 +109,7 @@ Then run `cargo test -p magentos-ops` to regenerate `web/src/gen`, and commit it
 
 ## 7. Tests
 
-- Storage (`crates/magentos-storage/tests/`): the effect, a replay with the same
+- Storage (`crates/server/magentos-storage/tests/`): the effect, a replay with the same
   key (same response, no second `change_log` row), the same key with other
   input (`IdempotencyKeyReused`), not found, and validation.
 - If the mutation takes a lease or competes for a row: a concurrency test, with

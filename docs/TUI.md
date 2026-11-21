@@ -267,7 +267,7 @@ If the stream stops for good, the header says so and `ctrl-r` follows it again.
 
 ## Code layout
 
-`crates/magentos-tui` has three layers:
+`crates/front-ends/magentos-tui` has three layers:
 
 - `core`: state, queries, the cache, the *needs you* rules, and
   `App::update(Msg) -> Vec<Effect>`. It does no I/O and has no terminal types,

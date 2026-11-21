@@ -77,8 +77,11 @@ function plan(files) {
   const web = files.filter((file) => file.startsWith("web/") && !file.startsWith("web/dist/"));
   const steps = [];
   if (rust.length > 0) {
-    const workspace = rust.some((file) => !file.startsWith("crates/"));
-    const crates = [...new Set(rust.filter((file) => file.startsWith("crates/")).map((file) => file.split("/")[1]))];
+    // A crate's folder is its package name: crates/<layer>/<package>/… or xtask/….
+    const packageOf = (file) =>
+      file.startsWith("crates/") ? file.split("/")[2] : file.startsWith("xtask/") ? "xtask" : undefined;
+    const workspace = rust.some((file) => packageOf(file) === undefined);
+    const crates = [...new Set(rust.map(packageOf).filter(Boolean))];
     steps.push(["cargo fmt --check", "cargo", ["fmt", "--check"]]);
     const select = workspace ? ["--workspace"] : crates.flatMap((name) => ["--package", name]);
     steps.push([`cargo clippy ${select.join(" ")}`, "cargo", ["clippy", ...select, "--all-targets", "--", "-D", "warnings"]]);

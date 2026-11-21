@@ -50,7 +50,7 @@ use uuid::Uuid;
 /// worker apply it at startup, and tests apply it through
 /// `#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]`, so that no crate
 /// spells out where `migrations/` lies relative to it.
-pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../../migrations");
 
 pub(crate) const TASK_LEASE_RESOURCE_TYPE: &str = "task";
 const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";

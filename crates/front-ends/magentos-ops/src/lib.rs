@@ -1165,7 +1165,7 @@ mod tests {
     #[test]
     fn export_catalog_for_the_web_console() {
         let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/gen/ops.ts");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web/src/gen/ops.ts");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, super::catalog_typescript()).unwrap();
     }

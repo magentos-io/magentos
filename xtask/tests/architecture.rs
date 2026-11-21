@@ -4,11 +4,16 @@
 //! Only normal and build dependencies count: a test may start the whole
 //! server, as the MCP end-to-end tests do.
 
-use std::{collections::BTreeMap, path::PathBuf, process::Command};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::Value;
 
-/// Every workspace crate, by layer. A new crate must be placed here.
+/// Every workspace crate, by layer. A new crate must be placed here, and in
+/// its layer's folder (see `LAYERS`).
 const FRONT_ENDS: [&str; 7] = [
     "magentos-cli",
     "magentos-client",
@@ -30,11 +35,24 @@ const SERVER: [&str; 4] = [
 const IDENTITY: [&str; 2] = ["magentos-auth-token", "magentos-identity"];
 const TOOLING: [&str; 1] = ["xtask"];
 
+/// Each layer with the folder, relative to the workspace root, that holds its
+/// crates, each in a folder named after its package, so the tree shows the
+/// layering these tests hold.
+const LAYERS: [(&str, &[&str]); 5] = [
+    ("crates/front-ends", &FRONT_ENDS),
+    ("crates/core", &CORE),
+    ("crates/server", &SERVER),
+    ("crates/identity", &IDENTITY),
+    ("", &TOOLING),
+];
+
 /// Crates that do I/O. The core is pure: contracts and domain rules run
 /// anywhere, front ends included.
 const IO: [&str; 5] = ["axum", "hyper", "reqwest", "sqlx", "tokio"];
 
 struct Workspace {
+    /// The folder of the root Cargo.toml.
+    root: PathBuf,
     /// Crate name to its normal and build dependencies.
     dependencies: BTreeMap<String, Vec<String>>,
     /// Crate name to its manifest path.
@@ -79,6 +97,7 @@ impl Workspace {
             dependencies.insert(name, names);
         }
         Self {
+            root: PathBuf::from(metadata["workspace_root"].as_str().unwrap()),
             dependencies,
             manifests,
         }
@@ -105,16 +124,56 @@ fn every_crate_has_a_layer() {
         .dependencies
         .keys()
         .filter(|name| {
-            ![&FRONT_ENDS[..], &CORE, &SERVER, &IDENTITY, &TOOLING]
+            !LAYERS
                 .iter()
-                .any(|layer| layer.contains(&name.as_str()))
+                .any(|(_, layer)| layer.contains(&name.as_str()))
         })
         .collect();
     assert!(
         unplaced.is_empty(),
-        "place {unplaced:?} in a layer of crates/xtask/tests/architecture.rs: \
+        "place {unplaced:?} in a layer of xtask/tests/architecture.rs: \
          a front end (talks to the REST API only), the core (pure contracts and \
          rules), the server (owns the database), or identity (owns its own)"
+    );
+}
+
+#[test]
+fn every_crate_lives_in_its_layer_folder() {
+    let workspace = Workspace::load();
+    let misplaced: Vec<String> = LAYERS
+        .iter()
+        .flat_map(|(folder, layer)| layer.iter().map(move |name| Path::new(folder).join(name)))
+        .filter(|expected| {
+            let name = expected.file_name().unwrap().to_str().unwrap();
+            workspace.manifests[name] != workspace.root.join(expected).join("Cargo.toml")
+        })
+        .map(|expected| expected.display().to_string())
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "move each crate to the folder of its layer, named after its package, \
+         so that the tree shows the layering: {misplaced:?}"
+    );
+}
+
+#[test]
+fn workspace_crates_are_declared_once() {
+    let workspace = Workspace::load();
+    let local: Vec<&String> = workspace
+        .manifests
+        .iter()
+        .filter(|(_, manifest)| {
+            std::fs::read_to_string(manifest)
+                .unwrap()
+                .contains("path = \"../")
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        local.is_empty(),
+        "take workspace crates with `<crate>.workspace = true`: their folders \
+         are written once, in [workspace.dependencies] of the root Cargo.toml. \
+         Fix {local:?}"
     );
 }
 

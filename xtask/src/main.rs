@@ -298,9 +298,8 @@ fn npm(args: &[&str]) -> Step {
 
 fn workspace_root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("crates/xtask sits two levels below the workspace root");
+        .parent()
+        .expect("xtask sits one level below the workspace root");
     PathBuf::from(upper_drive_letter(&root.to_string_lossy()))
 }
 
@@ -372,7 +371,7 @@ mod tests {
     fn keeps_a_clippy_error_with_its_location() {
         let output = "   Compiling magentos-api v0.1.0\n\
                       error: unused variable: `x`\n\
-                      \x20 --> crates/magentos-api/src/lib.rs:3:9\n\
+                      \x20 --> crates/server/magentos-api/src/lib.rs:3:9\n\
                       \x20  |\n\
                       3 |     let x = 1;\n\
                       \x20   Checking magentos-cli v0.1.0";

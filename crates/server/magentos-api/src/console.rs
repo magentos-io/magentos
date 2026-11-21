@@ -14,7 +14,7 @@ use axum::{
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
-#[folder = "../../web/dist"]
+#[folder = "../../../web/dist"]
 #[allow_missing = true]
 struct Assets;
 
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn a_built_console_is_found() {
         let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../web/dist/index.html")
+            .join("../../../web/dist/index.html")
             .exists();
 
         assert_eq!(Assets::get("index.html").is_some(), built);

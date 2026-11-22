@@ -19,7 +19,7 @@ Crates sit in `crates/<layer>/<package>/`, grouped by the layers whose dependenc
 
 - `magentos-api`: Axum REST API. It holds no credential: it accepts access tokens, has the identity service exchange any other bearer, and forwards `/identity/*` to it.
 - `magentos-storage`: PostgreSQL transactions and persistence.
-- `magentos-providers`: adapters for external providers behind registries: `TrackerAdapter` reads issues from trackers (GitHub today), `GitHostAdapter` inspects and acts on branches, pull requests, checks, and code (GitHub today). They hold no credentials of their own, normalize results to the contracts, perform network I/O, and must never run while a database transaction is open. Used by the API and the worker.
+- `magentos-providers`: adapters for external providers behind registries: `TrackerAdapter` reads issues from trackers (GitHub today), `GitHostAdapter` inspects and acts on branches, pull requests, checks, and code (GitHub today). They hold no credentials of their own, normalize results to the contracts, perform network I/O, and must never run while a database transaction is open. Used by the API and the worker. `SecretStore` keeps the values of scoped secrets (OpenBao today, see `docs/SECRETS.md`) and is the exception: it logs in with the deployment's own vault credentials, which the API's configuration hands it.
 - `magentos-worker`: outbox worker; runs handlers outside any transaction, as its own process or inside the API.
 
 ### `crates/identity`: the identity service, with its own database, and the token checks every service shares

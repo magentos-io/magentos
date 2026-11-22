@@ -1,6 +1,7 @@
 //! Adapters for external providers: issue trackers, which are read and
 //! normalized to the Magentos contracts, and Git hosts, whose branches, pull
-//! requests, and checks Magentos inspects and acts on.
+//! requests, and checks Magentos inspects and acts on; and the vault that
+//! keeps the values of scoped secrets.
 //!
 //! This crate performs network I/O and must never be called while a database
 //! transaction is open.
@@ -11,6 +12,8 @@ mod error;
 mod git_host;
 mod github;
 mod http;
+mod openbao;
+mod secrets;
 
 pub use adapter::{TrackerAdapter, TrackerRegistry};
 pub use context::TrackerContext;
@@ -23,3 +26,7 @@ pub use git_host::{
 };
 pub use github::GithubAdapter;
 pub use http::TrackerHttp;
+pub use openbao::{OpenBaoAuth, OpenBaoSettings, OpenBaoStore};
+#[cfg(feature = "testing")]
+pub use secrets::InMemorySecretStore;
+pub use secrets::{SecretStore, SecretStoreError, secret_path};

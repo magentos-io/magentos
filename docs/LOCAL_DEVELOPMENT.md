@@ -106,6 +106,17 @@ its own, the opt-in `shell` service; see [SHELL.md](SHELL.md):
 MAGENTOS_SHELL_ENABLED=true docker compose --profile shell up -d --build shell api
 ```
 
+### Scoped secrets
+
+OpenBao, which keeps the values of the secrets agents receive, is the opt-in
+`secrets` profile; see [SECRETS.md](SECRETS.md#local-stack):
+
+```bash
+echo "MAGENTOS_OPENBAO_SEAL_KEY=$(openssl rand -hex 32)" >> .env
+echo "MAGENTOS_SECRETS_BACKEND=openbao" >> .env
+docker compose --profile secrets up -d
+```
+
 ### Download the CLI
 
 The `downloader` service (`downloader` target of the `Dockerfile`,

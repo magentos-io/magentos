@@ -75,9 +75,10 @@ task ── repository ── project ── owner (organization or user)
 `GET /v1/tasks/{task_id}` returns this chain: the project, its owner, the
 repository, and the repository's `connection_id`. It identifies which
 connection serves the repository but never returns credential material.
-Nothing hands a stored credential to a runner yet; issuing scoped,
-short-lived runner credentials from a connection is planned with runner
-execution and is not part of the task manager.
+Nothing hands a connection's credential to a runner; issuing scoped,
+short-lived runner credentials from a connection is planned. Credentials a
+task's checks need, such as a test database URL, are
+[scoped secrets](SECRETS.md).
 
 A task can also mirror a ticket in an external tracker through
 `external_link`. The tracker connection follows the same rule as a repository

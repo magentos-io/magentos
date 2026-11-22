@@ -261,6 +261,19 @@ magentos tags set task <task-id> requires.lang=rust
 magentos tags set agent <agent-id> requires.lang=rust
 ```
 
+## Scoped secrets
+
+Secrets that agents receive as environment variables while they hold a task's lease; see [SECRETS.md](SECRETS.md). Values are written to the vault and never returned by the management routes, which list names, exposure, and version only. Without a secret store configured, every route below answers `404 SECRETS_DISABLED`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/{organizations,users,projects}/{id}/secrets` | List a scope's secrets, without values |
+| `PUT /v1/{organizations,users,projects}/{id}/secrets/{name}` | Set a secret from a `{"value": "...", "exposure": "checks"}` body |
+| `DELETE /v1/{organizations,users,projects}/{id}/secrets/{name}` | Delete a secret and every version of its value |
+| `GET /v1/tasks/{task_id}/secrets?lease_epoch=N` | The task's secrets with their values, for the agent holding that lease |
+
+Only administrators manage secrets (`io.magentos.secret.manage`); `PUT` and `DELETE` take an `Idempotency-Key`, and the request hash leaves the value out. `exposure` is `checks` (the default) or `harness`. Only an agent reads values (`io.magentos.task.secrets`), with the epoch of a live lease on the task: another epoch, a lapsed lease, or another agent gets `409`. It receives its project's secrets and its project owner's, the project's winning on a shared name. The response carries `Cache-Control: no-store`, takes no idempotency key so that no value is stored, and each read is recorded in the change log. An unreachable vault answers `503 SECRET_STORE_UNAVAILABLE`, which is retryable.
+
 ## Authentication
 
 Every `/v1` request carries a bearer token; `/healthz` and `/readyz` stay open.

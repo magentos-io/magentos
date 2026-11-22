@@ -238,6 +238,14 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
   accepts a push only to the branch of the lease the session holds (see
   [GIT_PROXY.md](GIT_PROXY.md)). The token reaches Git through the
   environment, only for the proxy's URL, with hooks and fsmonitor off.
+- The task's [scoped secrets](SECRETS.md) are fetched with the lease after
+  the worktree is ready and held in memory only. Every check gets them all;
+  the harness gets only those whose exposure is `harness`. Each process's
+  output is redacted line by line, so `harness.log`, `checks.log`, quoted
+  failures, and fix-round prompts show `[secret NAME]` instead of a value of
+  four characters or more. A secret replaces a variable of the same name from
+  this file or the harness profile, with a warning naming it. The checks run
+  code the model wrote, so give runners test credentials only.
 - Check results gate the proposal on this machine only. They are not evidence:
   the server trusts what its own verifiers reproduce.
 

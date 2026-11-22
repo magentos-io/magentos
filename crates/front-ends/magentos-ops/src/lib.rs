@@ -15,8 +15,9 @@ use magentos_contracts::{
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
     GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId,
     ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, capability,
+    ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SetSecretRequest,
+    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -80,6 +81,23 @@ pub const REMOVE_TAG: Spec = Spec {
     title: "Remove tag",
     capability: capability::TAG_WRITE,
     danger: Danger::Safe,
+    intervention: false,
+};
+/// Sets a secret of an organisation, a user, or a project, which the agents
+/// working on its tasks receive.
+pub const SET_SECRET: Spec = Spec {
+    id: "io.magentos.secret.set",
+    title: "Set secret",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes a secret and every version of its value.
+pub const DELETE_SECRET: Spec = Spec {
+    id: "io.magentos.secret.delete",
+    title: "Delete secret",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Destructive,
     intervention: false,
 };
 
@@ -210,7 +228,7 @@ pub const DELETE_RESOURCE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 19] = [
+pub const CATALOG: [&Spec; 21] = [
     &CREATE_TASK,
     &EDIT_TASK,
     &ADD_DEPENDENCY,
@@ -219,6 +237,8 @@ pub const CATALOG: [&Spec; 19] = [
     &DELETE_TASK,
     &SET_TAG,
     &REMOVE_TAG,
+    &SET_SECRET,
+    &DELETE_SECRET,
     &DISABLE_AGENT,
     &APPROVE_CHANGE,
     &REJECT_CHANGE,
@@ -255,6 +275,18 @@ pub enum Operation {
         resource: ResourceKind,
         id: Uuid,
         key: String,
+    },
+    /// Set a secret's value and exposure. The value shows in no output.
+    SetSecret {
+        scope: SecretScope,
+        name: SecretName,
+        value: SecretValue,
+        exposure: SecretExposure,
+    },
+    /// Delete a secret and every version of its value.
+    DeleteSecret {
+        scope: SecretScope,
+        name: SecretName,
     },
     /// Disable an agent and every token it holds.
     DisableAgent {
@@ -427,6 +459,8 @@ impl Operation {
             Self::DeleteTask { .. } => &DELETE_TASK,
             Self::SetTag { .. } => &SET_TAG,
             Self::RemoveTag { .. } => &REMOVE_TAG,
+            Self::SetSecret { .. } => &SET_SECRET,
+            Self::DeleteSecret { .. } => &DELETE_SECRET,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
             Self::ApproveChange { .. } => &APPROVE_CHANGE,
             Self::RejectChange { .. } => &REJECT_CHANGE,
@@ -642,7 +676,16 @@ impl Operation {
                 resource.aggregate_type(),
                 forced(*force)
             )),
-            Self::DeleteTask { .. } | Self::SetTag { .. } | Self::RemoveTag { .. } => None,
+            Self::DeleteSecret { scope, name } => Some(format!(
+                "magentos secrets delete {name} --{} {}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            )),
+            // The value would show in the command: it is read from a file.
+            Self::DeleteTask { .. }
+            | Self::SetTag { .. }
+            | Self::RemoveTag { .. }
+            | Self::SetSecret { .. } => None,
         }
     }
 
@@ -670,6 +713,19 @@ impl Operation {
                 id,
                 key: tag,
             } => json(api.remove_tag(*resource, *id, tag, key).await),
+            Self::SetSecret {
+                scope,
+                name,
+                value,
+                exposure,
+            } => {
+                let request = SetSecretRequest {
+                    value: value.0.clone(),
+                    exposure: *exposure,
+                };
+                json(api.set_secret(*scope, name, &request, key).await)
+            }
+            Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
             Self::ApproveChange { change_id, note } => {
                 let request = ReviewChangeRequest { note: note.clone() };
@@ -946,6 +1002,24 @@ impl fmt::Display for Operation {
                 "tag {} {id} with {key}={value}",
                 resource.aggregate_type()
             ),
+            Self::SetSecret {
+                scope,
+                name,
+                exposure,
+                ..
+            } => write!(
+                formatter,
+                "set secret {name} of {} {} for the {}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                exposure.as_str()
+            ),
+            Self::DeleteSecret { scope, name } => write!(
+                formatter,
+                "delete secret {name} of {} {}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
             Self::RemoveTag { resource, id, key } => write!(
                 formatter,
                 "remove tag {key} from {} {id}",
@@ -1068,6 +1142,23 @@ impl fmt::Display for Operation {
                 if *force { " and what it owns" } else { "" }
             ),
         }
+    }
+}
+
+/// A secret's value, which `Debug` never shows.
+#[derive(Clone, Eq, PartialEq)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    /// Wraps a value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("<redacted>")
     }
 }
 

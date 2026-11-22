@@ -9,22 +9,24 @@ use magentos_contracts::{
     CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DeleteResourceResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, GroupId,
-    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
+    DeviceAuthorizationResponse, GroupId, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
-    ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest, MoveReport,
-    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse,
+    ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
+    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest,
+    MoveReport, MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse,
     PollDeviceAuthorizationRequest, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
     ReleaseTaskRequest, RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId,
     RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, SetTagRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    ReviewChangeRequest, SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
+    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -1108,6 +1110,63 @@ impl ApiClient {
     ) -> Result<TagResponse, ApiError> {
         let request = self.http.delete(self.tag_route(resource, id, tag));
         self.keyed(request, key).await
+    }
+
+    /// `GET /v1/{organizations|users|projects}/{id}/secrets`: a scope's
+    /// secrets, without their values.
+    pub async fn list_secrets(&self, scope: SecretScope) -> Result<ListSecretsResponse, ApiError> {
+        let path = format!("{}/{}/secrets", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `PUT /v1/{organizations|users|projects}/{id}/secrets/{name}`: sets a
+    /// secret's value, which never comes back.
+    pub async fn set_secret(
+        &self,
+        scope: SecretScope,
+        name: &SecretName,
+        request: &SetSecretRequest,
+        key: &str,
+    ) -> Result<SecretResponse, ApiError> {
+        let request = self.http.put(self.secret_route(scope, name)).json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `DELETE /v1/{organizations|users|projects}/{id}/secrets/{name}`.
+    pub async fn delete_secret(
+        &self,
+        scope: SecretScope,
+        name: &SecretName,
+        key: &str,
+    ) -> Result<DeleteSecretResponse, ApiError> {
+        let request = self.http.delete(self.secret_route(scope, name));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/secrets?lease_epoch=`: the values of the
+    /// task's secrets, for the agent holding its lease.
+    pub async fn task_secrets(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+    ) -> Result<TaskSecretsResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.route(&format!("tasks/{}/secrets", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        self.send(request).await
+    }
+
+    fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
+        let mut url = self.route(&format!(
+            "{}/{}/secrets",
+            scope.resource().path(),
+            scope.id()
+        ));
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .push(name.as_str());
+        url
     }
 
     fn tag_route(&self, resource: ResourceKind, id: Uuid, tag: &str) -> Url {

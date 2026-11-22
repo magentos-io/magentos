@@ -16,6 +16,7 @@ mod integration;
 mod interventions;
 mod next;
 mod outbox;
+mod secrets;
 mod tags;
 mod tasks;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
@@ -40,6 +41,7 @@ use magentos_contracts::{
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
+pub use secrets::TaskSecretRef;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
@@ -2256,13 +2258,13 @@ async fn has_dependents(
 ) -> Result<bool, StorageError> {
     let query = match resource {
         ResourceKind::Organization => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
         }
         ResourceKind::User => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
         }
         ResourceKind::Project => {
-            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
         }
         ResourceKind::Repository => "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1)",
         ResourceKind::Connection => {
@@ -2350,6 +2352,10 @@ async fn remove_dependents(
                     "SELECT id FROM connections WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"
                 ),
             };
+            // The API deleted their values from the vault before this
+            // command (see `Store::secrets_under`).
+            sqlx::query(&format!("DELETE FROM secrets WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
+                .bind(id).execute(&mut **transaction).await?;
             sqlx::query(&format!("DELETE FROM oauth_authorizations WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
                 .bind(id).execute(&mut **transaction).await?;
             sqlx::query(&format!("UPDATE repositories SET connection_id=NULL WHERE connection_id IN ({connection_ids})"))
@@ -2753,6 +2759,12 @@ pub enum StorageError {
     /// The resource does not carry the requested tag.
     #[error("tag does not exist")]
     TagNotFound,
+    /// The scope holds no secret of that name.
+    #[error("secret does not exist")]
+    SecretNotFound,
+    /// A persisted secret violates the secret contract.
+    #[error("stored secret is invalid")]
+    InvalidSecret,
     /// The requested change log entry is absent.
     #[error("change log entry does not exist")]
     ChangeLogEntryNotFound,

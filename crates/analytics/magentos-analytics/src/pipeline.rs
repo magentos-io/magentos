@@ -11,6 +11,7 @@ use crate::{
     contract::{self, Upcaster},
     db,
     projection::{Projection, ProjectionError},
+    runtime,
 };
 
 /// Operation the change log attributes applied events to.
@@ -109,7 +110,7 @@ impl Pipeline {
             if !projection.reads(&event.event_type) {
                 continue;
             }
-            match projection.apply(&mut transaction, &event).await {
+            match runtime::project(&mut transaction, projection.as_ref(), &event).await {
                 Ok(()) => {}
                 Err(ProjectionError::Database(error)) => return Err(error.into()),
                 Err(ProjectionError::Payload(error)) => {

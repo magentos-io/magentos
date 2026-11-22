@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
-use magentos_analytics::{AnalyticsSettings, Pipeline, connect, projections, run, sources};
+use magentos_analytics::{
+    AnalyticsSettings, Pipeline, connect, projections, run, runtime, sources,
+};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
@@ -24,8 +26,9 @@ async fn main() -> ExitCode {
     match arguments.as_slice() {
         [] => {}
         [command] if command == "backfill" => return backfill(&settings).await,
+        [command, name] if command == "rebuild" => return rebuild(&settings, name).await,
         _ => {
-            tracing::error!("usage: magentos-analytics [backfill]");
+            tracing::error!("usage: magentos-analytics [backfill | rebuild <projection>]");
             return ExitCode::FAILURE;
         }
     }
@@ -71,6 +74,40 @@ async fn backfill(settings: &AnalyticsSettings) -> ExitCode {
         }
         Err(error) => {
             tracing::error!("the backfill stopped; run it again to resume: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Deletes the facts of the projection `name` and replays every recorded
+/// event into it, then exits. Queries read the old facts until it is done.
+async fn rebuild(settings: &AnalyticsSettings, name: &str) -> ExitCode {
+    let projections = projections();
+    let Some(projection) = projections
+        .iter()
+        .find(|projection| projection.name() == name)
+    else {
+        let known: Vec<&str> = projections
+            .iter()
+            .map(|projection| projection.name())
+            .collect();
+        tracing::error!(?known, "no projection is named {name}");
+        return ExitCode::FAILURE;
+    };
+    let pool = match connect(&settings.database_url).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            tracing::error!("opening the analytics database failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime::rebuild(&pool, projection.as_ref()).await {
+        Ok(replayed) => {
+            tracing::info!(replayed, "rebuilt {name}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            tracing::error!("rebuilding {name} failed: {error}");
             ExitCode::FAILURE
         }
     }

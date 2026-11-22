@@ -73,6 +73,48 @@ makes the bus deliver it again.
   the environment and the service keeps no copy. The backfill resumes where it
   stopped, and overlaps safely with the bus.
 
+## Facts
+
+Projections (`magentos_analytics::projections`) turn events into tables of
+facts and the dimensions they are cut by. Queries read two views that
+resolve every dimension:
+
+| View | One row per | Holds |
+|---|---|---|
+| `attempts` | lease of a task, from its claim to its first ending | agent, harness, model, project, repository, `outcome` (`released`, `expired`, `integrated`, `not_integrated`), `duration_seconds` |
+| `changes` | proposed change | when it was proposed, validated, approved, and ended; its latest `status`; `integration_seconds` |
+
+Dimensions keep identifiers, names, and links only, never titles,
+descriptions, or URLs. An agent's profile keeps its history
+(`dim_agent_history`), so an attempt is cut by the harness and model in force
+when it ran.
+
+### Writing a projection
+
+A projection implements `Projection`: the event types it `reads`, how it
+`apply`s one inside the transaction that records it, and how it `reset`s
+its tables. Add it to `projections::all()` and its tables in a new migration.
+
+- **Order does not matter.** Events are redelivered and arrive out of order,
+  so a projection upserts by key and keeps, per field, the value of the
+  latest event time (or the first, for an ending). The tests apply a whole
+  lifecycle in shuffled orders, with repeats, and expect the same facts.
+- A projection that cannot work that way says `ordered() == true`: it then
+  gets each aggregate's events in `sequence` order, and an early event waits
+  in `raw_events` until the gap is filled.
+- **Bumping `version()`** rebuilds it at the next start. Rebuild one by hand
+  with `magentos-analytics rebuild <name>`. A rebuild runs in one
+  transaction: queries keep reading the old facts until it commits, and new
+  events wait.
+
+### Erasure
+
+When a resource is deleted (`io.magentos.resource.deleted.v1`), its
+identifier is replaced everywhere (recorded events, facts, dimensions) by a
+random one, and the names and text its own events carried are dropped.
+Counts and durations stay true and its facts still group together, but
+nothing leads back to it. A rebuild does not undo an erasure.
+
 ## Who reads what
 
 Callers present the identity service's access tokens, or a credential it

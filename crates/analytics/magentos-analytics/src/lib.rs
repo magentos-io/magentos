@@ -14,7 +14,9 @@ mod error;
 pub mod freshness;
 pub mod pipeline;
 pub mod projection;
+pub mod projections;
 mod routes;
+pub mod runtime;
 pub mod sources;
 
 use std::sync::Arc;
@@ -52,6 +54,9 @@ pub enum RunError {
     /// The identity service's URL cannot be used.
     #[error("identity service URL: {0}")]
     IdentityUrl(#[from] url::ParseError),
+    /// A projection could not be rebuilt.
+    #[error("projections: {0}")]
+    Projection(#[from] projection::ProjectionError),
     /// The HTTP server failed.
     #[error("server: {0}")]
     Io(#[from] std::io::Error),
@@ -79,6 +84,10 @@ pub async fn run(
 ) -> Result<(), RunError> {
     let pool = connect(&settings.database_url).await?;
     let pipeline = Pipeline::new(pool.clone(), projections());
+    let rebuilt = runtime::prepare(&pool, pipeline.projections()).await?;
+    if !rebuilt.is_empty() {
+        tracing::info!(?rebuilt, "rebuilt projections whose version changed");
+    }
     let ingestion = match settings.events.clone() {
         Some(events) => Some(tokio::spawn(sources::nats::consume(
             pipeline,
@@ -114,5 +123,5 @@ pub async fn run(
 
 /// Every projection the service runs.
 pub fn projections() -> Vec<Arc<dyn Projection>> {
-    Vec::new()
+    projections::all()
 }

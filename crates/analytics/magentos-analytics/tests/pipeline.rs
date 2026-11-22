@@ -143,3 +143,85 @@ async fn a_message_that_is_not_a_cloud_event_is_acknowledged_and_kept(pool: PgPo
     assert_eq!(count(&pool, "SELECT count(*) FROM dead_events").await, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM counted").await, 1);
 }
+
+/// Records the order in which it sees each aggregate's events.
+struct InOrder;
+
+#[async_trait]
+impl Projection for InOrder {
+    fn name(&self) -> &'static str {
+        "in-order"
+    }
+
+    fn version(&self) -> i32 {
+        1
+    }
+
+    fn reads(&self, event_type: &str) -> bool {
+        event_type == "io.magentos.test.step.v1"
+    }
+
+    fn ordered(&self) -> bool {
+        true
+    }
+
+    async fn apply(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        event: &EventEnvelope,
+    ) -> Result<(), ProjectionError> {
+        sqlx::query("INSERT INTO seen (sequence) VALUES ($1)")
+            .bind(event.sequence)
+            .execute(&mut **transaction)
+            .await?;
+        Ok(())
+    }
+
+    async fn reset(&self, transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM seen")
+            .execute(&mut **transaction)
+            .await
+            .map(|_| ())
+    }
+}
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn an_ordered_projection_waits_for_the_gap_to_fill(pool: PgPool) {
+    sqlx::query(
+        "CREATE TABLE seen (position BIGINT GENERATED ALWAYS AS IDENTITY, sequence BIGINT)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let pipeline = Pipeline::new(pool.clone(), vec![Arc::new(InOrder)]);
+    let aggregate = Uuid::new_v4();
+    let step = |sequence: i64| {
+        EventEnvelope::new(
+            sequence,
+            "io.magentos.test.step.v1",
+            "test",
+            aggregate,
+            sequence,
+            Utc::now(),
+            json!({}),
+        )
+    };
+    let seen = || async {
+        sqlx::query_scalar::<_, i64>("SELECT sequence FROM seen ORDER BY position")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+
+    for sequence in [3, 2] {
+        pipeline
+            .apply(step(sequence), Trust::Observed)
+            .await
+            .unwrap();
+    }
+    assert!(seen().await.is_empty(), "the first event has not arrived");
+
+    pipeline.apply(step(1), Trust::Observed).await.unwrap();
+    pipeline.apply(step(4), Trust::Observed).await.unwrap();
+    assert_eq!(seen().await, [1, 2, 3, 4]);
+}

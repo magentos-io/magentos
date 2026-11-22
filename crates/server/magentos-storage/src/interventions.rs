@@ -5,7 +5,8 @@
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use magentos_contracts::{
     DeadLetterResponse, InterventionCount, InterventionDay, InterventionReportResponse, Mrn,
-    RequeueTaskRequest, TaskId, TaskResponse, UserId, validate_requeue_task,
+    RequeueCause, RequeueTaskRequest, TASK_REQUEUED, TaskId, TaskRequeued, TaskResponse, UserId,
+    validate_requeue_task,
 };
 use magentos_domain::TaskStatus;
 use sqlx::FromRow;
@@ -112,17 +113,16 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "io.magentos.task.requeued.v1",
-                    &Audited::new(
-                        actor,
-                        &serde_json::json!({
-                            "task_id": task_id,
-                            "from": task.status.as_str(),
-                            "attempts": response.attempts,
-                            "max_attempts": response.max_attempts,
-                            "requeued_by": "operator",
-                        }),
-                    ),
+                    TASK_REQUEUED,
+                    &TaskRequeued {
+                        task_id,
+                        cause: RequeueCause::Operator {
+                            actor,
+                            from: task.status.as_str().to_owned(),
+                            attempts: response.attempts,
+                            max_attempts: response.max_attempts,
+                        },
+                    },
                 )?;
                 Ok(Executed {
                     response,

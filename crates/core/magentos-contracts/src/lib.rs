@@ -23,6 +23,7 @@ mod session;
 mod shell;
 mod sign_in;
 mod tags;
+mod task_events;
 mod tasks;
 mod tracker;
 
@@ -42,6 +43,7 @@ pub use session::*;
 pub use shell::*;
 pub use sign_in::*;
 pub use tags::*;
+pub use task_events::*;
 pub use tasks::*;
 pub use tracker::{
     DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,

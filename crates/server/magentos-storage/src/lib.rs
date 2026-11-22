@@ -31,13 +31,14 @@ use magentos_contracts::{
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
     DeleteResourceResponse, EventEnvelope, LeaseResponse, OAuthClient, OrganizationId,
-    OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest,
+    OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, ReleasedBy,
     RenewTaskRequest, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
     ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagSelector, TaskCursor,
-    TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskListItem, TaskRepositoryResponse,
-    TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before, validate_create_task,
-    validate_update_project,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TASK_CLAIMED, TASK_LEASE_RENEWED,
+    TASK_RELEASED, TagSelector, TaskClaimed, TaskCursor, TaskDetailResponse,
+    TaskExternalLinkResponse, TaskId, TaskLeaseRenewed, TaskListItem, TaskReleased,
+    TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
+    validate_create_task, validate_update_project,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -1674,13 +1675,13 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "io.magentos.task.lease_renewed.v1",
-                    &serde_json::json!({
-                        "task_id": task_id,
-                        "agent_id": agent.agent_id,
-                        "lease_epoch": lease.epoch,
-                        "expires_at": expires_at,
-                    }),
+                    TASK_LEASE_RENEWED,
+                    &TaskLeaseRenewed {
+                        task_id,
+                        agent_id: agent.agent_id,
+                        lease_epoch: lease.epoch,
+                        expires_at,
+                    },
                 )?;
                 Ok(Executed {
                     response,
@@ -1781,13 +1782,17 @@ impl Store {
                 let event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "io.magentos.task.released.v1",
-                    &serde_json::json!({
-                        "task_id": task_id,
-                        "agent_id": lease.holder_id,
-                        "lease_epoch": lease.epoch,
-                        "released_by": if agent.is_some() { "agent" } else { "operator" },
-                    }),
+                    TASK_RELEASED,
+                    &TaskReleased {
+                        task_id,
+                        agent_id: AgentId(lease.holder_id),
+                        lease_epoch: lease.epoch,
+                        released_by: if agent.is_some() {
+                            ReleasedBy::Agent
+                        } else {
+                            ReleasedBy::Operator
+                        },
+                    },
                 )?;
                 Ok(Executed {
                     response,
@@ -2456,6 +2461,7 @@ async fn database_now(
 
 /// A task row locked for the rest of the transaction.
 struct LockedTask {
+    repository_id: Uuid,
     status: TaskStatus,
     base_sha: String,
     attempts: i32,
@@ -2550,15 +2556,18 @@ pub(crate) async fn claim_locked(
     let event = NewEvent::new(
         "task",
         task_id.0,
-        "io.magentos.task.claimed.v1",
-        &serde_json::json!({
-            "task_id": task_id,
-            "agent_id": agent.agent_id,
-            "harness": holder_harness,
-            "model": holder_model,
-            "lease_epoch": epoch,
-            "expires_at": expires_at,
-        }),
+        TASK_CLAIMED,
+        &TaskClaimed {
+            task_id,
+            agent_id: agent.agent_id,
+            harness: holder_harness,
+            model: holder_model,
+            lease_epoch: epoch,
+            expires_at,
+            repository_id: Some(RepositoryId(task.repository_id)),
+            project_id: Some(agent.project_id),
+            attempt: u32::try_from(task.attempts + 1).ok(),
+        },
     )?;
     Ok((response, event))
 }
@@ -2596,7 +2605,8 @@ async fn lock_task(
     task_id: TaskId,
 ) -> Result<LockedTask, StorageError> {
     let row = sqlx::query(
-        "SELECT status, base_sha, attempts, max_attempts FROM tasks WHERE id = $1 FOR UPDATE",
+        "SELECT repository_id, status, base_sha, attempts, max_attempts FROM tasks
+         WHERE id = $1 FOR UPDATE",
     )
     .bind(task_id.0)
     .fetch_optional(&mut **transaction)
@@ -2606,6 +2616,7 @@ async fn lock_task(
     let status = TaskStatus::parse(&row.get::<String, _>("status"))
         .map_err(|error| StorageError::InvalidTaskState(error.to_string()))?;
     Ok(LockedTask {
+        repository_id: row.get("repository_id"),
         status,
         base_sha: row.get("base_sha"),
         attempts: row.get("attempts"),

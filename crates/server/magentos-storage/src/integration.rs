@@ -10,8 +10,9 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     ChangeCheckResponse, ChangeId, ChangeIntegrationResponse, ChangeResponse, ChangeReviewResponse,
-    ConnectionId, ProjectId, PullRequestResponse, RepositoryId, RepositoryResponse,
-    ReviewChangeRequest, TaskId, UpdateRepositoryRequest, UserId, validate_review_change,
+    ConnectionId, ProjectId, PullRequestResponse, RepositoryId, RepositoryResponse, RequeueCause,
+    ReviewChangeRequest, TASK_COMPLETED, TASK_FAILED, TASK_REQUEUED, TaskChangeEnded, TaskId,
+    TaskRequeued, UpdateRepositoryRequest, UserId, validate_review_change,
     validate_update_repository,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
@@ -732,22 +733,35 @@ async fn finish(
         .bind(next.as_str())
         .execute(&mut **transaction)
         .await?;
-    let event_type = match next {
-        TaskStatus::Completed => "io.magentos.task.completed.v1",
-        TaskStatus::Ready => "io.magentos.task.requeued.v1",
-        _ => "io.magentos.task.failed.v1",
+    let lease_epoch: i64 = sqlx::query_scalar("SELECT lease_epoch FROM changes WHERE id = $1")
+        .bind(change_id.0)
+        .fetch_one(&mut **transaction)
+        .await?;
+    let ended = TaskChangeEnded {
+        change_id,
+        task_id,
+        status: next.as_str().to_owned(),
+        reason,
+        lease_epoch: Some(lease_epoch),
     };
-    let event = NewEvent::new(
-        "task",
-        task_id.0,
-        event_type,
-        &ChangeMoved {
-            change_id,
-            task_id,
-            status: next.as_str(),
-            reason: reason.as_deref(),
-        },
-    )?;
+    let event = match next {
+        TaskStatus::Completed => NewEvent::new("task", task_id.0, TASK_COMPLETED, &ended)?,
+        TaskStatus::Ready => NewEvent::new(
+            "task",
+            task_id.0,
+            TASK_REQUEUED,
+            &TaskRequeued {
+                task_id,
+                cause: RequeueCause::Change {
+                    change_id,
+                    status: ended.status,
+                    reason: ended.reason,
+                    lease_epoch: ended.lease_epoch,
+                },
+            },
+        )?,
+        _ => NewEvent::new("task", task_id.0, TASK_FAILED, &ended)?,
+    };
     append_event(transaction, &event).await?;
     Ok(())
 }

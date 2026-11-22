@@ -89,7 +89,9 @@ impl Store {
                 // A lease left over from the last attempt must not hold the
                 // task back: the next claim starts a new epoch.
                 sqlx::query(
-                    "UPDATE leases SET expires_at = LEAST(expires_at, now())
+                    "UPDATE leases SET expires_at = LEAST(expires_at, now()),
+                         ended_at = COALESCE(ended_at, now()),
+                         ending = COALESCE(ending, 'requeued')
                      WHERE resource_type = $1 AND resource_id = $2",
                 )
                 .bind(TASK_LEASE_RESOURCE_TYPE)

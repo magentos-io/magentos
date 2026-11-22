@@ -14,6 +14,7 @@ mod dependencies;
 mod groups;
 mod integration;
 mod interventions;
+mod leases;
 mod next;
 mod outbox;
 mod secrets;
@@ -22,7 +23,7 @@ mod tasks;
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
-use command::{Audited, Executed, NewEvent, request_hash};
+use command::{Audited, Executed, NewEvent, append_event, request_hash};
 pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
@@ -34,11 +35,11 @@ use magentos_contracts::{
     OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, ReleasedBy,
     RenewTaskRequest, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
     ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TASK_CLAIMED, TASK_LEASE_RENEWED,
-    TASK_RELEASED, TagSelector, TaskClaimed, TaskCursor, TaskDetailResponse,
-    TaskExternalLinkResponse, TaskId, TaskLeaseRenewed, TaskListItem, TaskReleased,
-    TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse, renew_before,
-    validate_create_task, validate_update_project,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TASK_CLAIMED, TASK_LEASE_EXPIRED,
+    TASK_LEASE_RENEWED, TASK_RELEASED, TagSelector, TaskClaimed, TaskCursor, TaskDetailResponse,
+    TaskExternalLinkResponse, TaskId, TaskLeaseExpired, TaskLeaseRenewed, TaskListItem,
+    TaskReleased, TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse,
+    renew_before, validate_create_task, validate_update_project,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -1759,7 +1760,9 @@ impl Store {
                 }
 
                 sqlx::query(
-                    "UPDATE leases SET expires_at = LEAST(expires_at, $3)
+                    "UPDATE leases SET expires_at = LEAST(expires_at, $3),
+                         ended_at = COALESCE(ended_at, $3),
+                         ending = COALESCE(ending, 'released')
                      WHERE resource_type = $1 AND resource_id = $2",
                 )
                 .bind(TASK_LEASE_RESOURCE_TYPE)
@@ -2503,6 +2506,14 @@ pub(crate) async fn claim_locked(
         return Err(StorageError::RetryBudgetExhausted);
     }
 
+    // A holder that stopped renewing ended its attempt by lapsing; record it
+    // before the next attempt starts, unless the sweep already did.
+    if let Some(lease) = current_lease.as_ref()
+        && task.status.can_renew()
+    {
+        record_lapse(transaction, task_id, lease).await?;
+    }
+
     let epoch = current_lease.map_or(1, |lease| lease.epoch + 1);
     let max_lease_seconds = project_lease_cap(transaction, agent.project_id).await?;
     let lease_seconds = granted_lease_seconds(requested_lease_seconds, max_lease_seconds);
@@ -2523,7 +2534,9 @@ pub(crate) async fn claim_locked(
                  expires_at = EXCLUDED.expires_at,
                  holder_harness = EXCLUDED.holder_harness,
                  holder_model = EXCLUDED.holder_model,
-                 renewed_at = EXCLUDED.renewed_at
+                 renewed_at = EXCLUDED.renewed_at,
+                 ended_at = NULL,
+                 ending = NULL
              RETURNING holder_harness, holder_model",
     )
     .bind(TASK_LEASE_RESOURCE_TYPE)
@@ -2570,6 +2583,44 @@ pub(crate) async fn claim_locked(
         },
     )?;
     Ok((response, event))
+}
+
+/// Records that `lease` of `task_id` lapsed, unless its end is already
+/// recorded or it has not lapsed yet; returns whether it recorded it.
+///
+/// The caller holds the task's lock, as every lease change does.
+async fn record_lapse(
+    transaction: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    lease: &LeaseRow,
+) -> Result<bool, StorageError> {
+    let lapsed = sqlx::query(
+        "UPDATE leases SET ended_at = expires_at, ending = 'expired'
+         WHERE resource_type = $1 AND resource_id = $2 AND epoch = $3
+           AND ended_at IS NULL AND expires_at <= now()",
+    )
+    .bind(TASK_LEASE_RESOURCE_TYPE)
+    .bind(task_id.0)
+    .bind(lease.epoch)
+    .execute(&mut **transaction)
+    .await?
+    .rows_affected()
+        == 1;
+    if lapsed {
+        let event = NewEvent::new(
+            "task",
+            task_id.0,
+            TASK_LEASE_EXPIRED,
+            &TaskLeaseExpired {
+                task_id,
+                agent_id: AgentId(lease.holder_id),
+                lease_epoch: lease.epoch,
+                expired_at: lease.expires_at,
+            },
+        )?;
+        append_event(transaction, &event).await?;
+    }
+    Ok(lapsed)
 }
 
 /// Refuses a task outside `project_id` as if it did not exist, so an agent

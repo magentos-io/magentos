@@ -7,9 +7,10 @@
 //! removing or changing one needs a new event version.
 //!
 //! Together they describe every attempt: an attempt is opened by
-//! [`TaskClaimed`] and closed by exactly one of [`TaskReleased`],
-//! [`TaskLeaseExpired`], or [`TaskChangeEnded`] (after a
-//! [`TaskChangeProposed`]), all naming the same `lease_epoch`.
+//! [`TaskClaimed`] and closed by [`TaskReleased`], [`TaskLeaseExpired`], or
+//! the end of its change ([`TaskChangeEnded`], or [`TaskRequeued`] by a
+//! change), all naming the same `lease_epoch`. A holder may still release a
+//! lease that lapsed, so two may close one attempt: the first one counts.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

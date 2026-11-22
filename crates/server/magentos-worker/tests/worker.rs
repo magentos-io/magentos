@@ -34,6 +34,7 @@ fn settings() -> WorkerSettings {
             max_delay: Duration::from_secs(600),
             max_attempts: MAX_ATTEMPTS,
         },
+        lease_sweep_interval: Duration::from_secs(30),
     }
 }
 

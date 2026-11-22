@@ -903,6 +903,16 @@ Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
 `io.magentos.task.released.v1`.
 
+A lease that lapses, because its holder stopped renewing before it released or
+proposed, is recorded once as `io.magentos.task.lease_expired.v1`: by the claim
+that takes the task over, or within `MAGENTOS_WORKER_LEASE_SWEEP_SECONDS` by
+the worker, whichever comes first. Every attempt thus opens with `claimed` and
+closes with `released`, `lease_expired`, or the end of its change
+(`completed`, `failed`, or `requeued` with `requeued_by: "change"`), all
+naming its `lease_epoch`; when two close one attempt (a holder may still
+release a lease that lapsed), the first one counts. The payloads of these
+events are typed in `magentos_contracts::task_events`.
+
 ### Choosing the next task
 
 `POST /v1/tasks/next` lets the server pick: in one transaction it chooses the

@@ -92,6 +92,12 @@ impl TaskStatus {
         matches!(self, Self::Claimed | Self::Running)
     }
 
+    /// Returns every status for which [`TaskStatus::can_renew`] holds: those in
+    /// which a lease is held, and an attempt ends if it lapses.
+    pub fn held() -> &'static [Self] {
+        &[Self::Claimed, Self::Running]
+    }
+
     /// Returns whether the holder of a lease can give the task back.
     ///
     /// Releasing returns the task to [`TaskStatus::Ready`].
@@ -455,6 +461,11 @@ mod tests {
             assert_eq!(
                 TaskStatus::claimable().contains(&status),
                 status.can_claim(),
+                "{status:?}"
+            );
+            assert_eq!(
+                TaskStatus::held().contains(&status),
+                status.can_renew(),
                 "{status:?}"
             );
         }

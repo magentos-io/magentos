@@ -721,7 +721,9 @@ async fn finish(
     };
     // The lease ends with the change: the next attempt claims a new epoch.
     sqlx::query(
-        "UPDATE leases SET expires_at = LEAST(expires_at, now())
+        "UPDATE leases SET expires_at = LEAST(expires_at, now()),
+             ended_at = COALESCE(ended_at, now()),
+             ending = COALESCE(ending, 'change_ended')
          WHERE resource_type = $1 AND resource_id = $2",
     )
     .bind(TASK_LEASE_RESOURCE_TYPE)

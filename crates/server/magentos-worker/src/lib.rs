@@ -18,6 +18,7 @@ pub mod bus;
 pub mod config;
 pub mod handler;
 pub mod integration;
+pub mod leases;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -133,18 +134,27 @@ pub async fn deployment_workers(
 
 /// Runs `workers` side by side until `shutdown` turns `true`, then waits for
 /// each to let its handlers in flight finish. When the bus is on, the
-/// control plane's copy of the identity service's accounts follows them too.
+/// control plane's copy of the identity service's accounts follows them too,
+/// and lapsed leases are recorded every `lease_sweep_interval`.
 pub async fn run_deployment(
     store: Store,
     workers: Vec<Worker>,
     config: &WorkerConfig,
     shutdown: watch::Receiver<bool>,
 ) {
+    let sweep = tokio::spawn(leases::sweep_lapsed_leases(
+        store.clone(),
+        config.settings.lease_sweep_interval,
+        shutdown.clone(),
+    ));
     let accounts = config
         .bus
         .clone()
         .map(|bus| tokio::spawn(accounts::consume_accounts(store, bus, shutdown.clone())));
     run_workers(workers, shutdown).await;
+    if let Err(error) = sweep.await {
+        tracing::error!(%error, "the lease sweep stopped abnormally");
+    }
     if let Some(accounts) = accounts
         && let Err(error) = accounts.await
     {

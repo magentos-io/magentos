@@ -355,7 +355,7 @@ the operations it would be allowed, instead of finding out from a `403`:
 |---|---|---|---|
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project | yes |
 | `io.magentos.code.read` | yes | no | yes |
-| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no | no |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.events.export` | yes | no | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes | no |
 | `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no | no |
 
@@ -684,6 +684,26 @@ The database refuses event types and destinations outside the namespace.
 Every event is queued for `io.magentos.event_bus`, which nothing consumes yet.
 Events that the worker acts on are also queued for that worker's destination
 (see [Worker](LOCAL_DEVELOPMENT.md#worker)).
+
+### Reading the event history
+
+The bus keeps events for `MAGENTOS_EVENT_RETENTION_DAYS` only. A service that
+starts later, such as the analytics service, rebuilds what it missed from
+`GET /v1/events`, operator and administrators only
+(`io.magentos.events.export`):
+
+```bash
+curl -s "$MAGENTOS_API/v1/events?after=0&limit=500" -H "authorization: Bearer $TOKEN"
+```
+
+Events come oldest first, as the CloudEvents envelopes the bus carries, with
+the same `id`, so a consumer reading both applies each once. `limit` defaults
+to 500 and is lowered to 1000; `after` is 0 or a page's `next_after`, which is
+also where to resume once `has_more` is `false`. A position is taken when an
+event is recorded, before its transaction commits, so a page may miss an event
+still committing behind a later one: read the bus as well, from before the
+last page. The payloads of the typed events are published in
+[docs/events](events/README.md).
 
 ## Organising the catalog
 

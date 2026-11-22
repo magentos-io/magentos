@@ -1202,6 +1202,9 @@ pub enum ValidationError {
     /// A change log stream position was not a non-negative integer.
     #[error("a change log position must be a non-negative integer")]
     InvalidChangeLogPosition,
+    /// An event history position was not a non-negative integer.
+    #[error("after must be a non-negative event position, such as an earlier page's next_after")]
+    InvalidEventPosition,
     /// The resource kind cannot carry tags.
     #[error("only projects, repositories, tasks, and agents can carry tags")]
     ResourceNotTaggable,

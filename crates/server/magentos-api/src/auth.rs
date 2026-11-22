@@ -315,6 +315,7 @@ mod tests {
             (Method::GET, "/v1/dead-letters"),
             (Method::POST, "/v1/dead-letters/{delivery_id}/retry"),
             (Method::GET, "/v1/logs"),
+            (Method::GET, "/v1/events"),
             (Method::PUT, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, "/v1/projects/{project_id}/secrets"),
             (Method::PUT, "/v1/projects/{project_id}/secrets/{name}"),

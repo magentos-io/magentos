@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::MRN_PREFIX;
+use crate::{MRN_PREFIX, ValidationError, validate_list_limit};
 
 /// Subjects of every Magentos event: `io.magentos.<aggregate>.<event>.v<n>`.
 pub const EVENT_SUBJECTS: &str = "io.magentos.>";
@@ -21,6 +21,53 @@ pub const EVENT_SUBJECTS: &str = "io.magentos.>";
 pub const CLOUD_EVENTS_VERSION: &str = "1.0";
 /// The `source` of every event the control plane records.
 pub const EVENT_SOURCE: &str = "/io.magentos/control-plane";
+
+/// Events a page of `GET /v1/events` returns when no limit is asked.
+pub const DEFAULT_EVENT_PAGE: u32 = 500;
+/// The most events one page returns; a larger limit is lowered to it.
+pub const MAX_EVENT_PAGE: u32 = 1000;
+
+/// `GET /v1/events`: a page of the event history, oldest first, to rebuild
+/// what the bus no longer retains.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListEventsQuery {
+    /// Return the events after this position: 0, or omitted, for the first
+    /// page, then the previous page's `next_after`.
+    pub after: Option<i64>,
+    /// Events per page, [`DEFAULT_EVENT_PAGE`] by default, at most
+    /// [`MAX_EVENT_PAGE`].
+    pub limit: Option<u32>,
+}
+
+/// Verifies a page request and returns how many events to read.
+pub fn validate_list_events(query: &ListEventsQuery) -> Result<u32, ValidationError> {
+    if query.after.is_some_and(|after| after < 0) {
+        return Err(ValidationError::InvalidEventPosition);
+    }
+    validate_list_limit(query.limit)?;
+    Ok(query
+        .limit
+        .unwrap_or(DEFAULT_EVENT_PAGE)
+        .min(MAX_EVENT_PAGE))
+}
+
+/// A page of the event history.
+///
+/// Each event is the envelope the bus carries, with the same `id`, so a
+/// consumer that reads both deduplicates them. A position is taken when an
+/// event is recorded, before its transaction commits: a page may miss an
+/// event still committing behind a later one, which the bus delivers.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ListEventsResponse {
+    /// The events, by position.
+    pub events: Vec<EventEnvelope>,
+    /// Position to continue from: the last event's, or the `after` asked when
+    /// the page is empty. Keep it to resume later.
+    pub next_after: i64,
+    /// Whether more events are recorded after this page.
+    pub has_more: bool,
+}
 
 /// One event as the bus carries it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -85,7 +132,23 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::EventEnvelope;
+    use super::{
+        EventEnvelope, ListEventsQuery, MAX_EVENT_PAGE, ValidationError, validate_list_events,
+    };
+
+    #[test]
+    fn an_event_page_is_bounded_and_starts_at_a_real_position() {
+        let page = |after, limit| validate_list_events(&ListEventsQuery { after, limit });
+
+        assert_eq!(page(None, None), Ok(500));
+        assert_eq!(page(Some(0), Some(10)), Ok(10));
+        assert_eq!(page(Some(7), Some(1_000_000)), Ok(MAX_EVENT_PAGE));
+        assert_eq!(
+            page(Some(-1), None),
+            Err(ValidationError::InvalidEventPosition)
+        );
+        assert_eq!(page(None, Some(0)), Err(ValidationError::InvalidListLimit));
+    }
 
     #[test]
     fn an_envelope_is_a_structured_cloud_event() {

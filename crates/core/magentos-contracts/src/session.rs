@@ -35,6 +35,8 @@ pub mod capability {
     pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
     /// Read the change log and follow its stream, and the reports made from it.
     pub const LOG_READ: &str = "io.magentos.log.read";
+    /// Read the whole event history, to rebuild what the bus no longer retains.
+    pub const EVENTS_EXPORT: &str = "io.magentos.events.export";
     /// Send a failed or blocked task back to the queue with more attempts.
     pub const TASK_REQUEUE: &str = "io.magentos.task.requeue";
     /// List the deliveries the worker gave up on, and send them back.

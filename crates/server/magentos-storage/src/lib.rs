@@ -12,6 +12,7 @@ mod changes;
 mod command;
 mod dependencies;
 mod groups;
+mod history;
 mod integration;
 mod interventions;
 mod leases;

@@ -27,6 +27,10 @@ Crates sit in `crates/<layer>/<package>/`, grouped by the layers whose dependenc
 - `magentos-identity`: the identity service (see `docs/IDENTITY.md`): a microservice with its own database, `magentos_identity`, and its own root key. It alone holds credentials and signs access tokens, with rotating Ed25519 keys it publishes as a JWKS. It never uses `magentos-storage` or the control plane's database; it learns about the control plane from events. Migrations are in `migrations/identity/`, and writes open with its own `db::begin_change`.
 - `magentos-auth-token`: access tokens of the identity service: their claims, signing (identity only), and the verifier every other service uses, which checks Ed25519 JWTs against the cached JWKS without calling the identity service per request; its `Authenticator` also exchanges credentials, and its `testing` feature is a stand-in identity service for tests. Needs no database.
 
+### `crates/analytics`: the analytics service, with its own database
+
+- `magentos-analytics`: metrics and estimates over what happens in Magentos (see `docs/ANALYTICS.md`): a microservice with its own database, `magentos_analytics`, that learns everything from events and never reads another service's database. Migrations are in `migrations/analytics/`, and writes open with its own `db::begin_change`. Nothing depends on it: other services call it over HTTP and work without it.
+
 ### `crates/front-ends`: the REST API's clients, which never touch a database
 
 - `magentos-client`: Rust client for the REST API, shared by the CLI, the MCP adapter, and future consoles: connection settings, typed calls, the error envelope, idempotency keys, and the change log stream. Clients never touch the database.

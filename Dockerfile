@@ -10,7 +10,7 @@ FROM rust:1.94-bookworm AS builder
 WORKDIR /workspace
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console
+RUN cargo build --release --package magentos-analytics --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console
 
 # Listed before `api` so that a build without --target still produces the API.
 FROM debian:bookworm-slim AS worker
@@ -32,6 +32,16 @@ COPY --from=builder /workspace/target/release/magentos-identity /usr/local/bin/m
 USER magentos
 EXPOSE 8085
 ENTRYPOINT ["magentos-identity"]
+
+# The analytics service: metrics and estimates, learned from events. Listed
+# before `api`, like `worker`.
+FROM debian:bookworm-slim AS analytics
+LABEL io.magentos.component="analytics"
+RUN useradd --create-home --uid 10001 magentos
+COPY --from=builder /workspace/target/release/magentos-analytics /usr/local/bin/magentos-analytics
+USER magentos
+EXPOSE 8086
+ENTRYPOINT ["magentos-analytics"]
 
 # The agent tools over Streamable HTTP. Listed before `api`, like `worker`, so
 # that a build without --target still produces the API.

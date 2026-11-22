@@ -18,6 +18,7 @@ mod events;
 mod groups;
 mod oauth;
 mod operations;
+mod secrets;
 mod session;
 mod shell;
 mod sign_in;
@@ -36,6 +37,7 @@ pub use events::*;
 pub use groups::*;
 pub use oauth::*;
 pub use operations::*;
+pub use secrets::*;
 pub use session::*;
 pub use shell::*;
 pub use sign_in::*;
@@ -1209,6 +1211,19 @@ pub enum ValidationError {
     /// A tag value was too long or contained control characters.
     #[error("tag value must be at most 255 characters without control characters")]
     InvalidTagValue,
+    /// A secret name was not an upper-case environment variable name.
+    #[error(
+        "a secret name must be 1 to 128 upper-case letters, digits, or '_', not starting with a digit"
+    )]
+    InvalidSecretName,
+    /// A secret name is one the runner's processes depend on.
+    #[error(
+        "{0} is reserved: secrets cannot be named PATH, HOME, SHELL, USER, PWD, TMPDIR, or start with MAGENTOS_, LD_, DYLD_, or GIT_"
+    )]
+    ReservedSecretName(String),
+    /// A secret value was too large or held a NUL byte.
+    #[error("a secret value must be at most 64 KiB without NUL bytes")]
+    InvalidSecretValue,
     /// A field exceeded its maximum length.
     #[error("{field} must be at most {max} characters")]
     TooLong {

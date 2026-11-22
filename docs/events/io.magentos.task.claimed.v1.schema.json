@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskClaimed",
+  "description": "An agent claimed a task: a new lease, and a new attempt.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The agent now holding the lease.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "attempt": {
+      "description": "Which attempt of the task this is, from 1; absent from events recorded\nbefore it existed.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "expires_at": {
+      "description": "When the lease lapses unless renewed.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "harness": {
+      "description": "The agent's harness profile at the claim, if it declared one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lease_epoch": {
+      "description": "The new lease's epoch.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "model": {
+      "description": "The agent's model profile at the claim, if it declared one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "project_id": {
+      "description": "The repository's project; absent from events recorded before it existed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repository_id": {
+      "description": "The task's repository; absent from events recorded before it existed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RepositoryId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "agent_id",
+    "lease_epoch",
+    "expires_at"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "RepositoryId": {
+      "description": "Opaque identifier for a RepositoryId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

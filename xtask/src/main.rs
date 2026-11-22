@@ -348,13 +348,16 @@ fn web_changed(root: &Path) -> bool {
     !committed.trim().is_empty() || !pending.trim().is_empty()
 }
 
-/// `cargo test` rewrites web/src/gen; CI fails when the result is not committed.
+/// `cargo test` rewrites web/src/gen and docs/events; CI fails when the result
+/// is not committed.
 fn report_generated_types(root: &Path) {
-    let pending = git(root, &["status", "--porcelain", "--", "web/src/gen"]).unwrap_or_default();
-    if !pending.trim().is_empty() {
-        println!(
-            "\nxtask: web/src/gen differs from the last commit; commit it with the contract change:\n{pending}"
-        );
+    for generated in ["web/src/gen", "docs/events"] {
+        let pending = git(root, &["status", "--porcelain", "--", generated]).unwrap_or_default();
+        if !pending.trim().is_empty() {
+            println!(
+                "\nxtask: {generated} differs from the last commit; commit it with the contract change:\n{pending}"
+            );
+        }
     }
 }
 

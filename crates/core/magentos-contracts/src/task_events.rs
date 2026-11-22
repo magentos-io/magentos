@@ -198,6 +198,25 @@ pub enum RequeueCause {
     },
 }
 
+/// The JSON Schema of the `data` of each task lifecycle event, by event type,
+/// as `docs/events/` publishes them for consumers of the bus.
+#[cfg(feature = "schemars")]
+pub fn task_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
+        (TASK_CLAIMED, schemars::schema_for!(TaskClaimed)),
+        (TASK_LEASE_RENEWED, schemars::schema_for!(TaskLeaseRenewed)),
+        (TASK_RELEASED, schemars::schema_for!(TaskReleased)),
+        (TASK_LEASE_EXPIRED, schemars::schema_for!(TaskLeaseExpired)),
+        (
+            TASK_CHANGE_PROPOSED,
+            schemars::schema_for!(TaskChangeProposed),
+        ),
+        (TASK_COMPLETED, schemars::schema_for!(TaskChangeEnded)),
+        (TASK_FAILED, schemars::schema_for!(TaskChangeEnded)),
+        (TASK_REQUEUED, schemars::schema_for!(TaskRequeued)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};

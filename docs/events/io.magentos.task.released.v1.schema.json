@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskReleased",
+  "description": "The lease ended by a release, and the task is ready again.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The holder of the released lease.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "lease_epoch": {
+      "description": "The released lease's epoch.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "released_by": {
+      "description": "Who released it.",
+      "$ref": "#/$defs/ReleasedBy"
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "agent_id",
+    "lease_epoch",
+    "released_by"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ReleasedBy": {
+      "description": "Who gave a task back.",
+      "oneOf": [
+        {
+          "description": "The holder itself.",
+          "type": "string",
+          "const": "agent"
+        },
+        {
+          "description": "An operator, on the holder's behalf.",
+          "type": "string",
+          "const": "operator"
+        }
+      ]
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

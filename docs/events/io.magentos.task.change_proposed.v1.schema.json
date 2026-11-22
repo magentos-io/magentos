@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskChangeProposed",
+  "description": "The holder proposed a change for its lease.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The holder.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "change_id": {
+      "description": "The change created.",
+      "$ref": "#/$defs/ChangeId"
+    },
+    "lease_epoch": {
+      "description": "The lease's epoch.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "result_sha": {
+      "description": "The proposed commit.",
+      "type": "string"
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "change_id",
+    "agent_id",
+    "lease_epoch",
+    "result_sha"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ChangeId": {
+      "description": "Opaque identifier for a ChangeId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

@@ -99,6 +99,14 @@ jobs:
             echo "::error::web/src/gen drifted from the Rust contracts; run cargo test and commit it"
             exit 1
           }
+      # It also rewrites the published schemas of the bus's event payloads.
+      - name: Event schemas are up to date
+        run: |
+          git add --intent-to-add docs/events
+          git diff --exit-code -- docs/events || {
+            echo "::error::docs/events drifted from the Rust contracts; run cargo test and commit it"
+            exit 1
+          }
 
   web:
     name: Web console

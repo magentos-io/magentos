@@ -3,7 +3,7 @@
 use magentos_contracts::{ConnectionId, ConnectionProvider, OAuthClient};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
 use magentos_providers::{
-    GitHostAdapter, GitHostRegistry, TrackerAdapter, TrackerContext, TrackerRegistry,
+    GitHostAdapter, GitHostRegistry, SecretStore, TrackerAdapter, TrackerContext, TrackerRegistry,
 };
 use magentos_storage::{OAuthProviderConfiguration, SecretCipher, Store};
 use sqlx::PgPool;
@@ -32,6 +32,8 @@ pub(crate) struct AppState {
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
     /// Whether operators may open the web shell (see [`AppState::with_shell`]).
     pub(crate) shell_enabled: bool,
+    /// The vault holding the values of scoped secrets; none disables them.
+    pub(crate) secrets: Option<Arc<dyn SecretStore>>,
     /// Where the `MAGENTOS_OAUTH_*` fallback settings are read.
     pub(crate) oauth_environment: OAuthEnvironment,
 }
@@ -115,6 +117,7 @@ impl AppState {
             identity_http: crate::identity_proxy::client(),
             git_mirrors: None,
             shell_enabled: false,
+            secrets: None,
             oauth_environment: OAuthEnvironment::process(),
         }
     }
@@ -137,6 +140,17 @@ impl AppState {
     pub(crate) fn with_identity_proxy(mut self, url: Url) -> Self {
         self.identity_url = Some(url);
         self
+    }
+
+    /// Keeps the values of scoped secrets in `store`, which offers them.
+    pub(crate) fn with_secrets(mut self, store: Arc<dyn SecretStore>) -> Self {
+        self.secrets = Some(store);
+        self
+    }
+
+    /// The secret store, or the error that says the deployment has none.
+    pub(crate) fn secret_store(&self) -> Result<&Arc<dyn SecretStore>, ApiError> {
+        self.secrets.as_ref().ok_or(ApiError::SecretsDisabled)
     }
 
     /// Offers the web shell, a service of its own, to operators.

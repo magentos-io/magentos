@@ -35,14 +35,23 @@ pub(crate) async fn handler(
     Json(MeResponse {
         principal,
         server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        capabilities: capabilities(&principal, state.shell_enabled),
+        capabilities: capabilities(&principal, state.shell_enabled, state.secrets.is_some()),
     })
 }
 
 /// The web shell is the operator's and administrators', and only when the
-/// deployment offers it: agents are untrusted and never get a shell.
-fn capabilities(principal: &Principal, shell_enabled: bool) -> Vec<String> {
+/// deployment offers it: agents are untrusted and never get a shell. Secrets
+/// are offered only when the deployment has a secret store: their management
+/// to the operator and administrators, their values to agents.
+fn capabilities(principal: &Principal, shell_enabled: bool, secrets_enabled: bool) -> Vec<String> {
     let shell = (shell_enabled && principal.administers()).then_some(capability::SHELL_USE);
+    let secrets = secrets_enabled
+        .then(|| match principal {
+            Principal::Agent(_) => Some(capability::TASK_SECRETS),
+            _ if principal.administers() => Some(capability::SECRET_MANAGE),
+            _ => None,
+        })
+        .flatten();
     CAPABILITIES
         .iter()
         .filter(|(_, operator, agent, member)| match principal {
@@ -53,6 +62,7 @@ fn capabilities(principal: &Principal, shell_enabled: bool) -> Vec<String> {
         })
         .map(|(name, _, _, _)| *name)
         .chain(shell)
+        .chain(secrets)
         .map(ToOwned::to_owned)
         .collect()
 }
@@ -72,7 +82,7 @@ mod tests {
             project_id: ProjectId(Uuid::new_v4()),
         });
         let has_shell = |principal, enabled| {
-            capabilities(&principal, enabled)
+            capabilities(&principal, enabled, false)
                 .iter()
                 .any(|name| name == capability::SHELL_USE)
         };
@@ -81,5 +91,26 @@ mod tests {
         assert!(!has_shell(operator, false));
         assert!(!has_shell(agent, true));
         assert!(!has_shell(Principal::Worker, true));
+    }
+
+    #[test]
+    fn offers_secrets_only_with_a_secret_store() {
+        let agent = Principal::Agent(AgentPrincipal {
+            agent_id: AgentId(Uuid::new_v4()),
+            project_id: ProjectId(Uuid::new_v4()),
+        });
+        let has = |principal, enabled, name: &str| {
+            capabilities(&principal, false, enabled)
+                .iter()
+                .any(|capability| capability == name)
+        };
+
+        assert!(has(Principal::Operator, true, capability::SECRET_MANAGE));
+        assert!(!has(Principal::Operator, true, capability::TASK_SECRETS));
+        assert!(!has(Principal::Operator, false, capability::SECRET_MANAGE));
+        assert!(has(agent, true, capability::TASK_SECRETS));
+        assert!(!has(agent, true, capability::SECRET_MANAGE));
+        assert!(!has(agent, false, capability::TASK_SECRETS));
+        assert!(!has(Principal::Worker, true, capability::SECRET_MANAGE));
     }
 }

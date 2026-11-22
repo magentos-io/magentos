@@ -9,4 +9,5 @@ pub(crate) mod next;
 pub(crate) mod release;
 pub(crate) mod renew;
 pub(crate) mod requeue;
+pub(crate) mod secrets;
 pub(crate) mod update;

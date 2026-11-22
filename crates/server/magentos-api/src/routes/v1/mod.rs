@@ -12,6 +12,7 @@ mod operations;
 mod organizations;
 mod projects;
 mod repositories;
+mod secrets;
 mod tags;
 mod tasks;
 mod users;
@@ -161,6 +162,25 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/next", post(tasks::next::handler))
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
+        .route("/tasks/{task_id}/secrets", get(tasks::secrets::handler))
+        .route(
+            "/organizations/{organization_id}/secrets",
+            get(secrets::list),
+        )
+        .route(
+            "/organizations/{organization_id}/secrets/{name}",
+            put(secrets::set).delete(secrets::delete),
+        )
+        .route("/users/{user_id}/secrets", get(secrets::list))
+        .route(
+            "/users/{user_id}/secrets/{name}",
+            put(secrets::set).delete(secrets::delete),
+        )
+        .route("/projects/{project_id}/secrets", get(secrets::list))
+        .route(
+            "/projects/{project_id}/secrets/{name}",
+            put(secrets::set).delete(secrets::delete),
+        )
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route(

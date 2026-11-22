@@ -33,11 +33,9 @@ pub struct TaskSecretRef {
 }
 
 impl Store {
-    /// Lists the secrets of a scope by name, without values.
-    pub async fn list_secrets(
-        &self,
-        scope: SecretScope,
-    ) -> Result<Vec<SecretResponse>, StorageError> {
+    /// Fails with the scope's not-found error unless it exists, so that the
+    /// caller writes nothing to the vault for an owner that is not there.
+    pub async fn ensure_secret_scope(&self, scope: SecretScope) -> Result<(), StorageError> {
         let exists = sqlx::query_scalar::<_, bool>(&format!(
             "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
             scope.resource().path()
@@ -45,9 +43,19 @@ impl Store {
         .bind(scope.id())
         .fetch_one(&self.pool)
         .await?;
-        if !exists {
-            return Err(not_found(scope.resource()));
+        if exists {
+            Ok(())
+        } else {
+            Err(not_found(scope.resource()))
         }
+    }
+
+    /// Lists the secrets of a scope by name, without values.
+    pub async fn list_secrets(
+        &self,
+        scope: SecretScope,
+    ) -> Result<Vec<SecretResponse>, StorageError> {
+        self.ensure_secret_scope(scope).await?;
         sqlx::query_as::<_, SecretRow>(&format!(
             "SELECT {SECRET_COLUMNS} FROM secrets WHERE {}=$1 ORDER BY name",
             scope_column(scope)

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     config::{Check, HarnessConfig, PromptVia},
     process::Spec,
+    secrets::TaskSecrets,
 };
 
 /// Variables the harness must never see: with a token, the model could claim,
@@ -32,6 +33,9 @@ pub struct Launch<'a> {
     pub branch: &'a str,
     /// The checks the model must be allowed to run.
     pub checks: &'a [Check],
+    /// The task's secrets: the harness gets those it may see, and none of
+    /// their values reaches its log.
+    pub secrets: &'a TaskSecrets,
     /// Where the harness's output goes.
     pub log: PathBuf,
 }
@@ -70,6 +74,7 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
+    env.extend(launch.secrets.harness_env());
     env.extend([
         ("MAGENTOS_TASK_ID".to_owned(), launch.task_id.to_owned()),
         ("MAGENTOS_BRANCH".to_owned(), launch.branch.to_owned()),
@@ -88,6 +93,7 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
             .map(|name| (*name).to_owned())
             .collect(),
         stdin: (harness.prompt_via == PromptVia::Stdin).then(|| launch.prompt.to_owned()),
+        redactor: launch.secrets.redactor(),
         log: launch.log.clone(),
     }
 }
@@ -117,6 +123,8 @@ mod tests {
         presets::preset,
     };
 
+    static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+
     fn launch<'a>(model: Option<&'a str>, checks: &'a [Check]) -> Launch<'a> {
         Launch {
             prompt: "Do it",
@@ -126,6 +134,7 @@ mod tests {
             task_id: "t1",
             branch: "magentos/t1-e1",
             checks,
+            secrets: &NO_SECRETS,
             log: PathBuf::from("/runs/harness.log"),
         }
     }
@@ -186,5 +195,36 @@ mod tests {
         assert!(is_installed("git"));
         assert!(!is_installed("magentos-no-such-program"));
         assert!(!is_installed("/no/such/program"));
+    }
+
+    #[test]
+    fn the_harness_gets_only_the_secrets_it_may_see() {
+        use magentos_contracts::{ProjectId, SecretExposure, SecretName, SecretScope, TaskSecret};
+
+        let secret = |name: &str, exposure| TaskSecret {
+            name: SecretName::new(name).unwrap(),
+            value: format!("{name}-value"),
+            exposure,
+            scope: SecretScope::Project(ProjectId(uuid::Uuid::nil())),
+        };
+        let secrets = TaskSecrets::new(vec![
+            secret("ONLY_CHECKS", SecretExposure::Checks),
+            secret("SEEN", SecretExposure::Harness),
+        ]);
+        let spec = spec(
+            &preset("opencode").unwrap(),
+            &Launch {
+                secrets: &secrets,
+                ..launch(None, &[])
+            },
+        );
+
+        assert!(spec.env.contains(&("SEEN".into(), "SEEN-value".into())));
+        assert!(!spec.env.iter().any(|(name, _)| name == "ONLY_CHECKS"));
+        assert_eq!(
+            spec.redactor.redact("ONLY_CHECKS-value"),
+            "[secret ONLY_CHECKS]"
+        );
+        assert!(!format!("{spec:?}").contains("SEEN-value"));
     }
 }

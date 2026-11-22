@@ -12,6 +12,7 @@ use std::{
 use crate::{
     config::{Check, CommandLine},
     process::{Process, Spec},
+    secrets::TaskSecrets,
 };
 
 /// How long a check that timed out gets to stop.
@@ -31,11 +32,18 @@ pub struct CheckOutcome {
 }
 
 /// Runs `checks` in `dir` in order, appending their output to `log`, and stops
-/// at the first that fails.
-pub async fn run_checks(checks: &[Check], dir: &Path, log: &Path) -> Vec<CheckOutcome> {
+/// at the first that fails. Each check gets every secret of the task, which
+/// replaces a variable of its `env` with the same name, and the values are
+/// redacted from its output.
+pub async fn run_checks(
+    checks: &[Check],
+    dir: &Path,
+    log: &Path,
+    secrets: &TaskSecrets,
+) -> Vec<CheckOutcome> {
     let mut outcomes = Vec::new();
     for check in checks {
-        let outcome = run_check(check, dir, log).await;
+        let outcome = run_check(check, dir, log, secrets).await;
         let passed = outcome.passed;
         outcomes.push(outcome);
         if !passed {
@@ -45,7 +53,7 @@ pub async fn run_checks(checks: &[Check], dir: &Path, log: &Path) -> Vec<CheckOu
     outcomes
 }
 
-async fn run_check(check: &Check, dir: &Path, log: &Path) -> CheckOutcome {
+async fn run_check(check: &Check, dir: &Path, log: &Path, secrets: &TaskSecrets) -> CheckOutcome {
     let started = Instant::now();
     let (program, args) = match &check.run {
         CommandLine::Shell(line) if cfg!(windows) => {
@@ -62,12 +70,14 @@ async fn run_check(check: &Check, dir: &Path, log: &Path) -> CheckOutcome {
             .env
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
+            .chain(secrets.checks_env())
             .collect(),
         env_remove: crate::harness::SCRUBBED_VARIABLES
             .iter()
             .map(|name| (*name).to_owned())
             .collect(),
         stdin: None,
+        redactor: secrets.redactor(),
         log: log.to_owned(),
     };
     let outcome = |passed, tail| CheckOutcome {
@@ -125,6 +135,7 @@ mod tests {
             ],
             &dir,
             &log,
+            &TaskSecrets::default(),
         )
         .await;
 
@@ -143,11 +154,48 @@ mod tests {
             &[check("slow", "sleep 30", 1)],
             &dir,
             &dir.join(format!("magentos-slow-{}.log", uuid::Uuid::new_v4())),
+            &TaskSecrets::default(),
         )
         .await;
 
         assert!(!outcomes[0].passed);
         assert!(outcomes[0].tail.contains("stopped after 1 s"));
         assert!(outcomes[0].duration < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_check_gets_every_secret_and_its_output_hides_them() {
+        use magentos_contracts::{ProjectId, SecretExposure, SecretName, SecretScope, TaskSecret};
+
+        let dir = std::env::temp_dir().join(format!("magentos-checks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("checks.log");
+        let secret = |name: &str, value: &str, exposure| TaskSecret {
+            name: SecretName::new(name).unwrap(),
+            value: value.to_owned(),
+            exposure,
+            scope: SecretScope::Project(ProjectId(uuid::Uuid::nil())),
+        };
+        let secrets = TaskSecrets::new(vec![
+            secret("DB_URL", "postgres://hidden", SecretExposure::Checks),
+            secret("API_KEY", "sk-hidden", SecretExposure::Harness),
+        ]);
+
+        let outcomes = run_checks(
+            &[check(
+                "print",
+                "echo \"db=$DB_URL key=$API_KEY\"; exit 1",
+                10,
+            )],
+            &dir,
+            &log,
+            &secrets,
+        )
+        .await;
+
+        assert_eq!(outcomes[0].tail, "db=[secret DB_URL] key=[secret API_KEY]");
+        let logged = std::fs::read_to_string(&log).unwrap();
+        assert!(logged.contains("db=[secret DB_URL]"), "{logged}");
+        assert!(!logged.contains("hidden"), "{logged}");
     }
 }

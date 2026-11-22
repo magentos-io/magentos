@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod accounts;
 mod agents;
+mod analytics;
 mod catalog;
 mod change_log;
 mod changes;
@@ -29,6 +30,7 @@ mod tracker;
 
 pub use accounts::*;
 pub use agents::*;
+pub use analytics::*;
 pub use catalog::*;
 pub use change_log::*;
 pub use changes::*;
@@ -1202,6 +1204,29 @@ pub enum ValidationError {
     /// A change log stream position was not a non-negative integer.
     #[error("a change log position must be a non-negative integer")]
     InvalidChangeLogPosition,
+    /// An analytics metric or dimension name was malformed.
+    #[error(
+        "a metric or dimension name is lower-case segments of letters, digits, and '_', joined by '.'"
+    )]
+    InvalidAnalyticsName,
+    /// A metric query asked for no metric, or for too many.
+    #[error("a query asks for 1 to {} metrics", crate::MAX_QUERY_METRICS)]
+    InvalidMetricCount,
+    /// A metric query grouped by too many dimensions.
+    #[error("a query groups by at most {} dimensions", crate::MAX_QUERY_GROUP_BY)]
+    TooManyGroupings,
+    /// A metric query applied too many filters.
+    #[error("a query applies at most {} filters", crate::MAX_QUERY_FILTERS)]
+    TooManyFilters,
+    /// A filter's values do not fit its comparison.
+    #[error(
+        "eq and ne take one value, in takes 1 to {} values",
+        crate::MAX_FILTER_VALUES
+    )]
+    InvalidFilterValues,
+    /// A time range ends before it starts.
+    #[error("time.from must be before time.to")]
+    InvalidTimeRange,
     /// An event history position was not a non-negative integer.
     #[error("after must be a non-negative event position, such as an earlier page's next_after")]
     InvalidEventPosition,

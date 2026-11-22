@@ -505,18 +505,27 @@ mod tests {
 
     /// Against a real server: `bao server -dev -dev-root-token-id=root` and
     /// `MAGENTOS_TEST_OPENBAO_URL=http://127.0.0.1:8200`, with a KV version 2
-    /// mount at `magentos` (`bao secrets enable -path=magentos kv-v2`).
+    /// mount at `magentos` (`bao secrets enable -path=magentos kv-v2`). With
+    /// `MAGENTOS_TEST_OPENBAO_ROLE_ID` and `MAGENTOS_TEST_OPENBAO_SECRET_ID`,
+    /// such as those docker/openbao/bootstrap.sh leaves, it logs in by AppRole.
     #[tokio::test]
     #[ignore = "needs an OpenBao server, see the comment"]
     async fn round_trip_against_openbao() {
         let url = std::env::var("MAGENTOS_TEST_OPENBAO_URL").unwrap();
+        let auth = match (
+            std::env::var("MAGENTOS_TEST_OPENBAO_ROLE_ID"),
+            std::env::var("MAGENTOS_TEST_OPENBAO_SECRET_ID"),
+        ) {
+            (Ok(role_id), Ok(secret_id)) => OpenBaoAuth::AppRole { role_id, secret_id },
+            _ => OpenBaoAuth::Token(
+                std::env::var("MAGENTOS_TEST_OPENBAO_TOKEN").unwrap_or_else(|_| "root".into()),
+            ),
+        };
         let store = OpenBaoStore::new(OpenBaoSettings {
             url: url.parse().unwrap(),
             mount: "magentos".to_owned(),
             namespace: None,
-            auth: OpenBaoAuth::Token(
-                std::env::var("MAGENTOS_TEST_OPENBAO_TOKEN").unwrap_or_else(|_| "root".into()),
-            ),
+            auth,
         })
         .unwrap();
         let scope = SecretScope::Project(ProjectId(Uuid::new_v4()));

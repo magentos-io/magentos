@@ -1,0 +1,163 @@
+# Scoped secrets
+
+Agents often need credentials to run a repository's tests: a test database
+URL, a sandbox API key. Operators set them in Magentos, on an organisation, a
+user, or a project, and the runner working on a task receives them as
+environment variables. Nobody needs an account on the vault, and no value is
+committed to `.magentos.toml`.
+
+```text
+operator ──PUT /v1/projects/{id}/secrets/{name}──► magentos-api ──► OpenBao (value)
+                                                        │
+                                                        └──► PostgreSQL (name, exposure, version)
+
+magentos run ──GET /v1/tasks/{id}/secrets?lease_epoch=N──► magentos-api ──► OpenBao
+     │
+     ├── every check of .magentos.toml: all of the task's secrets
+     └── the harness: only those exposed to it
+```
+
+## Where things live
+
+- **Values** live only in OpenBao, in a KV version 2 mount (`magentos` by
+  default), one entry per secret at
+  `{organizations|users|projects}/<uuid>/<NAME>`. Only the API holds vault
+  credentials.
+- **Metadata** lives in PostgreSQL, table `secrets`: the scope, the name, the
+  exposure, the vault version, and timestamps. Listings, authorization, and
+  the change log use it. No value, and no digest of one, is ever stored in
+  PostgreSQL, idempotency records included.
+- Every fetch is recorded in `secret_reads` (task, agent, lease epoch, names),
+  so the change log shows who read which secrets.
+
+## Scopes and precedence
+
+A task receives the secrets of its **project** and of the project's **owner**:
+its organisation, or its user for a user-owned project. This is the same
+direct inheritance connections follow. When both define a name, the
+project's value wins. Moving a project to another owner changes what its next
+tasks receive; nothing needs migrating.
+
+## Names and values
+
+A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names
+that would change how the runner's processes run are refused: `PATH`, `HOME`,
+`SHELL`, `USER`, `PWD`, `TMPDIR`, and anything starting with `MAGENTOS_`,
+`LD_`, `DYLD_`, or `GIT_`. A value is non-empty UTF-8 of at most 64 KiB with
+no NUL byte.
+
+## Exposure
+
+| Exposure | Checks get it | Harness (the model) gets it |
+| --- | --- | --- |
+| `checks` (default) | yes | no |
+| `harness` | yes | yes |
+
+`checks` is hygiene, not a boundary. The checks run code the model wrote, so a
+model that wants a `checks` secret can write a test that prints or sends it.
+Give runners **test-grade credentials only**: a throwaway database, sandbox
+keys with low limits. Never put a production credential in a scoped secret.
+
+The runner keeps the values in memory and never writes them to the run
+directory. It redacts every value of four characters or more from each
+process's output, line by line, before the output reaches `harness.log`,
+`checks.log`, a quoted failure, or the prompt of a fix round: it shows
+`[secret NAME]` instead. Each line of a multi-line value, such as a PEM key, is
+matched on its own. Redaction catches a value printed as is, not one that was
+encoded or split.
+
+## Using them
+
+Only administrators manage secrets (`io.magentos.secret.manage` in
+`GET /v1/me`). The value is read from a file or standard input, never from the
+command line, where shell history and process listings would keep it:
+
+```bash
+printf '%s' 'postgres://test:test@db:5432/test' \
+  | magentos secrets set TEST_DATABASE_URL --project <project-id>
+magentos secrets set SANDBOX_KEY --organization <org-id> --exposure harness \
+  --value-file ./sandbox-key.txt
+magentos secrets list --project <project-id>
+magentos secrets delete TEST_DATABASE_URL --project <project-id>
+```
+
+`magentos run` fetches a task's secrets after it prepares the worktree, with
+the lease it holds (`io.magentos.task.secrets` in `GET /v1/me`). A secret
+replaces a variable of the same name from `.magentos.toml` or the harness
+profile, and the session warns, naming the variable. If the API has no secret
+store, the session goes on with none; any other failure releases the task.
+
+The MCP adapter has no tool for secrets: a model never asks for them.
+
+## Deleting
+
+Deleting a secret deletes every version of its value in the vault, then its
+record. A secret on an organisation, user, or project blocks deleting it
+unless the delete is forced; a forced delete purges the values from the vault
+first. A runner that already fetched a value keeps it until its task ends.
+
+## Configuration
+
+The API turns secrets on when `MAGENTOS_SECRETS_BACKEND` is set. Unset, the
+secret routes answer `404 SECRETS_DISABLED` and `GET /v1/me` lists neither
+capability.
+
+| Variable | Purpose |
+| --- | --- |
+| `MAGENTOS_SECRETS_BACKEND` | `openbao`, or unset to turn secrets off |
+| `MAGENTOS_OPENBAO_URL` | OpenBao's URL, such as `http://openbao:8200` |
+| `MAGENTOS_OPENBAO_MOUNT` | The KV version 2 mount (default `magentos`) |
+| `MAGENTOS_OPENBAO_NAMESPACE` | A namespace, sent as `X-Vault-Namespace` |
+| `MAGENTOS_OPENBAO_ROLE_ID`, `MAGENTOS_OPENBAO_SECRET_ID` | AppRole login |
+| `MAGENTOS_OPENBAO_TOKEN` | A fixed token, for local development only |
+
+Each of the last four also reads from a file named by the same variable with
+`_FILE` appended. The API logs in by AppRole and logs in again when the vault
+refuses its token. When the vault cannot be reached, calls answer
+`503 SECRET_STORE_UNAVAILABLE`, which is retryable; other vault failures
+answer `502 SECRET_STORE_ERROR`. HashiCorp Vault speaks the same API.
+
+The API's policy needs no more than this mount:
+
+```hcl
+path "magentos/data/*"     { capabilities = ["create", "read", "update", "delete"] }
+path "magentos/metadata/*" { capabilities = ["read", "list", "delete"] }
+```
+
+### Local stack
+
+```bash
+echo "MAGENTOS_OPENBAO_SEAL_KEY=$(openssl rand -hex 32)" >> .env
+echo "MAGENTOS_SECRETS_BACKEND=openbao" >> .env
+docker compose --profile secrets up -d
+```
+
+`openbao` runs one node with Raft storage on the `openbao-data` volume,
+unsealed at start by the static key. Keep that key: without it the vault
+cannot be opened. `openbao-init` runs `docker/openbao/bootstrap.sh` on each
+`up`. The first time, it initialises the vault and keeps the root token in the
+`openbao-state` volume. Each time, it makes sure the `magentos/` mount, the
+`magentos-api` policy, and its AppRole exist, and it leaves the AppRole's ids
+in `openbao-approle`, which the API mounts read-only. To start over, remove
+the three `openbao-*` volumes.
+
+### Production
+
+The local stack is for development. In production:
+
+- Run OpenBao with TLS, highly available (Raft with three or five nodes, or
+  PostgreSQL storage), and seal it with a cloud KMS or an HSM rather than a
+  static key.
+- Hand the API its AppRole secret id by file, from your platform's secret
+  mechanism, with a TTL, and rotate it.
+- Keep the root token out of every running system; revoke it once set up.
+- Audit with OpenBao's own audit devices besides `secret_reads`.
+
+## Not yet
+
+- Console screens for secrets on organisation, user, and project pages.
+- Lease-scoped dynamic credentials: a database role whose credentials live as
+  long as the task's lease and are revoked on release.
+- An OpenBao namespace per organisation.
+- Kubernetes login for the API.
+- Users managing their own user-scoped secrets.

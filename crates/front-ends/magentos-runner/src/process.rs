@@ -7,7 +7,7 @@
 
 use std::{
     collections::VecDeque,
-    io,
+    fmt, io,
     path::PathBuf,
     process::{ExitStatus, Stdio},
     sync::{
@@ -25,6 +25,8 @@ use tokio::{
     time::timeout,
 };
 
+use crate::secrets::Redactor;
+
 /// Lines of output kept to quote a failure.
 pub const TAIL_LINES: usize = 80;
 /// How long output may still arrive after the process exited, from tools it
@@ -32,7 +34,7 @@ pub const TAIL_LINES: usize = 80;
 const DRAIN: Duration = Duration::from_secs(2);
 
 /// What to start.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Spec {
     /// The program.
     pub program: String,
@@ -46,8 +48,29 @@ pub struct Spec {
     pub env_remove: Vec<String>,
     /// Text written to its standard input, which is then closed.
     pub stdin: Option<String>,
+    /// Replaces secret values in its output before the log and the tail
+    /// see it.
+    pub redactor: Redactor,
     /// File its standard output and error are appended to.
     pub log: PathBuf,
+}
+
+/// Shows variable names only: values can be secrets.
+impl fmt::Debug for Spec {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Spec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field(
+                "env",
+                &self.env.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("env_remove", &self.env_remove)
+            .field("log", &self.log)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A started process.
@@ -112,10 +135,17 @@ impl Process {
                 log.clone(),
                 lines.clone(),
                 tail.clone(),
+                spec.redactor.clone(),
             )));
         }
         if let Some(stderr) = child.stderr.take() {
-            copiers.push(tokio::spawn(copy(stderr, log, lines.clone(), tail.clone())));
+            copiers.push(tokio::spawn(copy(
+                stderr,
+                log,
+                lines.clone(),
+                tail.clone(),
+                spec.redactor.clone(),
+            )));
         }
         Ok(Self {
             child,
@@ -207,6 +237,7 @@ async fn copy(
     log: Arc<tokio::sync::Mutex<File>>,
     lines: Arc<AtomicU64>,
     tail: Arc<Mutex<VecDeque<String>>>,
+    redactor: Redactor,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -215,6 +246,12 @@ async fn copy(
         match reader.read_until(b'\n', &mut line).await {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
+        }
+        if !redactor.is_empty() {
+            let redacted = redactor
+                .redact(&String::from_utf8_lossy(&line))
+                .into_owned();
+            line = redacted.into_bytes();
         }
         // A full disk must not stop the harness; the log is best effort.
         let _ = log.lock().await.write_all(&line).await;

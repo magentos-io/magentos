@@ -83,13 +83,24 @@ services:
       MAGENTOS_GIT_MIRROR_DIR: ${MAGENTOS_GIT_MIRROR_DIR-/var/lib/magentos/git}
       # Tells operators' consoles the `shell` service runs (docs/SHELL.md).
       MAGENTOS_SHELL_ENABLED: ${MAGENTOS_SHELL_ENABLED:-false}
+      # Scoped secrets for agents (docs/SECRETS.md): `openbao` with the
+      # `secrets` profile up, unset to leave them off. The AppRole ids come
+      # from openbao-init; nothing reads them while the backend is unset.
+      MAGENTOS_SECRETS_BACKEND: ${MAGENTOS_SECRETS_BACKEND:-}
+      MAGENTOS_OPENBAO_URL: http://openbao:8200
+      MAGENTOS_OPENBAO_ROLE_ID_FILE: /run/magentos/openbao/role-id
+      MAGENTOS_OPENBAO_SECRET_ID_FILE: /run/magentos/openbao/secret-id
     volumes:
       - git-mirrors:/var/lib/magentos/git
+      - openbao-approle:/run/magentos/openbao:ro
     depends_on:
       postgres:
         condition: service_healthy
       identity:
         condition: service_started
+      openbao-init:
+        condition: service_completed_successfully
+        required: false
     networks:
       - default
       - shell
@@ -140,6 +151,56 @@ services:
         condition: service_started
     ports:
       - "8085:8085"
+
+  # Opt-in: `MAGENTOS_SECRETS_BACKEND=openbao docker compose --profile
+  # secrets up`. OpenBao keeps the values of scoped secrets (docs/SECRETS.md):
+  # one node, Raft storage on a volume, unsealed at start by the static key in
+  # MAGENTOS_OPENBAO_SEAL_KEY (openssl rand -hex 32). It is reached on the
+  # compose network only.
+  openbao:
+    profiles: ["secrets"]
+    image: openbao/openbao:2.7.2
+    command: ["server"]
+    labels:
+      io.magentos.component: openbao
+    environment:
+      MAGENTOS_OPENBAO_SEAL_KEY: ${MAGENTOS_OPENBAO_SEAL_KEY:-}
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./docker/openbao/magentos.hcl:/openbao/config/magentos.hcl:ro
+      - openbao-data:/openbao/file
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Exits 0 once initialised and unsealed, as openbao-init leaves it.
+      test: ["CMD", "bao", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Runs docker/openbao/bootstrap.sh once per `up`: initialises the vault the
+  # first time, keeping its root token in openbao-state, then (again each
+  # time) the magentos/ KV mount, the magentos-api policy, and its AppRole,
+  # whose ids it leaves in openbao-approle for the api.
+  openbao-init:
+    profiles: ["secrets"]
+    image: openbao/openbao:2.7.2
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
+    # Root in this one-shot container only, to write its fresh volumes.
+    user: "0"
+    environment:
+      BAO_ADDR: http://openbao:8200
+    volumes:
+      - ./docker/openbao/bootstrap.sh:/bootstrap.sh:ro
+      - openbao-state:/bootstrap/state
+      - openbao-approle:/bootstrap/approle
+    depends_on:
+      openbao:
+        condition: service_started
+    restart: "no"
 
   # The web console as its own container (nginx), forwarding /v1 to the api.
   # The api also serves the same console on :8080; this one is on :8081.
@@ -279,4 +340,7 @@ networks:
 volumes:
   git-mirrors:
   minio-data:
+  openbao-approle:
+  openbao-data:
+  openbao-state:
   postgres-data:

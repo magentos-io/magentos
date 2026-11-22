@@ -43,6 +43,7 @@ use crate::{
     process::Process,
     prompt,
     retry::retry,
+    secrets::TaskSecrets,
 };
 
 /// Directory of the sessions' records and logs, relative to the working copy.
@@ -381,7 +382,22 @@ impl Session {
             }
             Ok(Err(Prepare::Failed(message))) => (None, Finish::release(message)),
             Ok(Ok(worktree)) => {
-                let finish = self.develop(&mut keeper, &task, &worktree).await;
+                let deadline = keeper
+                    .lease
+                    .expires_at
+                    .checked_sub(EXPIRY_MARGIN)
+                    .unwrap_or_else(Instant::now);
+                let fetched = keeper
+                    .guard(self.fetch_secrets(&task, deadline), Watch::busy())
+                    .await;
+                let finish = match fetched {
+                    Err(interrupt) => Finish::from(interrupt),
+                    Ok(Err(message)) => Finish::release(message),
+                    Ok(Ok(secrets)) => {
+                        self.warn_overridden(&secrets);
+                        self.develop(&mut keeper, &task, &worktree, &secrets).await
+                    }
+                };
                 (Some(worktree), finish)
             }
         };
@@ -452,9 +468,51 @@ impl Session {
             .map_err(|error| failed("cannot create the worktree", &error))
     }
 
+    /// Reads the task's secrets, which live in memory only. A deployment
+    /// without a secret store, or an API older than secrets, has none to give.
+    async fn fetch_secrets(&self, task: &Task, deadline: Instant) -> Result<TaskSecrets, String> {
+        let api = self.api.clone();
+        match retry(Some(deadline), || api.task_secrets(task.id, task.epoch)).await {
+            Ok(response) => Ok(TaskSecrets::new(response.secrets)),
+            Err(error) if error.code == "SECRETS_DISABLED" => Ok(TaskSecrets::default()),
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {
+                Ok(TaskSecrets::default())
+            }
+            Err(error) => Err(format!("cannot read the task's secrets: {error}")),
+        }
+    }
+
+    /// Says which variables of the configuration a secret replaces, by name.
+    fn warn_overridden(&self, secrets: &TaskSecrets) {
+        let configured = |name: &str| {
+            self.harness.env.contains_key(name)
+                || self
+                    .shared
+                    .config
+                    .checks
+                    .iter()
+                    .any(|check| check.env.contains_key(name))
+        };
+        let overridden: Vec<&str> = secrets.names().filter(|name| configured(name)).collect();
+        if !overridden.is_empty() {
+            self.emit(SessionEvent::Warning {
+                message: format!(
+                    "the task's secrets replace configured variables: {}",
+                    overridden.join(", ")
+                ),
+            });
+        }
+    }
+
     /// Runs the harness, then the checks, once more per fix round while the
     /// checks fail.
-    async fn develop(&self, keeper: &mut Keeper, task: &Task, worktree: &Worktree) -> Finish {
+    async fn develop(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        worktree: &Worktree,
+        secrets: &TaskSecrets,
+    ) -> Finish {
         let config = &self.shared.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
@@ -483,6 +541,7 @@ impl Session {
                     task_id: &task_id,
                     branch: &task.branch,
                     checks,
+                    secrets,
                     log: task.run_dir.join("harness.log"),
                 },
             );
@@ -533,7 +592,7 @@ impl Session {
                 .guard(
                     async {
                         let _permit = gate.acquire().await;
-                        run_checks(checks, &worktree.path, &log).await
+                        run_checks(checks, &worktree.path, &log, secrets).await
                     },
                     Watch::busy(),
                 )

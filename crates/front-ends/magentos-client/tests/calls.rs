@@ -6,7 +6,8 @@ use std::time::Duration;
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, NextTaskRequest,
-    ProjectId, RepositoryId, ResourceKind, TaskId, UpdateProjectRequest, UpdateTaskRequest,
+    OrganizationId, ProjectId, RepositoryId, ResourceKind, SecretExposure, SecretName, SecretScope,
+    SetSecretRequest, TaskId, UpdateProjectRequest, UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
@@ -327,6 +328,76 @@ async fn listing_tags_reads_the_resource_by_its_singular_name() {
 
     assert_eq!(listed.tags[0].key.as_str(), "team");
     assert_eq!(listed.tags[0].value, "payments");
+}
+
+#[tokio::test]
+async fn setting_a_secret_puts_its_value_under_a_key_and_reads_no_value_back() {
+    let server = MockServer::start().await;
+    let organization = Uuid::new_v4();
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/v1/organizations/{organization}/secrets/TEST_DATABASE_URL"
+        )))
+        .and(header("idempotency-key", "secret-1"))
+        .and(body_json(
+            json!({"value": "postgres://x", "exposure": "harness"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "TEST_DATABASE_URL",
+            "scope": {"kind": "organization", "id": organization},
+            "exposure": "harness",
+            "version": 1,
+            "created_at": "2026-11-22T12:00:00Z",
+            "updated_at": "2026-11-22T12:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let secret = client(&server.uri())
+        .set_secret(
+            SecretScope::Organization(OrganizationId(organization)),
+            &SecretName::new("TEST_DATABASE_URL").unwrap(),
+            &SetSecretRequest {
+                value: "postgres://x".to_owned(),
+                exposure: SecretExposure::Harness,
+            },
+            "secret-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(secret.version, 1);
+    assert_eq!(secret.exposure, SecretExposure::Harness);
+}
+
+#[tokio::test]
+async fn task_secrets_name_the_lease_epoch() {
+    let server = MockServer::start().await;
+    let task = Uuid::new_v4();
+    let project = Uuid::new_v4();
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/tasks/{task}/secrets")))
+        .and(query_param("lease_epoch", "3"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"secrets": [{
+                "name": "KEY",
+                "value": "v",
+                "exposure": "checks",
+                "scope": {"kind": "project", "id": project},
+            }]})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let secrets = client(&server.uri())
+        .task_secrets(TaskId(task), 3)
+        .await
+        .unwrap();
+
+    assert_eq!(secrets.secrets[0].name.as_str(), "KEY");
+    assert_eq!(secrets.secrets[0].value, "v");
 }
 
 #[test]

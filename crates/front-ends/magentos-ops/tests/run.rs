@@ -3,9 +3,9 @@
 use magentos_client::ApiClient;
 use magentos_contracts::{
     ConnectionId, GroupId, OrganizationId, ProjectId, ProjectOwner, RepositoryId, ResourceKind,
-    TaskId,
+    SecretExposure, SecretName, SecretScope, TaskId,
 };
-use magentos_ops::{IssueLink, NewResource, Operation};
+use magentos_ops::{IssueLink, NewResource, Operation, SecretValue};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -271,4 +271,61 @@ async fn a_refusal_comes_back_with_the_key_to_retry_with() {
 
     assert_eq!(error.code, "STALE_LEASE");
     assert_eq!(error.idempotency_key.as_deref(), Some("key-1"));
+}
+
+#[tokio::test]
+async fn secret_operations_call_their_routes_and_never_show_the_value() {
+    let server = MockServer::start().await;
+    let project = Uuid::new_v4();
+    let scope = SecretScope::Project(ProjectId(project));
+    let name = SecretName::new("TEST_DATABASE_URL").unwrap();
+    let secret = json!({
+        "name": "TEST_DATABASE_URL", "scope": {"kind": "project", "id": project},
+        "exposure": "checks", "version": 1,
+        "created_at": "2026-11-22T10:00:00Z", "updated_at": "2026-11-22T10:00:00Z",
+    });
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/v1/projects/{project}/secrets/TEST_DATABASE_URL"
+        )))
+        .and(header("idempotency-key", "key-1"))
+        .and(body_json(
+            json!({"value": "postgres://hidden", "exposure": "checks"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(secret))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!(
+            "/v1/projects/{project}/secrets/TEST_DATABASE_URL"
+        )))
+        .and(header("idempotency-key", "key-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "TEST_DATABASE_URL", "scope": {"kind": "project", "id": project},
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = api(&server).await;
+    let set = Operation::SetSecret {
+        scope,
+        name: name.clone(),
+        value: SecretValue::new("postgres://hidden"),
+        exposure: SecretExposure::Checks,
+    };
+    let delete = Operation::DeleteSecret { scope, name };
+
+    for operation in [&set, &delete] {
+        let result = operation.run(&api, "key-1").await;
+        assert!(result.is_ok(), "{operation}: {result:?}");
+    }
+    for shown in [format!("{set}"), format!("{set:?}")] {
+        assert!(!shown.contains("hidden"), "{shown}");
+    }
+    assert_eq!(set.command(), None);
+    assert_eq!(
+        delete.command().as_deref(),
+        Some(format!("magentos secrets delete TEST_DATABASE_URL --project {project}").as_str())
+    );
 }

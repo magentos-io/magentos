@@ -6,11 +6,13 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    ConnectionId, GroupId, OrganizationId, ProjectId, RepositoryId, ResourceKind, TaskId, UserId,
+    ConnectionId, GroupId, OrganizationId, ProjectId, RepositoryId, ResourceKind, SecretScope,
+    TaskId, UserId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::secrets;
 use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Optional force flag for deletion.
@@ -27,6 +29,9 @@ pub(crate) async fn organization(
     Query(query): Query<DeleteQuery>,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
+    if query.force {
+        secrets::purge(&state, SecretScope::Organization(id)).await?;
+    }
     Ok(Json(
         state
             .store
@@ -41,6 +46,9 @@ pub(crate) async fn user(
     Query(query): Query<DeleteQuery>,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
+    if query.force {
+        secrets::purge(&state, SecretScope::User(id)).await?;
+    }
     Ok(Json(state.store.delete_user(id, query.force, &key).await?))
 }
 
@@ -50,6 +58,9 @@ pub(crate) async fn project(
     Query(query): Query<DeleteQuery>,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
+    if query.force {
+        secrets::purge(&state, SecretScope::Project(id)).await?;
+    }
     Ok(Json(
         state.store.delete_project(id, query.force, &key).await?,
     ))

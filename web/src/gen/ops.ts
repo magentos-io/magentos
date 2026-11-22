@@ -75,6 +75,22 @@ export const TAG_REMOVE: OperationSpec = {
   intervention: false,
 };
 
+export const SECRET_SET: OperationSpec = {
+  id: "io.magentos.secret.set",
+  title: "Set secret",
+  capability: "io.magentos.secret.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const SECRET_DELETE: OperationSpec = {
+  id: "io.magentos.secret.delete",
+  title: "Delete secret",
+  capability: "io.magentos.secret.manage",
+  danger: "destructive",
+  intervention: false,
+};
+
 export const AGENT_DISABLE: OperationSpec = {
   id: "io.magentos.agent.disable",
   title: "Disable agent",
@@ -163,4 +179,4 @@ export const CATALOG_DELETE: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE];

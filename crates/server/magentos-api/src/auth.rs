@@ -75,6 +75,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/claim")
             | ("POST", "/tasks/{task_id}/renew")
             | ("POST", "/tasks/{task_id}/release")
+            | ("GET", "/tasks/{task_id}/secrets")
             | ("POST", "/tasks/{task_id}/changes")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
@@ -270,6 +271,7 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/claim"),
             (Method::POST, "/v1/tasks/{task_id}/renew"),
             (Method::POST, "/v1/tasks/{task_id}/release"),
+            (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
@@ -314,6 +316,11 @@ mod tests {
             (Method::POST, "/v1/dead-letters/{delivery_id}/retry"),
             (Method::GET, "/v1/logs"),
             (Method::PUT, "/v1/tags/{resource}/{id}/{key}"),
+            (Method::GET, "/v1/projects/{project_id}/secrets"),
+            (Method::PUT, "/v1/projects/{project_id}/secrets/{name}"),
+            (Method::DELETE, "/v1/projects/{project_id}/secrets/{name}"),
+            (Method::GET, "/v1/organizations/{organization_id}/secrets"),
+            (Method::GET, "/v1/users/{user_id}/secrets"),
             (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, ""),
         ] {

@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use magentos_domain::ConnectionProviderError;
-use magentos_providers::{BranchCheckError, ProviderError};
+use magentos_providers::{BranchCheckError, ProviderError, SecretStoreError};
 use magentos_storage::StorageError;
 use serde_json::json;
 use thiserror::Error;
@@ -44,6 +44,12 @@ pub(crate) enum ApiError {
     /// The Git host does not hold the result an agent proposed.
     #[error(transparent)]
     Branch(#[from] BranchCheckError),
+    /// The deployment has no secret store, so it offers no secrets.
+    #[error("this deployment has no secret store; see docs/SECRETS.md")]
+    SecretsDisabled,
+    /// The vault holding secret values failed.
+    #[error(transparent)]
+    SecretStore(#[from] SecretStoreError),
 }
 
 impl ApiError {
@@ -60,6 +66,10 @@ impl IntoResponse for ApiError {
         // transport strips the URL from this error, so logging it leaks nothing.
         if let Self::Provider(error @ ProviderError::Network(_)) = &self {
             tracing::warn!(?error, "a provider call failed before a response arrived");
+        }
+        // An operator must see why the vault failed; its errors hold no value.
+        if let Self::SecretStore(error) = &self {
+            tracing::warn!(%error, "a secret store call failed");
         }
         let mut retry_after = None;
         let (status, code) = match &self {
@@ -80,6 +90,14 @@ impl IntoResponse for ApiError {
                 | ProviderError::Upstream(_)
                 | ProviderError::Network(_) => (StatusCode::BAD_GATEWAY, "PROVIDER_ERROR"),
             },
+            Self::SecretsDisabled => (StatusCode::NOT_FOUND, "SECRETS_DISABLED"),
+            Self::SecretStore(SecretStoreError::Unavailable(_)) => {
+                retry_after = Some(1);
+                (StatusCode::SERVICE_UNAVAILABLE, "SECRET_STORE_UNAVAILABLE")
+            }
+            Self::SecretStore(SecretStoreError::Denied(_) | SecretStoreError::Upstream(_)) => {
+                (StatusCode::BAD_GATEWAY, "SECRET_STORE_ERROR")
+            }
             // The request is well formed; the repository is not in the state it claims.
             Self::Branch(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
@@ -107,6 +125,7 @@ impl IntoResponse for ApiError {
                 | StorageError::GroupNotFound
                 | StorageError::GroupMemberNotFound
                 | StorageError::TagNotFound
+                | StorageError::SecretNotFound
                 | StorageError::ChangeLogEntryNotFound
                 | StorageError::ChangeNotFound
                 | StorageError::AgentNotFound
@@ -234,6 +253,7 @@ mod tests {
             StorageError::GroupNotFound,
             StorageError::GroupMemberNotFound,
             StorageError::TagNotFound,
+            StorageError::SecretNotFound,
             StorageError::ChangeLogEntryNotFound,
             StorageError::ChangeNotFound,
             StorageError::AgentNotFound,
@@ -244,6 +264,25 @@ mod tests {
             assert_eq!(status, StatusCode::NOT_FOUND);
             assert_eq!(body["code"], "NOT_FOUND");
         }
+    }
+
+    #[tokio::test]
+    async fn a_failing_secret_store_is_retryable_only_when_unavailable() {
+        use magentos_providers::SecretStoreError;
+
+        let (status, body) = render(SecretStoreError::Unavailable("sealed".into()).into()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "SECRET_STORE_UNAVAILABLE");
+        assert_eq!(body["retryable"], true);
+
+        let (status, body) = render(SecretStoreError::Denied("policy".into()).into()).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body["code"], "SECRET_STORE_ERROR");
+
+        let (status, body) = render(ApiError::SecretsDisabled).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "SECRETS_DISABLED");
+        assert_eq!(body["retryable"], false);
     }
 
     #[tokio::test]

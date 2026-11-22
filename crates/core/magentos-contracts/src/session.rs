@@ -46,6 +46,12 @@ pub mod capability {
     /// caller's token. Listed only when the API is built with its `shell`
     /// feature and `MAGENTOS_SHELL_ENABLED` turns it on.
     pub const SHELL_USE: &str = "io.magentos.shell.use";
+    /// List, set, and delete the secrets of organisations, users, and
+    /// projects. Listed only when the API has a secret store.
+    pub const SECRET_MANAGE: &str = "io.magentos.secret.manage";
+    /// Read the secrets of a task whose lease the caller holds. Listed only
+    /// when the API has a secret store.
+    pub const TASK_SECRETS: &str = "io.magentos.task.secrets";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

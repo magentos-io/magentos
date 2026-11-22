@@ -29,6 +29,7 @@ mod browser;
 mod catalog;
 mod changes;
 mod oauth;
+mod secrets;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";

@@ -2278,7 +2278,9 @@ impl App {
                 Some(*task_id)
             }
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
-            Operation::DisableAgent { .. } => None,
+            Operation::DisableAgent { .. }
+            | Operation::SetSecret { .. }
+            | Operation::DeleteSecret { .. } => None,
             Operation::RequeueTask { task_id, .. } | Operation::EditTask { task_id, .. } => {
                 Some(*task_id)
             }

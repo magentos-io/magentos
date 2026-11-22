@@ -23,6 +23,7 @@ pub(crate) mod report;
 pub(crate) mod repositories;
 #[cfg(feature = "runner")]
 pub(crate) mod run;
+pub(crate) mod secrets;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
@@ -101,6 +102,10 @@ pub(crate) enum Command {
     /// Manage tags on projects, repositories, and tasks.
     #[command(subcommand)]
     Tags(tags::Command),
+    /// Manage the secrets of organisations, users, and projects, which the
+    /// agents working on their tasks receive (operator token required).
+    #[command(subcommand)]
+    Secrets(secrets::Command),
     /// How often the operator stepped in for each change that landed
     /// (operator token required).
     Report(report::Args),
@@ -152,6 +157,7 @@ impl Command {
             Self::Agents(command) => command.run(client).await,
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
+            Self::Secrets(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,
             Self::DeadLetters(command) => command.run(client).await,
             Self::GitCredential(args) => git_credential::run(args),

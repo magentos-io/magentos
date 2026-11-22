@@ -4,6 +4,7 @@ use magentos_api::{
     GitProxySettings, IdentitySettings, parse_allowed_origins, run_git_hook, serve,
 };
 use magentos_domain::BaseUrlPolicy;
+use magentos_providers::{OpenBaoAuth, OpenBaoSettings};
 use magentos_storage::SecretCipher;
 use magentos_worker::WorkerConfig;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -71,6 +72,11 @@ async fn run_server() {
 
     let git_proxy = git_proxy_settings();
 
+    let secrets = secrets_settings();
+    if secrets.is_some() {
+        tracing::info!("scoped secrets are kept in OpenBao");
+    }
+
     // The web shell runs as its own service; this only tells operators'
     // clients that the deployment offers it (see docs/SHELL.md).
     let shell = env::var("MAGENTOS_SHELL_ENABLED")
@@ -89,6 +95,7 @@ async fn run_server() {
         cors_origins,
         git_proxy,
         shell,
+        secrets,
     )
     .await
     .expect("Magentos API must run");
@@ -115,6 +122,72 @@ fn identity_settings() -> IdentitySettings {
 }
 
 /// The Git proxy's settings, when `MAGENTOS_GIT_MIRROR_DIR` enables it.
+/// The vault of scoped secrets (`MAGENTOS_SECRETS_BACKEND=openbao`, see
+/// docs/SECRETS.md); unset offers no secrets.
+fn secrets_settings() -> Option<OpenBaoSettings> {
+    match env::var("MAGENTOS_SECRETS_BACKEND")
+        .unwrap_or_default()
+        .trim()
+    {
+        "" => return None,
+        "openbao" => {}
+        other => panic!("MAGENTOS_SECRETS_BACKEND must be openbao or unset, not {other}"),
+    }
+    let url = env::var("MAGENTOS_OPENBAO_URL")
+        .ok()
+        .and_then(|value| url::Url::parse(value.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .expect(
+            "MAGENTOS_OPENBAO_URL must be OpenBao's http or https URL, such as http://openbao:8200",
+        );
+    let mount = env::var("MAGENTOS_OPENBAO_MOUNT")
+        .ok()
+        .map(|value| value.trim().trim_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "magentos".to_owned());
+    assert!(
+        mount
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-/".contains(&byte)),
+        "MAGENTOS_OPENBAO_MOUNT must be a path of letters, digits, '_', '-', and '/'"
+    );
+    let auth = match (
+        configured("MAGENTOS_OPENBAO_ROLE_ID"),
+        configured("MAGENTOS_OPENBAO_SECRET_ID"),
+        configured("MAGENTOS_OPENBAO_TOKEN"),
+    ) {
+        (Some(role_id), Some(secret_id), _) => OpenBaoAuth::AppRole { role_id, secret_id },
+        (None, None, Some(token)) => {
+            tracing::warn!(
+                "MAGENTOS_OPENBAO_TOKEN is set: use it for local development only, and an \
+                 AppRole (MAGENTOS_OPENBAO_ROLE_ID and MAGENTOS_OPENBAO_SECRET_ID) elsewhere"
+            );
+            OpenBaoAuth::Token(token)
+        }
+        _ => panic!(
+            "OpenBao needs MAGENTOS_OPENBAO_ROLE_ID and MAGENTOS_OPENBAO_SECRET_ID, or \
+             MAGENTOS_OPENBAO_TOKEN for development (each also as a *_FILE)"
+        ),
+    };
+    Some(OpenBaoSettings {
+        url,
+        mount,
+        namespace: configured("MAGENTOS_OPENBAO_NAMESPACE"),
+        auth,
+    })
+}
+
+/// The value of `name`, or the content of the file `name_FILE` names, trimmed;
+/// `None` when neither is set or the value is empty.
+fn configured(name: &str) -> Option<String> {
+    let value = match env::var_os(format!("{name}_FILE")).filter(|path| !path.is_empty()) {
+        Some(path) => std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{name}_FILE: cannot read {}: {error}", path.display())),
+        None => env::var(name).unwrap_or_default(),
+    };
+    Some(value.trim().to_owned()).filter(|value| !value.is_empty())
+}
+
 fn git_proxy_settings() -> Option<GitProxySettings> {
     let mirror_dir = env::var_os("MAGENTOS_GIT_MIRROR_DIR")
         .filter(|value| !value.is_empty())

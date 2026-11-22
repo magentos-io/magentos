@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{method, path},
+    matchers::{method, path, query_param},
 };
 
 const TOKEN: &str = "mag_runner_test_0123456789";
@@ -436,4 +436,60 @@ async fn an_active_harness_renews_and_a_lost_lease_is_not_released() {
     assert!(requests_to(&server, "/release").await.is_empty());
     assert!(requests_to(&server, "/changes").await.is_empty());
     assert!(events.has(|event| matches!(event, SessionEvent::LeaseLost { .. })));
+}
+
+#[tokio::test]
+async fn checks_get_the_task_secrets_and_the_harness_only_its_own() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/tasks/{task_id}/secrets")))
+        .and(query_param("lease_epoch", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"secrets": [
+            {"name": "DB_URL", "value": "postgres://hidden", "exposure": "checks",
+             "scope": {"kind": "project", "id": Uuid::nil()}},
+            {"name": "API_KEY", "value": "sk-shown", "exposure": "harness",
+             "scope": {"kind": "project", "id": Uuid::nil()}},
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{task_id}/changes")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            ResponseTemplate::new(201).set_body_json(json!({
+                "id": Uuid::new_v4(),
+                "mrn": format!("mrn:io.magentos:change:{}", Uuid::new_v4()),
+                "task_id": task_id,
+                "proposed_by": Uuid::new_v4(),
+                "lease_epoch": body["lease_epoch"],
+                "base_sha": "a".repeat(40),
+                "result_sha": body["result_sha"],
+                "branch": body["branch"],
+                "status": "proposed",
+                "version": 1,
+                "created_at": Utc::now(),
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let harness = fixture.harness(
+        "echo \"db=${DB_URL:-unset} key=${API_KEY:-unset}\" > seen.txt\n\
+         git add seen.txt\n\
+         git commit --quiet -m 'Record what the harness sees'\n",
+    );
+    let checks = "[[checks]]\nname = \"db\"\nrun = 'test \"$DB_URL\" = postgres://hidden'\n";
+
+    let (retired, _) = run_one(&fixture, &server, &config(&harness, checks)).await;
+
+    assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
+    let seen = git(
+        &fixture.root.join("origin.git"),
+        &["show", &format!("magentos/{task_id}-e1:seen.txt")],
+    );
+    assert_eq!(seen, "db=unset key=sk-shown");
+    assert!(requests_to(&server, "/release").await.is_empty());
 }

@@ -28,7 +28,7 @@ pub fn run_git_hook(args: &[String]) -> i32 {
 
 use axum::{Router, http::HeaderValue};
 use magentos_domain::BaseUrlPolicy;
-use magentos_providers::GitHostRegistry;
+use magentos_providers::{GitHostRegistry, OpenBaoSettings, OpenBaoStore};
 use magentos_storage::{SecretCipher, Store};
 use magentos_worker::{WorkerConfig, deployment_workers, run_deployment, shutdown_on_signal};
 use routes::router;
@@ -65,6 +65,9 @@ use tower_http::{
 ///
 /// With `shell`, operators are told they may open the web shell, which runs
 /// as a service of its own.
+///
+/// With `secrets`, OpenBao keeps the values of scoped secrets, which the
+/// agents holding a task's lease read.
 #[expect(
     clippy::too_many_arguments,
     reason = "the server's settings, each read from its own environment variable by main"
@@ -79,6 +82,7 @@ pub async fn serve(
     cors_origins: Vec<HeaderValue>,
     git_proxy: Option<GitProxySettings>,
     shell: bool,
+    secrets: Option<OpenBaoSettings>,
 ) -> Result<(), sqlx::Error> {
     let git_mirrors = git_proxy
         .map(git_mirrors)
@@ -123,6 +127,14 @@ pub async fn serve(
     .with_shell(shell);
     let state = match git_mirrors {
         Some(mirrors) => state.with_git_mirrors(mirrors),
+        None => state,
+    };
+    let state = match secrets {
+        Some(settings) => {
+            let store = OpenBaoStore::new(settings)
+                .map_err(|error| sqlx::Error::Configuration(Box::new(error)))?;
+            state.with_secrets(Arc::new(store))
+        }
         None => state,
     };
     let app = compose(state, cors_layer(cors_origins));

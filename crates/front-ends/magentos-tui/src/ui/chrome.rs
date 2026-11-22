@@ -838,6 +838,14 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
                 note_line(note.as_deref(), theme),
             ]
         }
+        Operation::SetSecret { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("the tasks of the scope receive the new value from their next fetch"),
+        ])],
+        Operation::DeleteSecret { .. } => vec![Line::from(vec![
+            label("value"),
+            Span::raw("every version is deleted; runners keep what they already read"),
+        ])],
         Operation::SetTag { .. }
         | Operation::RemoveTag { .. }
         | Operation::Create(_)

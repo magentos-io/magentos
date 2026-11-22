@@ -22,5 +22,6 @@ pub mod presets;
 pub mod process;
 pub mod prompt;
 pub mod retry;
+pub mod secrets;
 pub mod session;
 pub mod supervisor;

@@ -97,6 +97,19 @@ CREATE INDEX raw_events_applied_idx ON raw_events (applied_at);
 -- Ordered projections read one aggregate's history.
 CREATE INDEX raw_events_aggregate_idx ON raw_events (aggregate_type, aggregate_id, sequence);
 
+-- Events refused before they were applied: not a CloudEvent, outside the
+-- namespace, or a payload that does not match its type's contract. Kept for
+-- an operator to inspect; a fixed sender sends them again under new ids.
+CREATE TABLE dead_events (
+    source TEXT NOT NULL,
+    id TEXT NOT NULL,
+    event_type TEXT,
+    reason TEXT NOT NULL,
+    body JSONB,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (source, id)
+);
+
 -- Each projection's version and progress. A projection whose code declares
 -- another version is rebuilt from `raw_events`.
 CREATE TABLE projection_state (

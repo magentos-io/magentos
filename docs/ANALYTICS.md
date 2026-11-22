@@ -37,6 +37,42 @@ created on first start. The API forwards `/analytics` to it.
 | `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | Its JetStream stream |
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
 
+## Ingestion
+
+Every event takes one path, whatever its source
+(`magentos_analytics::Pipeline`):
+
+1. **Normalize** payloads recorded before their contract was typed, and lift
+   old versions of a type to the current one (`contract::Upcaster`).
+2. **Check** the event against its contract: the `io.magentos` namespace, and
+   for typed events the payload published in [docs/events](events/README.md).
+3. **Record it once** in `raw_events`, keyed by its CloudEvents `source` and
+   `id`, so a redelivery, or the same event read from the bus and from the
+   history, changes nothing.
+4. **Project** it, in the same transaction, into the facts of every
+   projection that reads its type.
+
+An event its contract or a projection refuses is kept in `dead_events` with
+the reason, and acknowledged: it would fail again. Only a database failure
+makes the bus deliver it again.
+
+### Sources
+
+- **The bus**, live: a durable JetStream consumer of `io.magentos.>`, from the
+  start of the stream on its first run. Only services publish there, so its
+  facts are `observed`.
+- **The history**, once: the bus keeps 30 days of events, so a deployment that
+  starts analytics later reads the rest from the control plane:
+
+  ```bash
+  MAGENTOS_API_URL=http://api:8080/ MAGENTOS_TOKEN=<operator token> \
+    magentos-analytics backfill
+  ```
+
+  The token must read the history (`io.magentos.events.export`); it travels in
+  the environment and the service keeps no copy. The backfill resumes where it
+  stopped, and overlaps safely with the bus.
+
 ## Who reads what
 
 Callers present the identity service's access tokens, or a credential it

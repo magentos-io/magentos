@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use magentos_analytics::{AnalyticsSettings, run};
+use magentos_analytics::{AnalyticsSettings, Pipeline, connect, projections, run, sources};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
@@ -20,10 +20,57 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.as_slice() {
+        [] => {}
+        [command] if command == "backfill" => return backfill(&settings).await,
+        _ => {
+            tracing::error!("usage: magentos-analytics [backfill]");
+            return ExitCode::FAILURE;
+        }
+    }
     match run(settings, shutdown_on_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("the analytics service stopped: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Reads the control plane's history up to now from `MAGENTOS_API_URL`, with
+/// `MAGENTOS_TOKEN`, which must read it (`io.magentos.events.export`), then
+/// exits. The token travels through the environment, never the command line.
+async fn backfill(settings: &AnalyticsSettings) -> ExitCode {
+    let api = std::env::var("MAGENTOS_API_URL")
+        .ok()
+        .and_then(|value| url::Url::parse(value.trim()).ok());
+    let token = std::env::var("MAGENTOS_TOKEN")
+        .ok()
+        .map(|value| value.trim().to_owned());
+    let (Some(api), Some(token)) = (api, token.filter(|token| !token.is_empty())) else {
+        tracing::error!("backfill needs MAGENTOS_API_URL and MAGENTOS_TOKEN");
+        return ExitCode::FAILURE;
+    };
+    let pool = match connect(&settings.database_url).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            tracing::error!("opening the analytics database failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let pipeline = Pipeline::new(pool, projections());
+    match sources::backfill::run(&pipeline, &api, &token).await {
+        Ok(report) => {
+            tracing::info!(
+                read = report.read,
+                position = report.position,
+                "backfill done"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            tracing::error!("the backfill stopped; run it again to resume: {error}");
             ExitCode::FAILURE
         }
     }

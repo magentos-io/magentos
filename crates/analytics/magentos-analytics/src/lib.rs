@@ -8,10 +8,14 @@
 
 pub mod auth;
 pub mod config;
+pub mod contract;
 pub mod db;
 mod error;
 pub mod freshness;
+pub mod pipeline;
+pub mod projection;
 mod routes;
+pub mod sources;
 
 use std::sync::Arc;
 
@@ -27,6 +31,8 @@ use tower_http::trace::TraceLayer;
 
 pub use config::{AnalyticsSettings, ConfigError, EventSettings};
 pub use error::AnalyticsError;
+pub use pipeline::Pipeline;
+pub use projection::Projection;
 pub use routes::{AppState, PATH_PREFIX, router};
 
 /// The schema of the `magentos_analytics` database, embedded at compile time.
@@ -72,9 +78,18 @@ pub async fn run(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), RunError> {
     let pool = connect(&settings.database_url).await?;
-    if settings.events.is_none() {
-        tracing::warn!("MAGENTOS_NATS_URL is unset: no event is ingested until it is set");
-    }
+    let pipeline = Pipeline::new(pool.clone(), projections());
+    let ingestion = match settings.events.clone() {
+        Some(events) => Some(tokio::spawn(sources::nats::consume(
+            pipeline,
+            events,
+            shutdown.clone(),
+        ))),
+        None => {
+            tracing::warn!("MAGENTOS_NATS_URL is unset: no event is ingested until it is set");
+            None
+        }
+    };
     let authenticator = Arc::new(Authenticator::for_identity(
         &settings.identity_url,
         &settings.identity_issuer,
@@ -91,5 +106,13 @@ pub async fn run(
             let _ = shutdown.wait_for(|stop| *stop).await;
         })
         .await?;
+    if let Some(ingestion) = ingestion {
+        ingestion.abort();
+    }
     Ok(())
+}
+
+/// Every projection the service runs.
+pub fn projections() -> Vec<Arc<dyn Projection>> {
+    Vec::new()
 }

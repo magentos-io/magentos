@@ -110,3 +110,11 @@ several crates, where a missed step is easy:
 A skill points to checks and commands rather than repeating rules. When a skill
 fails to prevent a mistake, first look for a check that would catch it, then
 update the skill.
+
+`/learn` applies that rule at the end of a session. It lists what the session
+got wrong or was corrected on, places each lesson in the highest layer above
+that can hold it (a check, a hook, a skill, `AGENTS.md` or `docs/`, or the
+agent's memory outside the repository), and proposes each change as a diff.
+Nothing in the repository changes until the developer accepts it, and the
+skill never keeps a log of mistakes. Only the developer starts it: the agent
+does not load it by itself.

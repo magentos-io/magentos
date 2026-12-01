@@ -18,6 +18,7 @@ pub mod config;
 pub mod events;
 pub mod git;
 pub mod harness;
+pub mod host;
 pub mod lease;
 pub mod presets;
 pub mod process;

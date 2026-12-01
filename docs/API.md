@@ -490,6 +490,43 @@ previous holder's. `io.magentos.task.claimed.v1` carries `harness` and `model`,
 `io.magentos.change.proposed.v1` carries `agent_harness` and `agent_model`, and
 the update emits `io.magentos.agent.updated.v1`.
 
+### Runner hosts
+
+A runner host is the machine `magentos run` works on. Its capacity (cores,
+memory, accelerators) is shared by every agent it runs, whatever their
+project, so placement counts it once per host. The host chooses its own ID and
+keeps it between runs; each session registers it with its own agent token:
+
+```bash
+curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data '{"name": "build-1", "hardware": {"arch": "arm64"},
+           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"}}'
+```
+
+- `name` is 1 to 100 printable characters. `hardware`, `capacity`, and
+  `software` hold at most 32 facts each, named with 1 to 64 of `a-z`, `0-9`,
+  `_`, `-`, and `.`, each with a value of 1 to 100 printable characters.
+  Otherwise `400 VALIDATION_FAILED`.
+- The call links the calling agent to the host (`host_id` of the agent) and
+  replaces the host's facts with these. It answers `200` with the host:
+  `id`, `owner`, `name`, the facts, `agents` (the enabled agents linked to
+  it), `registered_at`, and `reported_at`.
+- The host belongs to the owner of the agent's project (`owner_type`
+  `organization` or `user`), or to the project itself (`project`) when the
+  project has no owner. An agent of a project under another owner gets
+  `403 FORBIDDEN`: it cannot join another tenant's host.
+- Agent tokens only: the operator is no host's agent (`403`).
+- It emits `io.magentos.runner_host.registered.v1` with the host and the
+  `agent_id`. Only a change to the facts is written to the change log;
+  `reported_at` is not.
+
+The facts are **reported**: runners are untrusted, so they may restrict where
+work goes, never widen what an agent may do. `GET /v1/runner-hosts` (most
+recently reported first, as `{"hosts": [...]}`) and `GET
+/v1/runner-hosts/{host_id}` are for administrators; an agent token gets `403`.
+
 ### Who acts
 
 Who acts comes from the bearer token alone; no header names a user. An agent

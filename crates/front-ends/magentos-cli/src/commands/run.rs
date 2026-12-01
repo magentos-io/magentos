@@ -8,16 +8,17 @@ use std::{
 };
 
 use clap::Parser;
-use magentos_contracts::RepositoryId;
+use magentos_contracts::{RepositoryId, validate_register_runner_host};
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
     cache,
     config::{CONFIG_FILE, Config, GitTransport},
     events::{Event, EventSink},
     git::GitCredential,
+    host,
     session::client_for,
     session::{Retired, Shutdown},
-    supervisor::{self, Settings},
+    supervisor::{self, HostReport, Settings},
 };
 use tokio::sync::watch;
 
@@ -50,6 +51,24 @@ pub(crate) struct Args {
     /// `--dir` by default.
     #[arg(long)]
     agents_dir: Option<PathBuf>,
+    /// The name the machine reports as its runner host; its host name by
+    /// default.
+    #[arg(long, value_name = "NAME")]
+    host_name: Option<String>,
+    /// A hardware fact of the host, such as `gpu=nvidia-l4`; replaces what
+    /// was detected. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    hardware: Vec<(String, String)>,
+    /// A quantity the host's agents share, such as `memory=12gib`; replaces
+    /// what was detected. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    capacity: Vec<(String, String)>,
+    /// An installed version, such as `rust=1.90`. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    software: Vec<(String, String)>,
+    /// Do not register this machine as a runner host.
+    #[arg(long)]
+    no_host: bool,
     /// Stop each session after this many tasks.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     max_tasks: Option<u32>,
@@ -96,6 +115,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         config,
         max_tasks: args.max_tasks,
         user_agent: concat!("magentos-cli/", env!("CARGO_PKG_VERSION"), " runner").to_owned(),
+        host: host_report(&args)?,
     };
 
     let problems = supervisor::preflight(&settings);
@@ -211,6 +231,37 @@ async fn cached(
         config.prompt.template_file = None;
     }
     Ok((working_copy_root(&dir)?, repository, config))
+}
+
+/// The runner host the sessions register: what was detected, with the
+/// command line's facts on top, under the ID kept in the state directory.
+fn host_report(args: &Args) -> Result<Option<HostReport>, CliError> {
+    if args.no_host {
+        return Ok(None);
+    }
+    let path = host::default_id_file().ok_or_else(|| {
+        CliError::Context("no home directory for the host's ID: pass --no-host".to_owned())
+    })?;
+    let id = host::load_or_create_id(&path)
+        .map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
+    let mut request = host::detect();
+    if let Some(name) = &args.host_name {
+        request.name.clone_from(name);
+    }
+    request.hardware.extend(args.hardware.iter().cloned());
+    request.capacity.extend(args.capacity.iter().cloned());
+    request.software.extend(args.software.iter().cloned());
+    validate_register_runner_host(&request)
+        .map_err(|error| CliError::Context(format!("the runner host: {error}")))?;
+    Ok(Some(HostReport { id, request }))
+}
+
+/// Parses `key=value`.
+fn fact(text: &str) -> Result<(String, String), String> {
+    let (key, value) = text
+        .split_once('=')
+        .ok_or_else(|| format!("{text}: expected KEY=VALUE"))?;
+    Ok((key.trim().to_owned(), value.trim().to_owned()))
 }
 
 /// The agents `args` asks for, among those enrolled.

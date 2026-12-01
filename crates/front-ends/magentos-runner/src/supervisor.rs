@@ -4,8 +4,10 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use magentos_client::{TaskFilter, derived_key};
-use magentos_contracts::{ReleaseTaskRequest, RepositoryId, TaskListItem};
+use magentos_client::{TaskFilter, derived_key, idempotency_key};
+use magentos_contracts::{
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RepositoryId, RunnerHostId, TaskListItem,
+};
 use tokio::{
     sync::{Semaphore, watch},
     task::JoinSet,
@@ -41,6 +43,18 @@ pub struct Settings {
     pub max_tasks: Option<u32>,
     /// Sent with every API call.
     pub user_agent: String,
+    /// The machine, which each session registers as its agent's host; none
+    /// when the run does not report it.
+    pub host: Option<HostReport>,
+}
+
+/// The runner host the sessions register.
+#[derive(Clone, Debug)]
+pub struct HostReport {
+    /// The host's ID, kept between runs.
+    pub id: RunnerHostId,
+    /// What the host says about itself.
+    pub request: RegisterRunnerHostRequest,
 }
 
 /// Lists what keeps `settings` from running, without changing anything.
@@ -102,6 +116,7 @@ pub async fn run(
         max_tasks: settings.max_tasks,
         config: settings.config,
     });
+    let host = settings.host;
     let mut sessions = Vec::new();
     for agent in settings.agents {
         let name = agent.name.clone();
@@ -116,11 +131,15 @@ pub async fn run(
     for (index, (name, session, agent)) in sessions.into_iter().enumerate() {
         let shared = shared.clone();
         let mut shutdown = shutdown.clone();
+        let host = host.clone();
         running.spawn(async move {
             let delay = STAGGER * u32::try_from(index).unwrap_or(u32::MAX);
             tokio::select! {
                 () = sleep(delay) => {}
                 _ = shutdown.changed() => {}
+            }
+            if let Some(host) = &host {
+                register_host(&shared, &agent, host).await;
             }
             recover(&shared, &agent).await;
             let retired = session.run().await;
@@ -141,6 +160,36 @@ pub async fn run(
     }
     retired.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(retired)
+}
+
+/// Registers `host` as the machine `agent` runs on. A server without runner
+/// hosts, or one that refuses, leaves the session working as before.
+pub async fn register_host(shared: &Shared, agent: &AgentCredentials, host: &HostReport) {
+    let api = match client_for(agent, &shared.user_agent) {
+        Ok(api) => api,
+        Err(error) => {
+            shared.emit(
+                &agent.name,
+                SessionEvent::Warning {
+                    message: format!("cannot register the runner host: {error}"),
+                },
+            );
+            return;
+        }
+    };
+    let key = idempotency_key(None, "runner-host");
+    if let Err(error) = retry(None, || {
+        api.register_runner_host(host.id, &host.request, &key)
+    })
+    .await
+    {
+        shared.emit(
+            &agent.name,
+            SessionEvent::Warning {
+                message: format!("cannot register the runner host {}: {error}", host.id.0),
+            },
+        );
+    }
 }
 
 /// Gives back the leases `agent` still holds on the repository's tasks, which

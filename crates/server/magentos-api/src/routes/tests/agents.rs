@@ -49,6 +49,9 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, format!("/v1/projects/{id}/agents")),
         (Method::PATCH, format!("/v1/agents/{id}")),
         (Method::POST, format!("/v1/agents/{id}/disable")),
+        (Method::GET, "/v1/runner-hosts".to_owned()),
+        (Method::GET, format!("/v1/runner-hosts/{id}")),
+        (Method::PUT, format!("/v1/runner-hosts/{id}")),
         (Method::GET, "/v1/repositories".to_owned()),
         (Method::POST, "/v1/repositories".to_owned()),
         (Method::GET, format!("/v1/repositories/{id}")),
@@ -1167,4 +1170,68 @@ async fn a_member_only_reads(pool: PgPool) {
             "io.magentos.code.read"
         ]
     );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_agent_registers_its_host_and_the_operator_reads_it(pool: PgPool) {
+    let world = world(pool).await;
+    let host = format!("/v1/runner-hosts/{}", Uuid::new_v4());
+    let body = json!({"name": "build-1", "capacity": {"memory": "16gb"}});
+
+    let (status, error) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an idempotency key is required: {error}"
+    );
+    let (status, registered) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        Some("host"),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{registered}");
+    assert_eq!(registered["owner"]["owner_type"], "organization");
+    assert_eq!(registered["agents"].as_array().unwrap().len(), 1);
+
+    let (status, invalid) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        Some("invalid"),
+        Some(json!({"name": "build-1", "hardware": {"GPU": "l4"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+
+    // The operator holds no lease and is no host's agent.
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("op"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, listed) = get(&world.app, "/v1/runner-hosts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["hosts"][0], registered);
+    let (status, _) = get_as(&world.app, &world.token, "/v1/runner-hosts").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "agents do not list hosts");
+    let (status, _) = get(&world.app, &format!("/v1/runner-hosts/{}", Uuid::new_v4())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -19,6 +19,7 @@ mod events;
 mod groups;
 mod oauth;
 mod operations;
+mod runner_hosts;
 mod secrets;
 mod session;
 mod shell;
@@ -40,6 +41,7 @@ pub use events::*;
 pub use groups::*;
 pub use oauth::*;
 pub use operations::*;
+pub use runner_hosts::*;
 pub use secrets::*;
 pub use session::*;
 pub use shell::*;
@@ -1135,6 +1137,9 @@ pub enum ValidationError {
     /// An agent's harness or model was blank, too long, or held control characters.
     #[error("{0} must be 1 to 100 printable characters")]
     InvalidAgentProfile(&'static str),
+    /// A runner host's registration did not hold what it must.
+    #[error("{0}")]
+    InvalidRunnerHost(&'static str),
     /// A project's lease cap was outside the allowed range.
     #[error("max_lease_seconds must be between 60 and 1800")]
     InvalidMaxLeaseSeconds,

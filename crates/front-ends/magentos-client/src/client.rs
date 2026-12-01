@@ -21,14 +21,15 @@ use magentos_contracts::{
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
     NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
     PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
-    ResourceTreeResponse, ReviewChangeRequest, SecretName, SecretResponse, SecretScope,
-    SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
-    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
+    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
+    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
+    SecretResponse, SecretScope, SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
+    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
+    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -825,6 +826,35 @@ impl ApiClient {
         self.send(
             self.http
                 .get(self.route(&format!("projects/{}/agents", project_id.0))),
+        )
+        .await
+    }
+
+    /// `PUT /v1/runner-hosts/{host_id}`: registers the host the calling agent
+    /// runs on, and links the agent to it. Agent tokens only.
+    pub async fn register_runner_host(
+        &self,
+        host_id: RunnerHostId,
+        request: &RegisterRunnerHostRequest,
+        key: &str,
+    ) -> Result<RunnerHostResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}", host_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/runner-hosts`: every runner host. Administrators only.
+    pub async fn runner_hosts(&self) -> Result<RunnerHostList, ApiError> {
+        self.send(self.http.get(self.route("runner-hosts"))).await
+    }
+
+    /// `GET /v1/runner-hosts/{host_id}`: one runner host. Administrators only.
+    pub async fn runner_host(&self, host_id: RunnerHostId) -> Result<RunnerHostResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("runner-hosts/{}", host_id.0))),
         )
         .await
     }

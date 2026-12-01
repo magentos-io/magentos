@@ -73,6 +73,28 @@ termination signal, stops the harnesses and gives their tasks back. Three
 times exits at once; the leases then lapse on their own at `expires_at`, and
 the next run cleans up the worktrees.
 
+## Runner host
+
+Each session registers the machine as its agent's
+[runner host](API.md#runner-hosts) before its first claim, so the server
+counts the machine's capacity once for all of its agents, even when they work
+for different projects. The host's ID is kept in
+`~/.local/state/magentos/runner/host-id` (`$XDG_STATE_HOME` when set), so
+every run on the machine is the same host.
+
+The runner reports the host name, `arch` and `os`, the `cpu` cores and
+`memory` (in MiB), and the Git version. Facts given on the command line
+replace or complete them:
+
+```bash
+magentos run --host-name gpu-box --hardware gpu=nvidia-l4 --capacity memory=48gib \
+  --capacity gpu=1 --software rust=1.90
+```
+
+`--no-host` registers nothing. A server that refuses the registration, or an
+older one without runner hosts, only earns a warning: the sessions work as
+before.
+
 ## Without a working copy
 
 `magentos run --repository <id>` needs no checkout. It keeps a bare clone of

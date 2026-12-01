@@ -11,13 +11,13 @@ use std::{
 };
 
 use chrono::Utc;
-use magentos_contracts::RepositoryId;
+use magentos_contracts::{RegisterRunnerHostRequest, RepositoryId, RunnerHostId};
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
     config::Config,
     events::{Event, EventSink, SessionEvent},
     session::{Retired, Shutdown},
-    supervisor::{Settings, run},
+    supervisor::{HostReport, Settings, run},
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -213,6 +213,9 @@ async fn api(fixture: &Fixture, task_id: Uuid, claim: Value) -> MockServer {
     server
 }
 
+/// The runner host every test run reports.
+const HOST: Uuid = Uuid::from_u128(0x5eed);
+
 async fn run_one(
     fixture: &Fixture,
     server: &MockServer,
@@ -227,6 +230,13 @@ async fn run_one(
         config: Config::parse(config).unwrap(),
         max_tasks: Some(1),
         user_agent: "magentos-runner-test".to_owned(),
+        host: Some(HostReport {
+            id: RunnerHostId(HOST),
+            request: RegisterRunnerHostRequest {
+                name: "test-host".to_owned(),
+                ..RegisterRunnerHostRequest::default()
+            },
+        }),
     };
     let retired = tokio::time::timeout(
         Duration::from_secs(60),
@@ -319,6 +329,11 @@ async fn a_task_is_worked_checked_pushed_and_proposed() {
     let next: Value = serde_json::from_slice(&requests_to(&server, "/next").await[0].body).unwrap();
     assert_eq!(next["repository_id"], Uuid::nil().to_string());
     assert!(events.kinds().contains(&"checks"));
+    let registered = requests_to(&server, &format!("/v1/runner-hosts/{HOST}")).await;
+    assert_eq!(registered.len(), 1, "the session registered its host");
+    assert_eq!(registered[0].method.as_str(), "PUT");
+    let body: Value = serde_json::from_slice(&registered[0].body).unwrap();
+    assert_eq!(body["name"], "test-host");
 }
 
 #[tokio::test]

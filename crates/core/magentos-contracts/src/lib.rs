@@ -1233,6 +1233,15 @@ pub enum ValidationError {
     /// A reported span ends before it starts.
     #[error("a report's ended_at must not be before its started_at")]
     InvalidReportWindow,
+    /// A price names no model, or one too long.
+    #[error("a price's model must be 1 to {} characters", crate::MAX_REPORTED_NAME)]
+    InvalidPriceModel,
+    /// A price is negative, not a number, or absurdly high.
+    #[error(
+        "prices per million tokens must be numbers from 0 to {}",
+        crate::MAX_PRICE_PER_MTOK
+    )]
+    InvalidPrice,
     /// A reported name, such as a check's or a model's, is empty or too long.
     #[error(
         "a report's name and model must be 1 to {} characters",

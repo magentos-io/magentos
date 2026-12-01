@@ -592,6 +592,83 @@ pub struct ReportEventsResponse {
     pub results: Vec<ReportedEventResult>,
 }
 
+/// Highest price per million tokens accepted, a guard against typos.
+pub const MAX_PRICE_PER_MTOK: f64 = 100_000.0;
+
+/// What a model's tokens cost from a moment on, in US dollars per million
+/// tokens: the body of `POST /analytics/v1/prices`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct PriceDefinition {
+    /// The model, as harnesses report it, such as `claude-opus-5-5`.
+    pub model: String,
+    /// From when the price applies; usage before it keeps its earlier price.
+    pub valid_from: DateTime<Utc>,
+    /// Per million tokens read, besides cache reads.
+    pub input_per_mtok: f64,
+    /// Per million tokens written.
+    pub output_per_mtok: f64,
+    /// Per million tokens read from the prompt cache.
+    pub cache_read_per_mtok: f64,
+    /// Per million tokens written to the prompt cache.
+    pub cache_write_per_mtok: f64,
+}
+
+/// Verifies a price before it is recorded.
+pub fn validate_price(price: &PriceDefinition) -> Result<(), ValidationError> {
+    let model = price.model.trim();
+    if model.is_empty() || model != price.model || model.chars().count() > MAX_REPORTED_NAME {
+        return Err(ValidationError::InvalidPriceModel);
+    }
+    let amounts = [
+        price.input_per_mtok,
+        price.output_per_mtok,
+        price.cache_read_per_mtok,
+        price.cache_write_per_mtok,
+    ];
+    if amounts
+        .iter()
+        .any(|amount| !amount.is_finite() || *amount < 0.0 || *amount > MAX_PRICE_PER_MTOK)
+    {
+        return Err(ValidationError::InvalidPrice);
+    }
+    Ok(())
+}
+
+/// Where a price comes from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PriceOrigin {
+    /// Shipped with the analytics service: list prices.
+    BuiltIn,
+    /// Defined through the API, such as a negotiated rate; wins over a
+    /// built-in price from the same moment.
+    Defined,
+}
+
+/// A recorded price.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Price {
+    /// Its id, which each costed usage names.
+    pub id: Uuid,
+    /// Where it comes from.
+    pub origin: PriceOrigin,
+    /// What it says.
+    #[serde(flatten)]
+    pub definition: PriceDefinition,
+}
+
+/// `GET /analytics/v1/prices`: every price, by model, then from when.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PriceList {
+    /// The prices.
+    pub prices: Vec<Price>,
+}
+
 /// The JSON Schema of the `data` of each event a runner reports, by event
 /// type, as `docs/events/` publishes them.
 #[cfg(feature = "schemars")]
@@ -758,5 +835,31 @@ mod tests {
             validate_report_events(&request(vec![unnamed])),
             Err(ValidationError::InvalidReportName)
         );
+    }
+
+    #[test]
+    fn a_price_names_its_model_and_sane_amounts() {
+        let price = |model: &str, input: f64| PriceDefinition {
+            model: model.to_owned(),
+            valid_from: Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap(),
+            input_per_mtok: input,
+            output_per_mtok: 20.0,
+            cache_read_per_mtok: 0.2,
+            cache_write_per_mtok: 5.0,
+        };
+        assert!(validate_price(&price("claude-opus-5-5", 4.0)).is_ok());
+        assert!(validate_price(&price("free", 0.0)).is_ok());
+        for model in ["", " claude", &"m".repeat(MAX_REPORTED_NAME + 1)] {
+            assert_eq!(
+                validate_price(&price(model, 4.0)),
+                Err(ValidationError::InvalidPriceModel)
+            );
+        }
+        for input in [-1.0, f64::NAN, f64::INFINITY, MAX_PRICE_PER_MTOK * 2.0] {
+            assert_eq!(
+                validate_price(&price("claude-opus-5-5", input)),
+                Err(ValidationError::InvalidPrice)
+            );
+        }
     }
 }

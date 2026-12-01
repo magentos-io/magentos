@@ -24,7 +24,7 @@ use crate::{
     defined,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
-    estimates, freshness, ingest,
+    estimates, freshness, ingest, otlp,
     pipeline::Pipeline,
     pricing, projections,
     semantic::{Catalog, compile},
@@ -103,6 +103,10 @@ pub fn router(state: AppState) -> Router {
             get(prices).post(define_price),
         )
         .route(
+            &format!("{PATH_PREFIX}/v1/otlp/v1/metrics"),
+            post(otlp_metrics),
+        )
+        .route(
             &format!("{PATH_PREFIX}/v1/alerts"),
             get(alert_rules).post(define_alert),
         )
@@ -111,6 +115,32 @@ pub fn router(state: AppState) -> Router {
             delete(remove_alert),
         )
         .with_state(state)
+}
+
+/// OpenTelemetry metric points from an agent, in OTLP's JSON encoding.
+async fn otlp_metrics(
+    State(state): State<AppState>,
+    caller: Caller,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, AnalyticsError> {
+    let json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !json {
+        let body = serde_json::json!({
+            "code": "UNSUPPORTED_MEDIA_TYPE",
+            "message": "send OTLP in its JSON encoding (application/json)",
+            "retryable": false,
+        });
+        return Ok((StatusCode::UNSUPPORTED_MEDIA_TYPE, Json(body)).into_response());
+    }
+    let request: otlp::ExportRequest = serde_json::from_slice(&body).map_err(|error| {
+        AnalyticsError::Malformed(format!("not an OTLP metrics export: {error}"))
+    })?;
+    let answer = otlp::receive(&state.pipeline, &caller, &request).await?;
+    Ok(Json(answer).into_response())
 }
 
 /// Only administrators and the operator change alert rules.

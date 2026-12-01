@@ -23,6 +23,9 @@ const DEFAULT_ROLLUP_SECONDS: u64 = 10;
 /// How often alert rules are evaluated and estimates published, in seconds.
 pub const EVALUATE_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_EVALUATE_SECONDS";
 const DEFAULT_EVALUATE_SECONDS: u64 = 60;
+/// How many days OpenTelemetry points are kept.
+pub const POINT_RETENTION_DAYS_VARIABLE: &str = "MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS";
+const DEFAULT_POINT_RETENTION_DAYS: u64 = 30;
 /// A directory of TOML files that add or replace metrics.
 pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
@@ -66,6 +69,8 @@ pub struct AnalyticsSettings {
     pub rollup_interval: Duration,
     /// How often alert rules are evaluated and estimates published.
     pub evaluate_interval: Duration,
+    /// How long OpenTelemetry points, and their raw events, are kept.
+    pub point_retention: Duration,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -126,6 +131,18 @@ impl AnalyticsSettings {
         };
         let rollup_interval = seconds(ROLLUP_SECONDS_VARIABLE, DEFAULT_ROLLUP_SECONDS)?;
         let evaluate_interval = seconds(EVALUATE_SECONDS_VARIABLE, DEFAULT_EVALUATE_SECONDS)?;
+        let point_retention = match read(POINT_RETENTION_DAYS_VARIABLE) {
+            None => DEFAULT_POINT_RETENTION_DAYS,
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|days| (1..=3650).contains(days))
+                .ok_or(ConfigError::Invalid(
+                    POINT_RETENTION_DAYS_VARIABLE,
+                    "expected a whole number of days, 1 to 3650",
+                ))?,
+        };
+        let point_retention = Duration::from_secs(point_retention * 24 * 60 * 60);
         let events = read(NATS_URL_VARIABLE).map(|url| EventSettings {
             url,
             stream: read(EVENT_STREAM_VARIABLE).unwrap_or_else(|| DEFAULT_EVENT_STREAM.to_owned()),
@@ -141,6 +158,7 @@ impl AnalyticsSettings {
             metrics_dir: read(METRICS_DIR_VARIABLE).map(PathBuf::from),
             rollup_interval,
             evaluate_interval,
+            point_retention,
         })
     }
 }

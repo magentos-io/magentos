@@ -17,6 +17,7 @@ mod error;
 pub mod estimates;
 pub mod freshness;
 pub mod ingest;
+pub mod otlp;
 pub mod outbox;
 pub mod pipeline;
 pub mod pricing;
@@ -125,6 +126,11 @@ pub async fn run(
         Some(directory) => semantic::Catalog::with_directory(directory)?,
         None => semantic::Catalog::built_in(),
     };
+    let pruning = tokio::spawn(otlp::maintain(
+        pool.clone(),
+        settings.point_retention,
+        shutdown.clone(),
+    ));
     let evaluation = tokio::spawn(alerts::maintain(
         alerts::Evaluator::new(pool.clone(), catalog.clone()),
         settings.evaluate_interval,
@@ -151,6 +157,7 @@ pub async fn run(
     }
     rollups.abort();
     evaluation.abort();
+    pruning.abort();
     Ok(())
 }
 

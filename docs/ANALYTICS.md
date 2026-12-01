@@ -39,6 +39,7 @@ created on first start. The API forwards `/analytics` to it when
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
 | `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
 | `MAGENTOS_ANALYTICS_ROLLUP_SECONDS` | `10` | Seconds between two refreshes of the rollups |
+| `MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS` | `30` | Days OpenTelemetry points, and their raw events, are kept |
 | `MAGENTOS_ANALYTICS_EVALUATE_SECONDS` | `60` | Seconds between two evaluations of the alert rules and publications of estimates |
 
 The service's PostgreSQL role creates the `magentos_analytics_reader` role on
@@ -252,6 +253,49 @@ or `fact_usage`. The same types arriving on the bus are dead-lettered, so
 nothing passes for observed. Reported facts feed display and cost, never a
 decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
 reports too, `source` included.
+
+## OpenTelemetry
+
+`POST /analytics/v1/otlp/v1/metrics` receives OTLP/HTTP metrics in OTLP's
+**JSON** encoding (`Content-Type: application/json`); protobuf is answered
+`415` for now. Point an exporter at `<API>/analytics/v1/otlp` with an agent's
+token, for example an OpenTelemetry Collector's `otlphttp` exporter with
+`encoding: json`:
+
+```yaml
+exporters:
+  otlphttp/magentos:
+    metrics_endpoint: https://magentos.example/analytics/v1/otlp/v1/metrics
+    encoding: json
+    headers: { authorization: "Bearer ${env:MAGENTOS_AGENT_TOKEN}" }
+```
+
+- Only agent tokens send points, which belong to the agent's project. Each
+  export becomes one CloudEvent from the agent,
+  `io.magentos.telemetry.points_reported.v1`, applied as `reported`, so the
+  bus may not carry it. Its id derives from what it holds: an exporter
+  retrying an export records it once.
+- Kept: gauges, and sums and histograms with **delta** temporality (a
+  histogram as its sum and count; set
+  `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`). Not kept, and
+  counted in the answer's `partialSuccess`: cumulative points, exponential
+  histograms, summaries, and points older than a day or ahead of the clock.
+  An export carries at most 1,000 points.
+- A point keeps its instrument's name and unit, the resource's
+  `service.name`, and at most 16 of its attributes as text (256 characters
+  each). Attributes are kept but are not dimensions; erasure rewrites the
+  identifiers they hold in raw events, not in `fact_point.attributes`, so
+  exporters should not put people's data there.
+- The `points` source is cut by `project`, `agent`, `harness`, `model`,
+  `name`, `unit`, `kind`, `service`, and `trust`, and measures `value` and
+  `count`. The built-in `point.sum` and `point.count` read every instrument:
+  filter or group them by `name`, or define a metric per instrument.
+- Points are deleted after `MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS`, raw
+  events included, so a rebuild of the `points` projection keeps only that
+  window.
+
+The runner does not forward its harness's telemetry yet: the harness runs
+without a Magentos token.
 
 ## Cost
 

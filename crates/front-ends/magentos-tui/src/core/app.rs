@@ -2284,7 +2284,11 @@ impl App {
             Operation::RequeueTask { task_id, .. } | Operation::EditTask { task_id, .. } => {
                 Some(*task_id)
             }
-            Operation::RetryDeadLetter { .. } | Operation::CreateTask { .. } => None,
+            Operation::RetryDeadLetter { .. }
+            | Operation::CreateTask { .. }
+            | Operation::AddGroupMember { .. }
+            | Operation::RemoveGroupMember { .. }
+            | Operation::DisableAccount { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
                 self.store

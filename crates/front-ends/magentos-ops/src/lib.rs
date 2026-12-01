@@ -17,7 +17,7 @@ use magentos_contracts::{
     ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
     ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SetSecretRequest,
     TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, capability,
+    UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -227,8 +227,34 @@ pub const DELETE_RESOURCE: Spec = Spec {
     intervention: false,
 };
 
+/// Makes a person a direct member of a group.
+pub const ADD_GROUP_MEMBER: Spec = Spec {
+    id: "io.magentos.group.member.add",
+    title: "Add to group",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Ends a person's direct membership of a group; their account stays.
+pub const REMOVE_GROUP_MEMBER: Spec = Spec {
+    id: "io.magentos.group.member.remove",
+    title: "Remove from group",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Disables a person's account: they can no longer sign in, and nothing
+/// enables it again.
+pub const DISABLE_ACCOUNT: Spec = Spec {
+    id: "io.magentos.account.disable",
+    title: "Disable account",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 21] = [
+pub const CATALOG: [&Spec; 24] = [
     &CREATE_TASK,
     &EDIT_TASK,
     &ADD_DEPENDENCY,
@@ -250,6 +276,9 @@ pub const CATALOG: [&Spec; 21] = [
     &EDIT_REPOSITORY,
     &MOVE_RESOURCE,
     &DELETE_RESOURCE,
+    &ADD_GROUP_MEMBER,
+    &REMOVE_GROUP_MEMBER,
+    &DISABLE_ACCOUNT,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -387,6 +416,20 @@ pub enum Operation {
         name: String,
         force: bool,
     },
+    /// Make `user_id` a direct member of `group_id`.
+    AddGroupMember {
+        group_id: GroupId,
+        user_id: UserId,
+    },
+    /// End the direct membership of `user_id` in `group_id`.
+    RemoveGroupMember {
+        group_id: GroupId,
+        user_id: UserId,
+    },
+    /// Disable the account of `user_id`.
+    DisableAccount {
+        user_id: UserId,
+    },
 }
 
 /// A resource to create, with what it needs.
@@ -478,6 +521,9 @@ impl Operation {
                 &MOVE_RESOURCE
             }
             Self::Delete { .. } => &DELETE_RESOURCE,
+            Self::AddGroupMember { .. } => &ADD_GROUP_MEMBER,
+            Self::RemoveGroupMember { .. } => &REMOVE_GROUP_MEMBER,
+            Self::DisableAccount { .. } => &DISABLE_ACCOUNT,
         }
     }
 
@@ -676,6 +722,21 @@ impl Operation {
                 resource.aggregate_type(),
                 forced(*force)
             )),
+            Self::AddGroupMember { group_id, user_id }
+            | Self::RemoveGroupMember { group_id, user_id } => {
+                let verb = if matches!(self, Self::AddGroupMember { .. }) {
+                    "add-member"
+                } else {
+                    "remove-member"
+                };
+                Some(format!(
+                    "magentos groups {verb} --group-id {} --user-id {}",
+                    group_id.0, user_id.0
+                ))
+            }
+            Self::DisableAccount { user_id } => {
+                Some(format!("magentos users disable --user-id {}", user_id.0))
+            }
             Self::DeleteSecret { scope, name } => Some(format!(
                 "magentos secrets delete {name} --{} {}",
                 scope.resource().aggregate_type(),
@@ -855,6 +916,13 @@ impl Operation {
                 force,
                 ..
             } => json(api.delete(*resource, *id, *force, key).await),
+            Self::AddGroupMember { group_id, user_id } => {
+                json(api.add_group_member(*group_id, *user_id, key).await)
+            }
+            Self::RemoveGroupMember { group_id, user_id } => {
+                json(api.remove_group_member(*group_id, *user_id, key).await)
+            }
+            Self::DisableAccount { user_id } => json(api.disable_account(*user_id, key).await),
         }
     }
 }
@@ -1141,6 +1209,19 @@ impl fmt::Display for Operation {
                 resource.aggregate_type(),
                 if *force { " and what it owns" } else { "" }
             ),
+            Self::AddGroupMember { group_id, user_id } => {
+                write!(formatter, "add user {} to group {}", user_id.0, group_id.0)
+            }
+            Self::RemoveGroupMember { group_id, user_id } => write!(
+                formatter,
+                "remove user {} from group {}",
+                user_id.0, group_id.0
+            ),
+            Self::DisableAccount { user_id } => write!(
+                formatter,
+                "disable the account of user {}; they can no longer sign in",
+                user_id.0
+            ),
         }
     }
 }
@@ -1222,8 +1303,8 @@ mod tests {
 
     use super::{CATALOG, Danger, Operation};
     use magentos_contracts::{
-        ChangeId, ConnectionId, ProjectId, ProjectOwner, RepositoryId, ResourceKind, TaskId,
-        UserId, capability,
+        ChangeId, ConnectionId, GroupId, ProjectId, ProjectOwner, RepositoryId, ResourceKind,
+        TaskId, UserId, capability,
     };
     use uuid::Uuid;
 
@@ -1324,6 +1405,38 @@ mod tests {
         assert_eq!(delete.spec().danger, Danger::Destructive);
         assert_eq!(delete.to_string(), "delete repository \"web\"");
         for operation in [rename, move_project, delete] {
+            assert_eq!(operation.spec().capability, capability::CATALOG_MANAGE);
+        }
+    }
+
+    #[test]
+    fn membership_and_account_operations_name_their_cli_commands() {
+        let group_id = GroupId(Uuid::nil());
+        let user_id = UserId(Uuid::nil());
+        let add = Operation::AddGroupMember { group_id, user_id };
+        let remove = Operation::RemoveGroupMember { group_id, user_id };
+        let disable = Operation::DisableAccount { user_id };
+
+        assert_eq!(
+            add.command().as_deref(),
+            Some(
+                "magentos groups add-member --group-id 00000000-0000-0000-0000-000000000000 \
+                 --user-id 00000000-0000-0000-0000-000000000000"
+            )
+        );
+        assert!(
+            remove
+                .command()
+                .is_some_and(|command| command.starts_with("magentos groups remove-member "))
+        );
+        assert_eq!(
+            disable.command().as_deref(),
+            Some("magentos users disable --user-id 00000000-0000-0000-0000-000000000000")
+        );
+        assert_eq!(add.spec().danger, Danger::Safe);
+        assert_eq!(remove.spec().danger, Danger::Confirm);
+        assert_eq!(disable.spec().danger, Danger::Destructive);
+        for operation in [add, remove, disable] {
             assert_eq!(operation.spec().capability, capability::CATALOG_MANAGE);
         }
     }

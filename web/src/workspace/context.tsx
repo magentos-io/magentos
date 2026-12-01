@@ -12,10 +12,17 @@ import {
   useState,
 } from "react";
 import { startLive, stopLive } from "@/api/live";
-import { useAgents, useMe, useProjects } from "@/api/queries";
-import { getStoredProject, setStoredProject } from "@/api/session";
+import { useAgents, useMe, useOrganizations, useProjects } from "@/api/queries";
+import {
+  getStoredOrganization,
+  getStoredProject,
+  setStoredOrganization,
+  setStoredProject,
+} from "@/api/session";
+import { ALL_PROJECTS, organizationScope } from "@/domain/organizations";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import type { MeResponse } from "@/gen/MeResponse";
+import type { OrganizationResponse } from "@/gen/OrganizationResponse";
 import type { OperationSpec } from "@/gen/ops";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
 import { AGENT_MANAGE, LOG_READ } from "./capabilities";
@@ -24,6 +31,15 @@ export type Workspace = {
   me: MeResponse;
   /** Sees every project, as the operator and signed-in users do; an agent sees its own. */
   readsCatalog: boolean;
+  /** The organizations of the deployment; empty for an agent. */
+  organizations: OrganizationResponse[];
+  /** The organization shown, or null for every project the caller reads. */
+  organization: OrganizationResponse | null;
+  /** Shows `id`'s projects, or every project for null. */
+  setOrganization: (id: string | null) => void;
+  /** Every project the caller reads, whatever the organization. */
+  allProjects: ProjectResponse[];
+  /** The projects of the organization shown. */
   projects: ProjectResponse[];
   project: ProjectResponse | null;
   projectId: string | null;
@@ -60,9 +76,21 @@ export function WorkspaceProvider({
   // agent is confined to its project.
   const readsCatalog = principal?.kind === "operator" || principal?.kind === "user";
   const projects = useProjects(readsCatalog);
+  const organizations = useOrganizations(readsCatalog);
   const [selected, setSelected] = useState<string | null>(() => getStoredProject());
+  const [selectedOrganization, setSelectedOrganization] = useState<string | null>(() =>
+    getStoredOrganization(),
+  );
 
-  const projectList = projects.data?.projects ?? [];
+  const allProjects = projects.data?.projects ?? [];
+  const organizationList = organizations.data?.organizations ?? [];
+  const scope = useMemo(
+    () => organizationScope(organizationList, allProjects, selectedOrganization, selected),
+    [organizationList, allProjects, selectedOrganization, selected],
+  );
+  const projectList = scope.projects;
+  const organization =
+    organizationList.find((candidate) => candidate.id === scope.organizationId) ?? null;
   const agentProject = me.data?.principal.kind === "agent" ? me.data.principal.project_id : null;
   const projectId =
     agentProject ??
@@ -85,6 +113,10 @@ export function WorkspaceProvider({
     setStoredProject(id);
     setSelected(id);
   }, []);
+  const setOrganization = useCallback((id: string | null) => {
+    setStoredOrganization(id ?? ALL_PROJECTS);
+    setSelectedOrganization(id ?? ALL_PROJECTS);
+  }, []);
 
   const agentList = agents.data?.agents ?? [];
   const value = useMemo<Workspace | null>(() => {
@@ -93,6 +125,10 @@ export function WorkspaceProvider({
     return {
       me: me.data,
       readsCatalog,
+      organizations: organizationList,
+      organization,
+      setOrganization,
+      allProjects,
       projects: projectList,
       project,
       projectId,
@@ -102,7 +138,20 @@ export function WorkspaceProvider({
       agentName: (id) => (id ? (names.get(id) ?? `agent ${id.slice(0, 8)}`) : "—"),
       agents: agentList,
     };
-  }, [me.data, readsCatalog, projectList, project, projectId, setProject, capabilities, agentList]);
+  }, [
+    me.data,
+    readsCatalog,
+    organizationList,
+    organization,
+    setOrganization,
+    allProjects,
+    projectList,
+    project,
+    projectId,
+    setProject,
+    capabilities,
+    agentList,
+  ]);
 
   if (!value || (readsCatalog && projects.isPending)) {
     return <>{fallback({ error: me.error ?? projects.error })}</>;

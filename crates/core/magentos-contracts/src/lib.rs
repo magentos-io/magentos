@@ -196,6 +196,7 @@ pub struct CreateOrganizationRequest {
 
 /// Persisted organization returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct OrganizationResponse {
     /// Internal stable identifier.
     pub id: OrganizationId,
@@ -216,6 +217,7 @@ pub struct ListOrganizationsQuery {
 
 /// Organizations matching a [`ListOrganizationsQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListOrganizationsResponse {
     /// Matching organizations.
     pub organizations: Vec<OrganizationResponse>,
@@ -225,6 +227,7 @@ pub struct ListOrganizationsResponse {
 /// identity service (see [`AccountResponse`]), which creates and changes
 /// users.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct UserResponse {
     /// Internal stable identifier.
     pub id: UserId,
@@ -251,6 +254,7 @@ pub struct ListUsersQuery {
 
 /// Users matching a [`ListUsersQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListUsersResponse {
     /// Matching users.
     pub users: Vec<UserResponse>,
@@ -597,6 +601,7 @@ pub struct RepositoryResponse {
 /// Where a repository's default ref points on its Git host, read when asked:
 /// the base a new task starts from.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RepositoryHeadResponse {
     /// Repository read.
     pub repository_id: RepositoryId,
@@ -734,6 +739,7 @@ where
 
 /// Request for creating a task from a fixed Git object.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct CreateTaskRequest {
     /// Repository containing the task's source baseline.
     pub repository_id: RepositoryId,
@@ -757,6 +763,7 @@ pub struct CreateTaskRequest {
 /// The connection must be usable by the repository's project, under the same
 /// direct-ownership rule that governs repository connections.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskExternalLinkRequest {
     /// Connection used to reach the tracker.
     pub connection_id: ConnectionId,

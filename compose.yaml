@@ -324,10 +324,13 @@ services:
     depends_on:
       - api
 
-  # Serves static Linux and Windows builds of the command line client, with or
-  # without the terminal console, and the scripts that install them, on :8082
-  # (see docs/LOCAL_DEVELOPMENT.md). It needs nothing else from the stack.
+  # Opt-in (`docker compose up --build downloader`): it cross-compiles the CLI
+  # six times, which is most of a full build's time. Serves static Linux and
+  # Windows builds of the command line client, with or without the terminal
+  # console, and the scripts that install them, on :8082 (see
+  # docs/LOCAL_DEVELOPMENT.md). It needs nothing else from the stack.
   downloader:
+    profiles: ["downloader"]
     build:
       context: .
       target: downloader

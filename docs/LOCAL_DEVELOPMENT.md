@@ -121,8 +121,9 @@ docker compose --profile secrets up -d
 
 The `downloader` service (`downloader` target of the `Dockerfile`,
 files in `docker/downloader/`) serves the command line client to other
-machines on http://127.0.0.1:8082/. `docker compose up --build` starts it with
-the rest of the stack; to build or restart it alone:
+machines on http://127.0.0.1:8082/. It is opt-in (the `downloader` profile),
+because it cross-compiles the CLI six times: `docker compose up --build` does
+not build it. Naming the service builds or restarts it, alone or with the stack:
 
 ```bash
 docker compose up --build downloader
@@ -151,6 +152,27 @@ The page and the scripts name the address they were fetched from, using
 `X-Forwarded-Proto` when an ingress terminates TLS; `MAGENTOS_DOWNLOAD_URL`
 overrides it. There is no macOS build: macOS needs Apple's SDK to cross-compile.
 Use the `macos-arm64` asset of a GitHub release or `cargo install`.
+
+### Image build time
+
+A cold build of every image takes 15 to 20 minutes, mostly Rust compilation.
+Three choices keep rebuilds short:
+
+- **Cache mounts.** The Rust `RUN` steps of the `Dockerfile` and of
+  `docker/shell/Dockerfile` keep Cargo's registry and `target/` in BuildKit
+  cache mounts (`# syntax=docker/dockerfile:1` enables them). A source change
+  recompiles the workspace crates, not the dependencies. A cache mount is not
+  part of the image, so each step copies its binaries out of `target/`
+  (`/out`, or `/dist`) in the same `RUN`, and later stages copy from there, never
+  from `/workspace/target`. The caches are named: `magentos-target` is shared by
+  the `builder` stage and the shell image, `magentos-dist-target` belongs to
+  `dist-builder`. The first build after `docker builder prune` is cold again.
+- **No release builds by default.** The `downloader` service, whose
+  `dist-builder` stage cross-compiles the CLI for three targets in two flavours,
+  is behind the `downloader` compose profile. Build it when you need the
+  downloads (`docker compose up --build downloader`) and for releases.
+- **Name what you build.** `docker compose build api identity worker` or
+  `docker build --target api .` builds only what you ask for.
 
 ## Run without Docker Compose
 

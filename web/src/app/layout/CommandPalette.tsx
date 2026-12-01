@@ -6,8 +6,9 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
+import { TASK_CREATE } from "@/gen/ops";
 import type { TaskListItem } from "@/gen/TaskListItem";
-import { SHELL_USE } from "@/workspace/capabilities";
+import { AGENT_MANAGE, CATALOG_MANAGE, SHELL_USE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 const PAGES = [
@@ -18,10 +19,16 @@ const PAGES = [
   { to: "/agents", label: "Agents", keys: "G A" },
   { to: "/code", label: "Code", keys: "G R" },
   { to: "/connections", label: "Connections", keys: "G N" },
+  { to: "/organization", label: "Organization", keys: "G H" },
+  { to: "/members", label: "Members & groups", keys: "G M" },
+  { to: "/project", label: "Project settings", keys: "G P" },
+  { to: "/secrets", label: "Secrets", keys: "G K" },
   { to: "/log", label: "Change log", keys: "G L" },
+  { to: "/dead-letters", label: "Dead letters", keys: "G D" },
   { to: "/settings", label: "Settings", keys: "G S" },
 ] as const;
 const SHELL_PAGE = { to: "/shell", label: "Shell", keys: "G X" } as const;
+const SETUP_PAGE = { to: "/setup", label: "Set up an organization", keys: "" } as const;
 
 const item =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-soft data-[selected=true]:bg-surface-2 data-[selected=true]:text-foreground";
@@ -41,8 +48,12 @@ export function CommandPalette({
   changes: ChangeResponse[];
 }) {
   const navigate = useNavigate();
-  const { can } = useWorkspace();
-  const pages = can(SHELL_USE) ? [...PAGES, SHELL_PAGE] : PAGES;
+  const { can, offers, projectId } = useWorkspace();
+  const pages = [
+    ...PAGES,
+    ...(can(SHELL_USE) ? [SHELL_PAGE] : []),
+    ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : []),
+  ];
   const go = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -76,6 +87,28 @@ export function CommandPalette({
                     <span className="ml-auto font-mono text-[11px] text-faint">{page.keys}</span>
                   </Command.Item>
                 ))}
+                {projectId && offers(TASK_CREATE) && (
+                  <Command.Item
+                    value="new task create from an issue"
+                    className={item}
+                    onSelect={() =>
+                      go(() => void navigate({ to: "/tasks", search: { new: true } }))
+                    }
+                  >
+                    New task…
+                  </Command.Item>
+                )}
+                {projectId && can(AGENT_MANAGE) && (
+                  <Command.Item
+                    value="enroll agent new token"
+                    className={item}
+                    onSelect={() =>
+                      go(() => void navigate({ to: "/agents", search: { enroll: true } }))
+                    }
+                  >
+                    Enroll agent…
+                  </Command.Item>
+                )}
               </Command.Group>
               {tasks.length > 0 && (
                 <Command.Group heading="Tasks" className={group}>

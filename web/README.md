@@ -28,6 +28,8 @@ src/
 │   ├── log/            LogPage
 │   ├── code/           CodePage: a repository's tree and files at one commit
 │   ├── connections/    ConnectionsPage, OAuthCallbackPage (where GitHub returns)
+│   ├── organization/   OrganizationPage: the organization's home, across its projects
+│   ├── projects/       ProjectSettingsPage and its sections: general, repositories, secrets, danger zone
 │   ├── shell/          ShellPage: the terminal of the web shell, a service of its own
 │   ├── graph/          GraphPage
 │   └── settings/       SettingsPage

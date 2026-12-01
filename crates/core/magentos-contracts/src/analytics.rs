@@ -607,6 +607,110 @@ pub struct PriceList {
     pub prices: Vec<Price>,
 }
 
+/// How a simple metric aggregates.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum MetricAggregate {
+    /// How many facts, or how many with `column` set.
+    Count,
+    /// The sum of `column`.
+    Sum,
+    /// The mean of `column`.
+    Avg,
+    /// The least `column`.
+    Min,
+    /// The greatest `column`.
+    Max,
+}
+
+/// What a metric computes from the facts it keeps.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MetricMeasure {
+    /// One aggregate of `column`; `count` needs none.
+    Simple {
+        /// Which.
+        aggregate: MetricAggregate,
+        /// Of what.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<String>,
+    },
+    /// The share of the facts that also pass `numerator`.
+    Ratio {
+        /// What the counted facts pass besides the metric's filters.
+        numerator: Vec<Filter>,
+    },
+    /// A percentile of `column`, between 0 and 1 exclusive.
+    Percentile {
+        /// Of what.
+        column: String,
+        /// Which, such as 0.9.
+        percentile: f64,
+    },
+    /// A level sampled every hour, aggregated over a bucket by `over_time`.
+    Gauge {
+        /// The level.
+        column: String,
+        /// `avg`, `min`, or `max`.
+        over_time: MetricAggregate,
+    },
+}
+
+/// A metric, as `metrics.toml` and `POST /analytics/v1/metrics` write it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct MetricSpec {
+    /// Its name, such as `attempt.expired`.
+    pub name: AnalyticsName,
+    /// What it measures, for people.
+    pub description: String,
+    /// Its unit, such as `count`, `seconds`, or `ratio`.
+    pub unit: String,
+    /// The source it reads, such as `attempts`.
+    pub source: String,
+    /// The time column of the source it is bucketed and ranged by.
+    pub time: String,
+    /// What a fact passes to count, besides the query's filters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
+    /// How it aggregates.
+    #[serde(flatten)]
+    pub measure: MetricMeasure,
+}
+
+/// `POST /analytics/v1/metrics`: a metric for the whole deployment, or for
+/// one project only.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct DefineMetricRequest {
+    /// The metric.
+    #[serde(flatten)]
+    pub spec: MetricSpec,
+    /// The one project that sees it; none for every caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+}
+
+/// A metric defined through the API, at its latest version.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct DefinedMetric {
+    /// The metric.
+    #[serde(flatten)]
+    pub spec: MetricSpec,
+    /// The one project that sees it, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    /// 1 for its first definition, then one more per change.
+    pub version: u32,
+    /// Who defined this version, as a resource name.
+    pub defined_by: String,
+    /// When.
+    pub defined_at: DateTime<Utc>,
+}
+
 /// An estimate analytics can give.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

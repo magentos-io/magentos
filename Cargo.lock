@@ -2312,6 +2312,7 @@ name = "magentos-cli"
 version = "1.18.0"
 dependencies = [
  "axum",
+ "chrono",
  "clap",
  "keyring",
  "magentos-client",

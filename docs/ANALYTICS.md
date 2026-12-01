@@ -208,6 +208,25 @@ when they load. `cargo test` writes the SQL each built-in metric compiles to
 in `crates/analytics/magentos-analytics/tests/golden/`, and CI fails when it
 differs from what is committed, so a change to generated SQL is reviewed.
 
+## From the command line
+
+`magentos analytics` asks through the API, with the CLI's credential:
+
+```bash
+magentos analytics metrics                       # what a query may name
+magentos analytics query attempt.success_rate attempt.duration_p50 \
+  --by repository --grain day --since 30d --table
+magentos analytics query attempt.ended --by outcome \
+  --filter harness=claude-code,codex --filter outcome!=released
+magentos analytics freshness
+```
+
+The range ends on the next full hour unless `--to` says otherwise, and starts
+`--since` before it (`24h`, `7d`, `4w`; `7d` by default) or at `--from`, so
+default queries read the hourly rollups. Without `--table`, the answer is the
+service's JSON. `magentos_client::ApiClient` offers the same calls:
+`analytics_metrics`, `analytics_query`, and `analytics_freshness`.
+
 ## Rollups
 
 Hourly rollups hold, per hour and per combination of dimensions, how many

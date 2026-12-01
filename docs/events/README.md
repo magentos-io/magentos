@@ -24,3 +24,13 @@ An attempt opens with `io.magentos.task.claimed.v1` and closes with
 `released`, `lease_expired`, or the end of its change (`completed`, `failed`,
 or `requeued` with `requeued_by: "change"`), all naming its `lease_epoch`.
 When two close the same attempt, the first one counts.
+
+## Reported by runners
+
+`io.magentos.attempt.phase_reported.v1`, `check_reported.v1`, and
+`usage_reported.v1` never travel on the bus: an agent's runner sends them to
+the analytics service (`POST /analytics/v1/events`, see
+[ANALYTICS.md](../ANALYTICS.md#reports-from-runners)), which turns each into a
+CloudEvent whose `source` is the agent's resource name. They are `reported`
+facts: the control plane did not witness them, and no decision rests on them.
+Their schemas come from `magentos_contracts::analytics`.

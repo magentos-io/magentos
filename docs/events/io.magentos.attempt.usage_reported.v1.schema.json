@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UsageReported",
+  "description": "Model tokens an attempt used, since its previous usage report: the\npayload of [`ATTEMPT_USAGE_REPORTED`].",
+  "type": "object",
+  "properties": {
+    "at": {
+      "description": "When the harness reported them.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "cache_read_tokens": {
+      "description": "Tokens read from the prompt cache.",
+      "type": "integer",
+      "format": "uint64",
+      "default": 0,
+      "minimum": 0
+    },
+    "cache_write_tokens": {
+      "description": "Tokens written to the prompt cache.",
+      "type": "integer",
+      "format": "uint64",
+      "default": 0,
+      "minimum": 0
+    },
+    "input_tokens": {
+      "description": "Tokens read, besides those read from the cache.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "lease_epoch": {
+      "description": "The lease the attempt holds.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "model": {
+      "description": "The model, as the harness names it, such as `claude-opus-5-5`.",
+      "type": "string"
+    },
+    "output_tokens": {
+      "description": "Tokens written.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "task_id": {
+      "description": "The task worked on.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "lease_epoch",
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "at"
+  ],
+  "$defs": {
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

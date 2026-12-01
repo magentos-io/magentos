@@ -11,7 +11,9 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::{AgentId, ProjectId, RepositoryId, ValidationError};
+use uuid::Uuid;
+
+use crate::{AgentId, ProjectId, RepositoryId, TaskId, ValidationError};
 
 /// Most metrics one query asks for.
 pub const MAX_QUERY_METRICS: usize = 10;
@@ -357,6 +359,250 @@ pub struct Estimate {
     pub freshness: Freshness,
 }
 
+/// A runner reports how long a phase of an attempt took.
+pub const ATTEMPT_PHASE_REPORTED: &str = "io.magentos.attempt.phase_reported.v1";
+/// A runner reports a check it ran on an attempt's result.
+pub const ATTEMPT_CHECK_REPORTED: &str = "io.magentos.attempt.check_reported.v1";
+/// A runner reports the model tokens an attempt used.
+pub const ATTEMPT_USAGE_REPORTED: &str = "io.magentos.attempt.usage_reported.v1";
+
+/// Most reports one request carries.
+pub const MAX_REPORTED_EVENTS: usize = 100;
+/// Longest check or model name.
+pub const MAX_REPORTED_NAME: usize = 128;
+
+/// A stage of an attempt, as a runner lives it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptPhase {
+    /// Getting the repository: a clone or a fetch.
+    Clone,
+    /// Making the workspace ready: a worktree, a container, dependencies.
+    Prepare,
+    /// The harness working on the task.
+    Harness,
+    /// The local checks of `.magentos.toml`.
+    Checks,
+    /// Pushing the result.
+    Push,
+}
+
+/// How long a phase of an attempt took: the payload of
+/// [`ATTEMPT_PHASE_REPORTED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PhaseReported {
+    /// The task worked on.
+    pub task_id: TaskId,
+    /// The lease the attempt holds.
+    pub lease_epoch: i64,
+    /// Which phase.
+    pub phase: AttemptPhase,
+    /// When it started.
+    pub started_at: DateTime<Utc>,
+    /// When it ended.
+    pub ended_at: DateTime<Utc>,
+    /// Whether it did what it was for.
+    pub succeeded: bool,
+}
+
+/// A check run on an attempt's result: the payload of
+/// [`ATTEMPT_CHECK_REPORTED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CheckReported {
+    /// The task worked on.
+    pub task_id: TaskId,
+    /// The lease the attempt holds.
+    pub lease_epoch: i64,
+    /// The check's name in `.magentos.toml`.
+    pub name: String,
+    /// When it started.
+    pub started_at: DateTime<Utc>,
+    /// When it ended.
+    pub ended_at: DateTime<Utc>,
+    /// Whether it passed.
+    pub passed: bool,
+}
+
+/// Model tokens an attempt used, since its previous usage report: the
+/// payload of [`ATTEMPT_USAGE_REPORTED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct UsageReported {
+    /// The task worked on.
+    pub task_id: TaskId,
+    /// The lease the attempt holds.
+    pub lease_epoch: i64,
+    /// The model, as the harness names it, such as `claude-opus-5-5`.
+    pub model: String,
+    /// Tokens read, besides those read from the cache.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub input_tokens: u64,
+    /// Tokens written.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub output_tokens: u64,
+    /// Tokens read from the prompt cache.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub cache_read_tokens: u64,
+    /// Tokens written to the prompt cache.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub cache_write_tokens: u64,
+    /// When the harness reported them.
+    pub at: DateTime<Utc>,
+}
+
+/// One thing a runner reports.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Report {
+    /// A phase of the attempt.
+    Phase(PhaseReported),
+    /// A check run.
+    Check(CheckReported),
+    /// Model tokens used.
+    Usage(UsageReported),
+}
+
+impl Report {
+    /// The event type it becomes.
+    pub fn event_type(&self) -> &'static str {
+        match self {
+            Self::Phase(_) => ATTEMPT_PHASE_REPORTED,
+            Self::Check(_) => ATTEMPT_CHECK_REPORTED,
+            Self::Usage(_) => ATTEMPT_USAGE_REPORTED,
+        }
+    }
+
+    /// The task and lease it is about.
+    pub fn attempt(&self) -> (TaskId, i64) {
+        match self {
+            Self::Phase(phase) => (phase.task_id, phase.lease_epoch),
+            Self::Check(check) => (check.task_id, check.lease_epoch),
+            Self::Usage(usage) => (usage.task_id, usage.lease_epoch),
+        }
+    }
+
+    /// When it started and ended; a usage report is an instant.
+    pub fn window(&self) -> (DateTime<Utc>, DateTime<Utc>) {
+        match self {
+            Self::Phase(phase) => (phase.started_at, phase.ended_at),
+            Self::Check(check) => (check.started_at, check.ended_at),
+            Self::Usage(usage) => (usage.at, usage.at),
+        }
+    }
+
+    /// Its payload, as the event's `data`.
+    pub fn data(&self) -> serde_json::Value {
+        match self {
+            Self::Phase(phase) => serde_json::to_value(phase),
+            Self::Check(check) => serde_json::to_value(check),
+            Self::Usage(usage) => serde_json::to_value(usage),
+        }
+        .expect("reports always serialize")
+    }
+}
+
+/// A report and the id its sender gave it, which makes sending it again
+/// harmless.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportedEvent {
+    /// Chosen by the sender, unique among its reports.
+    pub id: Uuid,
+    /// What is reported.
+    #[serde(flatten)]
+    pub report: Report,
+}
+
+/// `POST /analytics/v1/events`: what an agent's runner reports.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct ReportEventsRequest {
+    /// The reports, 1 to [`MAX_REPORTED_EVENTS`].
+    pub events: Vec<ReportedEvent>,
+}
+
+/// Verifies a request's shape, before the service checks each report against
+/// what it knows of the attempt.
+pub fn validate_report_events(request: &ReportEventsRequest) -> Result<(), ValidationError> {
+    if request.events.is_empty() || request.events.len() > MAX_REPORTED_EVENTS {
+        return Err(ValidationError::InvalidReportCount);
+    }
+    let named = |name: &str| !name.trim().is_empty() && name.chars().count() <= MAX_REPORTED_NAME;
+    for event in &request.events {
+        let (started, ended) = event.report.window();
+        if ended < started {
+            return Err(ValidationError::InvalidReportWindow);
+        }
+        let name_fits = match &event.report {
+            Report::Phase(_) => true,
+            Report::Check(check) => named(&check.name),
+            Report::Usage(usage) => named(&usage.model),
+        };
+        if !name_fits {
+            return Err(ValidationError::InvalidReportName);
+        }
+    }
+    Ok(())
+}
+
+/// What became of one report.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum ReportOutcome {
+    /// Recorded.
+    Accepted,
+    /// Already recorded under this id.
+    Duplicate,
+    /// Not recorded, ever: see the reason.
+    Refused,
+    /// Not recorded yet: the attempt is not known yet; send it again later.
+    Retry,
+}
+
+/// The fate of one report, by its id.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportedEventResult {
+    /// The report's id.
+    pub id: Uuid,
+    /// What became of it.
+    pub outcome: ReportOutcome,
+    /// Why it was refused or put off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The answer to a [`ReportEventsRequest`], one result per report, in order.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportEventsResponse {
+    /// The results.
+    pub results: Vec<ReportedEventResult>,
+}
+
+/// The JSON Schema of the `data` of each event a runner reports, by event
+/// type, as `docs/events/` publishes them.
+#[cfg(feature = "schemars")]
+pub fn reported_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
+        (ATTEMPT_PHASE_REPORTED, schemars::schema_for!(PhaseReported)),
+        (ATTEMPT_CHECK_REPORTED, schemars::schema_for!(CheckReported)),
+        (ATTEMPT_USAGE_REPORTED, schemars::schema_for!(UsageReported)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
@@ -460,6 +706,57 @@ mod tests {
             })
             .unwrap(),
             json!({"family": "beta", "alpha": 3.0, "beta": 1.0})
+        );
+    }
+
+    fn report(report: serde_json::Value) -> ReportedEvent {
+        serde_json::from_value(report).unwrap()
+    }
+
+    #[test]
+    fn a_report_reads_by_its_type_and_must_be_sound() {
+        let task = Uuid::new_v4();
+        let phase = report(json!({
+            "id": Uuid::new_v4(), "type": "phase", "task_id": task, "lease_epoch": 2,
+            "phase": "clone", "started_at": "2026-11-01T10:00:00Z",
+            "ended_at": "2026-11-01T10:00:09Z", "succeeded": true,
+        }));
+        assert_eq!(phase.report.event_type(), ATTEMPT_PHASE_REPORTED);
+        assert_eq!(phase.report.attempt(), (TaskId(task), 2));
+        let usage = report(json!({
+            "id": Uuid::new_v4(), "type": "usage", "task_id": task, "lease_epoch": 2,
+            "model": "claude-opus-5-5", "input_tokens": 1200, "output_tokens": 300,
+            "at": "2026-11-01T10:05:00Z",
+        }));
+        assert_eq!(usage.report.data()["cache_read_tokens"], 0);
+        let request = |events| ReportEventsRequest { events };
+        assert!(validate_report_events(&request(vec![phase.clone(), usage])).is_ok());
+
+        assert_eq!(
+            validate_report_events(&request(Vec::new())),
+            Err(ValidationError::InvalidReportCount)
+        );
+        assert_eq!(
+            validate_report_events(&request(vec![phase; MAX_REPORTED_EVENTS + 1])),
+            Err(ValidationError::InvalidReportCount)
+        );
+        let backwards = report(json!({
+            "id": Uuid::new_v4(), "type": "check", "task_id": task, "lease_epoch": 2,
+            "name": "test", "started_at": "2026-11-01T10:00:09Z",
+            "ended_at": "2026-11-01T10:00:00Z", "passed": true,
+        }));
+        assert_eq!(
+            validate_report_events(&request(vec![backwards])),
+            Err(ValidationError::InvalidReportWindow)
+        );
+        let unnamed = report(json!({
+            "id": Uuid::new_v4(), "type": "check", "task_id": task, "lease_epoch": 2,
+            "name": " ", "started_at": "2026-11-01T10:00:00Z",
+            "ended_at": "2026-11-01T10:00:09Z", "passed": false,
+        }));
+        assert_eq!(
+            validate_report_events(&request(vec![unnamed])),
+            Err(ValidationError::InvalidReportName)
         );
     }
 }

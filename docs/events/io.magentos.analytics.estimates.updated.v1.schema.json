@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EstimatesUpdated",
+  "description": "The payload of [`ESTIMATES_UPDATED`]: a project's estimates, computed\nagain because newer attempts ended.",
+  "type": "object",
+  "properties": {
+    "estimates": {
+      "description": "Its estimates that rest on observed facts.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Estimate"
+      }
+    },
+    "project_id": {
+      "description": "The project.",
+      "$ref": "#/$defs/ProjectId"
+    }
+  },
+  "required": [
+    "project_id",
+    "estimates"
+  ],
+  "$defs": {
+    "Distribution": {
+      "description": "The shape of an estimate, so a caller can sample from it rather than\ntrust one value.",
+      "oneOf": [
+        {
+          "description": "`ln(x)` is normal with mean `mu` and standard deviation `sigma`; the\nmedian is `exp(mu)`.",
+          "type": "object",
+          "properties": {
+            "family": {
+              "type": "string",
+              "const": "log_normal"
+            },
+            "mu": {
+              "description": "Mean of the logarithm.",
+              "type": "number",
+              "format": "double"
+            },
+            "sigma": {
+              "description": "Standard deviation of the logarithm.",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "family",
+            "mu",
+            "sigma"
+          ]
+        },
+        {
+          "description": "A probability with mean `alpha / (alpha + beta)`.",
+          "type": "object",
+          "properties": {
+            "alpha": {
+              "description": "Successes, weighted, plus one.",
+              "type": "number",
+              "format": "double"
+            },
+            "beta": {
+              "description": "Failures, weighted, plus one.",
+              "type": "number",
+              "format": "double"
+            },
+            "family": {
+              "type": "string",
+              "const": "beta"
+            }
+          },
+          "required": [
+            "family",
+            "alpha",
+            "beta"
+          ]
+        },
+        {
+          "description": "The samples' own spread.",
+          "type": "object",
+          "properties": {
+            "family": {
+              "type": "string",
+              "const": "empirical"
+            },
+            "mean": {
+              "description": "Their weighted mean.",
+              "type": "number",
+              "format": "double"
+            },
+            "p10": {
+              "description": "10th percentile.",
+              "type": "number",
+              "format": "double"
+            },
+            "p50": {
+              "description": "Median.",
+              "type": "number",
+              "format": "double"
+            },
+            "p90": {
+              "description": "90th percentile.",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "family",
+            "mean",
+            "p10",
+            "p50",
+            "p90"
+          ]
+        }
+      ]
+    },
+    "Estimate": {
+      "description": "An estimate and what it rests on.",
+      "type": "object",
+      "properties": {
+        "distribution": {
+          "description": "Its distribution; `None` when no fact at all supports it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Distribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effective_samples": {
+          "description": "Those facts weighted by recency: a fact counts half as much every\nhalf-life.",
+          "type": "number",
+          "format": "double"
+        },
+        "freshness": {
+          "description": "How current the facts are.",
+          "$ref": "#/$defs/Freshness"
+        },
+        "half_life_days": {
+          "description": "The half-life, in days.",
+          "type": "number",
+          "format": "double"
+        },
+        "level": {
+          "description": "Whose facts it was drawn from.",
+          "$ref": "#/$defs/EstimateLevel"
+        },
+        "name": {
+          "description": "What it estimates.",
+          "$ref": "#/$defs/EstimateName"
+        },
+        "samples": {
+          "description": "Facts it rests on.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "trust": {
+          "description": "Whether it rests on facts the control plane observed, or on reports.",
+          "$ref": "#/$defs/Trust"
+        }
+      },
+      "required": [
+        "name",
+        "level",
+        "samples",
+        "effective_samples",
+        "half_life_days",
+        "trust",
+        "freshness"
+      ]
+    },
+    "EstimateLevel": {
+      "description": "Whose facts an estimate is drawn from, narrowest first.",
+      "oneOf": [
+        {
+          "description": "One agent's attempts on one repository.",
+          "type": "string",
+          "const": "agent_repository"
+        },
+        {
+          "description": "Every attempt on the repository.",
+          "type": "string",
+          "const": "repository"
+        },
+        {
+          "description": "Every attempt in the project.",
+          "type": "string",
+          "const": "project"
+        },
+        {
+          "description": "Every attempt the caller may read.",
+          "type": "string",
+          "const": "all"
+        }
+      ]
+    },
+    "EstimateName": {
+      "description": "An estimate analytics can give.",
+      "oneOf": [
+        {
+          "description": "Seconds from a claim to the end of its attempt: log-normal, from\nobserved facts.",
+          "type": "string",
+          "const": "attempt_duration"
+        },
+        {
+          "description": "Chance that an attempt ends with its change integrated: a Beta\nposterior, from observed facts.",
+          "type": "string",
+          "const": "attempt_success"
+        },
+        {
+          "description": "US dollars of model tokens an attempt uses: empirical, from reported\nusage. For display and budgets, never for placement.",
+          "type": "string",
+          "const": "attempt_cost"
+        }
+      ]
+    },
+    "Freshness": {
+      "description": "How current an answer is.",
+      "type": "object",
+      "properties": {
+        "as_of": {
+          "description": "Time of the newest event applied.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "lag_seconds": {
+          "description": "Seconds between that event being recorded and it being applied, for\nthe last event applied: how far ingestion runs behind.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "Trust": {
+      "description": "How much a fact may be believed.",
+      "oneOf": [
+        {
+          "description": "The control plane witnessed it: decisions may rely on it.",
+          "type": "string",
+          "const": "observed"
+        },
+        {
+          "description": "A runner or another sender said so: for display and cost only.",
+          "type": "string",
+          "const": "reported"
+        }
+      ]
+    }
+  }
+}

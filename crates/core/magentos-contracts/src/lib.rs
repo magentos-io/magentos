@@ -1233,6 +1233,12 @@ pub enum ValidationError {
     /// A reported span ends before it starts.
     #[error("a report's ended_at must not be before its started_at")]
     InvalidReportWindow,
+    /// An alert rule's window is out of range.
+    #[error("window_minutes must be 5 to {}", crate::MAX_ALERT_WINDOW_MINUTES)]
+    InvalidAlertWindow,
+    /// An alert rule's condition cannot hold.
+    #[error("{0}")]
+    InvalidAlertCondition(&'static str),
     /// A price names no model, or one too long.
     #[error("a price's model must be 1 to {} characters", crate::MAX_REPORTED_NAME)]
     InvalidPriceModel,

@@ -297,68 +297,6 @@ pub enum Trust {
     Reported,
 }
 
-/// The scope an estimate was made at: the narrowest one with enough samples.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum EstimateScope {
-    /// One agent on one repository.
-    AgentRepository,
-    /// Every agent on one repository.
-    Repository,
-    /// Every repository of one project.
-    Project,
-    /// Every project.
-    Global,
-}
-
-/// A distribution predicting a quantity.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(tag = "family", rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum Distribution {
-    /// A positive quantity whose logarithm is normal, such as a duration.
-    LogNormal {
-        /// Mean of the logarithm.
-        mu: f64,
-        /// Standard deviation of the logarithm.
-        sigma: f64,
-    },
-    /// A probability, such as a success rate.
-    Beta {
-        /// Successes plus the prior's.
-        alpha: f64,
-        /// Failures plus the prior's.
-        beta: f64,
-    },
-}
-
-/// An estimate of one quantity for one subject.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub struct Estimate {
-    /// The estimator, such as `attempt.duration`.
-    pub estimator: AnalyticsName,
-    /// The project asked about.
-    pub project_id: ProjectId,
-    /// The repository asked about, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub repository_id: Option<RepositoryId>,
-    /// The agent asked about, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub agent_id: Option<AgentId>,
-    /// The scope the samples came from, narrower ones having too few.
-    pub scope: EstimateScope,
-    /// The prediction.
-    pub distribution: Distribution,
-    /// The samples it rests on, after weighting recent ones more.
-    pub samples: f64,
-    /// Freshness of those samples.
-    pub freshness: Freshness,
-}
-
 /// A runner reports how long a phase of an attempt took.
 pub const ATTEMPT_PHASE_REPORTED: &str = "io.magentos.attempt.phase_reported.v1";
 /// A runner reports a check it ran on an attempt's result.
@@ -667,6 +605,112 @@ pub struct Price {
 pub struct PriceList {
     /// The prices.
     pub prices: Vec<Price>,
+}
+
+/// An estimate analytics can give.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum EstimateName {
+    /// Seconds from a claim to the end of its attempt: log-normal, from
+    /// observed facts.
+    AttemptDuration,
+    /// Chance that an attempt ends with its change integrated: a Beta
+    /// posterior, from observed facts.
+    AttemptSuccess,
+    /// US dollars of model tokens an attempt uses: empirical, from reported
+    /// usage. For display and budgets, never for placement.
+    AttemptCost,
+}
+
+/// Whose facts an estimate is drawn from, narrowest first.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum EstimateLevel {
+    /// One agent's attempts on one repository.
+    AgentRepository,
+    /// Every attempt on the repository.
+    Repository,
+    /// Every attempt in the project.
+    Project,
+    /// Every attempt the caller may read.
+    All,
+}
+
+/// `GET /analytics/v1/estimates/{name}`: what to estimate for. The estimate
+/// falls back from the narrowest scope these allow to wider ones until it
+/// has enough samples.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct EstimateQuery {
+    /// The project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    /// The repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryId>,
+    /// The agent, with the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentId>,
+}
+
+/// The shape of an estimate, so a caller can sample from it rather than
+/// trust one value.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "family", rename_all = "snake_case")]
+pub enum Distribution {
+    /// `ln(x)` is normal with mean `mu` and standard deviation `sigma`; the
+    /// median is `exp(mu)`.
+    LogNormal {
+        /// Mean of the logarithm.
+        mu: f64,
+        /// Standard deviation of the logarithm.
+        sigma: f64,
+    },
+    /// A probability with mean `alpha / (alpha + beta)`.
+    Beta {
+        /// Successes, weighted, plus one.
+        alpha: f64,
+        /// Failures, weighted, plus one.
+        beta: f64,
+    },
+    /// The samples' own spread.
+    Empirical {
+        /// Their weighted mean.
+        mean: f64,
+        /// 10th percentile.
+        p10: f64,
+        /// Median.
+        p50: f64,
+        /// 90th percentile.
+        p90: f64,
+    },
+}
+
+/// An estimate and what it rests on.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Estimate {
+    /// What it estimates.
+    pub name: EstimateName,
+    /// Whose facts it was drawn from.
+    pub level: EstimateLevel,
+    /// Its distribution; `None` when no fact at all supports it.
+    pub distribution: Option<Distribution>,
+    /// Facts it rests on.
+    pub samples: u64,
+    /// Those facts weighted by recency: a fact counts half as much every
+    /// half-life.
+    pub effective_samples: f64,
+    /// The half-life, in days.
+    pub half_life_days: f64,
+    /// Whether it rests on facts the control plane observed, or on reports.
+    pub trust: Trust,
+    /// How current the facts are.
+    pub freshness: Freshness,
 }
 
 /// The JSON Schema of the `data` of each event a runner reports, by event

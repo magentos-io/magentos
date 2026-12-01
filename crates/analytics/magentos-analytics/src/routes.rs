@@ -12,14 +12,15 @@ use axum::{
 };
 use magentos_auth_token::Authenticator;
 use magentos_contracts::{
-    EstimateName, EstimateQuery, MetricQuery, PriceDefinition, ReportEventsRequest,
-    validate_metric_query,
+    DefineMetricRequest, EstimateName, EstimateQuery, MetricQuery, PriceDefinition,
+    ReportEventsRequest, validate_metric_query,
 };
 use sqlx::PgPool;
 
 use crate::{
     auth::Caller,
     auth::Scope,
+    defined,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
     estimates, freshness, ingest,
@@ -44,6 +45,8 @@ pub struct AppState {
     pub engine: Arc<dyn QueryEngine>,
     /// Records what runners report.
     pub pipeline: Pipeline,
+    /// Planned cost a metric defined through the API may reach.
+    pub definition_budget: f64,
 }
 
 impl AppState {
@@ -52,10 +55,17 @@ impl AppState {
         Self {
             engine: Arc::new(PostgresEngine::new(pool.clone())),
             pipeline: Pipeline::new(pool.clone(), projections()),
+            definition_budget: defined::DEFAULT_BUDGET,
             pool,
             authenticator,
             catalog: Arc::new(Catalog::built_in()),
         }
+    }
+
+    /// Metrics defined through the API may plan to cost `budget` at most.
+    pub fn with_definition_budget(mut self, budget: f64) -> Self {
+        self.definition_budget = budget;
+        self
     }
 
     /// Queries name the metrics of `catalog` instead.
@@ -77,7 +87,10 @@ pub fn router(state: AppState) -> Router {
         .route(&format!("{PATH_PREFIX}/healthz"), get(healthz))
         .route(&format!("{PATH_PREFIX}/readyz"), get(readyz))
         .route(&format!("{PATH_PREFIX}/v1/freshness"), get(freshness))
-        .route(&format!("{PATH_PREFIX}/v1/metrics"), get(metrics))
+        .route(
+            &format!("{PATH_PREFIX}/v1/metrics"),
+            get(metrics).post(define_metric),
+        )
         .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
         .route(&format!("{PATH_PREFIX}/v1/events"), post(report))
         .route(
@@ -118,12 +131,41 @@ async fn freshness(
 /// Every metric a query may name.
 async fn metrics(
     State(state): State<AppState>,
-    _caller: Caller,
+    caller: Caller,
 ) -> Result<impl IntoResponse, AnalyticsError> {
-    Ok(Json(state.catalog.describe()))
+    let catalog = defined::catalog(&state.catalog, &state.pool, caller.scope).await?;
+    Ok(Json(catalog.describe()))
 }
 
-/// Metrics by dimensions over time, limited to the caller's projects.
+/// Defines a metric, or a new version of one (administrators and the
+/// operator).
+async fn define_metric(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(request): Json<DefineMetricRequest>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    if caller.scope != Scope::Deployment {
+        return Err(AnalyticsError::Forbidden(
+            "only administrators and the operator define metrics".to_owned(),
+        ));
+    }
+    let (metric, added) = defined::define(
+        &state.pool,
+        &state.catalog,
+        state.definition_budget,
+        &caller.claims.sub,
+        request,
+    )
+    .await?;
+    let status = if added {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(metric)))
+}
+
+/// What an agent's runner reports about its attempts.
 async fn report(
     State(state): State<AppState>,
     caller: Caller,
@@ -166,13 +208,15 @@ async fn define_price(
     Ok((StatusCode::CREATED, Json(price)))
 }
 
+/// Metrics by dimensions over time, limited to the caller's projects.
 async fn query(
     State(state): State<AppState>,
     caller: Caller,
     Json(request): Json<MetricQuery>,
 ) -> Result<impl IntoResponse, AnalyticsError> {
     let limit = validate_metric_query(&request)?;
-    let compiled = compile(&state.catalog, &request, caller.scope, limit)?;
+    let catalog = defined::catalog(&state.catalog, &state.pool, caller.scope).await?;
+    let compiled = compile(&catalog, &request, caller.scope, limit)?;
     Ok(Json(
         state.engine.run(&compiled, caller.scope, limit).await?,
     ))

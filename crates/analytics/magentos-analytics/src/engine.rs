@@ -39,6 +39,33 @@ impl PostgresEngine {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// What PostgreSQL's planner expects `compiled` to cost, in its own
+    /// units, as `scope` would run it; nothing is run.
+    pub async fn planned_cost(
+        &self,
+        compiled: &Compiled,
+        scope: Scope,
+    ) -> Result<f64, AnalyticsError> {
+        let mut transaction = db::begin_read(&self.pool, scope).await?;
+        let explain = format!("EXPLAIN (FORMAT JSON) {}", compiled.sql);
+        let mut statement = sqlx::query_scalar::<_, sqlx::types::Json<serde_json::Value>>(&explain);
+        for bind in &compiled.binds {
+            statement = match bind {
+                Bind::Text(value) => statement.bind(value),
+                Bind::Texts(values) => statement.bind(values),
+                Bind::Time(value) => statement.bind(value),
+                Bind::Float(value) => statement.bind(value),
+                Bind::Integer(value) => statement.bind(value),
+                Bind::Uuid(value) => statement.bind(value),
+            };
+        }
+        let plan = statement.fetch_one(&mut *transaction).await?;
+        transaction.rollback().await?;
+        Ok(plan.0[0]["Plan"]["Total Cost"]
+            .as_f64()
+            .unwrap_or(f64::INFINITY))
+    }
 }
 
 #[async_trait]

@@ -312,6 +312,31 @@ than `max_lag`. `io.magentos.analytics.estimates.updated.v1`, which would
 tell consumers when estimates move, comes with the service's outbox to NATS
 in the next milestone.
 
+### Defining a metric through the API
+
+Administrators and the operator define metrics without a deployment, with
+`POST /analytics/v1/metrics`: a `MetricSpec`, the JSON of one `[[metrics]]`
+entry, and optionally the one `project` that sees it.
+
+```bash
+magentos analytics define expired.toml              # one [[metrics]] entry, without the header
+magentos analytics define expired.toml --project <id>
+```
+
+- A metric may not take the name of a built-in or deployment-configured one
+  (`409 CONFLICT`), and it is checked against its source like any other
+  (`400 VALIDATION_FAILED`).
+- Its cost is planned before it is recorded: the planner's estimate of its
+  reference query (the last 90 days by day, grouped by its source's first
+  three dimensions) must stay under the budget, 5,000,000 planner units by
+  default, or the definition is refused with `422 QUERY_TOO_EXPENSIVE`.
+- Each change adds a version and never rewrites one; queries and
+  `GET /analytics/v1/metrics` read the latest. The same definition again
+  answers the current version with `200`, so it needs no idempotency key.
+- A project's metric is seen by that project's agents and by the deployment,
+  by no one else. A stored metric that stops checking after a source changes
+  is left out of the catalog, with a warning in the service's log.
+
 ## From the command line
 
 `magentos analytics` asks through the API, with the CLI's credential:

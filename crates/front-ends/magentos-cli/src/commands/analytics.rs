@@ -4,8 +4,9 @@
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
-    AgentId, AnalyticsName, EstimateName, EstimateQuery, Filter, FilterOp, MetricQuery,
-    MetricResult, PriceDefinition, ProjectId, RepositoryId, TimeGrain, TimeRange, validate_price,
+    AgentId, AnalyticsName, DefineMetricRequest, EstimateName, EstimateQuery, Filter, FilterOp,
+    MetricQuery, MetricResult, MetricSpec, PriceDefinition, ProjectId, RepositoryId, TimeGrain,
+    TimeRange, validate_price,
 };
 
 use uuid::Uuid;
@@ -21,6 +22,10 @@ pub(crate) enum Command {
     Query(QueryArgs),
     /// How current the analytics are.
     Freshness,
+    /// Define a metric, or its next version, from a TOML file shaped like one
+    /// `[[metrics]]` entry of `metrics.toml` (administrators and the
+    /// operator).
+    Define(DefineArgs),
     /// A distribution estimated from the facts: `attempt-duration`,
     /// `attempt-success`, or `attempt-cost`.
     Estimate(EstimateArgs),
@@ -29,6 +34,16 @@ pub(crate) enum Command {
     /// Set what a model's tokens cost from a moment on, in US dollars per
     /// million tokens (administrators and the operator).
     SetPrice(SetPriceArgs),
+}
+
+/// Arguments for a definition.
+#[derive(ClapArgs)]
+pub(crate) struct DefineArgs {
+    /// The TOML file.
+    file: std::path::PathBuf,
+    /// The one project that sees the metric; every caller without it.
+    #[arg(long)]
+    project: Option<Uuid>,
 }
 
 /// An estimate on the command line.
@@ -102,6 +117,20 @@ impl Command {
             Self::Freshness => {
                 let freshness = client.api().analytics_freshness().await?;
                 println!("{}", serde_json::to_string(&freshness)?);
+            }
+            Self::Define(args) => {
+                let text = std::fs::read_to_string(&args.file).map_err(|error| {
+                    CliError::Context(format!("{}: {error}", args.file.display()))
+                })?;
+                let spec: MetricSpec = toml::from_str(&text).map_err(|error| {
+                    CliError::Context(format!("{}: {error}", args.file.display()))
+                })?;
+                let request = DefineMetricRequest {
+                    spec,
+                    project: args.project.map(ProjectId),
+                };
+                let metric = client.api().analytics_define_metric(&request).await?;
+                println!("{}", serde_json::to_string(&metric)?);
             }
             Self::Estimate(args) => {
                 let name = match args.name {
@@ -455,5 +484,22 @@ mod tests {
              web-frontend  3                      -\n\
              … more rows; raise --limit or narrow the query\n"
         );
+    }
+
+    #[test]
+    fn a_metric_file_reads_like_an_entry_of_metrics_toml() {
+        let spec: MetricSpec = toml::from_str(
+            "name = \"attempt.expired\"\n\
+             description = \"Attempts whose lease lapsed.\"\n\
+             unit = \"count\"\n\
+             source = \"attempts\"\n\
+             time = \"ended_at\"\n\
+             kind = \"simple\"\n\
+             aggregate = \"count\"\n\
+             filters = [{ dimension = \"outcome\", op = \"eq\", values = [\"expired\"] }]\n",
+        )
+        .unwrap();
+        assert_eq!(spec.name.as_str(), "attempt.expired");
+        assert_eq!(spec.filters.len(), 1);
     }
 }

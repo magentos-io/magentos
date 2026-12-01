@@ -10,6 +10,7 @@ pub mod auth;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod defined;
 pub mod engine;
 mod error;
 pub mod estimates;

@@ -9,11 +9,12 @@ use magentos_contracts::{
     CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
-    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
+    EstimateQuery, Freshness, GroupId, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -281,6 +282,21 @@ impl ApiClient {
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
+    }
+
+    /// `POST /analytics/v1/metrics`: defines a metric, or its next version
+    /// (administrators and the operator). The same definition again answers
+    /// the current version, so it takes no idempotency key.
+    pub async fn analytics_define_metric(
+        &self,
+        request: &DefineMetricRequest,
+    ) -> Result<DefinedMetric, ApiError> {
+        self.send(
+            self.http
+                .post(self.analytics_route("metrics"))
+                .json(request),
+        )
+        .await
     }
 
     /// `GET /analytics/v1/estimates/{name}`: a distribution to sample from,

@@ -105,12 +105,18 @@ async fn the_publisher_stores_the_outbox_on_the_stream_once(pool: PgPool) {
     // A type no consumer reads, so no other reader of the stream acts on it.
     let event_type = format!("io.magentos.test{}.published.v1", Uuid::new_v4().simple());
     let aggregate = Uuid::new_v4();
+    // Every test database numbers its outbox from 1, and the message id is
+    // `identity-<position>`: a position no earlier run used keeps JetStream
+    // from dropping this message as a repeat within its duplicate window.
+    let position = i64::from(rand::random::<u32>()) + 1_000_000;
     sqlx::query(
-        "INSERT INTO outbox (event_type, aggregate_type, aggregate_id, sequence, payload)
-         VALUES ($1, 'account', $2, 1, '{}')",
+        "INSERT INTO outbox (position, event_type, aggregate_type, aggregate_id, sequence, payload)
+         OVERRIDING SYSTEM VALUE
+         VALUES ($3, $1, 'account', $2, 1, '{}')",
     )
     .bind(&event_type)
     .bind(aggregate)
+    .bind(position)
     .execute(&pool)
     .await
     .unwrap();

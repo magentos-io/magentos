@@ -20,6 +20,8 @@ pub const MAX_ATTEMPTS_VARIABLE: &str = "MAGENTOS_WORKER_MAX_ATTEMPTS";
 pub const RETRY_INITIAL_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_INITIAL_SECONDS";
 /// Variable holding the longest delay between two attempts.
 pub const RETRY_MAX_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_MAX_SECONDS";
+/// Variable holding how often lapsed leases are looked for.
+pub const LEASE_SWEEP_VARIABLE: &str = "MAGENTOS_WORKER_LEASE_SWEEP_SECONDS";
 
 const DEFAULT_CONCURRENCY: u32 = 4;
 const DEFAULT_POLL_INTERVAL_SECONDS: u32 = 1;
@@ -27,6 +29,7 @@ const DEFAULT_VISIBILITY_TIMEOUT_SECONDS: u32 = 60;
 const DEFAULT_MAX_ATTEMPTS: u32 = 8;
 const DEFAULT_RETRY_INITIAL_SECONDS: u32 = 5;
 const DEFAULT_RETRY_MAX_SECONDS: u32 = 600;
+const DEFAULT_LEASE_SWEEP_SECONDS: u32 = 30;
 
 /// How a worker claims, paces, and retries deliveries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +43,9 @@ pub struct WorkerSettings {
     pub visibility_timeout: Duration,
     /// Backoff after a failed attempt, and when to give up.
     pub retry: RetryPolicy,
+    /// How often lapsed leases are recorded, at the latest: a claim that
+    /// takes a task over records its lapse at once.
+    pub lease_sweep_interval: Duration,
 }
 
 impl Default for WorkerSettings {
@@ -53,6 +59,7 @@ impl Default for WorkerSettings {
                 max_delay: seconds(DEFAULT_RETRY_MAX_SECONDS),
                 max_attempts: DEFAULT_MAX_ATTEMPTS,
             },
+            lease_sweep_interval: seconds(DEFAULT_LEASE_SWEEP_SECONDS),
         }
     }
 }
@@ -103,6 +110,7 @@ impl WorkerSettings {
                 max_delay: seconds(max_delay),
                 max_attempts: read(MAX_ATTEMPTS_VARIABLE, DEFAULT_MAX_ATTEMPTS)?,
             },
+            lease_sweep_interval: seconds(read(LEASE_SWEEP_VARIABLE, DEFAULT_LEASE_SWEEP_SECONDS)?),
         })
     }
 }

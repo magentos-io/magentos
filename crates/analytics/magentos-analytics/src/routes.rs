@@ -1,0 +1,119 @@
+//! The HTTP API, under [`PATH_PREFIX`], which the control plane's API
+//! forwards to this service unchanged.
+
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{FromRef, State},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+};
+use magentos_auth_token::Authenticator;
+use magentos_contracts::{MetricQuery, validate_metric_query};
+use sqlx::PgPool;
+
+use crate::{
+    auth::Caller,
+    engine::{PostgresEngine, QueryEngine},
+    error::AnalyticsError,
+    freshness,
+    semantic::{Catalog, compile},
+};
+
+/// Every route starts with it.
+pub const PATH_PREFIX: &str = "/analytics";
+
+/// What the handlers share.
+#[derive(Clone)]
+pub struct AppState {
+    /// The analytics database.
+    pub pool: PgPool,
+    /// Checks callers' tokens.
+    pub authenticator: Arc<Authenticator>,
+    /// The metrics queries may name.
+    pub catalog: Arc<Catalog>,
+    /// Answers queries.
+    pub engine: Arc<dyn QueryEngine>,
+}
+
+impl AppState {
+    /// The state of a service over `pool`, with the built-in metrics.
+    pub fn new(pool: PgPool, authenticator: Arc<Authenticator>) -> Self {
+        Self {
+            engine: Arc::new(PostgresEngine::new(pool.clone())),
+            pool,
+            authenticator,
+            catalog: Arc::new(Catalog::built_in()),
+        }
+    }
+
+    /// Queries name the metrics of `catalog` instead.
+    pub fn with_catalog(mut self, catalog: Catalog) -> Self {
+        self.catalog = Arc::new(catalog);
+        self
+    }
+}
+
+impl FromRef<AppState> for Arc<Authenticator> {
+    fn from_ref(state: &AppState) -> Self {
+        state.authenticator.clone()
+    }
+}
+
+/// The routes.
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route(&format!("{PATH_PREFIX}/healthz"), get(healthz))
+        .route(&format!("{PATH_PREFIX}/readyz"), get(readyz))
+        .route(&format!("{PATH_PREFIX}/v1/freshness"), get(freshness))
+        .route(&format!("{PATH_PREFIX}/v1/metrics"), get(metrics))
+        .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
+        .with_state(state)
+}
+
+/// Alive: the process answers.
+async fn healthz() -> impl IntoResponse {
+    StatusCode::NO_CONTENT
+}
+
+/// Ready: the database answers too.
+async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
+    match sqlx::query("SELECT 1").execute(&state.pool).await {
+        Ok(_) => StatusCode::NO_CONTENT,
+        Err(error) => {
+            tracing::warn!(%error, "the analytics database is unreachable");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
+}
+
+/// How current the facts are.
+async fn freshness(
+    State(state): State<AppState>,
+    _caller: Caller,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(freshness::current(&state.pool).await?))
+}
+
+/// Every metric a query may name.
+async fn metrics(
+    State(state): State<AppState>,
+    _caller: Caller,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(state.catalog.describe()))
+}
+
+/// Metrics by dimensions over time, limited to the caller's projects.
+async fn query(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(request): Json<MetricQuery>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    let limit = validate_metric_query(&request)?;
+    let compiled = compile(&state.catalog, &request, caller.scope, limit)?;
+    Ok(Json(
+        state.engine.run(&compiled, caller.scope, limit).await?,
+    ))
+}

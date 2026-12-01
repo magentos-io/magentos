@@ -152,6 +152,31 @@ services:
     ports:
       - "8085:8085"
 
+  # The analytics service (docs/ANALYTICS.md). It owns its own database,
+  # magentos_analytics, which it creates on first start, and learns from the
+  # control plane's events on NATS. The API forwards /analytics to it.
+  analytics:
+    build:
+      context: .
+      target: analytics
+    labels:
+      io.magentos.component: analytics
+    environment:
+      DATABASE_URL: postgres://magentos:magentos@postgres:5432/magentos_analytics
+      MAGENTOS_IDENTITY_URL: http://identity:8085
+      MAGENTOS_IDENTITY_ISSUER: ${MAGENTOS_PUBLIC_URL:-http://127.0.0.1:8080}/identity
+      MAGENTOS_NATS_URL: nats://nats:4222
+      RUST_LOG: magentos_analytics=debug,tower_http=info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      identity:
+        condition: service_started
+    ports:
+      - "8086:8086"
+
   # Opt-in: `MAGENTOS_SECRETS_BACKEND=openbao docker compose --profile
   # secrets up`. OpenBao keeps the values of scoped secrets (docs/SECRETS.md):
   # one node, Raft storage on a volume, unsealed at start by the static key in

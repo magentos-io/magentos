@@ -5,6 +5,7 @@ mod catalog;
 mod changes;
 mod connections;
 mod delete;
+mod events;
 mod groups;
 mod logs;
 mod me;
@@ -204,6 +205,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(changes::review::approve),
         )
         .route("/changes/{change_id}/reject", post(changes::review::reject))
+        .route("/events", get(events::list))
         .route("/logs", get(logs::list))
         .route("/logs/stream", get(logs::stream))
         .route("/logs/{entry_id}", get(logs::get))

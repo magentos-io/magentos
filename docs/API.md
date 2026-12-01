@@ -355,7 +355,7 @@ the operations it would be allowed, instead of finding out from a `403`:
 |---|---|---|---|
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project | yes |
 | `io.magentos.code.read` | yes | no | yes |
-| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read` | yes | no | no |
+| `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.events.export` | yes | no | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes | no |
 | `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no | no |
 
@@ -685,6 +685,26 @@ Every event is queued for `io.magentos.event_bus`, which nothing consumes yet.
 Events that the worker acts on are also queued for that worker's destination
 (see [Worker](LOCAL_DEVELOPMENT.md#worker)).
 
+### Reading the event history
+
+The bus keeps events for `MAGENTOS_EVENT_RETENTION_DAYS` only. A service that
+starts later, such as the analytics service, rebuilds what it missed from
+`GET /v1/events`, operator and administrators only
+(`io.magentos.events.export`):
+
+```bash
+curl -s "$MAGENTOS_API/v1/events?after=0&limit=500" -H "authorization: Bearer $TOKEN"
+```
+
+Events come oldest first, as the CloudEvents envelopes the bus carries, with
+the same `id`, so a consumer reading both applies each once. `limit` defaults
+to 500 and is lowered to 1000; `after` is 0 or a page's `next_after`, which is
+also where to resume once `has_more` is `false`. A position is taken when an
+event is recorded, before its transaction commits, so a page may miss an event
+still committing behind a later one: read the bus as well, from before the
+last page. The payloads of the typed events are published in
+[docs/events](events/README.md).
+
 ## Organising the catalog
 
 Every route here is operator-only and requires an `Idempotency-Key`.
@@ -902,6 +922,16 @@ The equivalent CLI commands are `tasks create|get|list|next|claim|renew|release`
 Each mutation emits an audit event: `io.magentos.task.created.v1`,
 `io.magentos.task.claimed.v1`, `io.magentos.task.lease_renewed.v1`, and
 `io.magentos.task.released.v1`.
+
+A lease that lapses, because its holder stopped renewing before it released or
+proposed, is recorded once as `io.magentos.task.lease_expired.v1`: by the claim
+that takes the task over, or within `MAGENTOS_WORKER_LEASE_SWEEP_SECONDS` by
+the worker, whichever comes first. Every attempt thus opens with `claimed` and
+closes with `released`, `lease_expired`, or the end of its change
+(`completed`, `failed`, or `requeued` with `requeued_by: "change"`), all
+naming its `lease_epoch`; when two close one attempt (a holder may still
+release a lease that lapsed), the first one counts. The payloads of these
+events are typed in `magentos_contracts::task_events`.
 
 ### Choosing the next task
 

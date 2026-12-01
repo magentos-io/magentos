@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskChangeEnded",
+  "description": "The task's change ended, and so did the lease it was proposed under:\n[`TASK_COMPLETED`], [`TASK_FAILED`], or, through [`TaskRequeued`],\nrequeued for another attempt.",
+  "type": "object",
+  "properties": {
+    "change_id": {
+      "description": "The change.",
+      "$ref": "#/$defs/ChangeId"
+    },
+    "lease_epoch": {
+      "description": "The epoch of the lease the change was proposed under; absent from events\nrecorded before it existed.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "reason": {
+      "description": "Why the change was not integrated, if it was not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "description": "The task's status after the change ended.",
+      "type": "string"
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "change_id",
+    "task_id",
+    "status"
+  ],
+  "$defs": {
+    "ChangeId": {
+      "description": "Opaque identifier for a ChangeId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# Event payload schemas
+
+The control plane publishes every recorded event to NATS JetStream as a
+CloudEvent (see [API.md](../API.md) and `magentos_contracts::EventEnvelope`).
+This folder holds the JSON Schema of the `data` of each event whose payload is
+typed, one file per event type: `<type>.schema.json`.
+
+`cargo test` writes these files from the Rust contracts
+(`magentos_contracts::task_events`), and CI fails when they differ from what is
+committed, so every change to an event's shape is reviewed here.
+
+## Compatibility
+
+- A field may be **added** to a version: optional, and absent from events
+  recorded before it. Consumers must ignore fields they do not know.
+- Removing, renaming, or retyping a field needs a **new version** of the event
+  type (`.v2`), recorded beside the old one until no consumer reads it.
+- Delivery is at least once and unordered: apply an event once per `id`, and
+  order an aggregate's events by `sequence`.
+
+## Task lifecycle
+
+An attempt opens with `io.magentos.task.claimed.v1` and closes with
+`released`, `lease_expired`, or the end of its change (`completed`, `failed`,
+or `requeued` with `requeued_by: "change"`), all naming its `lease_epoch`.
+When two close the same attempt, the first one counts.

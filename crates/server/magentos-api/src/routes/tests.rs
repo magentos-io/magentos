@@ -1401,3 +1401,60 @@ async fn a_task_waits_on_its_dependencies_before_an_agent_may_claim_it(pool: PgP
     let (status, _) = send(&app, Method::DELETE, &edge, None, Some("undepend"), None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn the_event_history_pages_through_the_envelopes_the_bus_carries(pool: PgPool) {
+    let app = app(pool.clone());
+    seed_owner(&pool).await;
+    let (project_id, _, _) = seed_repository(&app).await;
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(recorded >= 2, "the seed records several events");
+
+    let (status, first) = get(&app, "/v1/events?limit=1").await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["events"].as_array().unwrap().len(), 1);
+    assert_eq!(first["has_more"], true);
+    let event = &first["events"][0];
+    assert_eq!(event["specversion"], "1.0");
+    assert_eq!(event["source"], "/io.magentos/control-plane");
+    assert!(event["type"].as_str().unwrap().starts_with("io.magentos."));
+
+    let mut seen = 0;
+    let mut after = 0;
+    loop {
+        let (status, page) = get(&app, &format!("/v1/events?after={after}&limit=1")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let ids: Vec<i64> = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+        assert!(ids.iter().all(|id| *id > after), "{ids:?} after {after}");
+        seen += ids.len();
+        after = page["next_after"].as_i64().unwrap();
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(i64::try_from(seen).unwrap(), recorded);
+    let (_, end) = get(&app, &format!("/v1/events?after={after}")).await;
+    assert_eq!(end["events"], json!([]));
+    assert_eq!(
+        end["next_after"], after,
+        "an empty page resumes where it was"
+    );
+
+    let (status, _) = get(&app, "/v1/events?after=-1").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, agent) = agent_token(&app, &project_id, "reader").await;
+    let (status, _) = get_as(&app, &agent, "/v1/events").await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "agents never read the history"
+    );
+}

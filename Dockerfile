@@ -17,9 +17,9 @@ COPY --from=web /web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,id=magentos-target,target=/workspace/target \
-    cargo build --release --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console \
+    cargo build --release --package magentos-analytics --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console \
     && mkdir /out \
-    && for bin in magentos-api magentos-cli magentos-identity magentos-mcp magentos-worker; do \
+    && for bin in magentos-analytics magentos-api magentos-cli magentos-identity magentos-mcp magentos-worker; do \
          cp "target/release/$bin" /out/; \
        done
 
@@ -43,6 +43,16 @@ COPY --from=builder /out/magentos-identity /usr/local/bin/magentos-identity
 USER magentos
 EXPOSE 8085
 ENTRYPOINT ["magentos-identity"]
+
+# The analytics service: metrics and estimates, learned from events. Listed
+# before `api`, like `worker`.
+FROM debian:bookworm-slim AS analytics
+LABEL io.magentos.component="analytics"
+RUN useradd --create-home --uid 10001 magentos
+COPY --from=builder /out/magentos-analytics /usr/local/bin/magentos-analytics
+USER magentos
+EXPOSE 8086
+ENTRYPOINT ["magentos-analytics"]
 
 # The agent tools over Streamable HTTP. Listed before `api`, like `worker`, so
 # that a build without --target still produces the API.

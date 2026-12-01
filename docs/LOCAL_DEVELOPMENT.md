@@ -455,6 +455,7 @@ Both forms read these settings:
 | `MAGENTOS_WORKER_MAX_ATTEMPTS` | `8` | Attempts before a row is dead-lettered |
 | `MAGENTOS_WORKER_RETRY_INITIAL_SECONDS` | `5` | Delay after the first failure; it doubles after each one |
 | `MAGENTOS_WORKER_RETRY_MAX_SECONDS` | `600` | Longest delay between two attempts |
+| `MAGENTOS_WORKER_LEASE_SWEEP_SECONDS` | `30` | How often lapsed leases are recorded as `io.magentos.task.lease_expired.v1` |
 
 ### Event bus
 

@@ -3,8 +3,9 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AgentId, AgentPrincipal, ChangeId, ChangeResponse, ConnectionId, ProjectId,
-    ProposeChangeRequest, RepositoryId, TaskId, normalize_result_sha,
-    validate_change_advances_base, validate_propose_change, validate_proposed_branch,
+    ProposeChangeRequest, RepositoryId, TASK_CHANGE_PROPOSED, TaskChangeProposed, TaskId,
+    normalize_result_sha, validate_change_advances_base, validate_propose_change,
+    validate_proposed_branch,
 };
 use magentos_domain::{ChangeStatus, TaskStatus};
 use sqlx::FromRow;
@@ -289,14 +290,14 @@ impl Store {
                 let task_event = NewEvent::new(
                     "task",
                     task_id.0,
-                    "io.magentos.task.change_proposed.v1",
-                    &serde_json::json!({
-                        "task_id": task_id,
-                        "change_id": response.id,
-                        "agent_id": agent.agent_id,
-                        "lease_epoch": lease.epoch,
-                        "result_sha": response.result_sha,
-                    }),
+                    TASK_CHANGE_PROPOSED,
+                    &TaskChangeProposed {
+                        task_id,
+                        change_id: response.id,
+                        agent_id: agent.agent_id,
+                        lease_epoch: lease.epoch,
+                        result_sha: response.result_sha.clone(),
+                    },
                 )?;
                 Ok(Executed {
                     response,

@@ -20,13 +20,14 @@ use magentos_contracts::{
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
     NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest,
     ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
-    RequeueTaskRequest, ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SecretName,
-    SecretResponse, SecretScope, SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
-    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, SecretName, SecretResponse, SecretScope,
+    SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
+    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -268,6 +269,17 @@ impl ApiClient {
     /// no idempotency key.
     pub async fn analytics_query(&self, query: &MetricQuery) -> Result<MetricResult, ApiError> {
         self.send(self.http.post(self.analytics_route("query")).json(query))
+            .await
+    }
+
+    /// `POST /analytics/v1/events`: what an agent's runner reports about its
+    /// attempts. Each report's id makes sending it again harmless, so it
+    /// takes no idempotency key.
+    pub async fn analytics_report(
+        &self,
+        request: &ReportEventsRequest,
+    ) -> Result<ReportEventsResponse, ApiError> {
+        self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
     }
 

@@ -493,3 +493,131 @@ async fn checks_get_the_task_secrets_and_the_harness_only_its_own() {
     assert_eq!(seen, "db=unset key=sk-shown");
     assert!(requests_to(&server, "/release").await.is_empty());
 }
+
+/// Analytics accepting every report.
+async fn accept_reports(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/analytics/v1/events"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let results: Vec<Value> = body["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| json!({"id": event["id"], "outcome": "accepted"}))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({"results": results}))
+        })
+        .mount(server)
+        .await;
+}
+
+async fn reports(server: &MockServer) -> Vec<Value> {
+    let mut reports = Vec::new();
+    for request in requests_to(server, "/analytics/v1/events").await {
+        assert_eq!(
+            request.headers["authorization"],
+            format!("Bearer {TOKEN}").as_str()
+        );
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        reports.extend(body["events"].as_array().unwrap().iter().cloned());
+    }
+    reports
+}
+
+#[tokio::test]
+async fn a_session_reports_its_phases_checks_and_tokens() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    accept_reports(&server).await;
+    let harness = fixture.harness(
+        "echo '{\"type\":\"system\",\"model\":\"claude-opus-5-5\"}'\n\
+         echo '{\"type\":\"result\",\"usage\":{\"input_tokens\":120,\"output_tokens\":30}}'\n\
+         exit 3\n",
+    );
+    let checks = "[[checks]]\nname = \"never\"\nrun = \"true\"\n";
+
+    run_one(&fixture, &server, &config(&harness, checks)).await;
+
+    let reports = reports(&server).await;
+    let mut kinds: Vec<String> = reports
+        .iter()
+        .map(|report| match report["type"].as_str().unwrap() {
+            "phase" => format!(
+                "{}:{}",
+                report["phase"].as_str().unwrap(),
+                report["succeeded"]
+            ),
+            other => other.to_owned(),
+        })
+        .collect();
+    kinds.sort();
+    // The harness failed, so no check ran and nothing was pushed.
+    assert_eq!(
+        kinds,
+        ["clone:true", "harness:false", "prepare:true", "usage"]
+    );
+    for report in &reports {
+        assert_eq!(report["task_id"], task_id.to_string());
+        assert_eq!(report["lease_epoch"], 1);
+    }
+    let usage = reports
+        .iter()
+        .find(|report| report["type"] == "usage")
+        .unwrap();
+    assert_eq!(usage["model"], "claude-opus-5-5");
+    assert_eq!(
+        (
+            usage["input_tokens"].as_u64(),
+            usage["output_tokens"].as_u64()
+        ),
+        (Some(120), Some(30))
+    );
+}
+
+#[tokio::test]
+async fn checks_are_reported_one_by_one_and_telemetry_can_be_turned_off() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    accept_reports(&server).await;
+    // Nothing committed: the task is released after the checks.
+    let harness = fixture.harness("echo working\n");
+    let checks = "[[checks]]\nname = \"lint\"\nrun = \"true\"\n\n\
+                  [[checks]]\nname = \"test\"\nrun = \"sleep 1\"\n";
+
+    run_one(&fixture, &server, &config(&harness, checks)).await;
+
+    let reports = reports(&server).await;
+    let checks: Vec<&Value> = reports
+        .iter()
+        .filter(|report| report["type"] == "check")
+        .collect();
+    let names: Vec<&str> = checks
+        .iter()
+        .map(|check| check["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["lint", "test"]);
+    assert_eq!(
+        checks[0]["ended_at"], checks[1]["started_at"],
+        "one after the other"
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|report| report["phase"] == "checks" && report["succeeded"] == true)
+    );
+
+    let fixture = Fixture::new();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    accept_reports(&server).await;
+    let harness = fixture.harness("echo working\n");
+    let quiet = format!("[runner]\ntelemetry = false\n\n{checks}", checks = "");
+    run_one(&fixture, &server, &config(&harness, &quiet)).await;
+    assert!(
+        requests_to(&server, "/analytics/v1/events")
+            .await
+            .is_empty()
+    );
+}

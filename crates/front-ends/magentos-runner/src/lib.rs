@@ -25,3 +25,5 @@ pub mod retry;
 pub mod secrets;
 pub mod session;
 pub mod supervisor;
+pub mod telemetry;
+pub mod usage;

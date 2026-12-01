@@ -115,7 +115,9 @@ Deeper screens replace the tab bar with where they are, such as
   each renewal on one line, the holder's renewal rhythm, the agent with its
   token, what the task produced so far, and the task's timeline.
 - **Task** shows the task with its priority, the first line of its
-  description (*asks*), its repository, base, lease, tracker link, and tags,
+  description (*asks*), its repository, base, lease, *placement* (what it
+  requires, and the agent the [planner](PLACEMENT.md) reserved it for, with
+  the cost and the time left), tracker link, and tags,
   then its changes and its change-log history (`tab` switches). Each change
   says in *Why* why it stopped: the rejection note, the failed checks, or the
   worker's outcome. History

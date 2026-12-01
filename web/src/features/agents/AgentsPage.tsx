@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { useChanges, useTasks } from "@/api/queries";
+import { useChanges, usePlacementPolicy, useRunnerHosts, useTasks } from "@/api/queries";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
 import { EnrollAgentDialog } from "@/components/operations/EnrollAgentDialog";
 import { Button } from "@/components/ui/button";
@@ -9,9 +9,11 @@ import { Empty } from "@/components/ui/empty";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ACTIVITY_LABEL, ACTIVITY_TONE, type Activity, activityOf, heldBy } from "@/domain/agents";
 import { age, changeLabel, countdown, taskLabel } from "@/domain/format";
+import { offerSummary, slotSummary } from "@/domain/placement";
 import { changeIsOpen } from "@/domain/status";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import { AGENT_DISABLE } from "@/gen/ops";
+import type { RunnerHostResponse } from "@/gen/RunnerHostResponse";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
@@ -25,6 +27,8 @@ export function AgentsPage() {
   const now = useNow(5000);
   const tasks = useTasks(projectId);
   const changes = useChanges(projectId);
+  const hosts = useRunnerHosts(can(AGENT_MANAGE));
+  const policy = usePlacementPolicy(projectId, can(AGENT_MANAGE));
   const [disabling, setDisabling] = useState<AgentResponse | null>(null);
   const [enrolling, setEnrolling] = useState(false);
 
@@ -131,6 +135,28 @@ export function AgentsPage() {
         </div>
       </Card>
 
+      <Card aria-label="Runner hosts">
+        <CardHeader>
+          <CardTitle>Runner hosts</CardTitle>
+          <CardDescription>
+            the machines this project's agents run on, as they report themselves
+            {policy.data &&
+              ` · placement: ${policy.data.policy.strategy}${
+                policy.data.version > 0 ? ` (policy v${policy.data.version})` : " (defaults)"
+              }, ${policy.data.policy.rules.length} rule${
+                policy.data.policy.rules.length === 1 ? "" : "s"
+              }`}
+          </CardDescription>
+        </CardHeader>
+        <RunnerHosts
+          hosts={(hosts.data?.hosts ?? []).filter((host) =>
+            host.agents.some((id) => agents.some((agent) => agent.id === id)),
+          )}
+          pending={hosts.isPending}
+          now={now}
+        />
+      </Card>
+
       {enrolling && projectId && (
         <EnrollAgentDialog projectId={projectId} agents={agents} open onOpenChange={setEnrolling} />
       )}
@@ -185,4 +211,68 @@ function Holds({ activity, now }: { activity: Activity; now: number }) {
     );
   }
   return <span className="text-muted-foreground">—</span>;
+}
+
+const HOST_ROW =
+  "grid grid-cols-[minmax(120px,1fr)_minmax(140px,1fr)_120px_minmax(140px,1fr)_72px] items-center gap-2.5";
+
+/** Each host's capacity, what its slots are doing, and what it accepts. */
+function RunnerHosts({
+  hosts,
+  pending,
+  now,
+}: {
+  hosts: RunnerHostResponse[];
+  pending: boolean;
+  now: number;
+}) {
+  if (pending) return <Empty>Loading the runner hosts…</Empty>;
+  if (hosts.length === 0) {
+    return <Empty>No agent of this project has registered a runner host yet.</Empty>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <div className="min-w-[640px]">
+        <div
+          className={cn(
+            HOST_ROW,
+            "min-h-[30px] border-b border-row px-3.5 text-[11px] font-semibold text-faint",
+          )}
+        >
+          <span>HOST</span>
+          <span>CAPACITY</span>
+          <span>SLOTS</span>
+          <span>ACCEPTS</span>
+          <span>REPORTED</span>
+        </div>
+        {hosts.map((host) => (
+          <div
+            key={host.id}
+            className={cn(
+              HOST_ROW,
+              "min-h-10 border-b border-row px-3.5 text-[13px] last:border-b-0",
+            )}
+          >
+            <span className="truncate text-[#e4e4e7]" title={host.id}>
+              {host.name}
+            </span>
+            <span className="truncate font-mono text-xs text-muted-foreground">
+              {Object.entries(host.capacity)
+                .map(([name, amount]) => `${name} ${amount}`)
+                .join(" · ") || "—"}
+            </span>
+            <span className={cn("text-xs", host.availability ? "text-soft" : "text-status-stale")}>
+              {slotSummary(host.availability)}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {offerSummary(host.offer)}
+            </span>
+            <span className="font-mono text-xs text-faint">
+              {age(host.availability?.reported_at ?? host.reported_at, now)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

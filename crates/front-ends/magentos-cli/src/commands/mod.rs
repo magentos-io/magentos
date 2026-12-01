@@ -25,6 +25,7 @@ pub(crate) mod repositories;
 #[cfg(feature = "runner")]
 pub(crate) mod run;
 pub(crate) mod secrets;
+pub(crate) mod service_keys;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
@@ -107,6 +108,10 @@ pub(crate) enum Command {
     /// agents working on their tasks receive (operator token required).
     #[command(subcommand)]
     Secrets(secrets::Command),
+    /// Manage the keys of background services, such as the worker's
+    /// placement planner (operator token required).
+    #[command(subcommand)]
+    ServiceKeys(service_keys::Command),
     /// How often the operator stepped in for each change that landed
     /// (operator token required).
     Report(report::Args),
@@ -163,6 +168,7 @@ impl Command {
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
+            Self::ServiceKeys(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,
             Self::Analytics(command) => command.run(client).await,
             Self::DeadLetters(command) => command.run(client).await,

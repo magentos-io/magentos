@@ -699,6 +699,7 @@ mod tests {
                 external_link: None,
                 history: Vec::new(),
                 requirements: Default::default(),
+                reservation: None,
             })),
         );
         app.store.seed(

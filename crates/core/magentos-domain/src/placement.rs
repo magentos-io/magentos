@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use magentos_contracts::{
-    PlacementPolicy, PlacementWeights, RepositoryId, RuleEffect, RunnerOffer, SlotMatch, TaskMatch,
+    PlacementCost, PlacementPolicy, PlacementWeights, RepositoryId, RuleEffect, RunnerOffer,
+    SlotMatch, TaskMatch,
 };
 
 /// A full host's load, in minutes.
@@ -79,30 +80,6 @@ pub enum Forbidden {
     RuleRequires(usize),
 }
 
-/// A placement's cost, term by term, in minutes.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Breakdown {
-    /// Weighted wait to start.
-    pub start_delay: f64,
-    /// Weighted cold start.
-    pub cold_start: f64,
-    /// Weighted minutes a failure would waste.
-    pub failure: f64,
-    /// Weighted load.
-    pub load: f64,
-    /// Weighted price.
-    pub cost: f64,
-    /// What the preferences and avoidances add, negative for preferences.
-    pub rules: f64,
-}
-
-impl Breakdown {
-    /// The sum of the terms.
-    pub fn total(&self) -> f64 {
-        self.start_delay + self.cold_start + self.failure + self.load + self.cost + self.rules
-    }
-}
-
 /// The task's priority once aged: one step per `aging.minutes` waited, up to
 /// `aging.max_boost`.
 pub fn effective_priority(policy: &PlacementPolicy, task: &TaskView) -> i32 {
@@ -122,7 +99,7 @@ pub fn evaluate(
     task: &TaskView,
     slot: &SlotView,
     estimates: &Estimates,
-) -> Result<Breakdown, Forbidden> {
+) -> Result<PlacementCost, Forbidden> {
     let priority = effective_priority(policy, task);
     let offer = &slot.offer;
     if !offer.repositories.is_empty()
@@ -166,7 +143,7 @@ pub fn evaluate(
         load,
         cost,
     } = policy.effective_weights();
-    Ok(Breakdown {
+    Ok(PlacementCost {
         start_delay: start_delay * slot.free_in_minutes.max(0.0),
         cold_start: if slot.warm {
             0.0
@@ -272,7 +249,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             breakdown,
-            Breakdown {
+            PlacementCost {
                 start_delay: 3.0,
                 cold_start: 4.0,
                 failure: 5.0,

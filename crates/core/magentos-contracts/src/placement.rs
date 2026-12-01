@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectId, RepositoryId, UserId, ValidationError};
+use crate::{AgentId, ProjectId, RepositoryId, RunnerHostId, TaskId, UserId, ValidationError};
 
 /// A preset of weights, and how the planner breaks ties.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -290,6 +290,124 @@ pub struct PlacementPolicyResponse {
     pub defined_by: Option<UserId>,
     /// When; absent for the defaults.
     pub defined_at: Option<DateTime<Utc>>,
+}
+
+/// What a placement costs, term by term, in minutes (see
+/// [`PlacementWeights`]): the weighted wait to start, cold start, minutes a
+/// failure would waste, load, and price, and what the policy's rules add
+/// (negative for preferences).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PlacementCost {
+    /// Weighted wait to start.
+    pub start_delay: f64,
+    /// Weighted cold start.
+    pub cold_start: f64,
+    /// Weighted minutes a failure would waste.
+    pub failure: f64,
+    /// Weighted load.
+    pub load: f64,
+    /// Weighted price.
+    pub cost: f64,
+    /// What the preferences and avoidances add.
+    pub rules: f64,
+}
+
+impl PlacementCost {
+    /// The sum of the terms.
+    pub fn total(&self) -> f64 {
+        self.start_delay + self.cold_start + self.failure + self.load + self.cost + self.rules
+    }
+}
+
+/// A task reserved for an agent's slot by the planner: `task_next` hands it
+/// to that agent first, and to no other until the reservation expires.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TaskReservation {
+    /// The agent it is reserved for.
+    pub agent_id: AgentId,
+    /// The agent's runner host, when it has one.
+    pub host_id: Option<RunnerHostId>,
+    /// The version of the project's policy it was made under; 0 for the
+    /// defaults.
+    pub policy_version: i32,
+    /// Why there: the placement's cost.
+    pub cost: PlacementCost,
+    /// When it was made, or last moved.
+    pub reserved_at: DateTime<Utc>,
+    /// When it lapses unless the planner renews it.
+    pub expires_at: DateTime<Utc>,
+}
+
+/// `io.magentos.task.reserved.v1`: the planner reserved a task for a slot,
+/// or moved its reservation.
+pub const TASK_RESERVED: &str = "io.magentos.task.reserved.v1";
+
+/// What `io.magentos.task.reserved.v1` carries.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TaskReserved {
+    /// The task.
+    pub task_id: TaskId,
+    /// Its project.
+    pub project_id: ProjectId,
+    /// The agent it is reserved for.
+    pub agent_id: AgentId,
+    /// The agent's runner host, when it has one.
+    pub host_id: Option<RunnerHostId>,
+    /// The policy version.
+    pub policy_version: i32,
+    /// The placement's cost.
+    pub cost: PlacementCost,
+}
+
+/// `POST /v1/projects/{project_id}/placement/simulate`: what the planner
+/// would reserve now, under `policy` or the project's own.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SimulatePlacementRequest {
+    /// The policy to try; the project's when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PlacementPolicy>,
+    /// Seeds the exploration draws, so a simulation can be repeated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seed: Option<u64>,
+}
+
+/// One placement of a plan.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PlannedPlacement {
+    /// The task.
+    pub task_id: TaskId,
+    /// The agent whose slot takes it.
+    pub agent_id: AgentId,
+    /// The agent's runner host.
+    pub host_id: Option<RunnerHostId>,
+    /// The task's priority once aged.
+    pub effective_priority: i32,
+    /// The placement's cost.
+    pub cost: PlacementCost,
+}
+
+/// What the planner reserves, and which tasks wait.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PlacementPlan {
+    /// The policy version it follows; absent for a policy under trial.
+    pub policy_version: Option<i32>,
+    /// The placements, highest effective priority first.
+    pub placements: Vec<PlannedPlacement>,
+    /// The ready tasks no slot takes now.
+    pub waiting: Vec<TaskId>,
+    /// Whether the costs rest on analytics' estimates; without them, every
+    /// estimate is neutral and only waits, load, and rules count.
+    pub estimated: bool,
 }
 
 /// What a runner host accepts. Hard limits: no policy overrides them.

@@ -10,7 +10,9 @@ use axum::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{accounts::AccountError, agents::AgentKeyError, db::CommandError};
+use crate::{
+    accounts::AccountError, agents::AgentKeyError, db::CommandError, service_keys::ServiceKeyError,
+};
 
 /// Why a management request failed.
 #[derive(Debug, Error)]
@@ -27,6 +29,9 @@ pub enum IdentityError {
     /// An agent key operation refused.
     #[error(transparent)]
     AgentKey(#[from] AgentKeyError),
+    /// A service key operation refused.
+    #[error(transparent)]
+    ServiceKey(#[from] ServiceKeyError),
     /// An account operation refused.
     #[error(transparent)]
     Account(#[from] AccountError),
@@ -61,6 +66,7 @@ impl IntoResponse for IdentityError {
             }
             Self::AgentKey(AgentKeyError::KeyNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::AgentKey(AgentKeyError::AgentDisabled) => (StatusCode::CONFLICT, "CONFLICT"),
+            Self::ServiceKey(ServiceKeyError::KeyNotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Account(AccountError::Invalid(_)) => {
                 (StatusCode::BAD_REQUEST, "VALIDATION_FAILED")
             }

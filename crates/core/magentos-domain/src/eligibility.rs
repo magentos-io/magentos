@@ -70,6 +70,19 @@ impl Offer {
             .collect();
         Self { facts, free }
     }
+
+    /// The capacity still free, per resource the host or agent declares.
+    pub fn free(&self) -> &BTreeMap<String, Quantity> {
+        &self.free
+    }
+
+    /// The offered facts as `<kind>.<name>`, such as `hardware.gpu`.
+    pub fn facts(&self) -> BTreeMap<String, String> {
+        self.facts
+            .iter()
+            .map(|(key, value)| (format!("{}.{}", key.kind.as_str(), key.name), value.clone()))
+            .collect()
+    }
 }
 
 /// What a runner host reports about itself.

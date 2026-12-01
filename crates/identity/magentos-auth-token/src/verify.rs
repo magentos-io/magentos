@@ -274,6 +274,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            scopes: Vec::new(),
         }
     }
 

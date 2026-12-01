@@ -90,6 +90,17 @@ impl TestIssuer {
         self.sign_as(TokenKind::User, Some(user), None, Some(InstanceRole::Admin))
     }
 
+    /// An access token of a service key with `scopes`.
+    pub fn service_token(&self, scopes: &[&str]) -> String {
+        self.sign_with(
+            TokenKind::Service,
+            Some(Uuid::new_v4()),
+            None,
+            None,
+            scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        )
+    }
+
     fn sign(&self, kind: TokenKind, id: Option<Uuid>, project: Option<ProjectId>) -> String {
         self.sign_as(kind, id, project, None)
     }
@@ -100,6 +111,17 @@ impl TestIssuer {
         id: Option<Uuid>,
         project: Option<ProjectId>,
         instance_role: Option<InstanceRole>,
+    ) -> String {
+        self.sign_with(kind, id, project, instance_role, Vec::new())
+    }
+
+    fn sign_with(
+        &self,
+        kind: TokenKind,
+        id: Option<Uuid>,
+        project: Option<ProjectId>,
+        instance_role: Option<InstanceRole>,
+        scopes: Vec<String>,
     ) -> String {
         let now = Utc::now().timestamp();
         self.key
@@ -116,6 +138,7 @@ impl TestIssuer {
                 idp: None,
                 recovery: false,
                 instance_role,
+                scopes,
             })
             .expect("a test token always signs")
     }

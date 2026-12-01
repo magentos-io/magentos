@@ -115,6 +115,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(projects::placement::get).put(projects::placement::set),
         )
         .route(
+            "/projects/{project_id}/placement/simulate",
+            post(projects::placement::simulate),
+        )
+        .route(
             "/projects/{project_id}/move",
             get(catalog::preview_project_move).post(catalog::move_project),
         )

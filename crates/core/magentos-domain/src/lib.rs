@@ -10,7 +10,9 @@ mod base_url;
 mod change_delta;
 mod change_status;
 mod eligibility;
+pub mod matching;
 pub mod placement;
+pub mod planner;
 mod push;
 mod retry;
 

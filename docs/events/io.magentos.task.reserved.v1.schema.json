@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskReserved",
+  "description": "What `io.magentos.task.reserved.v1` carries.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The agent it is reserved for.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "cost": {
+      "description": "The placement's cost.",
+      "$ref": "#/$defs/PlacementCost"
+    },
+    "host_id": {
+      "description": "The agent's runner host, when it has one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunnerHostId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "policy_version": {
+      "description": "The policy version.",
+      "type": "integer",
+      "format": "int32"
+    },
+    "project_id": {
+      "description": "Its project.",
+      "$ref": "#/$defs/ProjectId"
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "project_id",
+    "agent_id",
+    "policy_version",
+    "cost"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "PlacementCost": {
+      "description": "What a placement costs, term by term, in minutes (see\n[`PlacementWeights`]): the weighted wait to start, cold start, minutes a\nfailure would waste, load, and price, and what the policy's rules add\n(negative for preferences).",
+      "type": "object",
+      "properties": {
+        "cold_start": {
+          "description": "Weighted cold start.",
+          "type": "number",
+          "format": "double"
+        },
+        "cost": {
+          "description": "Weighted price.",
+          "type": "number",
+          "format": "double"
+        },
+        "failure": {
+          "description": "Weighted minutes a failure would waste.",
+          "type": "number",
+          "format": "double"
+        },
+        "load": {
+          "description": "Weighted load.",
+          "type": "number",
+          "format": "double"
+        },
+        "rules": {
+          "description": "What the preferences and avoidances add.",
+          "type": "number",
+          "format": "double"
+        },
+        "start_delay": {
+          "description": "Weighted wait to start.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "start_delay",
+        "cold_start",
+        "failure",
+        "load",
+        "cost",
+        "rules"
+      ]
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "RunnerHostId": {
+      "description": "Opaque identifier of a runner host, chosen by the host itself and kept\nbetween its runs.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

@@ -22,6 +22,14 @@ pub const RETRY_INITIAL_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_INITIAL_SECONDS"
 pub const RETRY_MAX_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_MAX_SECONDS";
 /// Variable holding how often lapsed leases are looked for.
 pub const LEASE_SWEEP_VARIABLE: &str = "MAGENTOS_WORKER_LEASE_SWEEP_SECONDS";
+/// Variable holding how often the planner reserves tasks for runner slots.
+pub const PLACEMENT_VARIABLE: &str = "MAGENTOS_WORKER_PLACEMENT_SECONDS";
+/// Variable holding the analytics service's base URL, for the planner's
+/// estimates; the planner works without it.
+pub const ANALYTICS_URL_VARIABLE: &str = "MAGENTOS_WORKER_ANALYTICS_URL";
+/// Variable holding the service key the planner reads analytics with; the
+/// analytics service exchanges it.
+pub const ANALYTICS_TOKEN_VARIABLE: &str = "MAGENTOS_WORKER_ANALYTICS_TOKEN";
 
 const DEFAULT_CONCURRENCY: u32 = 4;
 const DEFAULT_POLL_INTERVAL_SECONDS: u32 = 1;
@@ -30,6 +38,7 @@ const DEFAULT_MAX_ATTEMPTS: u32 = 8;
 const DEFAULT_RETRY_INITIAL_SECONDS: u32 = 5;
 const DEFAULT_RETRY_MAX_SECONDS: u32 = 600;
 const DEFAULT_LEASE_SWEEP_SECONDS: u32 = 30;
+const DEFAULT_PLACEMENT_SECONDS: u32 = 15;
 
 /// How a worker claims, paces, and retries deliveries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +55,8 @@ pub struct WorkerSettings {
     /// How often lapsed leases are recorded, at the latest: a claim that
     /// takes a task over records its lapse at once.
     pub lease_sweep_interval: Duration,
+    /// How often the planner reserves tasks for runner slots.
+    pub placement_interval: Duration,
 }
 
 impl Default for WorkerSettings {
@@ -60,6 +71,7 @@ impl Default for WorkerSettings {
                 max_attempts: DEFAULT_MAX_ATTEMPTS,
             },
             lease_sweep_interval: seconds(DEFAULT_LEASE_SWEEP_SECONDS),
+            placement_interval: seconds(DEFAULT_PLACEMENT_SECONDS),
         }
     }
 }
@@ -79,6 +91,12 @@ pub enum ConfigError {
     /// whitespace, `.`, `*`, `>`, or a path separator.
     #[error("{0} must be a JetStream stream name, without spaces, '.', '*', '>', '/' or '\\'")]
     InvalidStreamName(&'static str),
+    /// The variable does not hold an absolute URL.
+    #[error("{0} must be an absolute URL")]
+    InvalidUrl(&'static str),
+    /// One variable of a pair is set without the other.
+    #[error("{0} and {1} go together: set both or neither")]
+    Incomplete(&'static str, &'static str),
 }
 
 impl WorkerSettings {
@@ -111,7 +129,58 @@ impl WorkerSettings {
                 max_attempts: read(MAX_ATTEMPTS_VARIABLE, DEFAULT_MAX_ATTEMPTS)?,
             },
             lease_sweep_interval: seconds(read(LEASE_SWEEP_VARIABLE, DEFAULT_LEASE_SWEEP_SECONDS)?),
+            placement_interval: seconds(read(PLACEMENT_VARIABLE, DEFAULT_PLACEMENT_SECONDS)?),
         })
+    }
+}
+
+/// The analytics service the planner reads estimates from.
+#[derive(Clone, Eq, PartialEq)]
+pub struct AnalyticsSettings {
+    /// Its base URL.
+    pub url: url::Url,
+    /// A service key that may read analytics only, which analytics exchanges.
+    pub token: String,
+}
+
+impl std::fmt::Debug for AnalyticsSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AnalyticsSettings")
+            .field("url", &self.url.as_str())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AnalyticsSettings {
+    /// Reads them from the process environment; `None` without a URL.
+    pub fn from_env() -> Result<Option<Self>, ConfigError> {
+        Self::from_lookup(|variable| std::env::var(variable).ok())
+    }
+
+    /// Reads them through `lookup`: both variables, or neither.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Self>, ConfigError> {
+        let url = read_text(&lookup, ANALYTICS_URL_VARIABLE);
+        let token = read_text(&lookup, ANALYTICS_TOKEN_VARIABLE);
+        match (url, token) {
+            (None, None) => Ok(None),
+            (Some(url), Some(token)) => Ok(Some(Self {
+                url: url::Url::parse(&url)
+                    .map_err(|_| ConfigError::InvalidUrl(ANALYTICS_URL_VARIABLE))?,
+                token,
+            })),
+            _ => Err(ConfigError::Incomplete(
+                ANALYTICS_URL_VARIABLE,
+                ANALYTICS_TOKEN_VARIABLE,
+            )),
+        }
+    }
+
+    /// A client for the planner.
+    pub fn client(&self) -> magentos_analytics_client::AnalyticsClient {
+        magentos_analytics_client::AnalyticsClient::new(self.url.clone(), self.token.clone())
     }
 }
 

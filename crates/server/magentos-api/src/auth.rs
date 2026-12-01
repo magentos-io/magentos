@@ -48,6 +48,9 @@ pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
                 })
             })
             .ok_or_else(|| ApiError::Unauthenticated("the user access token names no user".into())),
+        TokenKind::Service => Err(ApiError::Forbidden(
+            "a service key reaches only the services its scopes name, not the control plane".into(),
+        )),
     }
 }
 
@@ -114,6 +117,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/projects/{project_id}"
                 | "/projects/{project_id}/agents"
                 | "/projects/{project_id}/placement-policy"
+                | "/projects/{project_id}/placement/simulate"
                 | "/repositories"
                 | "/repositories/{repository_id}"
                 | "/repositories/{repository_id}/head"
@@ -332,6 +336,7 @@ mod tests {
             (Method::GET, "/v1/runner-hosts/{host_id}"),
             (Method::GET, "/v1/projects/{project_id}/placement-policy"),
             (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
+            (Method::POST, "/v1/projects/{project_id}/placement/simulate"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");
@@ -352,6 +357,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            scopes: Vec::new(),
         }
     }
 
@@ -365,6 +371,10 @@ mod tests {
         ));
         assert!(principal(&claims(TokenKind::Agent, Some(agent), None)).is_err());
         assert!(principal(&claims(TokenKind::Agent, None, Some(project))).is_err());
+        assert!(
+            principal(&claims(TokenKind::Service, Some(agent), None)).is_err(),
+            "a service token reaches no control-plane route"
+        );
         assert!(matches!(
             principal(&claims(TokenKind::Operator, None, None)),
             Ok(Principal::Operator)

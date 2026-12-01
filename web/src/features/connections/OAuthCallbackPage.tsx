@@ -4,8 +4,10 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { describeError, request } from "@/api/client";
 import { scopes } from "@/api/queries";
+import { getStoredSetup } from "@/api/session";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
+import { returnsToSetup } from "@/domain/setup";
 import type { ConnectionResponse } from "@/gen/ConnectionResponse";
 
 /**
@@ -35,7 +37,11 @@ export function OAuthCallbackPage() {
     onSuccess: (connection) => {
       toast.success(`${connection.name} connected`);
       void queryClient.invalidateQueries({ queryKey: scopes.connections });
-      void navigate({ to: "/connections", replace: true });
+      // Back to the setup wizard when it sent the browser to GitHub.
+      void navigate({
+        to: returnsToSetup(getStoredSetup()) ? "/setup" : "/connections",
+        replace: true,
+      });
     },
   });
 
@@ -66,9 +72,15 @@ export function OAuthCallbackPage() {
             <p role="alert" className="mb-2 text-destructive">
               {problem}
             </p>
-            <Link to="/connections" replace className="text-foreground underline">
-              Back to Connections
-            </Link>
+            {returnsToSetup(getStoredSetup()) ? (
+              <Link to="/setup" replace className="text-foreground underline">
+                Back to the setup
+              </Link>
+            ) : (
+              <Link to="/connections" replace className="text-foreground underline">
+                Back to Connections
+              </Link>
+            )}
           </Empty>
         ) : (
           <Empty>Finishing the connection…</Empty>

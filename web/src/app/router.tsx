@@ -112,9 +112,13 @@ const tasksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/tasks",
   component: lazyRouteComponent(() => import("@/features/tasks/TasksPage"), "TasksPage"),
-  validateSearch: (search: Record<string, unknown>): { status?: string; q?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { status?: string; q?: string; new?: boolean } => ({
     status: text(search.status),
     q: text(search.q),
+    // The New task panel: open when the URL asks, so the palette can link to it.
+    new: search.new === true || search.new === "1" || search.new === "true" ? true : undefined,
   }),
 });
 
@@ -169,6 +173,16 @@ const graphRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/agents",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { project?: string; enroll?: true; agent?: string } => ({
+    project: text(search.project),
+    enroll:
+      search.enroll === true || search.enroll === "1" || search.enroll === "true"
+        ? true
+        : undefined,
+    agent: text(search.agent),
+  }),
   component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
 });
 
@@ -212,6 +226,52 @@ const oauthCallbackRoute = createRoute({
   }),
 });
 
+const organizationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/organization",
+  component: lazyRouteComponent(
+    () => import("@/features/organization/OrganizationPage"),
+    "OrganizationPage",
+  ),
+});
+
+const membersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/members",
+  component: lazyRouteComponent(() => import("@/features/members/MembersPage"), "MembersPage"),
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/project",
+  component: lazyRouteComponent(
+    () => import("@/features/projects/ProjectSettingsPage"),
+    "ProjectSettingsPage",
+  ),
+});
+
+const secretsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/secrets",
+  component: lazyRouteComponent(() => import("@/features/secrets/SecretsPage"), "SecretsPage"),
+});
+
+const deadLettersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/dead-letters",
+  component: lazyRouteComponent(
+    () => import("@/features/dead-letters/DeadLettersPage"),
+    "DeadLettersPage",
+  ),
+});
+
+/** The setup wizard: an organization, its connection, a project, an agent. */
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: lazyRouteComponent(() => import("@/features/setup/SetupPage"), "SetupPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -237,6 +297,12 @@ const routeTree = rootRoute.addChildren([
   codeRoute,
   connectionsRoute,
   oauthCallbackRoute,
+  organizationRoute,
+  membersRoute,
+  projectSettingsRoute,
+  secretsRoute,
+  deadLettersRoute,
+  setupRoute,
   settingsRoute,
   shellRoute,
 ]);

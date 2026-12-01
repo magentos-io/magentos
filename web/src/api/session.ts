@@ -11,6 +11,7 @@
 
 const TOKEN_KEY = "magentos.token";
 const PROJECT_KEY = "magentos.project";
+const ORGANIZATION_KEY = "magentos.organization";
 
 function read(storage: () => Storage, key: string): string | null {
   try {
@@ -77,4 +78,26 @@ export function getStoredProject(): string | null {
 
 export function setStoredProject(project: string | null) {
   write(local, PROJECT_KEY, project);
+}
+
+/** The organization the console shows, or `all` for every project,
+ * remembered per browser. */
+export function getStoredOrganization(): string | null {
+  return read(local, ORGANIZATION_KEY);
+}
+
+export function setStoredOrganization(organization: string | null) {
+  write(local, ORGANIZATION_KEY, organization);
+}
+
+const SETUP_KEY = "magentos.setup";
+
+/** What the setup wizard created so far, kept for this tab across the trip
+ * to GitHub and back (see `domain/setup.ts`); null when no setup runs. */
+export function getStoredSetup(): string | null {
+  return read(session, SETUP_KEY);
+}
+
+export function setStoredSetup(progress: string | null) {
+  write(session, SETUP_KEY, progress);
 }

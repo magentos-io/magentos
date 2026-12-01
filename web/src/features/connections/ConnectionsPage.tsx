@@ -37,7 +37,7 @@ const AUTH_LABEL: Record<ConnectionAuthMethod, string> = {
  * so no token ever reaches this page.
  */
 export function ConnectionsPage() {
-  const { can, project, projectId } = useWorkspace();
+  const { can, project, projectId, organization } = useWorkspace();
   const allowed = can(CATALOG_MANAGE);
   const connections = useConnections(allowed);
   const [browsing, setBrowsing] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function ConnectionsPage() {
         </span>
       </div>
 
-      <ConnectGithub projectId={projectId} />
+      <ConnectGithub organizationId={organization?.id ?? null} />
 
       <Card aria-label="Connections">
         <CardHeader>
@@ -95,14 +95,14 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectGithub({ projectId }: { projectId: string | null }) {
+function ConnectGithub({ organizationId }: { organizationId: string | null }) {
   const [name, setName] = useState("github");
   const start = useMutation({
     mutationFn: () => {
-      if (projectId === null) throw new Error("Choose a project first.");
-      // Owned by the project: the narrowest owner that its repositories may use.
+      if (organizationId === null) throw new Error("Choose an organization first.");
+      // Owned by the organization, like the setup wizard's: each of its projects can use it.
       const body: StartOAuthConnectionRequest = {
-        owner: { owner_type: "project", owner_id: projectId },
+        owner: { owner_type: "organization", owner_id: organizationId },
         provider: "github",
         name: name.trim(),
         provider_config: {},
@@ -150,16 +150,18 @@ function ConnectGithub({ projectId }: { projectId: string | null }) {
           type="submit"
           variant="primary"
           size="lg"
-          disabled={start.isPending || start.isSuccess || !name.trim() || projectId === null}
+          disabled={start.isPending || start.isSuccess || !name.trim() || organizationId === null}
         >
           <Plug className="size-4" aria-hidden />
           {start.isSuccess ? "Opening GitHub…" : "Connect GitHub"}
         </Button>
-        {projectId === null && (
+        {organizationId === null && (
           <p className="m-0 basis-full text-xs text-muted-foreground">
-            A connection belongs to a project, and there is none yet. Create an organization and a
-            project first: <span className="font-mono">magentos projects create</span> (see the
-            local development guide).
+            A connection belongs to an organization, and there is none yet.{" "}
+            <Link to="/setup" className="text-foreground underline">
+              Set one up
+            </Link>{" "}
+            first.
           </p>
         )}
         {start.error && (

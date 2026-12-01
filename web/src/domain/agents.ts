@@ -3,9 +3,11 @@
  * changes it read. The same reading as the TUI's agents view.
  */
 import type { AgentResponse } from "@/gen/AgentResponse";
+import type { AgentTokenResponse } from "@/gen/AgentTokenResponse";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { renewBefore } from "./attention";
+import { age, changeLabel } from "./format";
 import type { Tone } from "./status";
 
 export type Activity =
@@ -66,4 +68,41 @@ export function activityOf(
   }
   const waiting = [...openChanges].reverse().find((change) => change.proposed_by === agent.id);
   return waiting ? { kind: "waiting", change: waiting } : { kind: "idle" };
+}
+
+/** `6h` from `now` to `until`, `0s` once past. */
+const inTime = (until: string, now: number) => age(new Date(now), Date.parse(until));
+
+/** One line on what the agent is doing, for its card. */
+export function activityLine(activity: Activity, now: number): string {
+  switch (activity.kind) {
+    case "disabled":
+      return `Disabled ${age(new Date(activity.since), now)} ago: its tokens no longer work.`;
+    case "lapsed":
+      return `Lease on “${activity.task.title}” expired ${activity.task.lease ? age(activity.task.lease.expires_at, now) : ""} ago`;
+    case "silent":
+      return `Holds “${activity.task.title}” but has not renewed in time`;
+    case "working":
+      return `Working on “${activity.task.title}”${activity.task.lease ? ` · ${inTime(activity.task.lease.expires_at, now)} of lease left` : ""}`;
+    case "waiting":
+      return `Proposed ${changeLabel(activity.change.id)} · ${activity.change.status}`;
+    case "idle":
+      return "Idle: waits for a task it matches.";
+  }
+}
+
+/** A token that still works at `now`. */
+export const tokenIsLive = (token: AgentTokenResponse, now: number) =>
+  !token.revoked_at && (token.expires_at === null || Date.parse(token.expires_at) > now);
+
+/** `1 token · expires in 6h`, from the agent's keys at the identity service. */
+export function tokenSummary(tokens: readonly AgentTokenResponse[] | undefined, now: number) {
+  if (tokens === undefined) return "Reading tokens…";
+  const live = tokens.filter((token) => tokenIsLive(token, now));
+  if (live.length === 0) return "No working token";
+  const count = `${live.length} token${live.length === 1 ? "" : "s"}`;
+  const expiries = live.flatMap((token) => (token.expires_at ? [token.expires_at] : []));
+  if (expiries.length < live.length) return `${count} · one never expires`;
+  const soonest = expiries.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b));
+  return `${count} · ${live.length === 1 ? "expires" : "next expires"} in ${inTime(soonest, now)}`;
 }

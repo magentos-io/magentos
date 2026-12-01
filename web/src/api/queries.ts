@@ -4,7 +4,7 @@
  * The change log stream (`live.ts`) invalidates these keys when a commit
  * touches what they show, so screens never poll.
  */
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { isCommitSha } from "@/domain/code";
 import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
@@ -12,20 +12,29 @@ import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
+import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
 import type { ListChangesResponse } from "@/gen/ListChangesResponse";
 import type { ListConnectionsResponse } from "@/gen/ListConnectionsResponse";
+import type { ListDeadLettersResponse } from "@/gen/ListDeadLettersResponse";
+import type { ListGroupMembersResponse } from "@/gen/ListGroupMembersResponse";
+import type { ListGroupsResponse } from "@/gen/ListGroupsResponse";
+import type { ListOrganizationsResponse } from "@/gen/ListOrganizationsResponse";
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
+import type { ListSecretsResponse } from "@/gen/ListSecretsResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
 import type { ListTasksResponse } from "@/gen/ListTasksResponse";
+import type { ListUsersResponse } from "@/gen/ListUsersResponse";
 import type { MeResponse } from "@/gen/MeResponse";
+import type { RepositoryHeadResponse } from "@/gen/RepositoryHeadResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import type { TrackerContainer } from "@/gen/TrackerContainer";
+import type { TrackerIssue } from "@/gen/TrackerIssue";
 import type { TrackerPage } from "@/gen/TrackerPage";
 import { api } from "./client";
 
@@ -41,6 +50,12 @@ export const scopes = {
   tags: ["tags"],
   resourceLogs: ["logs", "resource"],
   connections: ["connections"],
+  organizations: ["organizations"],
+  secrets: ["secrets"],
+  groups: ["groups"],
+  /** Users, and the identity service's accounts behind them. */
+  users: ["users"],
+  deadLetters: ["dead-letters"],
 } as const;
 
 export const keys = {
@@ -61,8 +76,21 @@ export const keys = {
   tags: (resource: string, id: string) => [...scopes.tags, resource, id] as const,
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
   connections: scopes.connections,
+  organizations: scopes.organizations,
+  secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
+  groups: (organization: string) => [...scopes.groups, organization] as const,
+  /** Under `groups`, so a change to a group refreshes its members. */
+  groupMembers: (group: string) => [...scopes.groups, "members", group] as const,
+  users: scopes.users,
+  deadLetters: scopes.deadLetters,
+  accounts: [...scopes.users, "accounts"] as const,
   /** Under `connections`, so a new connection refreshes what it can reach. */
   discover: (connection: string) => [...scopes.connections, "discover", connection] as const,
+  /** Under `repositories`, so a repository's new connection reads its head again. */
+  head: (repository: string) => [...scopes.repositories, "head", repository] as const,
+  /** Under `connections`, so a reconnected connection lists its issues again. */
+  issues: (connection: string, target: string) =>
+    [...scopes.connections, "issues", connection, target] as const,
   /** Not under `repositories`: a commit's files never change. */
   code: (repository: string, ref: string, kind: "tree" | "file", path: string) =>
     ["code", repository, ref, kind, path] as const,
@@ -72,6 +100,10 @@ export const keys = {
   activity: (project: string, operation: string, since: string) =>
     ["logs", "activity", project, operation, since] as const,
 };
+
+/** The kinds of principal or project whose secrets the API lists, as the
+ * path names them. */
+export type SecretOwner = "organizations" | "users" | "projects";
 
 /** Pages the console reads at most from a list; the API caps a page at 200. */
 const MAX_PAGES = 5;
@@ -94,25 +126,82 @@ export function useProjects(enabled: boolean) {
   });
 }
 
+const fetchRepositories = (project: string | null, signal: AbortSignal) =>
+  api.get<ListRepositoriesResponse>(
+    "/v1/repositories",
+    { project_id: project, limit: PAGE },
+    signal,
+  );
+
+const fetchAgents = (project: string | null, signal: AbortSignal) =>
+  api.get<ListAgentsResponse>(`/v1/projects/${project}/agents`, undefined, signal);
+
+/** Every task of the project, oldest first, following `next_after`. */
+async function fetchTasks(project: string | null, signal: AbortSignal): Promise<TaskList> {
+  const tasks: TaskListItem[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const response = await api.get<ListTasksResponse>(
+      "/v1/tasks",
+      { project_id: project, limit: PAGE, after },
+      signal,
+    );
+    tasks.push(...response.tasks);
+    after = response.next_after ?? undefined;
+    if (!after) return { tasks, truncated: false };
+  }
+  return { tasks, truncated: true };
+}
+
+const fetchChanges = (project: string | null, signal: AbortSignal) =>
+  api.get<ListChangesResponse>("/v1/changes", { project_id: project, limit: PAGE }, signal);
+
 export function useRepositories(project: string | null) {
   return useQuery({
     queryKey: keys.repositories(project ?? ""),
-    queryFn: ({ signal }) =>
-      api.get<ListRepositoriesResponse>(
-        "/v1/repositories",
-        { project_id: project, limit: PAGE },
-        signal,
-      ),
+    queryFn: ({ signal }) => fetchRepositories(project, signal),
     enabled: project !== null,
   });
+}
+
+/** What the organization's home sums up for each of `projects`: their
+ * tasks, changes, repositories, and, for the operator, agents. Under the same
+ * keys as the single-project reads, so the screens share one cache. */
+export function useProjectsData(projects: readonly string[], withAgents: boolean) {
+  const tasks = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: keys.tasks(project),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchTasks(project, signal),
+    })),
+  });
+  const changes = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: keys.changes(project),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchChanges(project, signal),
+    })),
+  });
+  const repositories = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: keys.repositories(project),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchRepositories(project, signal),
+    })),
+  });
+  const agents = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: keys.agents(project),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchAgents(project, signal),
+      enabled: withAgents,
+      staleTime: 60_000,
+    })),
+  });
+  return { tasks, changes, repositories, agents };
 }
 
 /** A project's agents, to name lease holders. Operator only; agents get none. */
 export function useAgents(project: string | null, enabled: boolean) {
   return useQuery({
     queryKey: keys.agents(project ?? ""),
-    queryFn: ({ signal }) =>
-      api.get<ListAgentsResponse>(`/v1/projects/${project}/agents`, undefined, signal),
+    queryFn: ({ signal }) => fetchAgents(project, signal),
     enabled: enabled && project !== null,
     staleTime: 60_000,
   });
@@ -129,27 +218,26 @@ export function useAgentTokens(agent: string, enabled: boolean) {
   });
 }
 
+/** The keys of several agents, under the keys `useAgentTokens` uses: what their cards sum up. */
+export function useAgentTokensOf(agents: readonly string[], enabled: boolean) {
+  return useQueries({
+    queries: agents.map((agent) => ({
+      queryKey: keys.agentTokens(agent),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<ListAgentTokensResponse>(`/identity/v1/agents/${agent}/tokens`, undefined, signal),
+      enabled,
+      staleTime: 30_000,
+    })),
+  });
+}
+
 export type TaskList = { tasks: TaskListItem[]; truncated: boolean };
 
-/** Every task of the project, oldest first, following `next_after`. */
+/** Every task of the project, oldest first (see `fetchTasks`). */
 export function useTasks(project: string | null) {
   return useQuery({
     queryKey: keys.tasks(project ?? ""),
-    queryFn: async ({ signal }): Promise<TaskList> => {
-      const tasks: TaskListItem[] = [];
-      let after: string | undefined;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const response = await api.get<ListTasksResponse>(
-          "/v1/tasks",
-          { project_id: project, limit: PAGE, after },
-          signal,
-        );
-        tasks.push(...response.tasks);
-        after = response.next_after ?? undefined;
-        if (!after) return { tasks, truncated: false };
-      }
-      return { tasks, truncated: true };
-    },
+    queryFn: ({ signal }) => fetchTasks(project, signal),
     enabled: project !== null,
     placeholderData: keepPreviousData,
   });
@@ -167,8 +255,7 @@ export function useTask(id: string) {
 export function useChanges(project: string | null) {
   return useQuery({
     queryKey: keys.changes(project ?? ""),
-    queryFn: ({ signal }) =>
-      api.get<ListChangesResponse>("/v1/changes", { project_id: project, limit: PAGE }, signal),
+    queryFn: ({ signal }) => fetchChanges(project, signal),
     enabled: project !== null,
     placeholderData: keepPreviousData,
   });
@@ -208,6 +295,17 @@ export function useTags(resource: ResourceKind, id: string) {
     queryKey: keys.tags(resource, id),
     queryFn: ({ signal }) =>
       api.get<ListTagsResponse>(`/v1/tags/${resource}/${id}`, undefined, signal),
+  });
+}
+
+/** The tags of several resources of one kind, under the keys `useTags` uses. */
+export function useTagsOf(resource: ResourceKind, ids: readonly string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: keys.tags(resource, id),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<ListTagsResponse>(`/v1/tags/${resource}/${id}`, undefined, signal),
+    })),
   });
 }
 
@@ -336,6 +434,37 @@ export function useDiscoveredRepositories(connection: string, enabled: boolean) 
   });
 }
 
+/** Where the repository's default ref points now, asked of its Git host:
+ * the base a new task starts from, and the tracker that lists its issues. */
+export function useRepositoryHead(repository: string | null) {
+  return useQuery({
+    queryKey: keys.head(repository ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<RepositoryHeadResponse>(`/v1/repositories/${repository}/head`, undefined, signal),
+    enabled: repository !== null && repository !== "",
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** The open issues of `target`, read through `connection`, a page at a time. */
+export function useTrackerIssues(connection: string | null, target: string | null) {
+  return useInfiniteQuery({
+    queryKey: keys.issues(connection ?? "", target ?? ""),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<TrackerPage<TrackerIssue>>(
+        `/v1/connections/${connection}/issues`,
+        { target, state: "open", limit: 30, cursor: pageParam },
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    enabled: connection !== null && target !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 /** One directory of a repository at `ref`, asked of its Git host. A commit
  * never changes, so one is read once; a branch is read again after a while. */
 export function useCodeTree(repository: string | null, ref: string | undefined, path: string) {
@@ -361,5 +490,98 @@ export function useCodeFile(
       api.get<CodeFileResponse>(`/v1/repositories/${repository}/file`, { path, ref }, signal),
     enabled: repository !== null && path !== null,
     staleTime: isCommitSha(ref) ? Number.POSITIVE_INFINITY : 30_000,
+  });
+}
+
+/** The organizations of the deployment, oldest first. */
+export function useOrganizations(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.organizations,
+    queryFn: ({ signal }) =>
+      api.get<ListOrganizationsResponse>("/v1/organizations", { limit: PAGE }, signal),
+    enabled,
+  });
+}
+
+/** A scope's secrets, without their values. Administrators only; a
+ * deployment without a secret store answers `404 SECRETS_DISABLED`. */
+export function useSecrets(scope: SecretOwner, id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.secrets(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListSecretsResponse>(`/v1/${scope}/${id}/secrets`, undefined, signal),
+    enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The own secrets of each project, in the order of `projects`. */
+export function useProjectSecrets(projects: readonly string[], enabled: boolean) {
+  return useQueries({
+    queries: projects.map((project) => ({
+      queryKey: keys.secrets("projects", project),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<ListSecretsResponse>(`/v1/projects/${project}/secrets`, undefined, signal),
+      enabled,
+      retry: false,
+    })),
+  });
+}
+
+/** The deliveries the worker gave up on, newest first. Administrators only.
+ * The outbox is not in the change log, so nothing marks this list stale:
+ * it is read again every minute and whenever the window regains focus. */
+export function useDeadLetters(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.deadLetters,
+    queryFn: ({ signal }) =>
+      api.get<ListDeadLettersResponse>("/v1/dead-letters", undefined, signal),
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
+/** The groups of an organization, oldest first. */
+export function useGroups(organization: string | null) {
+  return useQuery({
+    queryKey: keys.groups(organization ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListGroupsResponse>(
+        "/v1/groups",
+        { organization_id: organization, limit: PAGE },
+        signal,
+      ),
+    enabled: organization !== null,
+  });
+}
+
+/** The direct members of each group, in the order of `groups`. */
+export function useGroupMembers(groups: readonly string[]) {
+  return useQueries({
+    queries: groups.map((group) => ({
+      queryKey: keys.groupMembers(group),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<ListGroupMembersResponse>(`/v1/groups/${group}/members`, { limit: PAGE }, signal),
+    })),
+  });
+}
+
+/** The users the control plane knows, oldest first. */
+export function useUsers(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.users,
+    queryFn: ({ signal }) => api.get<ListUsersResponse>("/v1/users", { limit: PAGE }, signal),
+    enabled,
+  });
+}
+
+/** Every account of the identity service, with its status. Administrators
+ * only. */
+export function useAccounts(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.accounts,
+    queryFn: ({ signal }) => api.get<ListAccountsResponse>("/identity/v1/users", undefined, signal),
+    enabled,
+    retry: false,
   });
 }

@@ -37,6 +37,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    // Screen tests (`*.test.tsx`) opt into a DOM with `// @vitest-environment jsdom`.
   },
 });

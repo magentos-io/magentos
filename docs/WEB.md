@@ -91,14 +91,20 @@ connection from another origin. Who acts is the token's holder (see
 | Screen | Keys | What it shows |
 | --- | --- | --- |
 | Overview | `g o` | What needs you (stuck and silent leases, changes to approve, failed and blocked tasks, each with its action); active and stuck leases, the review queue, stale changes; claims and proposals per day or hour; open tasks by state; the live events of the stream |
-| Tasks | `g t` | Every task of the project, filtered by state and searched by title or ID |
+| Tasks | `g t` | Every task of the project, filtered by state and searched by title or ID. *New task* (also in the palette and the organization's *Create*) opens a panel that creates a ready task from an open issue of the repository's tracker, linked to it, or from a description typed there: base at the default branch's head or a given commit, an optional task to wait on, `requires.*` tags with the agents that match them, and a priority. *Create & another* keeps the panel open; operator token only |
 | Task | `↵` on a task | Its description and priority, with *Edit* to change them and the title; properties, the lease timeline read back from the change log (one bar per epoch, renewals as gaps, the TTL left dashed), tags, changes with why each one that did not land stopped (the rejection note, the failed checks, or the worker's outcome), history, the diff of the latest change, and its evidence (checks, approvals, pull request) |
 | Changes | `g c` | The review queue, oldest first, by Open, Stale, Integrated, Rejected; the selected change with its pull request, checks, approvals, and history, its diff below, and `a` to approve or `x` to reject it |
 | Change log | `g l` | Every write with its actor, transaction, and request; filters by actor kind, table, and resource; new commits arrive at the top, `Space` pauses; the selected entry shows its row before and after; export as JSONL |
 | Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
-| Agents | `g a` | The project's agents with what each is doing (working, silent, lease expired, awaiting review, idle, disabled), the task it holds, and a button to disable it; *Enroll agent* reuses or registers an agent, issues a token that expires, and shows the `.env` and `.mcp.json` to paste, the token once; operator token only |
+| Agents | `g a` | One card per agent of the organization's projects, filtered by project: what it is doing (working, silent, lease expired, awaiting review, idle, disabled), linked to the task or change, its harness and model, its tags, and how many of its tokens still work; *New token* and *Disable* on each. *Enroll agent* (also in the palette and the organization's *Create*) opens a panel that reuses or registers an agent with its `requires.*` tags, issues a token that expires, and shows the files to paste, the token once: `.magentos/agents/<name>.env` and a starting `.magentos.toml` for `magentos run`, or `.env` and `.mcp.json` for a harness on MCP; operator token only |
 | Code | `g r` | A repository's directories and files, read from its Git host at one commit: pick a repository, name a branch or a commit, click through the tree, read a file with numbered lines. A change's detail links to the code at its result; operator token only |
 | Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub* authorizes at GitHub and returns to the console; each GitHub connection lists the repositories it reaches and registers one in a click; operator token only |
+| Organization | `g h` | The organization's home: what needs someone across its projects (stuck or silent leases, changes to approve, failed or blocked tasks, changes in review), each card opening the first project concerned; its projects with their repositories, open tasks, agents working, and lease cap; how far its setup went; the latest commits of the stream; *New project* (on the Projects card and in *Create*) opens a dialog that creates a project in the organization; *Create* also leads to the setup wizard or to the screens that create a repository, a connection, an agent, or a secret |
+| Setup | palette, *New organization…* | A wizard from nothing to a working agent: create an organization; connect GitHub on its behalf (the browser goes to GitHub and the callback returns to the wizard, which keeps its progress in the tab), or go on without a connection; create a project, register repositories the connection reaches, and set their approvals and merge method; enroll an agent and copy its `.env` and `.mcp.json`. Each step names its CLI command, and a retry creates nothing twice; operator token or an administrator |
+| Members & groups | `g m` | The organization's group tree and the people of the selected group, with *Include nested groups* to add those of the groups under it, or *Everyone* for every person the deployment knows; each row shows the account's status (invited, active, disabled) and the groups that hold the person. *Invite people* invites a pasted list of addresses and adds each to a group, waiting the few seconds the control plane's copy of a new account takes; *New group*, *Rename*, *Move…*, and *Delete* shape the tree, *Add people* and *Remove* change memberships, and *Disable account* stops a person's sign-ins for good. Each write names its CLI command; reading needs a person's or the operator's token, writing an administrator's |
+| Project settings | `g p` | The project's name and lease cap; its repositories' approvals, merge method, and connection; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its tags; and, in the danger zone, moving it to another organization after a preview of what it detaches, and deleting it after a list of what goes. Each write asks first and names its CLI command; operator token only |
+| Secrets | `g k` | The organization's secrets, which every project it owns passes to its agents, added, replaced, and deleted without ever showing a value; the signed-in user's own when they own projects; and each project's own secrets, with those that override an organization secret of the same name and a link to its settings. Each write asks first and names its CLI command; an administrator's (`io.magentos.secret.manage`) |
+| Dead letters | `g d` | The deliveries the worker gave up on, newest first, by destination: the event, the task or change it concerns (linked), its attempts, and its last error; *Retry* sends one back with a fresh set of attempts after a confirmation that names the CLI command. The outbox is not in the change log, so the list is read again every minute, on focus, and with *Refresh*; the sidebar shows how many there are; an administrator's (`io.magentos.delivery.manage`) |
 | Shell | `g x` | A terminal running `bash` with the `magentos` command line, signed in with your token, in a container; only where the deployment builds and turns it on ([SHELL.md](SHELL.md)); operator token only |
 | Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
 
@@ -108,8 +114,11 @@ selected lease, and on Changes `a` approves and `x` rejects the selected
 change. Filters, tabs, periods, and selections are in the URL, so a
 link shows what its sender saw.
 
-The project comes from the header. An operator with several projects picks
-one; the choice is remembered in the browser.
+The sidebar groups the screens into Work (the project shown), Organization,
+and Audit. Its switcher picks the organization; the header then offers that
+organization's projects, and *All projects* offers every project the token
+reads, whoever owns it. An operator with several projects picks one in the
+header; both choices are remembered in the browser.
 
 ## Connecting GitHub and reading code
 
@@ -117,8 +126,10 @@ one; the choice is remembered in the browser.
 client, then sends the browser to GitHub. GitHub returns to
 `<console origin>/oauth/callback`, a page that hands the one-time `state` and
 `code` to the API; the API exchanges them for a token and keeps it encrypted.
-No token reaches the page. The connection is owned by the project, the
-narrowest owner its repositories may use.
+No token reaches the page. Both Connections and the
+setup wizard have the organization own the connection, so each of its projects
+can use it; the callback returns to the wizard when it started there, and to
+Connections otherwise.
 
 This needs the web OAuth App described in
 [Connections](CONNECTIONS.md#web-console): its callback must be exactly
@@ -155,6 +166,11 @@ level decides how the console asks:
   the same request. The answer is the change's new integration, which replaces
   the one on screen; the worker merges once its checks pass and the policy has
   its approvals.
+- **Confirm** (create a task) sends `POST /v1/tasks`, then a tag per
+  requirement and the dependency, each under a key derived from the click's,
+  so *Retry* after a failure partway replays what landed and sends the rest.
+  The form stays frozen until it succeeds or is discarded. An issue that
+  already feeds a task is refused by the API, and the panel says so.
 - **Confirm** (requeue a failed or blocked task, `e` on the task) takes the
   attempts to add, 1 to 10, shows the budget it leaves (`1/3 → 1/4`), and is
   also an intervention.
@@ -176,7 +192,7 @@ The console follows `GET /v1/logs/stream` once for all screens. A browser's
 the API replays every commit after it, and the change log screen says how long
 the stream was down and how many commits were replayed. Each commit marks the
 queries it touched as stale (tasks and leases, changes and their checks and
-verdicts, tags, agents), and those refetch; nothing polls. A change's diff is
+verdicts, tags, agents, projects, repositories, organizations, secrets), and those refetch; nothing polls. A change's diff is
 the exception: its base and result never move, so it is read once. The stream
 needs the operator token.
 
@@ -216,10 +232,12 @@ The API serves these and [the TUI](TUI.md) offers them; the console does not
 yet:
 
 - task dependencies (`GET /v1/dependencies`), so the graph shows ownership
-  only and still marks them *Planned*, and adding or removing one;
+  only and still marks them *Planned*, and adding or removing one on an
+  existing task (a new task may wait on one);
 - the intervention report and the dead letters;
-- creating tasks, importing tracker issues, and the catalog of organisations,
-  users, groups, projects, and repositories.
+- importing several tracker issues at once, and the catalog of organisations,
+  users, groups, and creating projects and repositories (a project's settings
+  are on Project settings).
 
 ## Types shared with Rust
 

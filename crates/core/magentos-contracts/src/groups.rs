@@ -18,6 +18,7 @@ pub struct CreateGroupRequest {
 
 /// Persisted group returned by the API.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct GroupResponse {
     /// Internal stable identifier.
     pub id: GroupId,
@@ -48,6 +49,7 @@ pub struct ListGroupsQuery {
 
 /// Groups matching a [`ListGroupsQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListGroupsResponse {
     /// Matching groups.
     pub groups: Vec<GroupResponse>,
@@ -55,6 +57,7 @@ pub struct ListGroupsResponse {
 
 /// One user's direct membership of a group.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct GroupMemberResponse {
     /// Group the user belongs to.
     pub group_id: GroupId,
@@ -76,6 +79,7 @@ pub struct ListGroupMembersQuery {
 
 /// Users matching a [`ListGroupMembersQuery`], oldest first.
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ListGroupMembersResponse {
     /// Matching users, each listed once.
     pub members: Vec<UserResponse>,

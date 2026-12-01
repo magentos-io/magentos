@@ -94,6 +94,7 @@ pub struct MoveGroupRequest {
 
 /// A reference a move removes because the new place may not use it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Detachment {
     /// The resource that loses the reference.
     pub resource: ResourceKind,
@@ -106,6 +107,7 @@ pub struct Detachment {
 
 /// What a move does: what blocks it, and what it detaches.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MoveReport {
     /// Why it cannot happen now, `force` or not.
     pub blockers: Vec<String>,

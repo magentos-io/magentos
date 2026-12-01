@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # The web console. Node only builds it: the API embeds web/dist and serves it.
 FROM node:22-bookworm-slim AS web
 WORKDIR /web
@@ -10,13 +11,23 @@ FROM rust:1.94-bookworm AS builder
 WORKDIR /workspace
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console
+# The registry and `target/` live in BuildKit cache mounts, so a source change
+# recompiles only the workspace crates, not every dependency. A cache mount is
+# not part of the image: the binaries are copied out to /out in the same RUN.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=magentos-target,target=/workspace/target \
+    cargo build --release --package magentos-api --package magentos-cli --package magentos-identity --package magentos-mcp --package magentos-worker --features magentos-api/console \
+    && mkdir /out \
+    && for bin in magentos-api magentos-cli magentos-identity magentos-mcp magentos-worker; do \
+         cp "target/release/$bin" /out/; \
+       done
 
 # Listed before `api` so that a build without --target still produces the API.
 FROM debian:bookworm-slim AS worker
 LABEL io.magentos.component="worker"
 RUN useradd --create-home --uid 10001 magentos
-COPY --from=builder /workspace/target/release/magentos-worker /usr/local/bin/magentos-worker
+COPY --from=builder /out/magentos-worker /usr/local/bin/magentos-worker
 USER magentos
 ENTRYPOINT ["magentos-worker"]
 
@@ -28,7 +39,7 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 magentos
-COPY --from=builder /workspace/target/release/magentos-identity /usr/local/bin/magentos-identity
+COPY --from=builder /out/magentos-identity /usr/local/bin/magentos-identity
 USER magentos
 EXPOSE 8085
 ENTRYPOINT ["magentos-identity"]
@@ -38,7 +49,7 @@ ENTRYPOINT ["magentos-identity"]
 FROM debian:bookworm-slim AS mcp
 LABEL io.magentos.component="mcp"
 RUN useradd --create-home --uid 10001 magentos
-COPY --from=builder /workspace/target/release/magentos-mcp /usr/local/bin/magentos-mcp
+COPY --from=builder /out/magentos-mcp /usr/local/bin/magentos-mcp
 USER magentos
 EXPOSE 8090
 ENTRYPOINT ["magentos-mcp"]
@@ -49,7 +60,7 @@ CMD ["--transport", "http", "--listen", "0.0.0.0:8090"]
 FROM debian:bookworm-slim AS cli
 LABEL io.magentos.component="cli"
 RUN apt-get update     && apt-get install --yes --no-install-recommends ca-certificates git     && rm -rf /var/lib/apt/lists/*     && useradd --create-home --uid 10001 magentos
-COPY --from=builder /workspace/target/release/magentos-cli /usr/local/bin/magentos-cli
+COPY --from=builder /out/magentos-cli /usr/local/bin/magentos-cli
 USER magentos
 ENTRYPOINT ["magentos-cli"]
 
@@ -69,18 +80,26 @@ EXPOSE 8081
 FROM rust:1.94-bookworm AS dist-builder
 ARG ZIG_VERSION=0.13.0
 ARG CARGO_ZIGBUILD_VERSION=0.19.8
-RUN apt-get update \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=magentos-cargo-install,target=/tmp/cargo-install \
+    apt-get update \
     && apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64 xz-utils \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-$(uname -m)-${ZIG_VERSION}.tar.xz" \
        | tar -xJ -C /opt \
     && ln -s "/opt/zig-linux-$(uname -m)-${ZIG_VERSION}/zig" /usr/local/bin/zig \
     && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu \
-    && cargo install --locked cargo-zigbuild --version "${CARGO_ZIGBUILD_VERSION}"
+    && cargo install --locked cargo-zigbuild --version "${CARGO_ZIGBUILD_VERSION}" --target-dir /tmp/cargo-install
 ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 WORKDIR /workspace
 COPY . .
-RUN set -eu; \
+# `target/` is a cache mount here too (its own id: the targets and features
+# differ from the builder's); the artifacts are copied to /dist in the same RUN.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=magentos-dist-target,target=/workspace/target \
+    set -eu; \
     for flavor in cli tui; do \
       features=""; \
       if [ "$flavor" = tui ]; then features="--features tui,runner"; fi; \
@@ -117,7 +136,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 magentos \
     && install --directory --owner magentos --group magentos /var/lib/magentos/git
-COPY --from=builder /workspace/target/release/magentos-api /usr/local/bin/magentos-api
+COPY --from=builder /out/magentos-api /usr/local/bin/magentos-api
 USER magentos
 EXPOSE 8080
 ENTRYPOINT ["magentos-api"]

@@ -33,6 +33,31 @@ describe("invalidationsFor", () => {
     }
   });
 
+  it("marks every secret listing stale when a secret changes", () => {
+    const commit: ChangeLogCommit = {
+      position: 9,
+      transaction_id: 12,
+      committed_at: "2026-11-24T10:00:00Z",
+      entries: [entry({ table: "secrets", resources: [] })],
+    };
+
+    expect(invalidationsFor(commit)).toEqual([["secrets"], ["logs", "resource"]]);
+  });
+
+  it("marks groups and their members stale when a membership or a user changes", () => {
+    const commit: ChangeLogCommit = {
+      position: 10,
+      transaction_id: 13,
+      committed_at: "2026-11-25T10:00:00Z",
+      entries: [
+        entry({ table: "group_members", resources: [] }),
+        entry({ table: "users", resources: [] }),
+      ],
+    };
+
+    expect(invalidationsFor(commit)).toEqual([["groups"], ["logs", "resource"], ["users"]]);
+  });
+
   it("lists each key once for a transaction of many rows", () => {
     const commit: ChangeLogCommit = {
       position: 8,

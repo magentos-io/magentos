@@ -1,12 +1,11 @@
 //! `magentos groups` membership implementations.
 
 use clap::Args as ClapArgs;
+use magentos_contracts::{GroupId, UserId};
+use magentos_ops::Operation;
 use uuid::Uuid;
 
-use crate::{
-    client::{ApiClient, idempotency_key},
-    error::CliError,
-};
+use crate::{client::ApiClient, error::CliError};
 
 /// Arguments for adding or removing one member.
 #[derive(ClapArgs)]
@@ -36,34 +35,22 @@ pub(crate) struct ListArgs {
     limit: Option<u32>,
 }
 
-/// Calls the selected API version's add-member endpoint.
+/// Makes the user a direct member of the group.
 pub(crate) async fn add(client: &ApiClient, args: ChangeArgs) -> Result<(), CliError> {
-    let url = member_url(client, &args)?;
-    let response = client
-        .http()
-        .put(url)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "group-member-add"),
-        )
-        .send()
-        .await?;
-    client.print_response(response).await
+    let operation = Operation::AddGroupMember {
+        group_id: GroupId(args.group_id),
+        user_id: UserId(args.user_id),
+    };
+    client.run_operation(operation, args.idempotency_key).await
 }
 
-/// Calls the selected API version's remove-member endpoint.
+/// Ends the user's direct membership of the group.
 pub(crate) async fn remove(client: &ApiClient, args: ChangeArgs) -> Result<(), CliError> {
-    let url = member_url(client, &args)?;
-    let response = client
-        .http()
-        .delete(url)
-        .header(
-            "Idempotency-Key",
-            idempotency_key(args.idempotency_key, "group-member-remove"),
-        )
-        .send()
-        .await?;
-    client.print_response(response).await
+    let operation = Operation::RemoveGroupMember {
+        group_id: GroupId(args.group_id),
+        user_id: UserId(args.user_id),
+    };
+    client.run_operation(operation, args.idempotency_key).await
 }
 
 /// Calls the selected API version's member list endpoint.
@@ -79,9 +66,4 @@ pub(crate) async fn list(client: &ApiClient, args: ListArgs) -> Result<(), CliEr
     }
     let response = client.http().get(url).send().await?;
     client.print_response(response).await
-}
-
-fn member_url(client: &ApiClient, args: &ChangeArgs) -> Result<url::Url, CliError> {
-    let user_id = args.user_id;
-    client.versioned_endpoint(&format!("groups/{}/members/{user_id}", args.group_id))
 }

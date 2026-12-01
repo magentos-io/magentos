@@ -10,10 +10,10 @@ use magentos_contracts::{
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
     DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, GroupId, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    DeviceAuthorizationResponse, GroupId, GroupMemberResponse, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest,
@@ -922,6 +922,30 @@ impl ApiClient {
         key: &str,
     ) -> Result<GroupResponse, ApiError> {
         self.mutate("groups", request, key).await
+    }
+
+    /// `PUT /v1/groups/{group_id}/members/{user_id}`: makes the user a
+    /// direct member of the group. Operator only.
+    pub async fn add_group_member(
+        &self,
+        group_id: GroupId,
+        user_id: UserId,
+        key: &str,
+    ) -> Result<GroupMemberResponse, ApiError> {
+        let path = format!("groups/{}/members/{}", group_id.0, user_id.0);
+        self.keyed(self.http.put(self.route(&path)), key).await
+    }
+
+    /// `DELETE /v1/groups/{group_id}/members/{user_id}`: ends the user's
+    /// direct membership; the account stays. Operator only.
+    pub async fn remove_group_member(
+        &self,
+        group_id: GroupId,
+        user_id: UserId,
+        key: &str,
+    ) -> Result<GroupMemberResponse, ApiError> {
+        let path = format!("groups/{}/members/{}", group_id.0, user_id.0);
+        self.keyed(self.http.delete(self.route(&path)), key).await
     }
 
     /// `POST /v1/projects`.

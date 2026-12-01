@@ -39,6 +39,7 @@ created on first start. The API forwards `/analytics` to it when
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
 | `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
 | `MAGENTOS_ANALYTICS_ROLLUP_SECONDS` | `10` | Seconds between two refreshes of the rollups |
+| `MAGENTOS_ANALYTICS_EVALUATE_SECONDS` | `60` | Seconds between two evaluations of the alert rules and publications of estimates |
 
 The service's PostgreSQL role creates the `magentos_analytics_reader` role on
 its first start, which takes `CREATEROLE`; without it, an administrator
@@ -308,9 +309,10 @@ magentos analytics estimate attempt-duration --repository <id> --agent <id>
 
 Services use `AnalyticsClient::estimate(name, &query, max_lag)`, which keeps
 each answer for its TTL and gives `None` when analytics is away or lags more
-than `max_lag`. `io.magentos.analytics.estimates.updated.v1`, which would
-tell consumers when estimates move, comes with the service's outbox to NATS
-in the next milestone.
+than `max_lag`. Consumers that would rather be told learn from
+`io.magentos.analytics.estimates.updated.v1` (see "Events analytics
+publishes"): after each attempt that ends in a project, at the next
+evaluation, it carries the project's duration and success estimates.
 
 ### Defining a metric through the API
 
@@ -336,6 +338,70 @@ magentos analytics define expired.toml --project <id>
 - A project's metric is seen by that project's agents and by the deployment,
   by no one else. A stored metric that stops checking after a source changes
   is left out of the catalog, with a warning in the service's log.
+
+## Alerts and SLOs
+
+An alert rule reads one metric over a window ending now, as its project (or
+the deployment, without one) would query it, and fires when its condition
+holds:
+
+| `condition.kind` | Fires when |
+|---|---|
+| `threshold` | The value is above `above`, or below `below` |
+| `burn_rate` | A service level objective, on a ratio metric of good facts: the error budget (`1 - objective`) burns at `factor` times the sustainable rate or faster, over the window **and** over its last twelfth, so a spike that is over does not fire |
+| `baseline` | The value moved by `change` (relative: `0.5` is a rise of half, `-0.5` a fall of half) from its value over the `baseline_days` before the window |
+
+```toml
+# attempts-slo.toml
+name = "attempts.slo"
+description = "95% of attempts succeed."
+window_minutes = 360
+condition = { kind = "burn_rate", metric = "attempt.success_rate", objective = 0.95, factor = 6.0 }
+# project = "<id>"       # watch one project; without, every project at once
+# filters = [{ dimension = "repository", op = "eq", values = ["<id>"] }]
+```
+
+```bash
+magentos analytics define-alert attempts-slo.toml
+magentos analytics alerts                         # each rule and where it stands
+magentos analytics remove-alert attempts.slo
+```
+
+- `POST /analytics/v1/alerts` and `DELETE /analytics/v1/alerts/{name}` are
+  for administrators and the operator; `GET /analytics/v1/alerts` lists the
+  rules a caller may see: an agent sees its project's and the deployment's.
+- A rule is checked when defined: its metric and filters as a query, a burn
+  rate on a ratio metric over an hour or more, a window of 5 minutes to 30
+  days. Each change adds a version; the same rule again answers the current
+  one with `200`. A new version keeps the state, so a firing rule whose new
+  threshold no longer holds resolves at the next evaluation.
+- Every `MAGENTOS_ANALYTICS_EVALUATE_SECONDS`, each rule is evaluated. Only a
+  change of state is announced: `io.magentos.analytics.alert.fired.v1`, then
+  `alert.resolved.v1`, with `slo.breached.v1` after a burn rate's `fired`.
+  The state and its events are written in one transaction, so an event is
+  published exactly when the state changed. A rule that cannot be evaluated,
+  such as one whose metric was redefined away, keeps its state, with a
+  warning in the log.
+- Rules read whatever their metric reads: an alert on a `reported` metric
+  (usage, checks) is for display, like the metric.
+
+## Events analytics publishes
+
+The service writes its own events to an outbox in the transaction of the
+change they announce, and publishes them to the control plane's stream as
+the identity service does: claimed in batches, published outside any
+transaction, with the JetStream message id `analytics-<aggregate id>-<sequence>`
+so a publisher that stops midway is not published twice. Their `source` is
+`/io.magentos/analytics`; their schemas are in `docs/events`.
+
+| Type | Aggregate | When |
+|---|---|---|
+| `io.magentos.analytics.alert.fired.v1` | `alert_rule` | A rule's condition started to hold |
+| `io.magentos.analytics.alert.resolved.v1` | `alert_rule` | It stopped holding |
+| `io.magentos.analytics.slo.breached.v1` | `alert_rule` | A burn rate fired, with the ratio and both burn rates |
+| `io.magentos.analytics.estimates.updated.v1` | `project` | An attempt ended in the project since its estimates were last published |
+
+Without `MAGENTOS_NATS_URL`, events wait in the outbox until it is set.
 
 ## From the command line
 
@@ -416,14 +482,15 @@ projects are theirs.
 | `GET /analytics/v1/freshness` | `as_of` and `lag_seconds` of the newest event applied |
 | `GET /analytics/v1/metrics` | Every metric a query may name, with its unit and dimensions |
 | `POST /analytics/v1/query` | Metrics by dimensions over time (below) |
+| `GET /analytics/v1/alerts` | The alert rules the caller may see, and where each stands |
 
 ## Database
 
 Two kinds of tables live in `magentos_analytics`
 (`migrations/analytics/`):
 
-- state people change, such as metric definitions, with the `record_change`
-  trigger and the change log, as in the other services;
+- state people change (metric definitions, prices, alert rules), with the
+  `record_change` trigger and the change log, as in the other services;
 - derived data (raw events, facts, rollups, projection positions), rebuilt
   from events and written by the pipeline only, without the trigger.
 

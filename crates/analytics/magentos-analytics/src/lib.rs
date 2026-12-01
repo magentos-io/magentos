@@ -6,6 +6,7 @@
 //! runners' reports. It never reads another service's database, and every
 //! other service works without it.
 
+pub mod alerts;
 pub mod auth;
 pub mod config;
 pub mod contract;
@@ -16,6 +17,7 @@ mod error;
 pub mod estimates;
 pub mod freshness;
 pub mod ingest;
+pub mod outbox;
 pub mod pipeline;
 pub mod pricing;
 pub mod projection;
@@ -115,14 +117,23 @@ pub async fn run(
         settings.rollup_interval,
         shutdown.clone(),
     ));
-    let authenticator = Arc::new(Authenticator::for_identity(
-        &settings.identity_url,
-        &settings.identity_issuer,
-    )?);
+    let publisher = settings
+        .events
+        .clone()
+        .map(|events| tokio::spawn(outbox::publish(pool.clone(), events, shutdown.clone())));
     let catalog = match &settings.metrics_dir {
         Some(directory) => semantic::Catalog::with_directory(directory)?,
         None => semantic::Catalog::built_in(),
     };
+    let evaluation = tokio::spawn(alerts::maintain(
+        alerts::Evaluator::new(pool.clone(), catalog.clone()),
+        settings.evaluate_interval,
+        shutdown.clone(),
+    ));
+    let authenticator = Arc::new(Authenticator::for_identity(
+        &settings.identity_url,
+        &settings.identity_issuer,
+    )?);
     let app = router(AppState::new(pool, authenticator).with_catalog(catalog))
         .layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
@@ -135,7 +146,11 @@ pub async fn run(
     if let Some(ingestion) = ingestion {
         ingestion.abort();
     }
+    if let Some(publisher) = publisher {
+        publisher.abort();
+    }
     rollups.abort();
+    evaluation.abort();
     Ok(())
 }
 

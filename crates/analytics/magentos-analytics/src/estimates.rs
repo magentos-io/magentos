@@ -8,12 +8,14 @@
 //! success rest on observed facts only, since runners are untrusted (ADR
 //! 0004); cost rests on reported usage and is for display and budgets.
 
+use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    Distribution, Estimate, EstimateLevel, EstimateName, EstimateQuery, Trust,
+    Distribution, ESTIMATES_UPDATED, Estimate, EstimateLevel, EstimateName, EstimateQuery,
+    EstimatesUpdated, ProjectId, Trust,
 };
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 
-use crate::{auth::Scope, db, error::AnalyticsError, freshness};
+use crate::{auth::Scope, db, error::AnalyticsError, freshness, outbox};
 
 /// Fewest facts an estimate rests on before it widens its scope.
 pub const MIN_SAMPLES: i64 = 5;
@@ -33,6 +35,63 @@ struct Summary {
     p10: Option<f64>,
     p50: Option<f64>,
     p90: Option<f64>,
+}
+
+/// Publishes [`ESTIMATES_UPDATED`] for each project where an attempt ended
+/// since its estimates were last published, with the project's estimates
+/// that rest on observed facts. Returns how many projects it published.
+pub async fn publish_updates(pool: &PgPool) -> Result<usize, AnalyticsError> {
+    let changed: Vec<(uuid::Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT attempt.project_id, max(attempt.ended_at)
+         FROM attempts attempt
+         LEFT JOIN estimate_publications publication
+                ON publication.project_id = attempt.project_id
+         WHERE attempt.project_id IS NOT NULL AND attempt.ended_at IS NOT NULL
+           AND attempt.trust = 'observed'
+           AND (publication.through IS NULL OR attempt.ended_at > publication.through)
+         GROUP BY attempt.project_id
+         ORDER BY attempt.project_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (project, through) in &changed {
+        let project = ProjectId(*project);
+        let query = EstimateQuery {
+            project: Some(project),
+            ..EstimateQuery::default()
+        };
+        let mut estimates = Vec::new();
+        for name in [EstimateName::AttemptDuration, EstimateName::AttemptSuccess] {
+            estimates.push(estimate(pool, Scope::Project(project), name, &query).await?);
+        }
+        let mut transaction = db::begin_change(pool, "estimates.publish", None).await?;
+        let sequence: i64 = sqlx::query_scalar(
+            "INSERT INTO estimate_publications (project_id, through, sequence) VALUES ($1, $2, 1)
+             ON CONFLICT (project_id) DO UPDATE
+             SET through = EXCLUDED.through,
+                 sequence = estimate_publications.sequence + 1
+             RETURNING sequence",
+        )
+        .bind(project.0)
+        .bind(through)
+        .fetch_one(&mut *transaction)
+        .await?;
+        let event = EstimatesUpdated {
+            project_id: project,
+            estimates,
+        };
+        outbox::enqueue(
+            &mut transaction,
+            ESTIMATES_UPDATED,
+            "project",
+            project.0,
+            sequence,
+            &event,
+        )
+        .await?;
+        transaction.commit().await?;
+    }
+    Ok(changed.len())
 }
 
 /// `name` for `query`, as `scope` may see it.

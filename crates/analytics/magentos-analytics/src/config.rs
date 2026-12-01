@@ -20,6 +20,9 @@ pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
 /// Seconds between two refreshes of the rollups.
 pub const ROLLUP_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_ROLLUP_SECONDS";
 const DEFAULT_ROLLUP_SECONDS: u64 = 10;
+/// How often alert rules are evaluated and estimates published, in seconds.
+pub const EVALUATE_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_EVALUATE_SECONDS";
+const DEFAULT_EVALUATE_SECONDS: u64 = 60;
 /// A directory of TOML files that add or replace metrics.
 pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
@@ -61,6 +64,8 @@ pub struct AnalyticsSettings {
     pub metrics_dir: Option<PathBuf>,
     /// How often the rollups are refreshed.
     pub rollup_interval: Duration,
+    /// How often alert rules are evaluated and estimates published.
+    pub evaluate_interval: Duration,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -107,18 +112,20 @@ impl AnalyticsSettings {
             })?;
         let identity_issuer = read(IDENTITY_ISSUER_VARIABLE)
             .unwrap_or_else(|| format!("{}/identity", identity_url.as_str().trim_end_matches('/')));
-        let rollup_interval = match read(ROLLUP_SECONDS_VARIABLE) {
-            None => Duration::from_secs(DEFAULT_ROLLUP_SECONDS),
+        let seconds = |variable: &'static str, default: u64| match read(variable) {
+            None => Ok(Duration::from_secs(default)),
             Some(value) => value
                 .parse::<u64>()
                 .ok()
                 .filter(|seconds| *seconds > 0)
                 .map(Duration::from_secs)
                 .ok_or(ConfigError::Invalid(
-                    ROLLUP_SECONDS_VARIABLE,
+                    variable,
                     "expected a whole number of seconds above zero",
-                ))?,
+                )),
         };
+        let rollup_interval = seconds(ROLLUP_SECONDS_VARIABLE, DEFAULT_ROLLUP_SECONDS)?;
+        let evaluate_interval = seconds(EVALUATE_SECONDS_VARIABLE, DEFAULT_EVALUATE_SECONDS)?;
         let events = read(NATS_URL_VARIABLE).map(|url| EventSettings {
             url,
             stream: read(EVENT_STREAM_VARIABLE).unwrap_or_else(|| DEFAULT_EVENT_STREAM.to_owned()),
@@ -133,6 +140,7 @@ impl AnalyticsSettings {
             events,
             metrics_dir: read(METRICS_DIR_VARIABLE).map(PathBuf::from),
             rollup_interval,
+            evaluate_interval,
         })
     }
 }

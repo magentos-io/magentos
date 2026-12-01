@@ -25,6 +25,7 @@ fn report(memory: &str) -> RegisterRunnerHostRequest {
             ("memory".to_owned(), memory.to_owned()),
         ]),
         software: BTreeMap::new(),
+        offer: Default::default(),
     }
 }
 
@@ -322,4 +323,105 @@ async fn a_host_reports_its_availability_and_only_changes_are_events(pool: PgPoo
         store.get_runner_host(host).await.unwrap().availability,
         None
     );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_placement_policy_is_versioned_replayed_and_logged(pool: PgPool) {
+    use magentos_contracts::{PlacementPolicy, PlacementStrategy, ProjectId};
+    let store = store(&pool).await;
+    let project = project(&store, "app").await;
+    assert_eq!(
+        store.get_placement_policy(project).await.unwrap().version,
+        0
+    );
+
+    let pack = PlacementPolicy {
+        strategy: PlacementStrategy::Pack,
+        ..PlacementPolicy::default()
+    };
+    let first = store
+        .set_placement_policy(project, pack.clone(), None, "p-1")
+        .await
+        .unwrap();
+    assert_eq!(first.version, 1);
+    assert_eq!(
+        store
+            .set_placement_policy(project, pack.clone(), None, "p-1")
+            .await
+            .unwrap(),
+        first,
+        "a replay"
+    );
+    assert!(matches!(
+        store
+            .set_placement_policy(project, PlacementPolicy::default(), None, "p-1")
+            .await,
+        Err(StorageError::IdempotencyKeyReused)
+    ));
+    assert_eq!(
+        store
+            .set_placement_policy(project, pack, None, "p-2")
+            .await
+            .unwrap()
+            .version,
+        1,
+        "the same policy adds no version"
+    );
+    let spread = store
+        .set_placement_policy(project, PlacementPolicy::default(), None, "p-3")
+        .await
+        .unwrap();
+    assert_eq!(spread.version, 2);
+    assert_eq!(store.get_placement_policy(project).await.unwrap(), spread);
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM change_log WHERE table_name = 'placement_policies'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(logged, 2);
+    assert!(matches!(
+        store
+            .set_placement_policy(
+                project,
+                PlacementPolicy {
+                    exploration: 0.9,
+                    ..PlacementPolicy::default()
+                },
+                None,
+                "p-4"
+            )
+            .await,
+        Err(StorageError::InvalidRequest(_))
+    ));
+    assert!(matches!(
+        store.get_placement_policy(ProjectId(Uuid::new_v4())).await,
+        Err(StorageError::ProjectNotFound)
+    ));
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_host_keeps_the_offer_its_runner_reports(pool: PgPool) {
+    use magentos_contracts::RunnerOffer;
+    let store = store(&pool).await;
+    let agent = agent(&store, project(&store, "app").await, "claude-1").await;
+    let offer = RunnerOffer {
+        min_priority: Some(10),
+        warm_only: true,
+        max_wait_seconds: Some(120),
+        ..RunnerOffer::default()
+    };
+    let host = store
+        .register_runner_host(
+            agent,
+            RunnerHostId(Uuid::new_v4()),
+            RegisterRunnerHostRequest {
+                offer: offer.clone(),
+                ..report("16gb")
+            },
+            "host",
+        )
+        .await
+        .unwrap();
+    assert_eq!(host.offer, offer);
 }

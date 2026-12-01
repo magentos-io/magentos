@@ -111,6 +111,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
                 .delete(delete::project),
         )
         .route(
+            "/projects/{project_id}/placement-policy",
+            get(projects::placement::get).put(projects::placement::set),
+        )
+        .route(
             "/projects/{project_id}/move",
             get(catalog::preview_project_move).post(catalog::move_project),
         )

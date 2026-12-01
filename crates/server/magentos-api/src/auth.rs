@@ -113,6 +113,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/projects"
                 | "/projects/{project_id}"
                 | "/projects/{project_id}/agents"
+                | "/projects/{project_id}/placement-policy"
                 | "/repositories"
                 | "/repositories/{repository_id}"
                 | "/repositories/{repository_id}/head"
@@ -329,6 +330,8 @@ mod tests {
             (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, "/v1/runner-hosts"),
             (Method::GET, "/v1/runner-hosts/{host_id}"),
+            (Method::GET, "/v1/projects/{project_id}/placement-policy"),
+            (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

@@ -10,8 +10,8 @@ use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AgentId, AgentPrincipal, OrganizationId, ProjectId, RUNNER_HOST_AVAILABILITY_REPORTED,
     RegisterRunnerHostRequest, ReportAvailabilityRequest, ReportedSlot, RunnerHostAvailability,
-    RunnerHostAvailabilityReported, RunnerHostId, RunnerHostOwner, RunnerHostResponse, UserId,
-    validate_register_runner_host, validate_report_availability,
+    RunnerHostAvailabilityReported, RunnerHostId, RunnerHostOwner, RunnerHostResponse, RunnerOffer,
+    UserId, validate_register_runner_host, validate_report_availability,
 };
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, types::Json};
@@ -25,7 +25,7 @@ use crate::{
 const RUNNER_HOST_REGISTER_SCOPE: &str = "runner_hosts.register";
 const RUNNER_HOST_AVAILABILITY_SCOPE: &str = "runner_hosts.report_availability";
 const RUNNER_HOST_COLUMNS: &str = "id, organization_id, user_id, project_id, name, hardware, \
-                                   capacity, software, registered_at, reported_at";
+                                   capacity, software, offer, registered_at, reported_at";
 
 /// What `io.magentos.runner_host.registered.v1` carries: the host, and the
 /// agent that registered it.
@@ -76,13 +76,14 @@ impl Store {
                 };
                 sqlx::query(
                     "INSERT INTO runner_hosts (id, organization_id, user_id, project_id, name,
-                                               hardware, capacity, software)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                               hardware, capacity, software, offer)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                      ON CONFLICT (id) DO UPDATE SET
                          name = EXCLUDED.name,
                          hardware = EXCLUDED.hardware,
                          capacity = EXCLUDED.capacity,
                          software = EXCLUDED.software,
+                         offer = EXCLUDED.offer,
                          reported_at = now()",
                 )
                 .bind(host_id.0)
@@ -93,6 +94,7 @@ impl Store {
                 .bind(Json(&request.hardware))
                 .bind(Json(&request.capacity))
                 .bind(Json(&request.software))
+                .bind(Json(&request.offer))
                 .execute(&mut **transaction)
                 .await?;
                 sqlx::query(
@@ -357,6 +359,7 @@ struct HostRow {
     hardware: Json<BTreeMap<String, String>>,
     capacity: Json<BTreeMap<String, String>>,
     software: Json<BTreeMap<String, String>>,
+    offer: Json<RunnerOffer>,
     registered_at: DateTime<Utc>,
     reported_at: DateTime<Utc>,
 }
@@ -377,6 +380,7 @@ impl HostRow {
             hardware: self.hardware.0,
             capacity: self.capacity.0,
             software: self.software.0,
+            offer: self.offer.0,
             agents,
             registered_at: self.registered_at,
             reported_at: self.reported_at,

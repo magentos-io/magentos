@@ -52,6 +52,7 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, "/v1/runner-hosts".to_owned()),
         (Method::GET, format!("/v1/runner-hosts/{id}")),
         (Method::PUT, format!("/v1/runner-hosts/{id}")),
+        (Method::PUT, format!("/v1/runner-hosts/{id}/availability")),
         (Method::GET, "/v1/repositories".to_owned()),
         (Method::POST, "/v1/repositories".to_owned()),
         (Method::GET, format!("/v1/repositories/{id}")),
@@ -1230,6 +1231,33 @@ async fn an_agent_registers_its_host_and_the_operator_reads_it(pool: PgPool) {
     let (status, listed) = get(&world.app, "/v1/runner-hosts").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["hosts"][0], registered);
+    let agent_id = registered["agents"][0].as_str().unwrap();
+    let (status, reported) = send(
+        &world.app,
+        Method::PUT,
+        &format!("{host}/availability"),
+        Some(&world.token),
+        Some("availability"),
+        Some(json!({"slots": [{"agent_id": agent_id}], "free_capacity": {"memory": "16gb"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reported}");
+    let (_, read) = get(&world.app, &host).await;
+    assert_eq!(read["availability"]["free_capacity"]["memory"], "16gb");
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &format!("/v1/runner-hosts/{}/availability", Uuid::new_v4()),
+        Some(&world.token),
+        Some("elsewhere"),
+        Some(json!({"slots": []})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "an agent reports only for its own host"
+    );
     let (status, _) = get_as(&world.app, &world.token, "/v1/runner-hosts").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "agents do not list hosts");
     let (status, _) = get(&world.app, &format!("/v1/runner-hosts/{}", Uuid::new_v4())).await;

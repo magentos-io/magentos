@@ -118,7 +118,8 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         host: host_report(&args)?,
     };
 
-    let problems = supervisor::preflight(&settings);
+    let mut problems = supervisor::preflight(&settings);
+    problems.extend(supervisor::executor_preflight(&settings).await);
     if !problems.is_empty() {
         return Err(CliError::Context(format!(
             "the runner cannot start:\n  {}",

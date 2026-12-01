@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use common::{agent, project, store};
 use magentos_contracts::{
-    CreateProjectRequest, OrganizationId, ProjectOwner, RegisterRunnerHostRequest, RunnerHostId,
-    RunnerHostOwner,
+    CreateProjectRequest, OrganizationId, ProjectOwner, RegisterRunnerHostRequest,
+    ReportAvailabilityRequest, RunnerHostId, RunnerHostOwner, SlotReport,
 };
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
@@ -227,4 +227,99 @@ async fn the_schema_refuses_a_host_without_one_owner_or_with_bad_facts(pool: PgP
         let database = error.as_database_error().unwrap();
         assert_eq!(database.constraint(), Some(constraint));
     }
+}
+
+fn slots(agents: &[&magentos_contracts::AgentPrincipal]) -> ReportAvailabilityRequest {
+    ReportAvailabilityRequest {
+        slots: agents
+            .iter()
+            .map(|agent| SlotReport {
+                agent_id: agent.agent_id,
+                task_id: None,
+                busy_until: None,
+            })
+            .collect(),
+        free_capacity: BTreeMap::from([("memory".to_owned(), "16gb".to_owned())]),
+        warm_repositories: Vec::new(),
+    }
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_host_reports_its_availability_and_only_changes_are_events(pool: PgPool) {
+    let store = store(&pool).await;
+    let project = project(&store, "app").await;
+    let first = agent(&store, project, "claude-1").await;
+    let second = agent(&store, project, "claude-2").await;
+    let elsewhere = agent(&store, project, "elsewhere").await;
+    let host = RunnerHostId(Uuid::new_v4());
+    for agent in [first, second] {
+        store
+            .register_runner_host(
+                agent,
+                host,
+                report("16gb"),
+                &format!("host-{}", agent.agent_id.0),
+            )
+            .await
+            .unwrap();
+    }
+    let events = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM events
+                 WHERE event_type = 'io.magentos.runner_host.availability_reported.v1'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let reported = store
+        .report_runner_host_availability(first, host, slots(&[&first, &second]), "a-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_runner_host(host).await.unwrap().availability,
+        Some(reported.clone())
+    );
+    let replayed = store
+        .report_runner_host_availability(first, host, slots(&[&first, &second]), "a-1")
+        .await
+        .unwrap();
+    assert_eq!(replayed, reported);
+    let again = store
+        .report_runner_host_availability(second, host, slots(&[&first, &second]), "a-2")
+        .await
+        .unwrap();
+    assert!(again.reported_at >= reported.reported_at);
+    assert_eq!(events().await, 1, "the same report again is no event");
+    store
+        .report_runner_host_availability(first, host, slots(&[&first]), "a-3")
+        .await
+        .unwrap();
+    assert_eq!(events().await, 2);
+
+    for (caller, report) in [
+        (elsewhere, slots(&[&elsewhere])),
+        (first, slots(&[&first, &elsewhere])),
+    ] {
+        assert!(matches!(
+            store
+                .report_runner_host_availability(caller, host, report, &Uuid::new_v4().to_string())
+                .await,
+            Err(StorageError::NotOnRunnerHost)
+        ));
+    }
+
+    // Three missed reports and it counts as absent.
+    sqlx::query("UPDATE runner_host_availability SET reported_at = now() - interval '91 seconds'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_runner_host(host).await.unwrap().availability,
+        None
+    );
 }

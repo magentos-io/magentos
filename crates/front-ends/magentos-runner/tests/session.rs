@@ -636,3 +636,91 @@ async fn checks_are_reported_one_by_one_and_telemetry_can_be_turned_off() {
             .is_empty()
     );
 }
+
+/// With the Docker executor, the harness and the checks run in a container
+/// limited to the task's reservation, and the runner pushes from the host.
+/// Runs when `MAGENTOS_TEST_DOCKER_IMAGE` names a local image with `sh` and
+/// `git`, such as `magentos-shell:latest`.
+#[tokio::test]
+async fn the_docker_executor_runs_a_task_in_a_limited_container() {
+    let Ok(image) = std::env::var("MAGENTOS_TEST_DOCKER_IMAGE") else {
+        eprintln!("MAGENTOS_TEST_DOCKER_IMAGE is not set: skipped");
+        return;
+    };
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let mut claim = fixture.claim(task_id, 300);
+    claim["claimed"]["task"]["requirements"] =
+        json!({"io.magentos.task.requires.capacity.memory": "1gib"});
+    let server = api(&fixture, task_id, claim).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{task_id}/changes")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            ResponseTemplate::new(201).set_body_json(json!({
+                "id": Uuid::new_v4(),
+                "mrn": format!("mrn:io.magentos:change:{}", Uuid::new_v4()),
+                "task_id": task_id,
+                "proposed_by": Uuid::new_v4(),
+                "lease_epoch": body["lease_epoch"],
+                "base_sha": "a".repeat(40),
+                "result_sha": body["result_sha"],
+                "branch": body["branch"],
+                "status": "proposed",
+                "version": 1,
+                "created_at": Utc::now(),
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let bin = fixture.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let harness = bin.join("harness.sh");
+    std::fs::write(
+        &harness,
+        "test -f /.dockerenv || exit 7\n\
+         cat /sys/fs/cgroup/memory.max > limit.txt\n\
+         git add limit.txt\n\
+         git commit --quiet -m 'Record the limit'\n",
+    )
+    .unwrap();
+    let config = format!(
+        "[runner.executor]\nkind = \"docker\"\nimage = \"{image}\"\nnetwork = \"none\"\n\
+         mounts = [\"{bin}:{bin}:ro\"]\n\n\
+         [[checks]]\nname = \"inside\"\nrun = \"test -f /.dockerenv\"\n\n{}",
+        config(&harness, ""),
+        bin = bin.display(),
+    );
+
+    let (retired, events) = run_one(&fixture, &server, &config).await;
+
+    assert_eq!(
+        retired,
+        [("fake-1".to_owned(), Retired::MaxTasks)],
+        "{:?}",
+        events.kinds()
+    );
+    assert!(events.kinds().contains(&"container"));
+    let branch = format!("magentos/{task_id}-e1");
+    let limit = git(
+        &fixture.root.join("origin.git"),
+        &["show", &format!("{branch}:limit.txt")],
+    );
+    assert_eq!(
+        limit,
+        (1024 * 1024 * 1024).to_string(),
+        "1gib reserved, 1gib enforced"
+    );
+    let left = Command::new("docker")
+        .args([
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            &format!("name=magentos-{task_id}"),
+        ])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "the container is removed");
+}

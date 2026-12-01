@@ -44,6 +44,11 @@ pub enum SessionEvent {
         /// How long it lasts from now.
         lease: Duration,
     },
+    /// The task's container was started.
+    ContainerStarted {
+        /// Its name.
+        name: String,
+    },
     /// The harness was started; round 0 is the first, later ones fix checks.
     HarnessStarted {
         /// The round.
@@ -114,6 +119,7 @@ impl SessionEvent {
             Self::Waiting { .. } => "waiting",
             Self::Claimed { .. } => "claimed",
             Self::Renewed { .. } => "renewed",
+            Self::ContainerStarted { .. } => "container",
             Self::HarnessStarted { .. } => "harness",
             Self::HarnessExited { .. } => "exited",
             Self::ChecksPassed { .. } => "checks",
@@ -161,6 +167,7 @@ impl fmt::Display for SessionEvent {
             Self::Renewed { epoch, lease } => {
                 write!(formatter, "e{epoch}, lease {} s", lease.as_secs())
             }
+            Self::ContainerStarted { name } => write!(formatter, "{name}"),
             Self::HarnessStarted { round: 0 } => write!(formatter, "started"),
             Self::HarnessStarted { round } => {
                 write!(formatter, "started again to fix the checks ({round})")

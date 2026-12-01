@@ -299,6 +299,22 @@ exporters:
 The runner does not forward its harness's telemetry yet: the harness runs
 without a Magentos token.
 
+### Runner host availability
+
+`io.magentos.runner_host.availability_reported.v1`, which the control plane
+records when a runner host's availability changed (see
+[API.md](API.md#runner-hosts)), becomes one row of `fact_availability` per slot:
+its agent, the agent's project (which the control plane adds), `state` `busy`
+or `idle`, the task, and `busy_until`. Each row is visible in its agent's
+project only, and every row is `reported`: the runner said so, and placement
+never rests on it alone.
+
+The `availability` source is cut by `project`, `agent`, `harness`, `model`,
+`host`, `state`, and `trust`. `slot.reports` counts the slot states reported and
+`slot.busy_share` is the share that were busy, each report counting once per
+slot: a host whose slots stay busy reports nothing new until one frees.
+It is not exported to Parquet yet; the `bi.availability` view reads it.
+
 ## Cost
 
 Usage is costed at the price of its model in force when it happened, in US

@@ -11,6 +11,7 @@ use std::{
 
 use crate::{
     config::{Check, CommandLine},
+    executor::Container,
     process::{Process, Spec},
     secrets::TaskSecrets,
 };
@@ -40,10 +41,11 @@ pub async fn run_checks(
     dir: &Path,
     log: &Path,
     secrets: &TaskSecrets,
+    container: Option<&Container>,
 ) -> Vec<CheckOutcome> {
     let mut outcomes = Vec::new();
     for check in checks {
-        let outcome = run_check(check, dir, log, secrets).await;
+        let outcome = run_check(check, dir, log, secrets, container).await;
         let passed = outcome.passed;
         outcomes.push(outcome);
         if !passed {
@@ -53,7 +55,13 @@ pub async fn run_checks(
     outcomes
 }
 
-async fn run_check(check: &Check, dir: &Path, log: &Path, secrets: &TaskSecrets) -> CheckOutcome {
+async fn run_check(
+    check: &Check,
+    dir: &Path,
+    log: &Path,
+    secrets: &TaskSecrets,
+    container: Option<&Container>,
+) -> CheckOutcome {
     let started = Instant::now();
     let (program, args) = match &check.run {
         CommandLine::Shell(line) if cfg!(windows) => {
@@ -79,6 +87,10 @@ async fn run_check(check: &Check, dir: &Path, log: &Path, secrets: &TaskSecrets)
         stdin: None,
         redactor: secrets.redactor(),
         log: log.to_owned(),
+    };
+    let spec = match container {
+        Some(container) => container.wrap(spec),
+        None => spec,
     };
     let outcome = |passed, tail| CheckOutcome {
         name: check.name.clone(),
@@ -136,6 +148,7 @@ mod tests {
             &dir,
             &log,
             &TaskSecrets::default(),
+            None,
         )
         .await;
 
@@ -155,6 +168,7 @@ mod tests {
             &dir,
             &dir.join(format!("magentos-slow-{}.log", uuid::Uuid::new_v4())),
             &TaskSecrets::default(),
+            None,
         )
         .await;
 
@@ -190,6 +204,7 @@ mod tests {
             &dir,
             &log,
             &secrets,
+            None,
         )
         .await;
 

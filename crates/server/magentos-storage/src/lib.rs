@@ -1853,6 +1853,17 @@ impl Store {
         .ok_or(StorageError::TaskNotFound)?;
         let mut detail = TaskDetailResponse::try_from(row)?;
         detail.history = tasks::task_history(&self.pool, task_id).await?;
+        detail.requirements = sqlx::query_as::<_, (String, String)>(
+            "SELECT key, value FROM resource_tags
+             WHERE task_id = $1
+               AND (starts_with(key, 'io.magentos.task.requires.')
+                    OR starts_with(key, 'requires.'))",
+        )
+        .bind(task_id.0)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
         Ok(detail)
     }
 
@@ -2859,6 +2870,9 @@ pub enum StorageError {
     /// The runner host belongs to another owner than the caller's project.
     #[error("this runner host belongs to another owner")]
     RunnerHostOwnedElsewhere,
+    /// The caller, or an agent it reports for, does not run on the host.
+    #[error("only the host's own agents report for it")]
+    NotOnRunnerHost,
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,
@@ -3318,6 +3332,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             lease,
             external_link,
             history: Vec::new(),
+            requirements: std::collections::BTreeMap::new(),
         })
     }
 }

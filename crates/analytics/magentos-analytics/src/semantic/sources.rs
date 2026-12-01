@@ -42,7 +42,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 7] = [
+pub const SOURCES: [Source; 8] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -159,6 +159,24 @@ pub const SOURCES: [Source; 7] = [
             ("trust", "trust"),
         ],
         measures: &["value", "count"],
+        rollup: None,
+    },
+    // Runner hosts' slots, one row per slot each time a host's availability
+    // changed: `state` is busy or idle.
+    Source {
+        name: "availability",
+        view: "availability",
+        times: &["at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("host", "host_id"),
+            ("state", "state"),
+            ("trust", "trust"),
+        ],
+        measures: &[],
         rollup: None,
     },
 ];

@@ -38,6 +38,15 @@ Their schemas come from `magentos_contracts::analytics`.
 by the analytics service's OTLP receiver from one export of OpenTelemetry
 metric points.
 
+## Runner hosts
+
+`io.magentos.runner_host.registered.v1` carries a host as `GET
+/v1/runner-hosts/{host_id}` returns it, with the `agent_id` that registered
+it. `io.magentos.runner_host.availability_reported.v1` is recorded when a
+host's reported availability changed: its slots, each with its agent's
+`project_id`, the free capacity, and the warm repositories. Both are
+reported by an untrusted runner, through the API.
+
 ## Published by analytics
 
 `io.magentos.analytics.alert.fired.v1`, `alert.resolved.v1`,

@@ -1,6 +1,6 @@
 //! Settings, read only from the environment at startup.
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use thiserror::Error;
 use url::Url;
@@ -17,6 +17,9 @@ pub const IDENTITY_URL_VARIABLE: &str = "MAGENTOS_IDENTITY_URL";
 pub const IDENTITY_ISSUER_VARIABLE: &str = "MAGENTOS_IDENTITY_ISSUER";
 /// Variable holding the NATS URL of the control plane's events.
 pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
+/// Seconds between two refreshes of the rollups.
+pub const ROLLUP_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_ROLLUP_SECONDS";
+const DEFAULT_ROLLUP_SECONDS: u64 = 10;
 /// A directory of TOML files that add or replace metrics.
 pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
@@ -56,6 +59,8 @@ pub struct AnalyticsSettings {
     pub events: Option<EventSettings>,
     /// Where a deployment's own metric definitions are, if anywhere.
     pub metrics_dir: Option<PathBuf>,
+    /// How often the rollups are refreshed.
+    pub rollup_interval: Duration,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -102,6 +107,18 @@ impl AnalyticsSettings {
             })?;
         let identity_issuer = read(IDENTITY_ISSUER_VARIABLE)
             .unwrap_or_else(|| format!("{}/identity", identity_url.as_str().trim_end_matches('/')));
+        let rollup_interval = match read(ROLLUP_SECONDS_VARIABLE) {
+            None => Duration::from_secs(DEFAULT_ROLLUP_SECONDS),
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| *seconds > 0)
+                .map(Duration::from_secs)
+                .ok_or(ConfigError::Invalid(
+                    ROLLUP_SECONDS_VARIABLE,
+                    "expected a whole number of seconds above zero",
+                ))?,
+        };
         let events = read(NATS_URL_VARIABLE).map(|url| EventSettings {
             url,
             stream: read(EVENT_STREAM_VARIABLE).unwrap_or_else(|| DEFAULT_EVENT_STREAM.to_owned()),
@@ -115,6 +132,7 @@ impl AnalyticsSettings {
             identity_issuer,
             events,
             metrics_dir: read(METRICS_DIR_VARIABLE).map(PathBuf::from),
+            rollup_interval,
         })
     }
 }

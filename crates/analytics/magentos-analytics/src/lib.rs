@@ -16,6 +16,7 @@ pub mod freshness;
 pub mod pipeline;
 pub mod projection;
 pub mod projections;
+pub mod rollups;
 mod routes;
 pub mod runtime;
 pub mod semantic;
@@ -104,6 +105,11 @@ pub async fn run(
             None
         }
     };
+    let rollups = tokio::spawn(rollups::maintain(
+        pool.clone(),
+        settings.rollup_interval,
+        shutdown.clone(),
+    ));
     let authenticator = Arc::new(Authenticator::for_identity(
         &settings.identity_url,
         &settings.identity_issuer,
@@ -124,6 +130,7 @@ pub async fn run(
     if let Some(ingestion) = ingestion {
         ingestion.abort();
     }
+    rollups.abort();
     Ok(())
 }
 

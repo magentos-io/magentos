@@ -53,6 +53,14 @@ pub enum Measure {
         /// Which, such as 0.9.
         percentile: f64,
     },
+    /// A level: `column` summed across what the query does not group by at
+    /// each sample, then aggregated by `over_time` across a bucket's samples.
+    Gauge {
+        /// The level.
+        column: String,
+        /// `avg`, `min`, or `max`.
+        over_time: Aggregate,
+    },
 }
 
 /// One metric.
@@ -151,6 +159,14 @@ impl MetricDefinition {
                 }
                 filters.extend(numerator);
             }
+            Measure::Gauge { column, over_time } => {
+                measured(column)?;
+                if !matches!(over_time, Aggregate::Avg | Aggregate::Min | Aggregate::Max) {
+                    return Err(invalid(
+                        "a gauge is aggregated over time by avg, min, or max".to_owned(),
+                    ));
+                }
+            }
             Measure::Percentile { column, percentile } => {
                 measured(column)?;
                 if !(*percentile > 0.0 && *percentile < 1.0) {
@@ -188,6 +204,7 @@ impl MetricDefinition {
                 Measure::Simple { .. } => MetricKind::Simple,
                 Measure::Ratio { .. } => MetricKind::Ratio,
                 Measure::Percentile { .. } => MetricKind::Percentile,
+                Measure::Gauge { .. } => MetricKind::Gauge,
             },
             unit: self.unit.clone(),
             description: self.description.clone(),

@@ -254,6 +254,10 @@ pub enum MetricKind {
     Ratio,
     /// A percentile of a measure's values.
     Percentile,
+    /// A level sampled over time, such as tasks waiting: summed across
+    /// what is not grouped at each sample, then aggregated over the samples
+    /// in a bucket.
+    Gauge,
 }
 
 /// A metric as the catalog describes it.

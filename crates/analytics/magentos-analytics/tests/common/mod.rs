@@ -1,5 +1,9 @@
 //! Events of a task's life, shared by the tests that need facts.
 
+// Each test crate compiles this module and uses part of it; `expect` would
+// fail in the crates that use all of it.
+#![allow(dead_code, reason = "each test crate uses part of the shared fixture")]
+
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use magentos_analytics::Pipeline;
 use magentos_contracts::{

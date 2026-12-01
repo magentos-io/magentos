@@ -130,16 +130,31 @@ async fn a_message_that_is_not_a_cloud_event_is_acknowledged_and_kept(pool: PgPo
     let pipeline = pipeline(&pool).await;
 
     assert_eq!(
-        settle(&pipeline, "io.magentos.test.happened.v1", b"{not json").await,
+        settle(
+            &pipeline,
+            "io.magentos.test.happened.v1:EVENTS/1",
+            b"{not json"
+        )
+        .await,
         Settlement::Ack
     );
     let good =
         serde_json::to_vec(&event(3, "io.magentos.test.happened.v1", json!({"ok": 1}))).unwrap();
     assert_eq!(
-        settle(&pipeline, "io.magentos.test.happened.v1", &good).await,
+        settle(&pipeline, "io.magentos.test.happened.v1:EVENTS/2", &good).await,
         Settlement::Ack
     );
 
+    // Delivered again, it is kept once.
+    assert_eq!(
+        settle(
+            &pipeline,
+            "io.magentos.test.happened.v1:EVENTS/1",
+            b"{not json"
+        )
+        .await,
+        Settlement::Ack
+    );
     assert_eq!(count(&pool, "SELECT count(*) FROM dead_events").await, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM counted").await, 1);
 }

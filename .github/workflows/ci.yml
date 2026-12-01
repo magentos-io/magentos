@@ -81,8 +81,14 @@ jobs:
     env:
       # Each test creates and migrates its own temporary database.
       DATABASE_URL: postgres://magentos:magentos@localhost:5432/magentos
+      # The consumer tests of the identity and analytics services run against
+      # it; without it they pass without checking anything.
+      MAGENTOS_TEST_NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@v4
+      # A service container cannot pass `-js`, which JetStream needs.
+      - name: Start NATS with JetStream
+        run: docker run --detach --publish 4222:4222 nats:2.11-alpine -js
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}

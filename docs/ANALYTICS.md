@@ -58,7 +58,9 @@ Every event takes one path, whatever its source
    projection that reads its type.
 
 An event its contract or a projection refuses is kept in `dead_events` with
-the reason, and acknowledged: it would fail again. Only a database failure
+the reason, and acknowledged: it would fail again. A message that is not
+even a CloudEvent is kept under its subject and place in the stream, so a
+redelivery keeps it once. Only a database failure
 makes the bus deliver it again.
 
 ### Sources
@@ -226,3 +228,12 @@ Two kinds of tables live in `magentos_analytics`
 
 Writes open with `magentos_analytics::db::begin_change`. Tests take
 `#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]`.
+
+The consumer's tests run against a real NATS server only when
+`MAGENTOS_TEST_NATS_URL` names one with JetStream, as CI does; otherwise they
+pass without checking anything:
+
+```bash
+docker compose up -d postgres nats
+MAGENTOS_TEST_NATS_URL=nats://127.0.0.1:4222 cargo test -p magentos-analytics
+```

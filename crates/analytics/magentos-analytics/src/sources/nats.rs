@@ -34,15 +34,17 @@ pub enum Settlement {
     Retry,
 }
 
-/// Applies one message's payload and says how to settle it.
-pub async fn settle(pipeline: &Pipeline, subject: &str, payload: &[u8]) -> Settlement {
+/// Applies one message's payload and says how to settle it. `delivery`
+/// names the message by its subject and place in the stream, so one that is
+/// not a CloudEvent is kept once however often it is delivered.
+pub async fn settle(pipeline: &Pipeline, delivery: &str, payload: &[u8]) -> Settlement {
     let event: EventEnvelope = match serde_json::from_slice(payload) {
         Ok(event) => event,
         Err(error) => {
-            let id = format!("{subject}:{}", uuid::Uuid::new_v4());
+            let id = delivery;
             let reason = format!("not a CloudEvent: {error}");
             return match pipeline
-                .dead_letter_message(UNREADABLE_SOURCE, &id, &reason, payload)
+                .dead_letter_message(UNREADABLE_SOURCE, id, &reason, payload)
                 .await
             {
                 Ok(()) => Settlement::Ack,
@@ -112,7 +114,12 @@ async fn consume_once(
     let mut messages = consumer.messages().await?;
     while let Some(message) = messages.next().await {
         let message = message?;
-        match settle(pipeline, &message.subject, &message.payload).await {
+        let place = message.info().map_or_else(
+            |_| uuid::Uuid::new_v4().to_string(),
+            |info| format!("{}/{}", info.stream, info.stream_sequence),
+        );
+        let delivery = format!("{}:{place}", message.subject);
+        match settle(pipeline, &delivery, &message.payload).await {
             Settlement::Ack => message.ack().await?,
             Settlement::Retry => message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?,
         }

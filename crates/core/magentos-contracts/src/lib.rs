@@ -1227,6 +1227,9 @@ pub enum ValidationError {
     /// A time range ends before it starts.
     #[error("time.from must be before time.to")]
     InvalidTimeRange,
+    /// An OpenTelemetry export carries too many points.
+    #[error("an export may carry at most {} points", crate::MAX_EXPORT_POINTS)]
+    TooManyPoints,
     /// A report carries no event, or too many.
     #[error("events must hold 1 to {} reports", crate::MAX_REPORTED_EVENTS)]
     InvalidReportCount,

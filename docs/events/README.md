@@ -34,6 +34,9 @@ the analytics service (`POST /analytics/v1/events`, see
 CloudEvent whose `source` is the agent's resource name. They are `reported`
 facts: the control plane did not witness them, and no decision rests on them.
 Their schemas come from `magentos_contracts::analytics`.
+`io.magentos.telemetry.points_reported.v1` is the same kind of event, made
+by the analytics service's OTLP receiver from one export of OpenTelemetry
+metric points.
 
 ## Published by analytics
 

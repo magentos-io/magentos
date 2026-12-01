@@ -6,7 +6,7 @@
 //! compiles it against the metric definitions it knows, within the caller's
 //! organisation or project only.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -1079,6 +1079,68 @@ pub struct Estimate {
     pub freshness: Freshness,
 }
 
+/// OpenTelemetry metric points an agent sent to the OTLP receiver
+/// (`POST /analytics/v1/otlp/v1/metrics`), as one event per export.
+pub const TELEMETRY_POINTS_REPORTED: &str = "io.magentos.telemetry.points_reported.v1";
+/// Most points one export may carry.
+pub const MAX_EXPORT_POINTS: usize = 1_000;
+/// Most attributes kept per point; the rest are dropped.
+pub const MAX_POINT_ATTRIBUTES: usize = 16;
+/// Longest attribute value kept, in characters; longer ones are cut.
+pub const MAX_POINT_ATTRIBUTE_VALUE: usize = 256;
+
+/// What an OpenTelemetry point measures.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    /// A value at a moment.
+    Gauge,
+    /// What was added since the previous point (delta temporality).
+    Sum,
+    /// A delta histogram: `value` is its sum and `count` its count.
+    Histogram,
+}
+
+/// One OpenTelemetry point, as analytics keeps it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportedPoint {
+    /// The instrument's name, such as `claude_code.token.usage`.
+    pub name: String,
+    /// Its unit, as the sender gave it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// What it measures.
+    pub kind: PointKind,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// The value; a histogram's sum.
+    pub value: f64,
+    /// A histogram's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    /// The resource's `service.name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The point's attributes, as text, at most [`MAX_POINT_ATTRIBUTES`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
+}
+
+/// The payload of [`TELEMETRY_POINTS_REPORTED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PointsReported {
+    /// The project of the agent that sent them.
+    pub project_id: ProjectId,
+    /// The points.
+    pub points: Vec<ReportedPoint>,
+}
+
 /// The JSON Schema of the `data` of each event a runner reports, by event
 /// type, as `docs/events/` publishes them.
 #[cfg(feature = "schemars")]
@@ -1087,6 +1149,10 @@ pub fn reported_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (ATTEMPT_PHASE_REPORTED, schemars::schema_for!(PhaseReported)),
         (ATTEMPT_CHECK_REPORTED, schemars::schema_for!(CheckReported)),
         (ATTEMPT_USAGE_REPORTED, schemars::schema_for!(UsageReported)),
+        (
+            TELEMETRY_POINTS_REPORTED,
+            schemars::schema_for!(PointsReported),
+        ),
     ]
 }
 

@@ -10,10 +10,14 @@ pub mod auth;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod defined;
 pub mod engine;
 mod error;
+pub mod estimates;
 pub mod freshness;
+pub mod ingest;
 pub mod pipeline;
+pub mod pricing;
 pub mod projection;
 pub mod projections;
 pub mod rollups;
@@ -91,6 +95,7 @@ pub async fn run(
     let pool = connect(&settings.database_url).await?;
     let pipeline = Pipeline::new(pool.clone(), projections());
     let rebuilt = runtime::prepare(&pool, pipeline.projections()).await?;
+    pricing::install(&pool).await?;
     if !rebuilt.is_empty() {
         tracing::info!(?rebuilt, "rebuilt projections whose version changed");
     }

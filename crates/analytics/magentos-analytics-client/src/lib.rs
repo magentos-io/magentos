@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use magentos_contracts::{MetricQuery, MetricResult};
+use magentos_contracts::{Estimate, EstimateName, EstimateQuery, MetricQuery, MetricResult};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -29,6 +29,7 @@ pub struct AnalyticsClient {
     token: String,
     ttl: Duration,
     answers: Mutex<HashMap<String, (Instant, MetricResult)>>,
+    estimates: Mutex<HashMap<String, (Instant, Estimate)>>,
 }
 
 impl AnalyticsClient {
@@ -44,6 +45,7 @@ impl AnalyticsClient {
             token: token.into(),
             ttl: DEFAULT_TTL,
             answers: Mutex::new(HashMap::new()),
+            estimates: Mutex::new(HashMap::new()),
         }
     }
 
@@ -71,6 +73,57 @@ impl AnalyticsClient {
         fresh(answer, max_lag)
     }
 
+    /// Estimates `name` for `query`, or `None` when there is no estimate to
+    /// rely on, as for [`query`](Self::query).
+    pub async fn estimate(
+        &self,
+        name: EstimateName,
+        query: &EstimateQuery,
+        max_lag: Duration,
+    ) -> Option<Estimate> {
+        let path = serde_json::to_value(name).ok()?;
+        let key = format!("{}?{}", path.as_str()?, serde_json::to_string(query).ok()?);
+        if let Some((at, estimate)) = self.estimates.lock().await.get(&key)
+            && at.elapsed() < self.ttl
+        {
+            return fresh_estimate(estimate.clone(), max_lag);
+        }
+        let mut url = self
+            .base
+            .join(&format!("analytics/v1/estimates/{}", path.as_str()?))
+            .ok()?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            if let Some(project) = query.project {
+                pairs.append_pair("project", &project.0.to_string());
+            }
+            if let Some(repository) = query.repository {
+                pairs.append_pair("repository", &repository.0.to_string());
+            }
+            if let Some(agent) = query.agent {
+                pairs.append_pair("agent", &agent.0.to_string());
+            }
+        }
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .inspect_err(|error| tracing::debug!(%error, "analytics is unreachable"))
+            .ok()?;
+        if !response.status().is_success() {
+            tracing::debug!(status = %response.status(), "analytics refused an estimate");
+            return None;
+        }
+        let estimate: Estimate = response.json().await.ok()?;
+        self.estimates
+            .lock()
+            .await
+            .insert(key, (Instant::now(), estimate.clone()));
+        fresh_estimate(estimate, max_lag)
+    }
+
     async fn ask(&self, query: &MetricQuery) -> Option<MetricResult> {
         let url = self.base.join("analytics/v1/query").ok()?;
         let response = self
@@ -94,4 +147,10 @@ impl AnalyticsClient {
 fn fresh(answer: MetricResult, max_lag: Duration) -> Option<MetricResult> {
     let lag = answer.freshness.lag_seconds.unwrap_or_default();
     (lag <= max_lag.as_secs_f64()).then_some(answer)
+}
+
+/// `estimate`, unless its ingestion lags more than `max_lag`.
+fn fresh_estimate(estimate: Estimate, max_lag: Duration) -> Option<Estimate> {
+    let lag = estimate.freshness.lag_seconds.unwrap_or_default();
+    (lag <= max_lag.as_secs_f64()).then_some(estimate)
 }

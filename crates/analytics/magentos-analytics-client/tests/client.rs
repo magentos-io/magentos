@@ -106,3 +106,61 @@ async fn nothing_is_answered_that_could_not_be_relied_on() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn an_estimate_is_kept_per_question_and_dropped_when_stale() {
+    use magentos_contracts::{EstimateName, EstimateQuery, RepositoryId};
+    use wiremock::matchers::query_param;
+
+    let server = MockServer::start().await;
+    let repository = uuid::Uuid::new_v4();
+    let estimate = |lag: f64| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "name": "attempt_duration", "level": "repository",
+            "distribution": {"family": "log_normal", "mu": 7.0, "sigma": 0.2},
+            "samples": 12, "effective_samples": 9.5, "half_life_days": 14.0,
+            "trust": "observed",
+            "freshness": {"as_of": "2026-11-08T00:00:00Z", "lag_seconds": lag},
+        }))
+    };
+    Mock::given(method("GET"))
+        .and(path("/analytics/v1/estimates/attempt_duration"))
+        .and(query_param("repository", repository.to_string()))
+        .respond_with(estimate(1.0))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/analytics/v1/estimates/attempt_success"))
+        .respond_with(estimate(900.0))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let query = EstimateQuery {
+        repository: Some(RepositoryId(repository)),
+        ..EstimateQuery::default()
+    };
+
+    for _ in 0..2 {
+        let estimate = client
+            .estimate(
+                EstimateName::AttemptDuration,
+                &query,
+                Duration::from_secs(60),
+            )
+            .await
+            .unwrap();
+        assert_eq!(estimate.samples, 12);
+    }
+    assert!(
+        client
+            .estimate(
+                EstimateName::AttemptSuccess,
+                &query,
+                Duration::from_secs(60)
+            )
+            .await
+            .is_none(),
+        "fifteen minutes behind"
+    );
+}

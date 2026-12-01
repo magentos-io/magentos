@@ -42,7 +42,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 3] = [
+pub const SOURCES: [Source; 6] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -82,6 +82,64 @@ pub const SOURCES: [Source; 3] = [
         times: &["bucket"],
         dimensions: &[COMMON[0], COMMON[1]],
         measures: &["waiting"],
+        rollup: None,
+    },
+    // What runners report: never `observed`.
+    Source {
+        name: "phases",
+        view: "phases",
+        times: &["started_at", "ended_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("phase", "phase"),
+            ("outcome", "outcome"),
+            ("trust", "trust"),
+        ],
+        measures: &["duration_seconds"],
+        rollup: None,
+    },
+    Source {
+        name: "checks",
+        view: "checks",
+        times: &["started_at", "ended_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("check", "name"),
+            ("outcome", "outcome"),
+            ("trust", "trust"),
+        ],
+        measures: &["duration_seconds"],
+        rollup: None,
+    },
+    // `model` here is the model the harness reported using.
+    Source {
+        name: "usage",
+        view: "usage",
+        times: &["at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("trust", "trust"),
+        ],
+        measures: &[
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "total_tokens",
+            "cost_usd",
+        ],
         rollup: None,
     },
 ];

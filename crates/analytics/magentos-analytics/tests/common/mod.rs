@@ -5,7 +5,7 @@
 #![allow(dead_code, reason = "each test crate uses part of the shared fixture")]
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use magentos_analytics::{Pipeline, projections};
+use magentos_analytics::{Pipeline, ingest, projections};
 use magentos_contracts::{
     AgentId, ChangeId, EventEnvelope, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED,
     TASK_LEASE_EXPIRED, TaskChangeEnded, TaskChangeProposed, TaskClaimed, TaskId, TaskLeaseExpired,
@@ -192,6 +192,33 @@ pub fn lifecycle(ids: &Ids) -> Vec<EventEnvelope> {
     ]
 }
 
+/// What the agent's runner reports about the integrated attempt (lease
+/// epoch 2, minutes 21 to 41), as the ingest route records it.
+pub fn reports(ids: &Ids) -> Vec<Value> {
+    let task = ids.task;
+    vec![
+        json!({"id": Uuid::new_v4(), "type": "phase", "task_id": task, "lease_epoch": 2,
+               "phase": "clone", "started_at": at(21), "ended_at": at(22), "succeeded": true}),
+        json!({"id": Uuid::new_v4(), "type": "phase", "task_id": task, "lease_epoch": 2,
+               "phase": "harness", "started_at": at(22), "ended_at": at(28), "succeeded": true}),
+        json!({"id": Uuid::new_v4(), "type": "check", "task_id": task, "lease_epoch": 2,
+               "name": "test", "started_at": at(28), "ended_at": at(29), "passed": false}),
+        json!({"id": Uuid::new_v4(), "type": "check", "task_id": task, "lease_epoch": 2,
+               "name": "test", "started_at": at(29), "ended_at": at(30), "passed": true}),
+        json!({"id": Uuid::new_v4(), "type": "usage", "task_id": task, "lease_epoch": 2,
+               "model": "claude-opus-5-5", "input_tokens": 1000, "output_tokens": 200,
+               "cache_read_tokens": 5000, "at": at(27)}),
+    ]
+}
+
+/// Records `reports` from the fixture's agent, as the ingest route does.
+pub async fn apply_reports(pipeline: &Pipeline, ids: &Ids, reports: &[Value]) {
+    for report in reports {
+        let event = ingest::envelope(ids.agent, serde_json::from_value(report.clone()).unwrap());
+        pipeline.apply(event, Trust::Reported).await.unwrap();
+    }
+}
+
 pub async fn apply(pipeline: &Pipeline, events: &[EventEnvelope]) {
     for event in events {
         pipeline
@@ -205,6 +232,7 @@ pub async fn apply(pipeline: &Pipeline, events: &[EventEnvelope]) {
 /// integrated one.
 pub async fn two_projects(pool: &PgPool) -> (Ids, Ids) {
     let pipeline = Pipeline::new(pool.clone(), projections());
+    magentos_analytics::pricing::install(pool).await.unwrap();
     let (first, second) = (Ids::new(), Ids::new());
     for ids in [&first, &second] {
         let events: Vec<_> = lifecycle(ids)
@@ -216,6 +244,7 @@ pub async fn two_projects(pool: &PgPool) -> (Ids, Ids) {
             })
             .collect();
         apply(&pipeline, &events).await;
+        apply_reports(&pipeline, ids, &reports(ids)).await;
     }
     (first, second)
 }

@@ -175,10 +175,17 @@ one project's scope, to prove the second guard holds on its own.
 | `attempt.duration_p50`, `_p90` | seconds | From a claim to the end of its attempt |
 | `attempt.success_rate` | ratio | Ended attempts whose change was integrated |
 | `task.queue_depth_max`, `_avg` | count | Tasks waiting for a claim at the end of each hour, blocked ones included: the most, or the average, over a bucket |
+| `phase.duration_p50` | seconds | A phase of an attempt (`clone`, `prepare`, `harness`, `checks`, `push`), *reported* |
+| `check.pass_rate` | ratio | Local check runs that passed, *reported* |
+| `check.duration_p50` | seconds | A local check run, *reported* |
+| `usage.tokens`, `usage.input_tokens`, `usage.output_tokens` | tokens | Model tokens used, *reported* |
+| `usage.cost` | usd | What those tokens cost, at the price in force when they were used (see [Cost](#cost)) |
 
 Attempts are cut by `project`, `repository`, `agent`, `harness`, `model`,
 `outcome`, and `trust`; changes by the same with `status` for `outcome`; the
-queue by `project` and `repository`.
+queue by `project` and `repository`. Phases add `phase` and `outcome`
+(`succeeded` or `failed`), checks add `check` and `outcome` (`passed` or
+`failed`), and usage's `model` is the one the harness reported using.
 
 ### Defining a metric
 
@@ -191,7 +198,7 @@ deployment adds or replaces some with files in
 name = "attempt.expired"
 description = "Attempts whose lease lapsed."
 unit = "count"
-source = "attempts"          # attempts or changes
+source = "attempts"          # attempts, changes, queue, phases, checks, usage
 time = "ended_at"            # a time column of the source
 kind = "simple"              # simple, ratio, or percentile
 aggregate = "count"          # count, sum, avg, min, max; all but count take a column
@@ -207,6 +214,128 @@ Definitions name only the sources' declared columns and dimensions, checked
 when they load. `cargo test` writes the SQL each built-in metric compiles to
 in `crates/analytics/magentos-analytics/tests/golden/`, and CI fails when it
 differs from what is committed, so a change to generated SQL is reviewed.
+
+## Reports from runners
+
+The control plane sees claims, renewals, and proposals, not what happens in
+between. An agent's runner fills that in with `POST /analytics/v1/events`,
+under the agent's own token (the API forwards it like any analytics route):
+
+```json
+{"events": [
+  {"id": "<uuid>", "type": "phase", "task_id": "<uuid>", "lease_epoch": 2,
+   "phase": "harness", "started_at": "…", "ended_at": "…", "succeeded": true},
+  {"id": "<uuid>", "type": "check", "task_id": "<uuid>", "lease_epoch": 2,
+   "name": "test", "started_at": "…", "ended_at": "…", "passed": false},
+  {"id": "<uuid>", "type": "usage", "task_id": "<uuid>", "lease_epoch": 2,
+   "model": "claude-opus-5-5", "input_tokens": 1200, "output_tokens": 300,
+   "cache_read_tokens": 0, "cache_write_tokens": 0, "at": "…"}
+]}
+```
+
+Runners are untrusted, so each report, 1 to 100 per request, is judged on
+its own and the answer gives one `outcome` per `id`, in order:
+
+| Outcome | When |
+|---|---|
+| `accepted` | Recorded |
+| `duplicate` | Already recorded under this `id`: sending again is harmless |
+| `refused` | Another agent holds the attempt, or the report falls outside its lease, from the claim to its end (or now), give or take two minutes of clock skew. Never send it again |
+| `retry` | Analytics has not heard of the attempt's claim yet: send it again later |
+
+Only agent tokens report. An accepted report becomes the CloudEvent
+`io.magentos.attempt.phase_reported.v1`, `check_reported.v1`, or
+`usage_reported.v1` (schemas in `docs/events/`), whose `source` is the
+agent, recorded with `trust = reported` in `fact_phase`, `fact_check_run`,
+or `fact_usage`. The same types arriving on the bus are dead-lettered, so
+nothing passes for observed. Reported facts feed display and cost, never a
+decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
+reports too, `source` included.
+
+## Cost
+
+Usage is costed at the price of its model in force when it happened, in US
+dollars per million tokens: `input`, `output`, `cache_read`, and
+`cache_write`. The `usage` view names the `price_id` it used and the
+`cost_usd`; usage of a model without a price has neither and adds nothing
+to `usage.cost`.
+
+Prices are versioned by the moment they apply from, so a new price never
+rewrites past costs. The service ships list prices for Claude models
+(`src/pricing.toml`) and writes them at startup; harnesses do not say which
+cache TTL they wrote, so cache writes use the 5-minute price, and Claude
+Haiku 5.5 is priced for prompts up to 100K tokens. Administrators and the
+operator add their own, such as a negotiated or partner rate, which wins over
+a built-in price from the same moment:
+
+```bash
+magentos analytics prices
+magentos analytics set-price claude-opus-5-5 --from 2026-12-01T00:00:00Z \
+  --input 3.2 --output 16 --cache-read 0.16 --cache-write 4
+```
+
+That is `POST /analytics/v1/prices` with a `PriceDefinition`; `GET
+/analytics/v1/prices` lists them for anyone who reads analytics. Defining the
+same price again answers the recorded one; another price for the same model
+and moment is a `409 CONFLICT`, since usage may already be costed with it:
+define it from a later moment instead.
+
+## Estimates
+
+`GET /analytics/v1/estimates/{name}?project=…&repository=…&agent=…` answers
+a distribution, tagged by its `family`, so a caller such as a planner can sample from it (Thompson
+sampling) rather than trust one value:
+
+| Estimate | Distribution | Facts |
+|---|---|---|
+| `attempt_duration` | `log_normal` (`mu`, `sigma` of the logarithm of seconds from claim to end) | observed attempts |
+| `attempt_success` | `beta` (`alpha`, `beta`: integrated, other endings, plus one each) | observed attempts |
+| `attempt_cost` | `empirical` (`mean`, `p10`, `p50`, `p90` dollars per attempt) | reported usage, costed |
+
+The estimate starts at the narrowest `level` the query allows
+(`agent_repository`, then `repository`, `project`, and `all` the caller may
+read) and widens until it rests on 5 attempts. Recent facts count more: a
+fact weighs half as much every 14 days (`half_life_days`), and
+`effective_samples` sums those weights. Duration and success rest on
+observed facts only, so what a runner reports never sways a decision;
+`trust` says which the estimate rests on. With no fact at all, success is
+the uniform prior `beta(1, 1)` and the others have no `distribution`. An
+agent's estimates come from its own project only.
+
+```bash
+magentos analytics estimate attempt-duration --repository <id> --agent <id>
+```
+
+Services use `AnalyticsClient::estimate(name, &query, max_lag)`, which keeps
+each answer for its TTL and gives `None` when analytics is away or lags more
+than `max_lag`. `io.magentos.analytics.estimates.updated.v1`, which would
+tell consumers when estimates move, comes with the service's outbox to NATS
+in the next milestone.
+
+### Defining a metric through the API
+
+Administrators and the operator define metrics without a deployment, with
+`POST /analytics/v1/metrics`: a `MetricSpec`, the JSON of one `[[metrics]]`
+entry, and optionally the one `project` that sees it.
+
+```bash
+magentos analytics define expired.toml              # one [[metrics]] entry, without the header
+magentos analytics define expired.toml --project <id>
+```
+
+- A metric may not take the name of a built-in or deployment-configured one
+  (`409 CONFLICT`), and it is checked against its source like any other
+  (`400 VALIDATION_FAILED`).
+- Its cost is planned before it is recorded: the planner's estimate of its
+  reference query (the last 90 days by day, grouped by its source's first
+  three dimensions) must stay under the budget, 5,000,000 planner units by
+  default, or the definition is refused with `422 QUERY_TOO_EXPENSIVE`.
+- Each change adds a version and never rewrites one; queries and
+  `GET /analytics/v1/metrics` read the latest. The same definition again
+  answers the current version with `200`, so it needs no idempotency key.
+- A project's metric is seen by that project's agents and by the deployment,
+  by no one else. A stored metric that stops checking after a source changes
+  is left out of the catalog, with a warning in the service's log.
 
 ## From the command line
 

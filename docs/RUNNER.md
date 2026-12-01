@@ -136,6 +136,7 @@ max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
+telemetry = true                    # report phases, checks, and tokens to analytics
 
 [lease]
 heartbeat = "15s"
@@ -220,6 +221,28 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
 `enroll` git-ignores the three directories.
 
+## Telemetry
+
+With `runner.telemetry = true` (the default), each session tells the
+[analytics service](ANALYTICS.md#reports-from-runners) how its attempts go,
+under the agent's own token:
+
+- how long each phase took and whether it succeeded: `clone` (fetching the
+  base commit), `prepare` (the whole preparation, worktree included),
+  `harness` (each round), `checks` (each round's checks), and `push`;
+- each check run, by its name in this file;
+- the model tokens the harness used, read from its log. Only Claude Code's
+  `stream-json` output says, so other harnesses report no usage.
+
+Reporting never slows or fails a task: reports wait in a queue of 512 that
+drops what overflows, with a warning, and leave in batches every two
+seconds. A deployment without analytics answers that it has none, and the
+session stops reporting until its next task. When a task ends, the session
+waits at most five seconds for its last reports to leave.
+
+Analytics records these as `reported`, not observed, and uses them for
+display and cost only: what a runner says never decides where a task goes.
+
 ## Security
 
 - The harness never receives a Magentos token: `MAGENTOS_TOKEN` and
@@ -253,6 +276,7 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
 `crates/front-ends/magentos-runner` is a front end on `magentos-client` and never touches
 the database. `config`, `presets`, `prompt`, `lease`, and `activity` are pure;
+`usage` reads a harness's token usage; `telemetry` sends reports;
 `process`, `git`, `harness`, and `checks` start processes; `session` is the
 per-agent state machine and `supervisor` starts the sessions. The integration
 tests in `crates/front-ends/magentos-runner/tests/session.rs` run sessions against a

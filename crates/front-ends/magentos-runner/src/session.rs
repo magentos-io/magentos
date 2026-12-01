@@ -21,8 +21,8 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    ClaimedTask, NextTaskRequest, NextTaskResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    AttemptPhase, ClaimedTask, NextTaskRequest, NextTaskResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,8 @@ use crate::{
     prompt,
     retry::retry,
     secrets::TaskSecrets,
+    telemetry::Reporter,
+    usage,
 };
 
 /// Directory of the sessions' records and logs, relative to the working copy.
@@ -346,6 +348,11 @@ impl Session {
             lease: lease.expires_at.saturating_duration_since(Instant::now()),
         });
         let slug = format!("{}-e{}", task_id.0, lease.epoch);
+        let (reporter, delivery) = if self.shared.config.runner.telemetry {
+            Reporter::spawn(self.api.clone())
+        } else {
+            Reporter::disabled()
+        };
         let task = Task {
             id: task_id,
             epoch: lease.epoch,
@@ -358,6 +365,7 @@ impl Session {
                 .join(&self.shared.config.runner.worktree_dir)
                 .join(&slug),
             detail,
+            reporter,
         };
         let mut keeper = Keeper {
             api: self.api.clone(),
@@ -373,7 +381,13 @@ impl Session {
         };
 
         let mut misconfigured = None;
+        let preparing = Utc::now();
         let prepared = keeper.guard(self.prepare(&task), Watch::busy()).await;
+        task.phase(
+            AttemptPhase::Prepare,
+            preparing,
+            matches!(prepared, Ok(Ok(_))),
+        );
         let (worktree, finish) = match prepared {
             Err(interrupt) => (None, Finish::from(interrupt)),
             Ok(Err(Prepare::Misconfigured(message))) => {
@@ -410,6 +424,14 @@ impl Session {
         );
         self.finish(&mut keeper, &task, worktree.as_ref(), finish)
             .await;
+        let dropped = task.reporter.dropped();
+        drop(task);
+        delivery.drain().await;
+        if dropped > 0 {
+            self.emit(SessionEvent::Warning {
+                message: format!("{dropped} reports to analytics were dropped: too many at once"),
+            });
+        }
         Outcome {
             fast_crash,
             misconfigured,
@@ -460,9 +482,10 @@ impl Session {
         )
         .await
         .map_err(|error| failed("cannot write the session record", &error))?;
-        repo.fetch_commit(&task.base_sha, credential.as_ref())
-            .await
-            .map_err(|error| failed("cannot fetch the base commit", &error))?;
+        let fetching = Utc::now();
+        let fetched = repo.fetch_commit(&task.base_sha, credential.as_ref()).await;
+        task.phase(AttemptPhase::Clone, fetching, fetched.is_ok());
+        fetched.map_err(|error| failed("cannot fetch the base commit", &error))?;
         repo.add_worktree(&task.worktree, &task.branch, &task.base_sha)
             .await
             .map_err(|error| failed("cannot create the worktree", &error))
@@ -501,6 +524,18 @@ impl Session {
                     overridden.join(", ")
                 ),
             });
+        }
+    }
+
+    /// Reports the model tokens the harness logged since `from`, the length
+    /// of its log before this round.
+    async fn report_usage(&self, task: &Task, from: u64) {
+        let Ok(log) = tokio::fs::read(task.run_dir.join("harness.log")).await else {
+            return;
+        };
+        let start = usize::try_from(from).unwrap_or(usize::MAX).min(log.len());
+        for model in usage::parse(&String::from_utf8_lossy(&log[start..])) {
+            task.reporter.usage(task.id, task.epoch, model);
         }
     }
 
@@ -547,6 +582,10 @@ impl Session {
             );
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
+            let started_at = Utc::now();
+            let log_start = tokio::fs::metadata(task.run_dir.join("harness.log"))
+                .await
+                .map_or(0, |metadata| metadata.len());
             let mut process = match Process::spawn(&spec).await {
                 Ok(process) => process,
                 Err(error) => {
@@ -562,11 +601,15 @@ impl Session {
                 output: Some(output),
                 busy: false,
             };
-            let status = match keeper.guard(process.wait(), watch).await {
-                Err(interrupt) => {
-                    process.terminate(GRACE).await;
-                    return Finish::from(interrupt);
-                }
+            let waited = keeper.guard(process.wait(), watch).await;
+            if waited.is_err() {
+                process.terminate(GRACE).await;
+            }
+            let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
+            task.phase(AttemptPhase::Harness, started_at, succeeded);
+            self.report_usage(task, log_start).await;
+            let status = match waited {
+                Err(interrupt) => return Finish::from(interrupt),
                 Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
                 Ok(Ok(status)) => status,
             };
@@ -588,10 +631,12 @@ impl Session {
             }
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
+            let mut checks_started = None;
             let checked = keeper
                 .guard(
                     async {
                         let _permit = gate.acquire().await;
+                        checks_started = Some(Utc::now());
                         run_checks(checks, &worktree.path, &log, secrets).await
                     },
                     Watch::busy(),
@@ -601,6 +646,25 @@ impl Session {
                 Err(interrupt) => return Finish::from(interrupt),
                 Ok(outcomes) => outcomes,
             };
+            if let Some(started_at) = checks_started {
+                // They ran one after the other, each for its duration.
+                let mut at = started_at;
+                for outcome in &outcomes {
+                    let ended_at =
+                        at + chrono::Duration::from_std(outcome.duration).unwrap_or_default();
+                    task.reporter.check(
+                        task.id,
+                        task.epoch,
+                        &outcome.name,
+                        at,
+                        ended_at,
+                        outcome.passed,
+                    );
+                    at = ended_at;
+                }
+                let passed = outcomes.iter().all(|outcome| outcome.passed);
+                task.phase(AttemptPhase::Checks, started_at, passed);
+            }
             let Some(failed) = outcomes.iter().find(|outcome| !outcome.passed) else {
                 self.emit(SessionEvent::ChecksPassed {
                     count: outcomes.len(),
@@ -661,6 +725,7 @@ impl Session {
             task.detail.task.title, task.id.0
         );
         let credential = self.git_credential();
+        let pushing_at = Utc::now();
         let pushing = keeper
             .guard(
                 async {
@@ -679,6 +744,11 @@ impl Session {
                 Watch::busy(),
             )
             .await;
+        match &pushing {
+            Ok(Ok(Some(_))) => task.phase(AttemptPhase::Push, pushing_at, true),
+            Ok(Err(_)) => task.phase(AttemptPhase::Push, pushing_at, false),
+            _ => {}
+        }
         let sha = match pushing {
             Err(interrupt) => return self.interrupted(keeper, task, interrupt).await,
             Ok(Err(error)) => {
@@ -807,6 +877,7 @@ impl Session {
     /// lost; returns the commit pushed.
     async fn push_work(&self, task: &Task, worktree: &Worktree) -> Option<String> {
         let credential = self.git_credential();
+        let pushing_at = Utc::now();
         let result = async {
             if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
                 let message = format!(
@@ -827,6 +898,11 @@ impl Session {
                 .map(Some)
         }
         .await;
+        match &result {
+            Ok(Some(_)) => task.phase(AttemptPhase::Push, pushing_at, true),
+            Err(_) => task.phase(AttemptPhase::Push, pushing_at, false),
+            Ok(None) => {}
+        }
         match result {
             Ok(Some(sha)) => {
                 self.emit(SessionEvent::Pushed {
@@ -901,6 +977,15 @@ struct Task {
     run_dir: PathBuf,
     worktree: PathBuf,
     detail: TaskDetailResponse,
+    /// Tells analytics how the attempt goes.
+    reporter: Reporter,
+}
+
+impl Task {
+    fn phase(&self, phase: AttemptPhase, started_at: DateTime<Utc>, succeeded: bool) {
+        self.reporter
+            .phase(self.id, self.epoch, phase, started_at, succeeded);
+    }
 }
 
 /// How a task went, for the session's own bookkeeping.

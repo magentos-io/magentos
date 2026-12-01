@@ -1,0 +1,89 @@
+# Built-in list prices, in US dollars per million tokens, written to
+# `prices` at startup (docs/ANALYTICS.md, "Cost"). Anthropic first-party API
+# rates; cache writes are the 5-minute TTL's (1.25x input), since harnesses
+# do not say which TTL they wrote. A price that changes gets a new entry with
+# a later `valid_from`, so usage before it keeps its price; administrators
+# add negotiated or partner rates through POST /analytics/v1/prices.
+#
+# Claude Haiku 5.5 is priced for prompts up to 100K tokens; longer prompts
+# cost more than this says.
+
+[[prices]]
+model = "claude-fable-5-2"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 8.0
+output_per_mtok = 40.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 10.0
+
+[[prices]]
+model = "claude-fable-5-1"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 10.0
+output_per_mtok = 50.0
+cache_read_per_mtok = 0.25
+cache_write_per_mtok = 12.5
+
+[[prices]]
+model = "claude-opus-5-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 5.0
+
+[[prices]]
+model = "claude-opus-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+
+[[prices]]
+model = "claude-opus-4-8"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 5.0
+output_per_mtok = 25.0
+cache_read_per_mtok = 0.5
+cache_write_per_mtok = 6.25
+
+[[prices]]
+model = "claude-sonnet-5-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 2.5
+
+[[prices]]
+model = "claude-sonnet-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 2.0
+output_per_mtok = 10.0
+cache_read_per_mtok = 0.2
+cache_write_per_mtok = 2.5
+
+[[prices]]
+model = "claude-sonnet-4-6"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 3.0
+output_per_mtok = 15.0
+cache_read_per_mtok = 0.3
+cache_write_per_mtok = 3.75
+
+[[prices]]
+model = "claude-haiku-5-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 0.1
+output_per_mtok = 0.5
+cache_read_per_mtok = 0.01
+cache_write_per_mtok = 0.125
+
+[[prices]]
+model = "claude-haiku-4-5"
+valid_from = "1970-01-01T00:00:00Z"
+input_per_mtok = 1.0
+output_per_mtok = 5.0
+cache_read_per_mtok = 0.1
+cache_write_per_mtok = 1.25

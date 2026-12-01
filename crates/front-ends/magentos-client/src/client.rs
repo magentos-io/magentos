@@ -9,8 +9,9 @@ use magentos_contracts::{
     CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Freshness, GroupId, GroupResponse, InterventionReportQuery,
+    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
+    EstimateQuery, Freshness, GroupId, GroupResponse, InterventionReportQuery,
     InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
     ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
     ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
@@ -18,15 +19,16 @@ use magentos_contracts::{
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
-    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest,
-    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
-    RequeueTaskRequest, ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SecretName,
-    SecretResponse, SecretScope, SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
-    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
+    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, SecretName, SecretResponse, SecretScope,
+    SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
+    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -268,6 +270,65 @@ impl ApiClient {
     /// no idempotency key.
     pub async fn analytics_query(&self, query: &MetricQuery) -> Result<MetricResult, ApiError> {
         self.send(self.http.post(self.analytics_route("query")).json(query))
+            .await
+    }
+
+    /// `POST /analytics/v1/events`: what an agent's runner reports about its
+    /// attempts. Each report's id makes sending it again harmless, so it
+    /// takes no idempotency key.
+    pub async fn analytics_report(
+        &self,
+        request: &ReportEventsRequest,
+    ) -> Result<ReportEventsResponse, ApiError> {
+        self.send(self.http.post(self.analytics_route("events")).json(request))
+            .await
+    }
+
+    /// `POST /analytics/v1/metrics`: defines a metric, or its next version
+    /// (administrators and the operator). The same definition again answers
+    /// the current version, so it takes no idempotency key.
+    pub async fn analytics_define_metric(
+        &self,
+        request: &DefineMetricRequest,
+    ) -> Result<DefinedMetric, ApiError> {
+        self.send(
+            self.http
+                .post(self.analytics_route("metrics"))
+                .json(request),
+        )
+        .await
+    }
+
+    /// `GET /analytics/v1/estimates/{name}`: a distribution to sample from,
+    /// from the narrowest scope of `query` with enough facts.
+    pub async fn analytics_estimate(
+        &self,
+        name: EstimateName,
+        query: &EstimateQuery,
+    ) -> Result<Estimate, ApiError> {
+        let name = serde_json::to_value(name)
+            .ok()
+            .and_then(|name| name.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        self.send(
+            self.http
+                .get(self.analytics_route(&format!("estimates/{name}")))
+                .query(query),
+        )
+        .await
+    }
+
+    /// `GET /analytics/v1/prices`: what model tokens cost, by model and moment.
+    pub async fn analytics_prices(&self) -> Result<PriceList, ApiError> {
+        self.send(self.http.get(self.analytics_route("prices")))
+            .await
+    }
+
+    /// `POST /analytics/v1/prices`: a price from a moment on (administrators
+    /// and the operator). The model and moment identify it, so defining it
+    /// again is harmless and it takes no idempotency key.
+    pub async fn analytics_define_price(&self, price: &PriceDefinition) -> Result<Price, ApiError> {
+        self.send(self.http.post(self.analytics_route("prices")).json(price))
             .await
     }
 

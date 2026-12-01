@@ -85,6 +85,10 @@ pub struct RunnerConfig {
     /// commits the runner makes itself. Off by default: hooks depend on the
     /// host's tools and paths, while `[[checks]]` run the same everywhere.
     pub commit_hooks: bool,
+    /// Tell analytics how long each phase and check took and the model
+    /// tokens used, under the agent's token. On by default; a deployment
+    /// without analytics just ignores it.
+    pub telemetry: bool,
 }
 
 impl Default for RunnerConfig {
@@ -99,6 +103,7 @@ impl Default for RunnerConfig {
             keep_worktree: KeepWorktree::OnFailure,
             commit_leftovers: true,
             commit_hooks: false,
+            telemetry: true,
         }
     }
 }

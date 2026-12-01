@@ -1,0 +1,197 @@
+//! Events of a task's life, shared by the tests that need facts.
+
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use magentos_analytics::Pipeline;
+use magentos_contracts::{
+    AgentId, ChangeId, EventEnvelope, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED,
+    TASK_LEASE_EXPIRED, TaskChangeEnded, TaskChangeProposed, TaskClaimed, TaskId, TaskLeaseExpired,
+    Trust,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub struct Ids {
+    pub project: Uuid,
+    pub repository: Uuid,
+    pub task: Uuid,
+    pub agent: Uuid,
+    pub change: Uuid,
+}
+
+impl Ids {
+    pub fn new() -> Self {
+        Self {
+            project: Uuid::new_v4(),
+            repository: Uuid::new_v4(),
+            task: Uuid::new_v4(),
+            agent: Uuid::new_v4(),
+            change: Uuid::new_v4(),
+        }
+    }
+}
+
+pub fn at(minute: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 2, 9, 0, 0).unwrap() + Duration::minutes(minute)
+}
+
+/// One task's life: a first attempt lapses, the second proposes a change
+/// that is validated, approved, and integrated.
+pub fn lifecycle(ids: &Ids) -> Vec<EventEnvelope> {
+    let task = TaskId(ids.task);
+    let agent = AgentId(ids.agent);
+    let change = ChangeId(ids.change);
+    let claimed = |epoch: i64| TaskClaimed {
+        task_id: task,
+        agent_id: agent,
+        harness: Some("claude-code".to_owned()),
+        model: Some("opus".to_owned()),
+        lease_epoch: epoch,
+        expires_at: at(60),
+        repository_id: None,
+        project_id: None,
+        attempt: u32::try_from(epoch).ok(),
+    };
+    let mut position = 0;
+    let mut sequences = std::collections::HashMap::<Uuid, i64>::new();
+    let mut event = |event_type: &str, kind: &str, id: Uuid, minute: i64, data: Value| {
+        position += 1;
+        let sequence = sequences.entry(id).or_default();
+        *sequence += 1;
+        EventEnvelope::new(position, event_type, kind, id, *sequence, at(minute), data)
+    };
+    vec![
+        event(
+            "io.magentos.project.created.v1",
+            "project",
+            ids.project,
+            0,
+            json!({"id": ids.project, "name": "acme"}),
+        ),
+        event(
+            "io.magentos.repository.created.v1",
+            "repository",
+            ids.repository,
+            1,
+            json!({"id": ids.repository, "project_id": ids.project, "name": "api"}),
+        ),
+        event(
+            "io.magentos.agent.created.v1",
+            "agent",
+            ids.agent,
+            1,
+            json!({"id": ids.agent, "project_id": ids.project, "name": "runner", "harness": "claude-code"}),
+        ),
+        event(
+            "io.magentos.task.created.v1",
+            "task",
+            ids.task,
+            2,
+            json!({
+                "id": ids.task, "repository_id": ids.repository, "priority": 1,
+                "created_at": at(2), "title": "fix the build",
+            }),
+        ),
+        event(
+            TASK_CLAIMED,
+            "task",
+            ids.task,
+            3,
+            serde_json::to_value(claimed(1)).unwrap(),
+        ),
+        event(
+            TASK_LEASE_EXPIRED,
+            "task",
+            ids.task,
+            20,
+            serde_json::to_value(TaskLeaseExpired {
+                task_id: task,
+                agent_id: agent,
+                lease_epoch: 1,
+                expired_at: at(18),
+            })
+            .unwrap(),
+        ),
+        event(
+            TASK_CLAIMED,
+            "task",
+            ids.task,
+            21,
+            serde_json::to_value(claimed(2)).unwrap(),
+        ),
+        event(
+            TASK_CHANGE_PROPOSED,
+            "task",
+            ids.task,
+            30,
+            serde_json::to_value(TaskChangeProposed {
+                task_id: task,
+                change_id: change,
+                agent_id: agent,
+                lease_epoch: 2,
+                result_sha: "a".repeat(40),
+            })
+            .unwrap(),
+        ),
+        event(
+            "io.magentos.change.proposed.v1",
+            "change",
+            ids.change,
+            30,
+            json!({
+                "id": ids.change, "task_id": ids.task, "proposed_by": ids.agent, "lease_epoch": 2,
+                "agent_harness": "claude-code", "agent_model": "opus", "status": "proposed",
+            }),
+        ),
+        event(
+            "io.magentos.change.validating.v1",
+            "change",
+            ids.change,
+            31,
+            json!({"change_id": ids.change, "task_id": ids.task, "status": "validating"}),
+        ),
+        event(
+            "io.magentos.change.validated.v1",
+            "change",
+            ids.change,
+            35,
+            json!({"change_id": ids.change, "task_id": ids.task, "status": "validated"}),
+        ),
+        event(
+            "io.magentos.change.approved.v1",
+            "change",
+            ids.change,
+            40,
+            json!({"change_id": ids.change, "task_id": ids.task}),
+        ),
+        event(
+            "io.magentos.change.integrated.v1",
+            "change",
+            ids.change,
+            41,
+            json!({"change_id": ids.change, "task_id": ids.task, "status": "integrated"}),
+        ),
+        event(
+            TASK_COMPLETED,
+            "task",
+            ids.task,
+            41,
+            serde_json::to_value(TaskChangeEnded {
+                change_id: change,
+                task_id: task,
+                status: "completed".to_owned(),
+                reason: None,
+                lease_epoch: Some(2),
+            })
+            .unwrap(),
+        ),
+    ]
+}
+
+pub async fn apply(pipeline: &Pipeline, events: &[EventEnvelope]) {
+    for event in events {
+        pipeline
+            .apply(event.clone(), Trust::Observed)
+            .await
+            .unwrap();
+    }
+}

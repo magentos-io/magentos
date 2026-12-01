@@ -25,6 +25,12 @@ pub enum AnalyticsError {
     /// The request is malformed.
     #[error(transparent)]
     Validation(#[from] ValidationError),
+    /// The query names a metric or dimension that does not exist.
+    #[error(transparent)]
+    Query(#[from] crate::semantic::QueryError),
+    /// The query ran past its time budget.
+    #[error("the query took too long; narrow its range, grain, or grouping")]
+    OverBudget,
     /// The database failed.
     #[error("internal error")]
     Database(#[from] sqlx::Error),
@@ -36,7 +42,14 @@ impl IntoResponse for AnalyticsError {
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", false),
             Self::IdentityUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", true),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN", false),
-            Self::Validation(_) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED", false),
+            Self::Validation(_) | Self::Query(_) => {
+                (StatusCode::BAD_REQUEST, "VALIDATION_FAILED", false)
+            }
+            Self::OverBudget => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "QUERY_TOO_EXPENSIVE",
+                false,
+            ),
             Self::Database(error) => {
                 tracing::error!(%error, "a database call failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL", true)

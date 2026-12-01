@@ -36,6 +36,11 @@ created on first start. The API forwards `/analytics` to it.
 | `MAGENTOS_NATS_URL` | unset | The control plane's bus; unset, nothing is ingested |
 | `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | Its JetStream stream |
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
+| `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
+
+The service's PostgreSQL role creates the `magentos_analytics_reader` role on
+its first start, which takes `CREATEROLE`; without it, an administrator
+creates that role (`NOLOGIN`) and grants it to the service's role first.
 
 ## Ingestion
 
@@ -115,6 +120,85 @@ random one, and the names and text its own events carried are dropped.
 Counts and durations stay true and its facts still group together, but
 nothing leads back to it. A rebuild does not undo an erasure.
 
+## Queries
+
+Callers ask for metrics by name, grouped and filtered by dimensions, over a
+time range; they never write SQL.
+
+```json
+POST /analytics/v1/query
+{
+  "metrics": ["attempt.success_rate", "attempt.duration_p50"],
+  "group_by": ["repository"],
+  "filters": [{"dimension": "harness", "op": "in", "values": ["claude-code", "codex"]}],
+  "time": {"from": "2026-11-01T00:00:00Z", "to": "2026-12-01T00:00:00Z", "grain": "day"},
+  "limit": 1000
+}
+```
+
+The answer is a table: `columns` (`time` when a grain is given, then the
+dimensions, then the metrics with their unit), `rows`, `truncated` when rows
+past the limit were left out, and `freshness`. A metric with no facts in a
+bucket is `null`.
+
+### Budgets
+
+Every query has a budget, so no caller can slow the service for the others:
+at most 10 metrics, 3 dimensions to group by, 20 filters, 10,000 rows, and
+2,000 time buckets; it runs read-only and is cancelled after 5 seconds
+(`422 QUERY_TOO_EXPENSIVE`).
+
+### Scope, twice
+
+An agent reads its own project; the operator and administrators read every
+project. The compiler adds the caller's project to every query, and
+PostgreSQL's row-level security enforces it again: queries run as the
+`magentos_analytics_reader` role, which reads only the query views, and the
+policies of `migrations/analytics/0003_query_access.sql` hide other
+projects' rows. A test runs a query compiled for the whole deployment under
+one project's scope, to prove the second guard holds on its own.
+
+## Metrics
+
+| Metric | Unit | Measures |
+|---|---|---|
+| `change.throughput` | count | Changes integrated |
+| `change.lead_time_p50`, `_p90` | seconds | From a task's creation to the integration of its change |
+| `change.integration_time_p50` | seconds | From a change's proposal to its end |
+| `task.time_to_claim_p50` | seconds | From a task's creation to its first claim |
+| `attempt.started` | count | Claims |
+| `attempt.ended` | count | Attempts ended; by `outcome`, how |
+| `attempt.duration_p50`, `_p90` | seconds | From a claim to the end of its attempt |
+| `attempt.success_rate` | ratio | Ended attempts whose change was integrated |
+
+Attempts are cut by `project`, `repository`, `agent`, `harness`, `model`,
+`outcome`, and `trust`; changes by the same with `status` for `outcome`.
+
+### Defining a metric
+
+A metric is TOML (`src/semantic/metrics.toml` holds the built-in ones); a
+deployment adds or replaces some with files in
+`MAGENTOS_ANALYTICS_METRICS_DIR`:
+
+```toml
+[[metrics]]
+name = "attempt.expired"
+description = "Attempts whose lease lapsed."
+unit = "count"
+source = "attempts"          # attempts or changes
+time = "ended_at"            # a time column of the source
+kind = "simple"              # simple, ratio, or percentile
+aggregate = "count"          # count, sum, avg, min, max; all but count take a column
+filters = [{ dimension = "outcome", op = "eq", values = ["expired"] }]
+```
+
+A `ratio` counts the facts that also pass its `numerator` filters, over all
+of them; a `percentile` takes a `column` and a `percentile` between 0 and 1.
+Definitions name only the sources' declared columns and dimensions, checked
+when they load. `cargo test` writes the SQL each built-in metric compiles to
+in `crates/analytics/magentos-analytics/tests/golden/`, and CI fails when it
+differs from what is committed, so a change to generated SQL is reviewed.
+
 ## Who reads what
 
 Callers present the identity service's access tokens, or a credential it
@@ -127,6 +211,8 @@ projects are theirs.
 | `GET /analytics/healthz` | `204` while the process runs |
 | `GET /analytics/readyz` | `204` while the database answers |
 | `GET /analytics/v1/freshness` | `as_of` and `lag_seconds` of the newest event applied |
+| `GET /analytics/v1/metrics` | Every metric a query may name, with its unit and dimensions |
+| `POST /analytics/v1/query` | Metrics by dimensions over time (below) |
 
 ## Database
 

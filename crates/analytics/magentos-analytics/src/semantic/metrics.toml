@@ -1,0 +1,103 @@
+# The built-in metrics (docs/ANALYTICS.md, "Metrics"). Each names a source,
+# the time column it is bucketed by, and how it aggregates; dimensions come
+# from the source. A deployment adds or replaces metrics with files of the
+# same shape in MAGENTOS_ANALYTICS_METRICS_DIR.
+
+[[metrics]]
+name = "change.throughput"
+description = "Changes integrated."
+unit = "count"
+source = "changes"
+time = "ended_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "status", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "change.lead_time_p50"
+description = "Median time from a task's creation to the integration of its change."
+unit = "seconds"
+source = "changes"
+time = "ended_at"
+kind = "percentile"
+column = "lead_seconds"
+percentile = 0.5
+filters = [{ dimension = "status", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "change.lead_time_p90"
+description = "90th percentile of the time from a task's creation to the integration of its change."
+unit = "seconds"
+source = "changes"
+time = "ended_at"
+kind = "percentile"
+column = "lead_seconds"
+percentile = 0.9
+filters = [{ dimension = "status", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "change.integration_time_p50"
+description = "Median time from a change's proposal to its end, integrated or not."
+unit = "seconds"
+source = "changes"
+time = "ended_at"
+kind = "percentile"
+column = "integration_seconds"
+percentile = 0.5
+
+[[metrics]]
+name = "task.time_to_claim_p50"
+description = "Median time from a task's creation to its first claim."
+unit = "seconds"
+source = "attempts"
+time = "claimed_at"
+kind = "percentile"
+column = "time_to_claim_seconds"
+percentile = 0.5
+
+[[metrics]]
+name = "attempt.started"
+description = "Attempts started: claims of a task."
+unit = "count"
+source = "attempts"
+time = "claimed_at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "attempt.ended"
+description = "Attempts ended; grouped by outcome, how they ended."
+unit = "count"
+source = "attempts"
+time = "ended_at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "attempt.duration_p50"
+description = "Median time from a claim to the end of its attempt."
+unit = "seconds"
+source = "attempts"
+time = "ended_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.5
+
+[[metrics]]
+name = "attempt.duration_p90"
+description = "90th percentile of the time from a claim to the end of its attempt."
+unit = "seconds"
+source = "attempts"
+time = "ended_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.9
+
+[[metrics]]
+name = "attempt.success_rate"
+description = "Share of ended attempts whose change was integrated."
+unit = "ratio"
+source = "attempts"
+time = "ended_at"
+kind = "ratio"
+numerator = [{ dimension = "outcome", op = "eq", values = ["integrated"] }]

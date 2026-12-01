@@ -10,6 +10,7 @@ pub mod auth;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod engine;
 mod error;
 pub mod freshness;
 pub mod pipeline;
@@ -17,6 +18,7 @@ pub mod projection;
 pub mod projections;
 mod routes;
 pub mod runtime;
+pub mod semantic;
 pub mod sources;
 
 use std::sync::Arc;
@@ -57,6 +59,9 @@ pub enum RunError {
     /// A projection could not be rebuilt.
     #[error("projections: {0}")]
     Projection(#[from] projection::ProjectionError),
+    /// A metric definition is refused.
+    #[error("metrics: {0}")]
+    Metrics(#[from] semantic::DefinitionError),
     /// The HTTP server failed.
     #[error("server: {0}")]
     Io(#[from] std::io::Error),
@@ -103,11 +108,12 @@ pub async fn run(
         &settings.identity_url,
         &settings.identity_issuer,
     )?);
-    let app = router(AppState {
-        pool,
-        authenticator,
-    })
-    .layer(TraceLayer::new_for_http());
+    let catalog = match &settings.metrics_dir {
+        Some(directory) => semantic::Catalog::with_directory(directory)?,
+        None => semantic::Catalog::built_in(),
+    };
+    let app = router(AppState::new(pool, authenticator).with_catalog(catalog))
+        .layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
     tracing::info!(bind_address = %settings.bind_address, "Magentos analytics service listening");
     axum::serve(listener, app)

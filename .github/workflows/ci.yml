@@ -107,6 +107,14 @@ jobs:
             echo "::error::docs/events drifted from the Rust contracts; run cargo test and commit it"
             exit 1
           }
+      # And the SQL each built-in analytics metric compiles to.
+      - name: Analytics SQL is up to date
+        run: |
+          git add --intent-to-add crates/analytics/magentos-analytics/tests/golden
+          git diff --exit-code -- crates/analytics/magentos-analytics/tests/golden || {
+            echo "::error::the SQL of the built-in metrics changed; run cargo test, review it, and commit it"
+            exit 1
+          }
 
   web:
     name: Web console

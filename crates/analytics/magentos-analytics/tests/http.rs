@@ -36,10 +36,7 @@ async fn call(app: &Router, path: &str, token: Option<&str>) -> (StatusCode, Val
 #[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
 async fn administrators_and_agents_read_and_members_do_not(pool: PgPool) {
     let issuer = TestIssuer::new();
-    let app = router(AppState {
-        pool,
-        authenticator: issuer.authenticator(),
-    });
+    let app = router(AppState::new(pool, issuer.authenticator()));
     let path = "/analytics/v1/freshness";
 
     for token in [
@@ -61,10 +58,7 @@ async fn administrators_and_agents_read_and_members_do_not(pool: PgPool) {
 
 #[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
 async fn health_needs_no_token(pool: PgPool) {
-    let app = router(AppState {
-        pool,
-        authenticator: TestIssuer::new().authenticator(),
-    });
+    let app = router(AppState::new(pool, TestIssuer::new().authenticator()));
 
     assert_eq!(
         call(&app, "/analytics/healthz", None).await.0,

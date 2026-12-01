@@ -1,6 +1,6 @@
 //! Settings, read only from the environment at startup.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, path::PathBuf};
 
 use thiserror::Error;
 use url::Url;
@@ -17,6 +17,8 @@ pub const IDENTITY_URL_VARIABLE: &str = "MAGENTOS_IDENTITY_URL";
 pub const IDENTITY_ISSUER_VARIABLE: &str = "MAGENTOS_IDENTITY_ISSUER";
 /// Variable holding the NATS URL of the control plane's events.
 pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
+/// A directory of TOML files that add or replace metrics.
+pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
 pub const EVENT_STREAM_VARIABLE: &str = "MAGENTOS_EVENT_STREAM";
 /// Variable holding the name of the service's durable consumer.
@@ -52,6 +54,8 @@ pub struct AnalyticsSettings {
     pub identity_issuer: String,
     /// The bus, when `MAGENTOS_NATS_URL` turns ingestion on.
     pub events: Option<EventSettings>,
+    /// Where a deployment's own metric definitions are, if anywhere.
+    pub metrics_dir: Option<PathBuf>,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -110,6 +114,7 @@ impl AnalyticsSettings {
             identity_url,
             identity_issuer,
             events,
+            metrics_dir: read(METRICS_DIR_VARIABLE).map(PathBuf::from),
         })
     }
 }

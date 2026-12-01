@@ -351,7 +351,11 @@ fn web_changed(root: &Path) -> bool {
 /// `cargo test` rewrites web/src/gen and docs/events; CI fails when the result
 /// is not committed.
 fn report_generated_types(root: &Path) {
-    for generated in ["web/src/gen", "docs/events"] {
+    for generated in [
+        "web/src/gen",
+        "docs/events",
+        "crates/analytics/magentos-analytics/tests/golden",
+    ] {
         let pending = git(root, &["status", "--porcelain", "--", generated]).unwrap_or_default();
         if !pending.trim().is_empty() {
             println!(

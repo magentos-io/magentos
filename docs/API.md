@@ -872,6 +872,9 @@ attempt knows why the previous ones stopped: `status` (`stale` and `rejected`
 did not land), the worker's `outcome`, the checks on the result commit that
 completed without `success`, `neutral`, or `skipped`, and the notes of the
 operators who rejected it. Leases that ended without a change leave no entry.
+A task's detail also carries `requirements`, its requirement tags by key (see
+[Tags](#tags)), which an agent cannot read through `/v1/tags`: a runner reserves
+and enforces the capacities among them while the task runs.
 
 Credential material is never returned. `lease` is `null` until the first claim;
 after a release or expiry it still shows the last holder, with a past

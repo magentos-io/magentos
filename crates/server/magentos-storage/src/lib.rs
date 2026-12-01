@@ -1853,6 +1853,17 @@ impl Store {
         .ok_or(StorageError::TaskNotFound)?;
         let mut detail = TaskDetailResponse::try_from(row)?;
         detail.history = tasks::task_history(&self.pool, task_id).await?;
+        detail.requirements = sqlx::query_as::<_, (String, String)>(
+            "SELECT key, value FROM resource_tags
+             WHERE task_id = $1
+               AND (starts_with(key, 'io.magentos.task.requires.')
+                    OR starts_with(key, 'requires.'))",
+        )
+        .bind(task_id.0)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
         Ok(detail)
     }
 
@@ -3318,6 +3329,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             lease,
             external_link,
             history: Vec::new(),
+            requirements: std::collections::BTreeMap::new(),
         })
     }
 }

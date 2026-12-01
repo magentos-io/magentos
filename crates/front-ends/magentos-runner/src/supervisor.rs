@@ -16,7 +16,7 @@ use tokio::{
 
 use crate::{
     agents::AgentCredentials,
-    config::{Config, ConfigError},
+    config::{Config, ConfigError, ExecutorKind},
     events::{EventSink, SessionEvent},
     git::{GitCredential, GitRepo, Worktree},
     harness::is_installed,
@@ -92,6 +92,15 @@ pub fn preflight(settings: &Settings) -> Vec<String> {
         }
     }
     problems
+}
+
+/// What keeps the executor from running: for the Docker executor, Docker
+/// and the image.
+pub async fn executor_preflight(settings: &Settings) -> Vec<String> {
+    match settings.config.runner.executor.kind {
+        ExecutorKind::Host => Vec::new(),
+        ExecutorKind::Docker => crate::executor::preflight(&settings.config.runner.executor).await,
+    }
 }
 
 /// Runs one session per agent until each retires, and says why each did.

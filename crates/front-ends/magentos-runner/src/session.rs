@@ -8,6 +8,7 @@
 //! released, or with a lease that lapses on its own.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     future::Future,
     path::{Path, PathBuf},
@@ -21,8 +22,9 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AttemptPhase, ClaimedTask, NextTaskRequest, NextTaskResponse, ProposeChangeRequest,
-    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest, NextTaskResponse,
+    ProposeChangeRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    TaskDetailResponse, TaskId, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -35,9 +37,10 @@ use crate::{
     activity::{ActivityProbe, Sample},
     agents::AgentCredentials,
     checks::run_checks,
-    config::{Config, ConfigError, GitTransport, HarnessConfig, KeepWorktree},
+    config::{Config, ConfigError, ExecutorKind, GitTransport, HarnessConfig, KeepWorktree},
     events::{Event, EventSink, SessionEvent},
-    git::{GitCredential, GitRepo, Worktree, same_repository},
+    executor::{Container, Mounts},
+    git::{GitCredential, GitRepo, Worktree, git, same_repository},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     process::Process,
@@ -409,7 +412,29 @@ impl Session {
                     Ok(Err(message)) => Finish::release(message),
                     Ok(Ok(secrets)) => {
                         self.warn_overridden(&secrets);
-                        self.develop(&mut keeper, &task, &worktree, &secrets).await
+                        let started = keeper
+                            .guard(self.container(&task, &worktree), Watch::busy())
+                            .await;
+                        match started {
+                            Err(interrupt) => Finish::from(interrupt),
+                            Ok(Err(message)) => Finish::release(message),
+                            Ok(Ok(container)) => {
+                                let finish = self
+                                    .develop(
+                                        &mut keeper,
+                                        &task,
+                                        &worktree,
+                                        &secrets,
+                                        container.as_ref(),
+                                    )
+                                    .await;
+                                if let Some(container) = &container {
+                                    let timeout = self.shared.config.runner.executor.stop_timeout.0;
+                                    container.stop(timeout.as_secs()).await;
+                                }
+                                finish
+                            }
+                        }
                     }
                 };
                 (Some(worktree), finish)
@@ -539,6 +564,40 @@ impl Session {
         }
     }
 
+    /// The task's container with the Docker executor, limited to the
+    /// capacity the task reserves; `None` on the host.
+    async fn container(
+        &self,
+        task: &Task,
+        worktree: &Worktree,
+    ) -> Result<Option<Container>, String> {
+        let config = &self.shared.config.runner.executor;
+        if config.kind == ExecutorKind::Host {
+            return Ok(None);
+        }
+        let git_dir = git(
+            &worktree.path,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        let mounts = Mounts {
+            worktree: worktree.path.clone(),
+            git_dir: PathBuf::from(git_dir.trim()),
+            run_dir: task.run_dir.clone(),
+        };
+        let slug = task.worktree.file_name().map_or_else(
+            || task.id.0.to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let reserved = reservation(&task.detail.requirements);
+        let container = Container::start(config, &slug, &mounts, &reserved).await?;
+        self.emit(SessionEvent::ContainerStarted {
+            name: container.name().to_owned(),
+        });
+        Ok(Some(container))
+    }
+
     /// Runs the harness, then the checks, once more per fix round while the
     /// checks fail.
     async fn develop(
@@ -547,6 +606,7 @@ impl Session {
         task: &Task,
         worktree: &Worktree,
         secrets: &TaskSecrets,
+        container: Option<&Container>,
     ) -> Finish {
         let config = &self.shared.config;
         let checks = config.checks.as_slice();
@@ -580,6 +640,10 @@ impl Session {
                     log: task.run_dir.join("harness.log"),
                 },
             );
+            let spec = match container {
+                Some(container) => container.wrap(spec),
+                None => spec,
+            };
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
             let started_at = Utc::now();
@@ -637,7 +701,7 @@ impl Session {
                     async {
                         let _permit = gate.acquire().await;
                         checks_started = Some(Utc::now());
-                        run_checks(checks, &worktree.path, &log, secrets).await
+                        run_checks(checks, &worktree.path, &log, secrets, container).await
                     },
                     Watch::busy(),
                 )
@@ -1198,4 +1262,19 @@ impl Keeper {
 /// `wait` give or take a fifth, so sessions started together drift apart.
 fn jitter(wait: Duration) -> Duration {
     wait.mul_f64(rand::thread_rng().gen_range(0.8..1.2))
+}
+
+/// The capacity a task with `requirements` reserves while it runs.
+fn reservation(requirements: &BTreeMap<String, String>) -> BTreeMap<String, Quantity> {
+    let mut reserved: BTreeMap<String, Quantity> = BTreeMap::new();
+    for (key, value) in requirements {
+        let Some(capability) = CapabilityKey::required_by(key) else {
+            continue;
+        };
+        if let Ok(Constraint::Reserve(quantity)) = Constraint::parse(capability.kind, value) {
+            let total = reserved.entry(capability.name).or_default();
+            *total = total.saturating_add(quantity);
+        }
+    }
+    reserved
 }

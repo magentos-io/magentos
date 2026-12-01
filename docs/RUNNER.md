@@ -183,6 +183,13 @@ commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
 telemetry = true                    # report phases, checks, and tokens to analytics
 
+[runner.executor]
+kind = "host"                       # host | docker
+# image = "ghcr.io/acme/dev:1"      # required with kind = "docker"
+# network = "none"                  # Docker's default network when absent
+# mounts = ["/opt/cache:/opt/cache:ro"]
+stop_timeout = "10s"
+
 [lease]
 heartbeat = "15s"
 idle_timeout = "10m"
@@ -250,6 +257,38 @@ configuration loads. The built-in template is
 | `check_failure` | the failed check's output in a fix round, or nothing |
 
 A template without `{{check_failure}}` gets the failure appended in fix rounds.
+
+## Docker executor
+
+With `[runner.executor] kind = "docker"`, each task runs in a container of
+`image`, started when its worktree and secrets are ready and removed before
+the runner publishes:
+
+- The container mounts the worktree, the repository's Git directory (commits
+  go there), and the task's run directory (its prompt, read-only), each at its
+  own path, plus `mounts`. It runs as the runner's user, on `network` when set.
+  The image's entrypoint is replaced by `sleep`: the image needs `sleep`, `sh`
+  for shell checks, and what the harness and the checks run, Git included.
+- **The capacity the task reserves becomes the container's limits**:
+  `io.magentos.task.requires.capacity.memory` becomes `--memory`, `cpu`
+  becomes `--cpus`, and `gpu` becomes `--gpus` (rounded up). The reservation
+  the server counted on the [runner host](#runner-host) is what the kernel
+  enforces.
+- The harness and the checks run through `docker exec`. Their variables, the
+  task's secrets among them, reach the `docker` command's environment and are
+  passed by name: no value is written to a command line or a file.
+- Git, the agent's token, and the API stay on the host: the runner fetches,
+  pushes, and proposes outside the container.
+- `magentos run --check` checks that Docker answers and that the image is on
+  the host (`docker pull` it first).
+- The container is stopped with `stop_timeout` (10 s) once the harness and the
+  checks are done, or when the task is given back. A check that timed out
+  stops its `docker exec`; what it started inside lasts until then.
+
+The container isolates the task from the host and from the other tasks, not
+from the repository: it can write the shared Git directory, as a harness on the
+host can. `MAGENTOS_TEST_DOCKER_IMAGE=magentos-shell:latest cargo test -p
+magentos-runner` also runs a task in a container.
 
 ## Files
 

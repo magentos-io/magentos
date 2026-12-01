@@ -16,6 +16,7 @@ pub mod cache;
 pub mod checks;
 pub mod config;
 pub mod events;
+pub mod executor;
 pub mod git;
 pub mod harness;
 pub mod host;

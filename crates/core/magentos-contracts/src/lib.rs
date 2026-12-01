@@ -990,6 +990,12 @@ pub struct TaskDetailResponse {
     /// did not land stopped: what a new attempt should not repeat.
     #[serde(default)]
     pub history: Vec<TaskAttemptResponse>,
+    /// What the task requires of the agent that takes it: its tags
+    /// `io.magentos.task.requires.*` (and the former `requires.*`), by key.
+    /// The capacities among them are what a runner reserves, and enforces,
+    /// while the task runs.
+    #[serde(default)]
+    pub requirements: std::collections::BTreeMap<String, String>,
 }
 
 /// Filters for listing tasks.

@@ -592,6 +592,17 @@ async fn typed_requirements_are_met_by_the_host_and_agent_tags(pool: PgPool) {
     )
     .await;
     assert_eq!(next(&store, bare, "bare-2").await, Some(team));
+
+    let detail = store.get_task(gpu, None).await.unwrap();
+    assert_eq!(
+        detail.requirements,
+        [(
+            "io.magentos.task.requires.hardware.gpu".to_owned(),
+            "in:nvidia-l4|nvidia-a100".to_owned()
+        )]
+        .into(),
+        "the detail carries the requirements, and no other tag"
+    );
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]

@@ -698,6 +698,7 @@ mod tests {
                 lease: listed.lease,
                 external_link: None,
                 history: Vec::new(),
+                requirements: Default::default(),
             })),
         );
         app.store.seed(

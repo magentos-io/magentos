@@ -42,6 +42,13 @@ external_link: TaskExternalLinkResponse | null,
  */
 history: Array<TaskAttemptResponse>, 
 /**
+ * What the task requires of the agent that takes it: its tags
+ * `io.magentos.task.requires.*` (and the former `requires.*`), by key.
+ * The capacities among them are what a runner reserves, and enforces,
+ * while the task runs.
+ */
+requirements: { [key in string]: string }, 
+/**
  * Stable task identifier.
  */
 id: TaskId, 

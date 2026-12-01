@@ -115,7 +115,12 @@ impl AgentCredentials {
 
     /// Reads every agent file of the working copy at `root`, by name.
     pub fn read_all(root: &Path) -> Result<Vec<Self>, AgentFileError> {
-        let dir = root.join(AGENTS_DIR);
+        Self::read_dir(&root.join(AGENTS_DIR))
+    }
+
+    /// Reads every agent file (`*.env`) of `dir`, by name.
+    pub fn read_dir(dir: &Path) -> Result<Vec<Self>, AgentFileError> {
+        let dir = dir.to_path_buf();
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

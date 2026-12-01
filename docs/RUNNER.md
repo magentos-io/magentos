@@ -73,6 +73,29 @@ termination signal, stops the harnesses and gives their tasks back. Three
 times exits at once; the leases then lapse on their own at `expires_at`, and
 the next run cleans up the worktrees.
 
+## Without a working copy
+
+`magentos run --repository <id>` needs no checkout. It keeps a bare clone of
+the repository in `~/.cache/magentos/runner/<id>.git` (or `--cache-dir`),
+fetched through the [Git proxy](GIT_PROXY.md) with an agent's token, and runs
+each task in a worktree of it, as above. No Git host credential is needed.
+
+```bash
+magentos run --repository <id> --agents-dir ~/agents/acme-app --agents 3
+```
+
+- The agents' credentials files come from `--agents-dir`, `.magentos/agents`
+  of `--dir` by default; `magentos agents enroll` writes them.
+- `.magentos.toml` and its prompt template file are read from the
+  repository's **default branch**, fetched again at each start, never from a
+  task branch, which a harness could write. `--config` uses a local file
+  instead. Without either, the defaults apply.
+- Fetches and pushes always go through the proxy (`git = "proxy"`), each
+  session with its own agent's token; `runner.remote` is not used.
+- The cache holds the worktrees and the sessions' records under its
+  `.magentos/`, and survives between runs, so later starts fetch only what is
+  new.
+
 ## Leases
 
 The runner asks for the project's lease length (`max_lease_seconds`, 300 s by

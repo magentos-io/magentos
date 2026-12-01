@@ -10,23 +10,23 @@ use magentos_contracts::{
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
     DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, GroupId, GroupResponse, InterventionReportQuery,
+    DeviceAuthorizationResponse, Freshness, GroupId, GroupResponse, InterventionReportQuery,
     InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
     ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
     ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
-    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MoveGroupRequest, MoveProjectRequest,
-    MoveReport, MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse,
-    PollDeviceAuthorizationRequest, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
-    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
-    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
-    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, UserId,
+    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
+    MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
+    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest,
+    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
+    RenameRequest, RenewTaskRequest, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
+    RequeueTaskRequest, ResourceKind, ResourceTreeResponse, ReviewChangeRequest, SecretName,
+    SecretResponse, SecretScope, SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
+    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
+    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -248,6 +248,33 @@ impl ApiClient {
     pub(crate) fn identity_route(&self, path: &str) -> Url {
         self.endpoint(&format!("identity/{API_VERSION}/{path}"))
             .expect("relative identity paths always join")
+    }
+
+    /// Resolves a path of the analytics service, which the API forwards.
+    pub(crate) fn analytics_route(&self, path: &str) -> Url {
+        self.endpoint(&format!("analytics/{API_VERSION}/{path}"))
+            .expect("relative analytics paths always join")
+    }
+
+    /// `GET /analytics/v1/metrics`: every metric a query may name, at the
+    /// analytics service through the API.
+    pub async fn analytics_metrics(&self) -> Result<MetricCatalog, ApiError> {
+        self.send(self.http.get(self.analytics_route("metrics")))
+            .await
+    }
+
+    /// `POST /analytics/v1/query`: metrics by dimensions over time, limited
+    /// to the projects the token may read. It changes nothing, so it takes
+    /// no idempotency key.
+    pub async fn analytics_query(&self, query: &MetricQuery) -> Result<MetricResult, ApiError> {
+        self.send(self.http.post(self.analytics_route("query")).json(query))
+            .await
+    }
+
+    /// `GET /analytics/v1/freshness`: how current the analytics are.
+    pub async fn analytics_freshness(&self) -> Result<Freshness, ApiError> {
+        self.send(self.http.get(self.analytics_route("freshness")))
+            .await
     }
 
     /// `GET /v1/me`: who the token belongs to and what it may do.

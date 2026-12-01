@@ -5,13 +5,14 @@
 #![allow(dead_code, reason = "each test crate uses part of the shared fixture")]
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use magentos_analytics::Pipeline;
+use magentos_analytics::{Pipeline, projections};
 use magentos_contracts::{
     AgentId, ChangeId, EventEnvelope, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED,
     TASK_LEASE_EXPIRED, TaskChangeEnded, TaskChangeProposed, TaskClaimed, TaskId, TaskLeaseExpired,
     Trust,
 };
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 pub struct Ids {
@@ -198,4 +199,23 @@ pub async fn apply(pipeline: &Pipeline, events: &[EventEnvelope]) {
             .await
             .unwrap();
     }
+}
+
+/// Two projects, each with one task's life: a lapsed attempt, then an
+/// integrated one.
+pub async fn two_projects(pool: &PgPool) -> (Ids, Ids) {
+    let pipeline = Pipeline::new(pool.clone(), projections());
+    let (first, second) = (Ids::new(), Ids::new());
+    for ids in [&first, &second] {
+        let events: Vec<_> = lifecycle(ids)
+            .into_iter()
+            .map(|mut event| {
+                // Distinct ids per project: both lifecycles number from 1.
+                event.id = format!("{}-{}", ids.project, event.id);
+                event
+            })
+            .collect();
+        apply(&pipeline, &events).await;
+    }
+    (first, second)
 }

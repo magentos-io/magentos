@@ -25,7 +25,8 @@ other service works without it ([ADR 0001](adr/0001-analytics-is-a-separate-serv
 ## Running it
 
 `docker compose up analytics` starts it on port 8086, with its database
-created on first start. The API forwards `/analytics` to it.
+created on first start. The API forwards `/analytics` to it when
+`MAGENTOS_ANALYTICS_URL` names it, as compose does (docs/API.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -37,6 +38,7 @@ created on first start. The API forwards `/analytics` to it.
 | `MAGENTOS_EVENT_STREAM` | `MAGENTOS_EVENTS` | Its JetStream stream |
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
 | `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
+| `MAGENTOS_ANALYTICS_ROLLUP_SECONDS` | `10` | Seconds between two refreshes of the rollups |
 
 The service's PostgreSQL role creates the `magentos_analytics_reader` role on
 its first start, which takes `CREATEROLE`; without it, an administrator
@@ -172,9 +174,11 @@ one project's scope, to prove the second guard holds on its own.
 | `attempt.ended` | count | Attempts ended; by `outcome`, how |
 | `attempt.duration_p50`, `_p90` | seconds | From a claim to the end of its attempt |
 | `attempt.success_rate` | ratio | Ended attempts whose change was integrated |
+| `task.queue_depth_max`, `_avg` | count | Tasks waiting for a claim at the end of each hour, blocked ones included: the most, or the average, over a bucket |
 
 Attempts are cut by `project`, `repository`, `agent`, `harness`, `model`,
-`outcome`, and `trust`; changes by the same with `status` for `outcome`.
+`outcome`, and `trust`; changes by the same with `status` for `outcome`; the
+queue by `project` and `repository`.
 
 ### Defining a metric
 
@@ -196,10 +200,57 @@ filters = [{ dimension = "outcome", op = "eq", values = ["expired"] }]
 
 A `ratio` counts the facts that also pass its `numerator` filters, over all
 of them; a `percentile` takes a `column` and a `percentile` between 0 and 1.
+A `gauge` is a level sampled every hour, such as the queue: at each sample it
+sums its `column` across what the query does not group by, then aggregates
+the samples of a bucket by `over_time` (`avg`, `min`, or `max`).
 Definitions name only the sources' declared columns and dimensions, checked
 when they load. `cargo test` writes the SQL each built-in metric compiles to
 in `crates/analytics/magentos-analytics/tests/golden/`, and CI fails when it
 differs from what is committed, so a change to generated SQL is reviewed.
+
+## From the command line
+
+`magentos analytics` asks through the API, with the CLI's credential:
+
+```bash
+magentos analytics metrics                       # what a query may name
+magentos analytics query attempt.success_rate attempt.duration_p50 \
+  --by repository --grain day --since 30d --table
+magentos analytics query attempt.ended --by outcome \
+  --filter harness=claude-code,codex --filter outcome!=released
+magentos analytics freshness
+```
+
+The range ends on the next full hour unless `--to` says otherwise, and starts
+`--since` before it (`24h`, `7d`, `4w`; `7d` by default) or at `--from`, so
+default queries read the hourly rollups. Without `--table`, the answer is the
+service's JSON. `magentos_client::ApiClient` offers the same calls:
+`analytics_metrics`, `analytics_query`, and `analytics_freshness`.
+
+## Rollups
+
+Hourly rollups hold, per hour and per combination of dimensions, how many
+attempts or changes there were, and the sum, count, least, and greatest of
+each duration. Counts, sums, averages, extremes, and ratios add up from them
+exactly at any grain, so a query whose range starts and ends on the hour
+reads them instead of every fact; percentiles always read facts.
+
+A fact that changes marks its hours dirty, and the service recomputes dirty
+hours every `MAGENTOS_ANALYTICS_ROLLUP_SECONDS`. Until then, a query reads
+those hours from facts and the others from rollups, in one statement: an
+answer is as current as the facts, rolled up or not. Tests compare every
+rollable metric both ways, before, during, and after a refresh, and after a
+rebuild, which marks every rolled-up hour dirty.
+
+The queue is an hourly series of its own: the tasks waiting for a claim at
+the end of each hour, per repository, from the first hour a task waited.
+A task waits from its creation, the release or lapse of an attempt, or a
+requeue, until its next claim or its deletion. A claim recorded late
+recomputes the hours it changes at the next refresh.
+
+A repository moved to another project keeps its earlier hours under the old
+project in the rollups until a rebuild (`magentos-analytics rebuild
+attempts`).
 
 ## Who reads what
 

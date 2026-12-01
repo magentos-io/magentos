@@ -561,3 +561,57 @@ async fn enrolling_creates_an_agent_and_issues_a_token_under_their_keys() {
     assert_eq!(created.id, agent);
     assert_eq!(token.token.as_deref(), Some("mag_abcd_secret"));
 }
+
+#[tokio::test]
+async fn an_analytics_query_goes_through_the_api_and_reads_its_table() {
+    let server = MockServer::start().await;
+    let query: magentos_contracts::MetricQuery = serde_json::from_value(json!({
+        "metrics": ["attempt.success_rate"],
+        "group_by": ["repository"],
+        "time": {"from": "2026-11-01T00:00:00Z", "to": "2026-11-08T00:00:00Z", "grain": "day"},
+    }))
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/analytics/v1/query"))
+        .and(header("authorization", format!("Bearer {TOKEN}")))
+        .and(body_json(&query))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "columns": [
+                {"name": "time", "kind": "time"},
+                {"name": "repository", "kind": "dimension"},
+                {"name": "attempt.success_rate", "kind": "metric", "unit": "ratio"},
+            ],
+            "rows": [["2026-11-01T00:00:00Z", "api", 0.5]],
+            "truncated": false,
+            "freshness": {"as_of": "2026-11-08T00:00:00Z", "lag_seconds": 0.2},
+        })))
+        .mount(&server)
+        .await;
+
+    let result = client(&server.uri()).analytics_query(&query).await.unwrap();
+
+    assert_eq!(
+        result.rows,
+        [[json!("2026-11-01T00:00:00Z"), json!("api"), json!(0.5)]]
+    );
+    assert_eq!(result.freshness.lag_seconds, Some(0.2));
+}
+
+#[tokio::test]
+async fn a_deployment_without_analytics_says_so() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/analytics/v1/metrics"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "code": "ANALYTICS_DISABLED",
+            "message": "this deployment runs no analytics service",
+            "retryable": false,
+        })))
+        .mount(&server)
+        .await;
+
+    let error = client(&server.uri()).analytics_metrics().await.unwrap_err();
+
+    assert_eq!(error.code, "ANALYTICS_DISABLED");
+    assert!(!error.retryable);
+}

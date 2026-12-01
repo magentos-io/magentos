@@ -63,6 +63,9 @@ services:
       # /identity to it, so clients reach it through this origin.
       MAGENTOS_IDENTITY_URL: http://identity:8085
       MAGENTOS_IDENTITY_ISSUER: ${MAGENTOS_PUBLIC_URL:-http://127.0.0.1:8080}/identity
+      # The analytics service (docs/ANALYTICS.md), reached at /analytics.
+      # Unset, those routes answer ANALYTICS_DISABLED.
+      MAGENTOS_ANALYTICS_URL: http://analytics:8086
       # Browser origins, such as a web console, allowed to call the API.
       MAGENTOS_CORS_ALLOWED_ORIGINS: ${MAGENTOS_CORS_ALLOWED_ORIGINS:-}
       # GitHub OAuth apps: the command line and terminal console (with the

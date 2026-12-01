@@ -50,7 +50,8 @@ impl Projection for Attempts {
     }
 
     fn version(&self) -> i32 {
-        1
+        // 2: records requeues, for the queue.
+        2
     }
 
     fn reads(&self, event_type: &str) -> bool {
@@ -124,7 +125,10 @@ impl Projection for Attempts {
                 end(
                     transaction,
                     lease,
-                    Outcome::Released,
+                    Ending {
+                        outcome: Outcome::Released,
+                        requeued: false,
+                    },
                     event.time,
                     event.time,
                 )
@@ -136,7 +140,10 @@ impl Projection for Attempts {
                 end(
                     transaction,
                     lease,
-                    Outcome::Expired,
+                    Ending {
+                        outcome: Outcome::Expired,
+                        requeued: false,
+                    },
                     expired.expired_at,
                     event.time,
                 )
@@ -153,29 +160,49 @@ impl Projection for Attempts {
                     Some(epoch) => Lease::Epoch(ended.task_id.0, epoch),
                     None => Lease::Change(ended.change_id.0),
                 };
-                end(transaction, lease, outcome, event.time, event.time).await?;
+                end(
+                    transaction,
+                    lease,
+                    Ending {
+                        outcome,
+                        requeued: false,
+                    },
+                    event.time,
+                    event.time,
+                )
+                .await?;
             }
             _ => {
                 let requeued: TaskRequeued = payload(event)?;
-                // An operator's requeue starts no attempt and ends none.
-                if let RequeueCause::Change {
-                    change_id,
-                    lease_epoch,
-                    ..
-                } = requeued.cause
-                {
-                    let lease = match lease_epoch {
-                        Some(epoch) => Lease::Epoch(requeued.task_id.0, epoch),
-                        None => Lease::Change(change_id.0),
-                    };
-                    end(
-                        transaction,
-                        lease,
-                        Outcome::NotIntegrated,
-                        event.time,
-                        event.time,
-                    )
-                    .await?;
+                match requeued.cause {
+                    // The change ended and the task waits for a claim again.
+                    RequeueCause::Change {
+                        change_id,
+                        lease_epoch,
+                        ..
+                    } => {
+                        let lease = match lease_epoch {
+                            Some(epoch) => Lease::Epoch(requeued.task_id.0, epoch),
+                            None => Lease::Change(change_id.0),
+                        };
+                        let ending = Ending {
+                            outcome: Outcome::NotIntegrated,
+                            requeued: true,
+                        };
+                        end(transaction, lease, ending, event.time, event.time).await?;
+                    }
+                    // An operator's requeue ends no attempt; the task waits
+                    // from then on.
+                    RequeueCause::Operator { .. } => {
+                        sqlx::query(
+                            "INSERT INTO fact_task_requeue (task_id, requeued_at) VALUES ($1, $2)
+                             ON CONFLICT DO NOTHING",
+                        )
+                        .bind(requeued.task_id.0)
+                        .bind(event.time)
+                        .execute(&mut **transaction)
+                        .await?;
+                    }
                 }
             }
         }
@@ -183,29 +210,37 @@ impl Projection for Attempts {
     }
 
     async fn reset(&self, transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query("TRUNCATE fact_attempt")
+        sqlx::query("TRUNCATE fact_attempt, fact_task_requeue")
             .execute(&mut **transaction)
             .await
             .map(|_| ())
     }
 }
 
+/// How an attempt ended, and whether its task went back to the queue.
+#[derive(Clone, Copy)]
+struct Ending {
+    outcome: Outcome,
+    requeued: bool,
+}
+
 /// Records how an attempt ended, unless an ending recorded earlier counts.
 async fn end(
     transaction: &mut Transaction<'_, Postgres>,
     lease: Lease,
-    outcome: Outcome,
+    ending: Ending,
     ended_at: DateTime<Utc>,
     recorded_at: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     match lease {
         // The first ending counts: a later one leaves it as it is.
         Lease::Epoch(task_id, epoch) => sqlx::query(
-            "INSERT INTO fact_attempt (task_id, lease_epoch, ended_at, outcome, outcome_event_at)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO fact_attempt
+                 (task_id, lease_epoch, ended_at, outcome, requeued, outcome_event_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (task_id, lease_epoch) DO UPDATE
              SET ended_at = EXCLUDED.ended_at, outcome = EXCLUDED.outcome,
-                 outcome_event_at = EXCLUDED.outcome_event_at
+                 requeued = EXCLUDED.requeued, outcome_event_at = EXCLUDED.outcome_event_at
              WHERE fact_attempt.outcome_event_at IS NULL
                 OR fact_attempt.outcome_event_at > EXCLUDED.outcome_event_at",
         )
@@ -216,13 +251,14 @@ async fn end(
         // their lease need.
         Lease::Change(change_id) => sqlx::query(
             "UPDATE fact_attempt
-             SET ended_at = $2, outcome = $3, outcome_event_at = $4
-             WHERE change_id = $1 AND (outcome_event_at IS NULL OR outcome_event_at > $4)",
+             SET ended_at = $2, outcome = $3, requeued = $4, outcome_event_at = $5
+             WHERE change_id = $1 AND (outcome_event_at IS NULL OR outcome_event_at > $5)",
         )
         .bind(change_id),
     }
     .bind(ended_at)
-    .bind(outcome.as_str())
+    .bind(ending.outcome.as_str())
+    .bind(ending.requeued)
     .bind(recorded_at)
     .execute(&mut **transaction)
     .await

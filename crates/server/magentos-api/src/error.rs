@@ -47,6 +47,12 @@ pub(crate) enum ApiError {
     /// The deployment has no secret store, so it offers no secrets.
     #[error("this deployment has no secret store; see docs/SECRETS.md")]
     SecretsDisabled,
+    /// The deployment runs no analytics service.
+    #[error("this deployment runs no analytics service; see docs/ANALYTICS.md")]
+    AnalyticsDisabled,
+    /// The analytics service could not be reached.
+    #[error("the analytics service is unavailable")]
+    AnalyticsUnavailable,
     /// The vault holding secret values failed.
     #[error(transparent)]
     SecretStore(#[from] SecretStoreError),
@@ -91,6 +97,11 @@ impl IntoResponse for ApiError {
                 | ProviderError::Network(_) => (StatusCode::BAD_GATEWAY, "PROVIDER_ERROR"),
             },
             Self::SecretsDisabled => (StatusCode::NOT_FOUND, "SECRETS_DISABLED"),
+            Self::AnalyticsDisabled => (StatusCode::NOT_FOUND, "ANALYTICS_DISABLED"),
+            Self::AnalyticsUnavailable => {
+                retry_after = Some(1);
+                (StatusCode::SERVICE_UNAVAILABLE, "ANALYTICS_UNAVAILABLE")
+            }
             Self::SecretStore(SecretStoreError::Unavailable(_)) => {
                 retry_after = Some(1);
                 (StatusCode::SERVICE_UNAVAILABLE, "SECRET_STORE_UNAVAILABLE")

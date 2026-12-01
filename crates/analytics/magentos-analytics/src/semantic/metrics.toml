@@ -101,3 +101,23 @@ source = "attempts"
 time = "ended_at"
 kind = "ratio"
 numerator = [{ dimension = "outcome", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "task.queue_depth_max"
+description = "Most tasks waiting for a claim at the end of an hour, blocked ones included."
+unit = "count"
+source = "queue"
+time = "bucket"
+kind = "gauge"
+column = "waiting"
+over_time = "max"
+
+[[metrics]]
+name = "task.queue_depth_avg"
+description = "Tasks waiting for a claim at the end of an hour, on average, blocked ones included."
+unit = "count"
+source = "queue"
+time = "bucket"
+kind = "gauge"
+column = "waiting"
+over_time = "avg"

@@ -3,4 +3,4 @@
 /**
  * How a metric aggregates its facts.
  */
-export type MetricKind = "simple" | "ratio" | "percentile";
+export type MetricKind = "simple" | "ratio" | "percentile" | "gauge";

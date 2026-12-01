@@ -27,6 +27,9 @@ pub(crate) struct AppState {
     /// Calls the identity service for `/identity`, following no redirect: a
     /// sign-in's redirects are the browser's to follow.
     pub(crate) identity_http: reqwest::Client,
+    /// Where `/analytics` is forwarded, when the deployment runs the
+    /// analytics service.
+    pub(crate) analytics_url: Option<Url>,
     pub(crate) change_feed: ChangeFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
@@ -114,7 +117,8 @@ impl AppState {
             http: reqwest::Client::new(),
             authenticator,
             identity_url: None,
-            identity_http: crate::identity_proxy::client(),
+            identity_http: crate::proxy::client(),
+            analytics_url: None,
             git_mirrors: None,
             shell_enabled: false,
             secrets: None,
@@ -139,6 +143,12 @@ impl AppState {
     /// the browser console reach it through the API's origin.
     pub(crate) fn with_identity_proxy(mut self, url: Url) -> Self {
         self.identity_url = Some(url);
+        self
+    }
+
+    /// Forwards `/analytics` to the analytics service at `url`.
+    pub(crate) fn with_analytics_proxy(mut self, url: Url) -> Self {
+        self.analytics_url = Some(url);
         self
     }
 

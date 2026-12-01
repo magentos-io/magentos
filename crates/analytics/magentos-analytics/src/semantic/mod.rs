@@ -5,5 +5,5 @@ pub mod compile;
 pub mod definition;
 pub mod sources;
 
-pub use compile::{Bind, Compiled, QueryError, compile};
+pub use compile::{Bind, Compiled, QueryError, Rollups, compile, compile_with};
 pub use definition::{Catalog, DefinitionError, MetricDefinition};

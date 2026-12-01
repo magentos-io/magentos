@@ -16,6 +16,10 @@ pub struct Source {
     pub dimensions: &'static [(&'static str, &'static str)],
     /// The columns a metric may aggregate, all numbers.
     pub measures: &'static [&'static str],
+    /// Its hourly rollup, with a row per time column, hour, and combination
+    /// of dimensions: `facts`, then `<measure>_sum`, `_count`, `_min`, and
+    /// `_max` per measure.
+    pub rollup: Option<&'static str>,
 }
 
 impl Source {
@@ -38,7 +42,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 2] = [
+pub const SOURCES: [Source; 3] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -53,6 +57,7 @@ pub const SOURCES: [Source; 2] = [
             ("trust", "trust"),
         ],
         measures: &["duration_seconds", "time_to_claim_seconds"],
+        rollup: Some("rollup_attempts_hour"),
     },
     Source {
         name: "changes",
@@ -68,6 +73,16 @@ pub const SOURCES: [Source; 2] = [
             ("trust", "trust"),
         ],
         measures: &["integration_seconds", "lead_seconds"],
+        rollup: Some("rollup_changes_hour"),
+    },
+    // Tasks waiting at the end of each hour: itself a rollup.
+    Source {
+        name: "queue",
+        view: "rollup_queue_hour",
+        times: &["bucket"],
+        dimensions: &[COMMON[0], COMMON[1]],
+        measures: &["waiting"],
+        rollup: None,
     },
 ];
 

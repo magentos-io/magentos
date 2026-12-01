@@ -17,7 +17,7 @@ use crate::projection::{Projection, ProjectionError};
 pub struct Erasure;
 
 /// Every column of the derived tables that holds a resource identifier.
-const IDENTIFIERS: [(&str, &str); 34] = [
+const IDENTIFIERS: [(&str, &str); 35] = [
     ("fact_attempt", "task_id"),
     ("fact_attempt", "project_id"),
     ("fact_attempt", "repository_id"),
@@ -42,6 +42,7 @@ const IDENTIFIERS: [(&str, &str); 34] = [
     ("fact_usage", "agent_id"),
     ("fact_point", "agent_id"),
     ("fact_point", "project_id"),
+    ("bi_grants", "project_id"),
     ("rollup_attempts_hour", "project_id"),
     ("rollup_attempts_hour", "repository_id"),
     ("rollup_attempts_hour", "agent_id"),

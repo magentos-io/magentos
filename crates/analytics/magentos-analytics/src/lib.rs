@@ -8,6 +8,7 @@
 
 pub mod alerts;
 pub mod auth;
+pub mod bi;
 pub mod config;
 pub mod contract;
 pub mod db;

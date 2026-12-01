@@ -482,6 +482,34 @@ warehouses and notebooks:
   who decide who reads it. A round writes at most 50 partitions per dataset,
   so a long history is caught up over several hours.
 
+## BI access
+
+BI tools read the facts directly through the `bi` schema: `bi.attempts`,
+`changes`, `phases`, `checks`, `usage`, `points`, `projects`,
+`repositories`, and `agents`. Row-level security limits them as it limits
+the service's queries, by grant:
+
+```bash
+# A login of your own, then the projects it reads (or none: every project)
+psql -c "CREATE ROLE metabase LOGIN PASSWORD '...'"
+magentos-analytics bi grant metabase <project-id>
+magentos-analytics bi grant auditors              # every project
+magentos-analytics bi list
+magentos-analytics bi revoke metabase <project-id>
+```
+
+- A grant records the role and project in `bi_grants`, with the change
+  log, and makes the role a member of `magentos_analytics_bi`, which may
+  read the views; revoking a role's last grant takes the membership back.
+- A login reads the projects granted to any role it is a member of.
+  Superusers, roles that bypass row-level security, and the service's own
+  roles are refused: no grant would limit them.
+- The settings the service's reader states its caller's scope with
+  (`magentos.scope`, `magentos.project_id`) count only for that reader, so
+  a BI login that sets them itself gains nothing.
+- The `bi` views follow the query views: a column added there appears in
+  `bi` after the next migration recreates the view.
+
 ## From the command line
 
 `magentos analytics` asks through the API, with the CLI's credential:

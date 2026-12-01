@@ -217,6 +217,27 @@ async fn the_catalog_lists_every_metric(pool: PgPool) {
 #[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
 async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
     let (first, _) = two_projects(&pool).await;
+    // Points too, timed when the export is received.
+    let point = magentos_contracts::ReportedPoint {
+        name: "claude_code.token.usage".to_owned(),
+        unit: "tokens".to_owned(),
+        kind: magentos_contracts::PointKind::Sum,
+        at: at(30),
+        value: 1000.0,
+        count: None,
+        service: None,
+        attributes: std::collections::BTreeMap::new(),
+    };
+    let points = magentos_analytics::otlp::envelope(
+        first.agent,
+        ProjectId(first.project),
+        vec![point],
+        at(30),
+    );
+    magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+        .apply(points, magentos_contracts::Trust::Reported)
+        .await
+        .unwrap();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();
@@ -228,7 +249,17 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
     for metric in catalog.describe().metrics {
         let query = MetricQuery {
             metrics: vec![metric.name.clone()],
-            group_by: vec![AnalyticsName::new("repository").unwrap()],
+            // By repository, or by agent where facts have no repository.
+            group_by: vec![
+                AnalyticsName::new(
+                    if metric.dimensions.iter().any(|d| d.as_str() == "repository") {
+                        "repository"
+                    } else {
+                        "agent"
+                    },
+                )
+                .unwrap(),
+            ],
             filters: Vec::new(),
             time: TimeRange {
                 from: at(0),

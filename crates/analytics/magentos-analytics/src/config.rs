@@ -20,6 +20,17 @@ pub const NATS_URL_VARIABLE: &str = "MAGENTOS_NATS_URL";
 /// Seconds between two refreshes of the rollups.
 pub const ROLLUP_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_ROLLUP_SECONDS";
 const DEFAULT_ROLLUP_SECONDS: u64 = 10;
+/// How often alert rules are evaluated and estimates published, in seconds.
+pub const EVALUATE_SECONDS_VARIABLE: &str = "MAGENTOS_ANALYTICS_EVALUATE_SECONDS";
+const DEFAULT_EVALUATE_SECONDS: u64 = 60;
+/// How many days OpenTelemetry points are kept.
+pub const POINT_RETENTION_DAYS_VARIABLE: &str = "MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS";
+const DEFAULT_POINT_RETENTION_DAYS: u64 = 30;
+/// Where daily exports go: `s3://bucket/prefix` or `file:///path`.
+pub const EXPORT_URL_VARIABLE: &str = "MAGENTOS_ANALYTICS_EXPORT_URL";
+/// How many hours after a day ends it is exported.
+pub const EXPORT_DELAY_HOURS_VARIABLE: &str = "MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS";
+const DEFAULT_EXPORT_DELAY_HOURS: u64 = 2;
 /// A directory of TOML files that add or replace metrics.
 pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
@@ -61,6 +72,12 @@ pub struct AnalyticsSettings {
     pub metrics_dir: Option<PathBuf>,
     /// How often the rollups are refreshed.
     pub rollup_interval: Duration,
+    /// How often alert rules are evaluated and estimates published.
+    pub evaluate_interval: Duration,
+    /// How long OpenTelemetry points, and their raw events, are kept.
+    pub point_retention: Duration,
+    /// Daily exports, when `MAGENTOS_ANALYTICS_EXPORT_URL` turns them on.
+    pub exports: Option<crate::exports::ExportSettings>,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -107,17 +124,58 @@ impl AnalyticsSettings {
             })?;
         let identity_issuer = read(IDENTITY_ISSUER_VARIABLE)
             .unwrap_or_else(|| format!("{}/identity", identity_url.as_str().trim_end_matches('/')));
-        let rollup_interval = match read(ROLLUP_SECONDS_VARIABLE) {
-            None => Duration::from_secs(DEFAULT_ROLLUP_SECONDS),
+        let seconds = |variable: &'static str, default: u64| match read(variable) {
+            None => Ok(Duration::from_secs(default)),
             Some(value) => value
                 .parse::<u64>()
                 .ok()
                 .filter(|seconds| *seconds > 0)
                 .map(Duration::from_secs)
                 .ok_or(ConfigError::Invalid(
-                    ROLLUP_SECONDS_VARIABLE,
+                    variable,
                     "expected a whole number of seconds above zero",
+                )),
+        };
+        let rollup_interval = seconds(ROLLUP_SECONDS_VARIABLE, DEFAULT_ROLLUP_SECONDS)?;
+        let evaluate_interval = seconds(EVALUATE_SECONDS_VARIABLE, DEFAULT_EVALUATE_SECONDS)?;
+        let point_retention = match read(POINT_RETENTION_DAYS_VARIABLE) {
+            None => DEFAULT_POINT_RETENTION_DAYS,
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|days| (1..=3650).contains(days))
+                .ok_or(ConfigError::Invalid(
+                    POINT_RETENTION_DAYS_VARIABLE,
+                    "expected a whole number of days, 1 to 3650",
                 ))?,
+        };
+        let point_retention = Duration::from_secs(point_retention * 24 * 60 * 60);
+        let exports = match read(EXPORT_URL_VARIABLE) {
+            None => None,
+            Some(value) => {
+                let url = Url::parse(&value)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "s3" | "file"))
+                    .ok_or(ConfigError::Invalid(
+                        EXPORT_URL_VARIABLE,
+                        "expected an s3:// or file:// URL",
+                    ))?;
+                let hours = match read(EXPORT_DELAY_HOURS_VARIABLE) {
+                    None => DEFAULT_EXPORT_DELAY_HOURS,
+                    Some(value) => value
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|hours| *hours <= 24 * 7)
+                        .ok_or(ConfigError::Invalid(
+                            EXPORT_DELAY_HOURS_VARIABLE,
+                            "expected a whole number of hours, 0 to 168",
+                        ))?,
+                };
+                Some(crate::exports::ExportSettings {
+                    url,
+                    delay: Duration::from_secs(hours * 60 * 60),
+                })
+            }
         };
         let events = read(NATS_URL_VARIABLE).map(|url| EventSettings {
             url,
@@ -133,6 +191,9 @@ impl AnalyticsSettings {
             events,
             metrics_dir: read(METRICS_DIR_VARIABLE).map(PathBuf::from),
             rollup_interval,
+            evaluate_interval,
+            point_retention,
+            exports,
         })
     }
 }

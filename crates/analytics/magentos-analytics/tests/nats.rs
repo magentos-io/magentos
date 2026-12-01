@@ -231,3 +231,45 @@ async fn an_event_the_database_refuses_is_delivered_again(pool: PgPool) {
     .await;
     assert_eq!(dead, 0, "a database failure is retried, not set aside");
 }
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn the_outbox_reaches_the_stream_once(pool: PgPool) {
+    let Some((_, bus)) = bus().await else {
+        return;
+    };
+    common::two_projects(&pool).await;
+    assert_eq!(
+        magentos_analytics::estimates::publish_updates(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        magentos_analytics::outbox::publish_batch(&pool, &bus)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        magentos_analytics::outbox::publish_batch(&pool, &bus)
+            .await
+            .unwrap(),
+        0,
+        "what was published is marked"
+    );
+
+    let project: Uuid =
+        sqlx::query_scalar("SELECT aggregate_id FROM outbox ORDER BY position DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let stream = bus.get_stream(STREAM).await.unwrap();
+    let message = stream
+        .get_last_raw_message_by_subject(magentos_contracts::ESTIMATES_UPDATED)
+        .await
+        .unwrap();
+    let event: EventEnvelope = serde_json::from_slice(&message.payload).unwrap();
+    assert_eq!(event.source, magentos_contracts::ANALYTICS_EVENT_SOURCE);
+    assert_eq!(event.aggregateid, project);
+    assert_eq!(event.data["project_id"], serde_json::json!(project));
+}

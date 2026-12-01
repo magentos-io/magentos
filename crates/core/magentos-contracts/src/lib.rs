@@ -1227,12 +1227,21 @@ pub enum ValidationError {
     /// A time range ends before it starts.
     #[error("time.from must be before time.to")]
     InvalidTimeRange,
+    /// An OpenTelemetry export carries too many points.
+    #[error("an export may carry at most {} points", crate::MAX_EXPORT_POINTS)]
+    TooManyPoints,
     /// A report carries no event, or too many.
     #[error("events must hold 1 to {} reports", crate::MAX_REPORTED_EVENTS)]
     InvalidReportCount,
     /// A reported span ends before it starts.
     #[error("a report's ended_at must not be before its started_at")]
     InvalidReportWindow,
+    /// An alert rule's window is out of range.
+    #[error("window_minutes must be 5 to {}", crate::MAX_ALERT_WINDOW_MINUTES)]
+    InvalidAlertWindow,
+    /// An alert rule's condition cannot hold.
+    #[error("{0}")]
+    InvalidAlertCondition(&'static str),
     /// A price names no model, or one too long.
     #[error("a price's model must be 1 to {} characters", crate::MAX_REPORTED_NAME)]
     InvalidPriceModel,

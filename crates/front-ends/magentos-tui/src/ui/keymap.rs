@@ -158,6 +158,13 @@ pub const NORMAL: &[Binding] = &[
         "connections to GitHub",
         Everywhere,
     ),
+    key(
+        Char('A'),
+        Action::Show(View::Analytics),
+        "A",
+        "metrics and alerts",
+        Everywhere,
+    ),
     key(Char('R'), Action::Release, "R", "release the lease", Tasks),
     key(
         Char('w'),

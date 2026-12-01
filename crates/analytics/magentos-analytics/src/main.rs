@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use magentos_analytics::{
-    AnalyticsSettings, Pipeline, connect, projections, run, runtime, sources,
+    AnalyticsSettings, Pipeline, bi, connect, projections, run, runtime, sources,
 };
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
@@ -27,8 +27,12 @@ async fn main() -> ExitCode {
         [] => {}
         [command] if command == "backfill" => return backfill(&settings).await,
         [command, name] if command == "rebuild" => return rebuild(&settings, name).await,
+        [command, rest @ ..] if command == "bi" => return bi_access(&settings, rest).await,
         _ => {
-            tracing::error!("usage: magentos-analytics [backfill | rebuild <projection>]");
+            tracing::error!(
+                "usage: magentos-analytics [backfill | rebuild <projection> | \
+                 bi grant|revoke <role> [<project>] | bi list]"
+            );
             return ExitCode::FAILURE;
         }
     }
@@ -108,6 +112,64 @@ async fn rebuild(settings: &AnalyticsSettings, name: &str) -> ExitCode {
         }
         Err(error) => {
             tracing::error!("rebuilding {name} failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Grants, revokes, or lists BI access to the `bi` schema, then exits.
+async fn bi_access(settings: &AnalyticsSettings, arguments: &[String]) -> ExitCode {
+    let project = |argument: Option<&String>| match argument {
+        None => Ok(None),
+        Some(value) => uuid::Uuid::parse_str(value).map(Some),
+    };
+    let pool = match connect(&settings.database_url).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            tracing::error!("opening the analytics database failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = match arguments {
+        [command] if command == "list" => {
+            bi::list(&pool)
+                .await
+                .map_err(bi::BiError::from)
+                .map(|grants| {
+                    for grant in grants {
+                        let project = grant
+                            .project_id
+                            .map_or("every project".to_owned(), |id| id.to_string());
+                        println!("{}\t{project}", grant.role_name);
+                    }
+                })
+        }
+        [command, role, rest @ ..]
+            if rest.len() <= 1 && (command == "grant" || command == "revoke") =>
+        {
+            let Ok(project) = project(rest.first()) else {
+                tracing::error!("a project is a UUID");
+                return ExitCode::FAILURE;
+            };
+            if command == "grant" {
+                bi::grant(&pool, role, project, None).await
+            } else {
+                bi::revoke(&pool, role, project, None).await.map(|revoked| {
+                    tracing::info!(revoked, "revoked BI access of {role}");
+                })
+            }
+        }
+        _ => {
+            tracing::error!(
+                "usage: magentos-analytics bi grant|revoke <role> [<project>] | bi list"
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("{error}");
             ExitCode::FAILURE
         }
     }

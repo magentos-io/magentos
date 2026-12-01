@@ -6,7 +6,7 @@
 //! compiles it against the metric definitions it knows, within the caller's
 //! organisation or project only.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -34,6 +34,7 @@ const MAX_NAME_LENGTH: usize = 128;
 /// and `_`, joined by `.`, such as `attempt.success_rate` or `repository`.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AnalyticsName(String);
 
@@ -237,6 +238,7 @@ pub struct MetricResult {
 /// How current an answer is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Freshness {
     /// Time of the newest event applied.
     pub as_of: Option<DateTime<Utc>>,
@@ -290,6 +292,7 @@ pub struct MetricCatalog {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum Trust {
     /// The control plane witnessed it: decisions may rely on it.
     Observed,
@@ -711,10 +714,266 @@ pub struct DefinedMetric {
     pub defined_at: DateTime<Utc>,
 }
 
+/// The analytics service's events, as CloudEvents `source`.
+pub const ANALYTICS_EVENT_SOURCE: &str = "/io.magentos/analytics";
+/// An alert rule's condition started to hold.
+pub const ALERT_FIRED: &str = "io.magentos.analytics.alert.fired.v1";
+/// An alert rule's condition stopped holding.
+pub const ALERT_RESOLVED: &str = "io.magentos.analytics.alert.resolved.v1";
+/// A service level objective burns its error budget too fast.
+pub const SLO_BREACHED: &str = "io.magentos.analytics.slo.breached.v1";
+/// A project's estimates were computed again from newer facts.
+pub const ESTIMATES_UPDATED: &str = "io.magentos.analytics.estimates.updated.v1";
+
+/// Longest window an alert rule reads: 30 days.
+pub const MAX_ALERT_WINDOW_MINUTES: u32 = 30 * 24 * 60;
+
+/// When an alert fires.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AlertCondition {
+    /// The metric over the window goes above `above`, or below `below`.
+    Threshold {
+        /// The metric.
+        metric: AnalyticsName,
+        /// Fires above this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        above: Option<f64>,
+        /// Fires below this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        below: Option<f64>,
+    },
+    /// A service level objective: the share of good facts, a ratio metric,
+    /// should stay at or above `objective`. Fires when the error budget
+    /// burns at `factor` times the sustainable rate, over the window and
+    /// over its last twelfth both, so a spike that is over does not fire.
+    BurnRate {
+        /// The ratio metric of good facts, such as `attempt.success_rate`.
+        metric: AnalyticsName,
+        /// The objective, such as 0.95.
+        objective: f64,
+        /// How many times the sustainable rate, such as 14.4.
+        factor: f64,
+    },
+    /// The metric over the window moves by `change`, relative, from its value
+    /// over the `baseline_days` before the window: 0.5 fires on a rise of
+    /// half or more, -0.5 on a fall of half or more.
+    Baseline {
+        /// The metric.
+        metric: AnalyticsName,
+        /// How many days before the window the baseline reads.
+        baseline_days: u32,
+        /// The relative change that fires.
+        change: f64,
+    },
+}
+
+impl AlertCondition {
+    /// The metric it reads.
+    pub fn metric(&self) -> &AnalyticsName {
+        match self {
+            Self::Threshold { metric, .. }
+            | Self::BurnRate { metric, .. }
+            | Self::Baseline { metric, .. } => metric,
+        }
+    }
+}
+
+/// An alert rule, as `POST /analytics/v1/alerts` takes it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AlertRuleSpec {
+    /// Its name, such as `attempts.failing`.
+    pub name: AnalyticsName,
+    /// What it watches, for people.
+    pub description: String,
+    /// When it fires.
+    pub condition: AlertCondition,
+    /// What a fact passes to count, besides the metric's own filters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
+    /// How far back from now the metric is read, in minutes.
+    pub window_minutes: u32,
+    /// The one project it watches; every project the metric covers without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+}
+
+/// Verifies a rule's shape; the service checks its metric and filters.
+pub fn validate_alert_rule(rule: &AlertRuleSpec) -> Result<(), ValidationError> {
+    if !(5..=MAX_ALERT_WINDOW_MINUTES).contains(&rule.window_minutes) {
+        return Err(ValidationError::InvalidAlertWindow);
+    }
+    let finite = |value: f64| value.is_finite();
+    match &rule.condition {
+        AlertCondition::Threshold { above, below, .. } => {
+            if above.is_none() && below.is_none() {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "a threshold needs above, below, or both",
+                ));
+            }
+            if above.is_some_and(|value| !finite(value))
+                || below.is_some_and(|value| !finite(value))
+            {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "thresholds are numbers",
+                ));
+            }
+        }
+        AlertCondition::BurnRate {
+            objective, factor, ..
+        } => {
+            if !(finite(*objective) && *objective > 0.0 && *objective < 1.0) {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "an objective is between 0 and 1, both excluded",
+                ));
+            }
+            if !(finite(*factor) && *factor > 0.0) {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "a burn factor is above 0",
+                ));
+            }
+            if rule.window_minutes < 60 {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "a burn rate reads a window of an hour or more",
+                ));
+            }
+        }
+        AlertCondition::Baseline {
+            baseline_days,
+            change,
+            ..
+        } => {
+            if !(1..=90).contains(baseline_days) {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "baseline_days is 1 to 90",
+                ));
+            }
+            if !(finite(*change) && *change != 0.0) {
+                return Err(ValidationError::InvalidAlertCondition(
+                    "a change is a number other than 0",
+                ));
+            }
+        }
+    }
+    if rule.filters.len() > MAX_QUERY_FILTERS {
+        return Err(ValidationError::TooManyFilters);
+    }
+    Ok(())
+}
+
+/// Where an alert rule stands.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AlertState {
+    /// Whether its condition holds.
+    pub firing: bool,
+    /// Since when it fires, or last resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<DateTime<Utc>>,
+    /// The metric's value at the last evaluation; none when nothing was
+    /// measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// When it was last evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluated_at: Option<DateTime<Utc>>,
+}
+
+/// A rule at its latest version, and where it stands.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AlertRule {
+    /// The rule.
+    #[serde(flatten)]
+    pub spec: AlertRuleSpec,
+    /// 1 for its first definition, then one more per change.
+    pub version: u32,
+    /// Who defined this version, as a resource name.
+    pub defined_by: String,
+    /// When.
+    pub defined_at: DateTime<Utc>,
+    /// Where it stands.
+    pub state: AlertState,
+}
+
+/// `GET /analytics/v1/alerts`: the rules the caller may see.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AlertList {
+    /// By name.
+    pub rules: Vec<AlertRule>,
+}
+
+/// The payload of [`ALERT_FIRED`] and [`ALERT_RESOLVED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AlertChanged {
+    /// The rule.
+    pub rule: AnalyticsName,
+    /// Its version.
+    pub version: u32,
+    /// The one project it watches, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    /// The metric it reads.
+    pub metric: AnalyticsName,
+    /// The metric's value; none when nothing was measured.
+    pub value: Option<f64>,
+    /// The window read.
+    pub from: DateTime<Utc>,
+    /// Its end.
+    pub to: DateTime<Utc>,
+    /// Why, for people.
+    pub summary: String,
+}
+
+/// The payload of [`SLO_BREACHED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SloBreached {
+    /// The rule.
+    pub rule: AnalyticsName,
+    /// Its version.
+    pub version: u32,
+    /// The one project it watches, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    /// The share of good facts the objective asks for.
+    pub objective: f64,
+    /// The share measured over the window.
+    pub good_ratio: f64,
+    /// How fast the error budget burns, over the window: 1 spends it
+    /// exactly by the window's end.
+    pub burn_rate: f64,
+    /// The same over the window's last twelfth.
+    pub short_burn_rate: f64,
+    /// The window read.
+    pub from: DateTime<Utc>,
+    /// Its end.
+    pub to: DateTime<Utc>,
+}
+
+/// The payload of [`ESTIMATES_UPDATED`]: a project's estimates, computed
+/// again because newer attempts ended.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EstimatesUpdated {
+    /// The project.
+    pub project_id: ProjectId,
+    /// Its estimates that rest on observed facts.
+    pub estimates: Vec<Estimate>,
+}
+
 /// An estimate analytics can give.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum EstimateName {
     /// Seconds from a claim to the end of its attempt: log-normal, from
     /// observed facts.
@@ -731,6 +990,7 @@ pub enum EstimateName {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum EstimateLevel {
     /// One agent's attempts on one repository.
     AgentRepository,
@@ -765,6 +1025,7 @@ pub struct EstimateQuery {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "family", rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum Distribution {
     /// `ln(x)` is normal with mean `mu` and standard deviation `sigma`; the
     /// median is `exp(mu)`.
@@ -797,6 +1058,7 @@ pub enum Distribution {
 /// An estimate and what it rests on.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Estimate {
     /// What it estimates.
     pub name: EstimateName,
@@ -817,6 +1079,68 @@ pub struct Estimate {
     pub freshness: Freshness,
 }
 
+/// OpenTelemetry metric points an agent sent to the OTLP receiver
+/// (`POST /analytics/v1/otlp/v1/metrics`), as one event per export.
+pub const TELEMETRY_POINTS_REPORTED: &str = "io.magentos.telemetry.points_reported.v1";
+/// Most points one export may carry.
+pub const MAX_EXPORT_POINTS: usize = 1_000;
+/// Most attributes kept per point; the rest are dropped.
+pub const MAX_POINT_ATTRIBUTES: usize = 16;
+/// Longest attribute value kept, in characters; longer ones are cut.
+pub const MAX_POINT_ATTRIBUTE_VALUE: usize = 256;
+
+/// What an OpenTelemetry point measures.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    /// A value at a moment.
+    Gauge,
+    /// What was added since the previous point (delta temporality).
+    Sum,
+    /// A delta histogram: `value` is its sum and `count` its count.
+    Histogram,
+}
+
+/// One OpenTelemetry point, as analytics keeps it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportedPoint {
+    /// The instrument's name, such as `claude_code.token.usage`.
+    pub name: String,
+    /// Its unit, as the sender gave it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// What it measures.
+    pub kind: PointKind,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// The value; a histogram's sum.
+    pub value: f64,
+    /// A histogram's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    /// The resource's `service.name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The point's attributes, as text, at most [`MAX_POINT_ATTRIBUTES`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
+}
+
+/// The payload of [`TELEMETRY_POINTS_REPORTED`].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PointsReported {
+    /// The project of the agent that sent them.
+    pub project_id: ProjectId,
+    /// The points.
+    pub points: Vec<ReportedPoint>,
+}
+
 /// The JSON Schema of the `data` of each event a runner reports, by event
 /// type, as `docs/events/` publishes them.
 #[cfg(feature = "schemars")]
@@ -825,6 +1149,22 @@ pub fn reported_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (ATTEMPT_PHASE_REPORTED, schemars::schema_for!(PhaseReported)),
         (ATTEMPT_CHECK_REPORTED, schemars::schema_for!(CheckReported)),
         (ATTEMPT_USAGE_REPORTED, schemars::schema_for!(UsageReported)),
+        (
+            TELEMETRY_POINTS_REPORTED,
+            schemars::schema_for!(PointsReported),
+        ),
+    ]
+}
+
+/// The JSON Schema of the `data` of each event the analytics service
+/// publishes, by event type, as `docs/events/` publishes them.
+#[cfg(feature = "schemars")]
+pub fn analytics_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
+        (ALERT_FIRED, schemars::schema_for!(AlertChanged)),
+        (ALERT_RESOLVED, schemars::schema_for!(AlertChanged)),
+        (SLO_BREACHED, schemars::schema_for!(SloBreached)),
+        (ESTIMATES_UPDATED, schemars::schema_for!(EstimatesUpdated)),
     ]
 }
 
@@ -1009,5 +1349,61 @@ mod tests {
                 Err(ValidationError::InvalidPrice)
             );
         }
+    }
+
+    #[test]
+    fn an_alert_rule_reads_as_documented_and_is_checked() {
+        let rule: AlertRuleSpec = serde_json::from_value(json!({
+            "name": "attempts.slo", "description": "95% of attempts succeed.",
+            "condition": {"kind": "burn_rate", "metric": "attempt.success_rate",
+                          "objective": 0.95, "factor": 14.4},
+            "window_minutes": 60,
+        }))
+        .unwrap();
+        assert_eq!(rule.condition.metric().as_str(), "attempt.success_rate");
+        assert_eq!(validate_alert_rule(&rule), Ok(()));
+
+        let refused = |change: &dyn Fn(&mut AlertRuleSpec)| {
+            let mut rule = rule.clone();
+            change(&mut rule);
+            validate_alert_rule(&rule).is_err()
+        };
+        assert!(refused(&|rule| rule.window_minutes = 4));
+        assert!(refused(
+            &|rule| rule.window_minutes = MAX_ALERT_WINDOW_MINUTES + 1
+        ));
+        assert!(
+            refused(&|rule| rule.window_minutes = 30),
+            "a burn rate reads an hour"
+        );
+        let condition = |condition: AlertCondition| {
+            move |rule: &mut AlertRuleSpec| rule.condition = condition.clone()
+        };
+        let metric = rule.condition.metric().clone();
+        assert!(refused(&condition(AlertCondition::BurnRate {
+            metric: metric.clone(),
+            objective: 1.0,
+            factor: 2.0,
+        })));
+        assert!(refused(&condition(AlertCondition::Threshold {
+            metric: metric.clone(),
+            above: None,
+            below: None,
+        })));
+        assert!(refused(&condition(AlertCondition::Threshold {
+            metric: metric.clone(),
+            above: Some(f64::NAN),
+            below: None,
+        })));
+        assert!(refused(&condition(AlertCondition::Baseline {
+            metric: metric.clone(),
+            baseline_days: 0,
+            change: 0.5,
+        })));
+        assert!(refused(&condition(AlertCondition::Baseline {
+            metric,
+            baseline_days: 7,
+            change: 0.0,
+        })));
     }
 }

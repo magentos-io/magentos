@@ -3,18 +3,18 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse,
-    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
-    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
-    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
-    EstimateQuery, Freshness, GroupId, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, AlertList,
+    AlertRule, AlertRuleSpec, AnalyticsName, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
+    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse, DefineMetricRequest,
+    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
+    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
+    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -282,6 +282,37 @@ impl ApiClient {
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
+    }
+
+    /// `GET /analytics/v1/alerts`: the alert rules the caller may see, and
+    /// where each stands.
+    pub async fn analytics_alerts(&self) -> Result<AlertList, ApiError> {
+        self.send(self.http.get(self.analytics_route("alerts")))
+            .await
+    }
+
+    /// `POST /analytics/v1/alerts`: defines an alert rule, or its next
+    /// version (administrators and the operator). The same rule again
+    /// answers the current version, so it takes no idempotency key.
+    pub async fn analytics_define_alert(
+        &self,
+        rule: &AlertRuleSpec,
+    ) -> Result<AlertRule, ApiError> {
+        self.send(self.http.post(self.analytics_route("alerts")).json(rule))
+            .await
+    }
+
+    /// `DELETE /analytics/v1/alerts/{name}`: removes an alert rule and
+    /// answers it as it was (administrators and the operator).
+    pub async fn analytics_remove_alert(
+        &self,
+        name: &AnalyticsName,
+    ) -> Result<AlertRule, ApiError> {
+        self.send(
+            self.http
+                .delete(self.analytics_route(&format!("alerts/{name}"))),
+        )
+        .await
     }
 
     /// `POST /analytics/v1/metrics`: defines a metric, or its next version

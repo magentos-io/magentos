@@ -2,13 +2,14 @@
 
 use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
-    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
-    ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse, DeadLetterResponse,
-    InterventionReportQuery, InterventionReportResponse, ListChangesQuery, ListDependenciesQuery,
-    ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse, MoveReport, ProjectId,
-    ProjectOwner, ProjectResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
-    ResourceKind, ResourceTreeResponse, TagResponse, TaskDetailResponse, TaskId, TaskListItem,
-    TrackerIssue, TrackerState,
+    AgentId, AgentResponse, AgentTokenResponse, AlertList, AnalyticsName, ChangeDiffResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse,
+    DeadLetterResponse, Filter, FilterOp, InterventionReportQuery, InterventionReportResponse,
+    ListChangesQuery, ListDependenciesQuery, ListDependenciesResponse, ListTrackerIssuesQuery,
+    MeResponse, MetricQuery, MetricResult, MoveReport, ProjectId, ProjectOwner, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeResponse,
+    TagResponse, TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange, TrackerIssue,
+    TrackerState,
 };
 use uuid::Uuid;
 
@@ -26,6 +27,15 @@ const HISTORY_PAGE: u32 = 50;
 const LOG_PAGE: u32 = 200;
 /// Open issues read to import from; trackers cap a page at 100.
 const ISSUE_PAGE: u32 = 100;
+/// Days the analytics view reads.
+pub const ANALYTICS_DAYS: i64 = 7;
+/// The metrics the analytics view shows, one column each.
+pub const ANALYTICS_METRICS: [&str; 4] = [
+    "attempt.ended",
+    "attempt.success_rate",
+    "attempt.duration_p50",
+    "usage.cost",
+];
 /// Change states that still wait on someone.
 const OPEN_CHANGE_STATES: [&str; 3] = ["proposed", "validating", "validated"];
 /// Task states in which a task may need the operator: leased ones whose
@@ -89,6 +99,10 @@ pub enum Query {
     Report,
     /// The deliveries the worker gave up on.
     DeadLetters,
+    /// The last days' metrics in scope, by day, from the analytics service.
+    Analytics(Scope),
+    /// The alert rules the operator may see, and where each stands.
+    Alerts,
     /// Where a repository's default ref points on its Git host now.
     Head(RepositoryId),
     /// A repository's head and the open issues of its tracker.
@@ -133,6 +147,8 @@ pub enum Answer {
     Diff(Box<ChangeDiffResponse>),
     Report(Box<InterventionReportResponse>),
     DeadLetters(Vec<DeadLetterResponse>),
+    Analytics(Box<MetricResult>),
+    Alerts(Box<AlertList>),
     Head(Box<RepositoryHeadResponse>),
     Issues(Box<RepositoryIssues>),
     Queues(Vec<RepositoryQueue>),
@@ -197,6 +213,8 @@ impl Query {
             | Self::Diff(_)
             | Self::Report
             | Self::DeadLetters
+            | Self::Analytics(_)
+            | Self::Alerts
             | Self::Head(_)
             | Self::Issues(_)
             | Self::Queues(_)
@@ -321,6 +339,10 @@ impl Query {
                     .await?,
             )),
             Self::DeadLetters => Answer::DeadLetters(api.list_dead_letters().await?.dead_letters),
+            Self::Analytics(scope) => Answer::Analytics(Box::new(
+                api.analytics_query(&analytics_query(scope)).await?,
+            )),
+            Self::Alerts => Answer::Alerts(Box::new(api.analytics_alerts().await?)),
             Self::Head(id) => Answer::Head(Box::new(api.repository_head(*id).await?)),
             Self::Issues(id) => {
                 let head = api.repository_head(*id).await?;
@@ -384,4 +406,42 @@ async fn pages(
         }
     }
     Ok((tasks, true))
+}
+
+/// The analytics view's query: its metrics by day over the last
+/// [`ANALYTICS_DAYS`] to the next hour, narrowed to the scope.
+pub fn analytics_query(scope: &Scope) -> MetricQuery {
+    use chrono::{Duration, DurationRound, Utc};
+    let to = Utc::now()
+        .duration_trunc(Duration::hours(1))
+        .map_or_else(|_| Utc::now(), |hour| hour + Duration::hours(1));
+    let mut filters = Vec::new();
+    let narrowed = [
+        ("repository", scope.repository.map(|id| id.0)),
+        ("project", scope.project.map(|id| id.0)),
+    ];
+    if let Some((dimension, id)) = narrowed
+        .into_iter()
+        .find_map(|(name, id)| id.map(|id| (name, id)))
+    {
+        filters.push(Filter {
+            dimension: AnalyticsName::new(dimension.to_owned()).expect("a known dimension"),
+            op: FilterOp::Eq,
+            values: vec![id.to_string()],
+        });
+    }
+    MetricQuery {
+        metrics: ANALYTICS_METRICS
+            .iter()
+            .map(|name| AnalyticsName::new((*name).to_owned()).expect("a known metric"))
+            .collect(),
+        group_by: Vec::new(),
+        filters,
+        time: TimeRange {
+            from: to - Duration::days(ANALYTICS_DAYS),
+            to,
+            grain: Some(TimeGrain::Day),
+        },
+        limit: None,
+    }
 }

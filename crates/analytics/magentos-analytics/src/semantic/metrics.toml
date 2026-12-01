@@ -193,3 +193,22 @@ time = "at"
 kind = "simple"
 aggregate = "sum"
 column = "cost_usd"
+
+[[metrics]]
+name = "point.sum"
+description = "Sum of the OpenTelemetry points agents sent, by instrument: filter or group by name."
+unit = "instrument"
+source = "points"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "value"
+
+[[metrics]]
+name = "point.count"
+description = "How many OpenTelemetry points agents sent."
+unit = "count"
+source = "points"
+time = "at"
+kind = "simple"
+aggregate = "count"

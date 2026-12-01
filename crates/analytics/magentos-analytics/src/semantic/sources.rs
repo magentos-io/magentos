@@ -42,7 +42,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 6] = [
+pub const SOURCES: [Source; 7] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -140,6 +140,25 @@ pub const SOURCES: [Source; 6] = [
             "total_tokens",
             "cost_usd",
         ],
+        rollup: None,
+    },
+    // OpenTelemetry points agents sent: `name` is the instrument's.
+    Source {
+        name: "points",
+        view: "points",
+        times: &["at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("name", "name"),
+            ("unit", "unit"),
+            ("kind", "kind"),
+            ("service", "service"),
+            ("trust", "trust"),
+        ],
+        measures: &["value", "count"],
         rollup: None,
     },
 ];

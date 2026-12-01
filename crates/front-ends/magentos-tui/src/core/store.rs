@@ -8,11 +8,11 @@ use std::collections::{HashMap, HashSet};
 
 use magentos_client::ApiError;
 use magentos_contracts::{
-    AgentId, AgentResponse, AgentTokenResponse, ChangeDiffResponse, ChangeId,
+    AgentId, AgentResponse, AgentTokenResponse, AlertList, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogEntry, ChangeResponse, DeadLetterResponse,
-    InterventionReportResponse, ListDependenciesResponse, MeResponse, MoveReport, ProjectResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
-    TagResponse, TaskDetailResponse, TaskId, TaskListItem,
+    InterventionReportResponse, ListDependenciesResponse, MeResponse, MetricResult, MoveReport,
+    ProjectResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind,
+    ResourceTreeNode, TagResponse, TaskDetailResponse, TaskId, TaskListItem,
 };
 use uuid::Uuid;
 
@@ -330,6 +330,22 @@ impl Store {
     pub fn tree(&self, resource: ResourceKind, id: Uuid) -> Option<&ResourceTreeNode> {
         match self.answer_of(&Query::Tree(resource, id))? {
             Answer::Tree(tree) => Some(&tree.root),
+            _ => None,
+        }
+    }
+
+    /// The analytics view's metrics in `scope`, once read.
+    pub fn analytics(&self, scope: Scope) -> Option<&MetricResult> {
+        match self.answer_of(&Query::Analytics(scope))? {
+            Answer::Analytics(result) => Some(result),
+            _ => None,
+        }
+    }
+
+    /// The alert rules, once read.
+    pub fn alerts(&self) -> Option<&AlertList> {
+        match self.answer_of(&Query::Alerts)? {
+            Answer::Alerts(alerts) => Some(alerts),
             _ => None,
         }
     }

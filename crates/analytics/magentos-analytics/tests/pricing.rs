@@ -167,3 +167,18 @@ async fn only_administrators_define_sane_prices(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn installing_the_same_prices_again_logs_nothing(pool: PgPool) {
+    magentos_analytics::pricing::install(&pool).await.unwrap();
+    let logged = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM change_log WHERE table_name = 'prices'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let first = logged().await;
+    assert!(first > 0, "the first installation is logged");
+    magentos_analytics::pricing::install(&pool).await.unwrap();
+    assert_eq!(logged().await, first);
+}

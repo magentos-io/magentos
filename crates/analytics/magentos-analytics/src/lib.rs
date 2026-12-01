@@ -6,7 +6,9 @@
 //! runners' reports. It never reads another service's database, and every
 //! other service works without it.
 
+pub mod alerts;
 pub mod auth;
+pub mod bi;
 pub mod config;
 pub mod contract;
 pub mod db;
@@ -14,8 +16,11 @@ pub mod defined;
 pub mod engine;
 mod error;
 pub mod estimates;
+pub mod exports;
 pub mod freshness;
 pub mod ingest;
+pub mod otlp;
+pub mod outbox;
 pub mod pipeline;
 pub mod pricing;
 pub mod projection;
@@ -115,14 +120,38 @@ pub async fn run(
         settings.rollup_interval,
         shutdown.clone(),
     ));
-    let authenticator = Arc::new(Authenticator::for_identity(
-        &settings.identity_url,
-        &settings.identity_issuer,
-    )?);
+    let publisher = settings
+        .events
+        .clone()
+        .map(|events| tokio::spawn(outbox::publish(pool.clone(), events, shutdown.clone())));
     let catalog = match &settings.metrics_dir {
         Some(directory) => semantic::Catalog::with_directory(directory)?,
         None => semantic::Catalog::built_in(),
     };
+    let pruning = tokio::spawn(otlp::maintain(
+        pool.clone(),
+        settings.point_retention,
+        shutdown.clone(),
+    ));
+    let exporting = match &settings.exports {
+        Some(exports) => match exports::Exporter::new(pool.clone(), exports) {
+            Ok(exporter) => Some(tokio::spawn(exports::maintain(exporter, shutdown.clone()))),
+            Err(error) => {
+                tracing::error!(%error, "exports are off: their location cannot be used");
+                None
+            }
+        },
+        None => None,
+    };
+    let evaluation = tokio::spawn(alerts::maintain(
+        alerts::Evaluator::new(pool.clone(), catalog.clone()),
+        settings.evaluate_interval,
+        shutdown.clone(),
+    ));
+    let authenticator = Arc::new(Authenticator::for_identity(
+        &settings.identity_url,
+        &settings.identity_issuer,
+    )?);
     let app = router(AppState::new(pool, authenticator).with_catalog(catalog))
         .layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
@@ -135,7 +164,15 @@ pub async fn run(
     if let Some(ingestion) = ingestion {
         ingestion.abort();
     }
+    if let Some(publisher) = publisher {
+        publisher.abort();
+    }
     rollups.abort();
+    evaluation.abort();
+    pruning.abort();
+    if let Some(exporting) = exporting {
+        exporting.abort();
+    }
     Ok(())
 }
 

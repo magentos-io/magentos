@@ -33,16 +33,20 @@ const SERVER: [&str; 4] = [
 /// The identity service, which owns its own database, and the library every
 /// other service uses to trust the tokens it issues.
 const IDENTITY: [&str; 2] = ["magentos-auth-token", "magentos-identity"];
+/// The analytics service, which owns its own database and learns from events
+/// (docs/adr/0001).
+const ANALYTICS: [&str; 1] = ["magentos-analytics"];
 const TOOLING: [&str; 1] = ["xtask"];
 
 /// Each layer with the folder, relative to the workspace root, that holds its
 /// crates, each in a folder named after its package, so the tree shows the
 /// layering these tests hold.
-const LAYERS: [(&str, &[&str]); 5] = [
+const LAYERS: [(&str, &[&str]); 6] = [
     ("crates/front-ends", &FRONT_ENDS),
     ("crates/core", &CORE),
     ("crates/server", &SERVER),
     ("crates/identity", &IDENTITY),
+    ("crates/analytics", &ANALYTICS),
     ("", &TOOLING),
 ];
 
@@ -133,7 +137,8 @@ fn every_crate_has_a_layer() {
         unplaced.is_empty(),
         "place {unplaced:?} in a layer of xtask/tests/architecture.rs: \
          a front end (talks to the REST API only), the core (pure contracts and \
-         rules), the server (owns the database), or identity (owns its own)"
+         rules), the server (owns the database), identity or analytics (each \
+         owns its own)"
     );
 }
 
@@ -217,6 +222,7 @@ fn only_the_server_owns_the_database() {
     let workspace = Workspace::load();
     let owners = [
         "magentos-api",
+        "magentos-analytics",
         "magentos-identity",
         "magentos-storage",
         "magentos-worker",
@@ -231,8 +237,8 @@ fn only_the_server_owns_the_database() {
     assert!(
         violations.is_empty(),
         "SQL lives in magentos-storage (the API and the worker only open the \
-         pool and run migrations), or in the identity service for its own \
-         database: {violations:?}"
+         pool and run migrations), or in the identity and analytics services \
+         for their own databases: {violations:?}"
     );
 }
 
@@ -275,6 +281,31 @@ fn the_identity_service_keeps_to_its_own_database() {
         violations.is_empty(),
         "magentos-identity owns the magentos_identity database and learns about \
          the control plane from events only: {violations:?}"
+    );
+}
+
+#[test]
+fn the_analytics_service_keeps_to_its_own_database() {
+    let workspace = Workspace::load();
+    let mut violations = workspace.violations(&ANALYTICS, &SERVER);
+    violations.extend(workspace.violations(&ANALYTICS, &FRONT_ENDS));
+    violations.extend(workspace.violations(&ANALYTICS, &["magentos-identity"]));
+    assert!(
+        violations.is_empty(),
+        "magentos-analytics owns the magentos_analytics database and learns \
+         about the others from events only: {violations:?}"
+    );
+}
+
+#[test]
+fn nothing_depends_on_the_analytics_service() {
+    let workspace = Workspace::load();
+    let all: Vec<&str> = workspace.dependencies.keys().map(String::as_str).collect();
+    let violations = workspace.violations(&all, &["magentos-analytics"]);
+    assert!(
+        violations.is_empty(),
+        "other services reach analytics over HTTP, and work without it: \
+         {violations:?}"
     );
 }
 

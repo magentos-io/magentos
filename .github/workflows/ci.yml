@@ -81,8 +81,14 @@ jobs:
     env:
       # Each test creates and migrates its own temporary database.
       DATABASE_URL: postgres://magentos:magentos@localhost:5432/magentos
+      # The consumer tests of the identity and analytics services run against
+      # it; without it they pass without checking anything.
+      MAGENTOS_TEST_NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@v4
+      # A service container cannot pass `-js`, which JetStream needs.
+      - name: Start NATS with JetStream
+        run: docker run --detach --publish 4222:4222 nats:2.11-alpine -js
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -97,6 +103,22 @@ jobs:
           git add --intent-to-add web/src/gen
           git diff --exit-code -- web/src/gen || {
             echo "::error::web/src/gen drifted from the Rust contracts; run cargo test and commit it"
+            exit 1
+          }
+      # It also rewrites the published schemas of the bus's event payloads.
+      - name: Event schemas are up to date
+        run: |
+          git add --intent-to-add docs/events
+          git diff --exit-code -- docs/events || {
+            echo "::error::docs/events drifted from the Rust contracts; run cargo test and commit it"
+            exit 1
+          }
+      # And the SQL each built-in analytics metric compiles to.
+      - name: Analytics SQL is up to date
+        run: |
+          git add --intent-to-add crates/analytics/magentos-analytics/tests/golden
+          git diff --exit-code -- crates/analytics/magentos-analytics/tests/golden || {
+            echo "::error::the SQL of the built-in metrics changed; run cargo test, review it, and commit it"
             exit 1
           }
 

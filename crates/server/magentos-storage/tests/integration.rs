@@ -9,8 +9,8 @@ mod common;
 
 use magentos_contracts::{
     AgentId, AgentPrincipal, ChangeId, ChangeResponse, ClaimTaskRequest, ProjectId,
-    ProposeChangeRequest, PullRequestResponse, RepositoryId, ReviewChangeRequest, TaskId,
-    UpdateRepositoryRequest, ValidationError,
+    ProposeChangeRequest, PullRequestResponse, RepositoryId, RequeueCause, ReviewChangeRequest,
+    TaskId, TaskRequeued, UpdateRepositoryRequest, ValidationError,
 };
 use magentos_domain::ChangeStatus;
 use magentos_storage::{Ending, ObservedCheck, StorageError, Store};
@@ -357,6 +357,22 @@ async fn a_rejected_change_sends_its_task_back_while_attempts_remain(pool: PgPoo
     assert!(matches!(
         fixture.approve("approve-late").await,
         Err(StorageError::ChangeNotOpen)
+    ));
+    // The requeue names the change and the lease it ends, so the attempt it
+    // closes can be told without reading the change.
+    let requeued: TaskRequeued = serde_json::from_value(
+        sqlx::query_scalar(
+            "SELECT payload FROM events WHERE event_type = 'io.magentos.task.requeued.v1'",
+        )
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        requeued.cause,
+        RequeueCause::Change { lease_epoch: Some(1), ref reason, .. }
+            if reason.as_deref().is_some_and(|reason| reason.ends_with("it deletes the tests"))
     ));
 }
 

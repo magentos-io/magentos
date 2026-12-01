@@ -35,6 +35,17 @@ pub mod capability {
     pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
     /// Read the change log and follow its stream, and the reports made from it.
     pub const LOG_READ: &str = "io.magentos.log.read";
+    /// Read the whole event history, to rebuild what the bus no longer retains.
+    pub const EVENTS_EXPORT: &str = "io.magentos.events.export";
+    /// Query the analytics service's metrics and estimates.
+    pub const ANALYTICS_READ: &str = "io.magentos.analytics.read";
+    /// Define metrics, alerts, and prices in the analytics service.
+    pub const ANALYTICS_DEFINE: &str = "io.magentos.analytics.define";
+    /// Report facts about oneself to the analytics service, such as a runner's
+    /// timings.
+    pub const ANALYTICS_INGEST: &str = "io.magentos.analytics.ingest";
+    /// Export the analytics service's facts.
+    pub const ANALYTICS_EXPORT: &str = "io.magentos.analytics.export";
     /// Send a failed or blocked task back to the queue with more attempts.
     pub const TASK_REQUEUE: &str = "io.magentos.task.requeue";
     /// List the deliveries the worker gave up on, and send them back.

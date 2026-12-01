@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskRequeued",
+  "description": "The task is ready to be claimed again.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "oneOf": [
+    {
+      "description": "An operator gave a finished task more attempts.",
+      "type": "object",
+      "properties": {
+        "actor": {
+          "description": "The user the operator acted as, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UserId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempts": {
+          "description": "Attempts spent so far.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "from": {
+          "description": "The task's status before.",
+          "type": "string"
+        },
+        "max_attempts": {
+          "description": "The new attempt budget.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "requeued_by": {
+          "type": "string",
+          "const": "operator"
+        }
+      },
+      "required": [
+        "requeued_by",
+        "from",
+        "attempts",
+        "max_attempts"
+      ]
+    },
+    {
+      "description": "Its change ended without integration and attempts are left.",
+      "type": "object",
+      "properties": {
+        "change_id": {
+          "description": "The change.",
+          "$ref": "#/$defs/ChangeId"
+        },
+        "lease_epoch": {
+          "description": "The epoch of the lease the change was proposed under; absent from\nevents recorded before it existed.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "reason": {
+          "description": "Why the change was not integrated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requeued_by": {
+          "type": "string",
+          "const": "change"
+        },
+        "status": {
+          "description": "The task's status after the change ended.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requeued_by",
+        "change_id",
+        "status"
+      ]
+    }
+  ],
+  "required": [
+    "task_id"
+  ],
+  "$defs": {
+    "ChangeId": {
+      "description": "Opaque identifier for a ChangeId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "UserId": {
+      "description": "Opaque identifier for a UserId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

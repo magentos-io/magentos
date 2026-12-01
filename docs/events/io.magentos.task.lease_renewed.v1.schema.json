@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskLeaseRenewed",
+  "description": "The holder extended its lease.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The holder.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "expires_at": {
+      "description": "The new expiry.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "lease_epoch": {
+      "description": "The lease's epoch.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "task_id": {
+      "description": "The task.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "agent_id",
+    "lease_epoch",
+    "expires_at"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

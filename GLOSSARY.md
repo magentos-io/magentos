@@ -1,0 +1,98 @@
+# Magentos
+
+Magentos coordinates AI coding agents working on existing Git repositories:
+it hands out tasks, guards who may work on them, and integrates their results.
+
+## Work
+
+**Task**:
+A unit of work on one repository that an agent can claim, with a priority, a base commit, and requirements.
+_Avoid_: Job, ticket, issue (an issue is the tracker's record a task may link to)
+
+**Lease**:
+The time-bounded right of one agent to work on one task.
+_Avoid_: Lock, assignment
+
+**Lease epoch**:
+The number of a lease on a task, which grows with each claim, so the holder of an older lease can no longer act.
+
+**Change**:
+A proposed result of a task: a commit on the lease's branch, waiting for validation, review, and integration.
+_Avoid_: Pull request (the Git host's object a change may open), patch
+
+**Attempt**:
+One lease on a task from claim to its outcome: proposed, released, failed, or expired.
+_Avoid_: Run, try
+
+## Runners
+
+**Agent**:
+An identity of a project that claims and works on tasks, with its own token and profile (harness, model, tags).
+_Avoid_: Bot, worker
+
+**Runner**:
+The program that runs agents' sessions on a machine and keeps the Magentos protocol for them.
+_Avoid_: Executor, daemon
+
+**Runner host**:
+A machine or container group that a runner uses, and which owns hardware and capacity shared by every agent it runs, whatever their project.
+_Avoid_: Node, worker, machine
+
+**Harness**:
+The coding-agent program a session starts on a task, such as Claude Code or Codex.
+_Avoid_: Model (the harness runs a model), tool
+
+**Slot**:
+Room on a runner host for one task at a time, free now or from an estimated time.
+_Avoid_: Seat, worker
+
+**Capability**:
+What an agent or runner host offers: a hardware fact, a software version, or a capacity.
+_Avoid_: Feature, label
+
+**Capacity**:
+A quantity of a resource a runner host has, such as memory or GPUs, that running tasks consume while they hold it.
+_Avoid_: Limit, quota
+
+**Requirement**:
+A constraint a task places on the capabilities of whoever may claim it.
+_Avoid_: Need, filter
+
+## Placement
+
+**Placement**:
+Deciding which slot should take which ready task.
+_Avoid_: Scheduling, dispatch, routing
+
+**Placement policy**:
+The rules and weights a project chooses for placement.
+_Avoid_: Strategy (a strategy is one preset of a policy)
+
+**Reservation**:
+A ready task held for one agent for a short window, so others skip it until it lapses or that agent claims it.
+_Avoid_: Hold, booking, pre-claim
+
+## Analytics
+
+**Fact**:
+A recorded occurrence with its time and dimensions, observed by the server or reported by a sender.
+_Avoid_: Record, row, datum
+
+**Observed fact**:
+A fact the control plane witnessed itself, such as a claim or an integration, and the only kind that decisions use.
+
+**Reported fact**:
+A fact a runner or an external sender claims, kept for display and cost but never trusted for decisions.
+_Avoid_: Telemetry (telemetry is one source of reported facts)
+
+**Projection**:
+A derivation of facts from events, which can be rebuilt from the event history.
+_Avoid_: View, materialization
+
+**Metric**:
+A named measure over facts, cut by dimensions over time.
+_Avoid_: KPI, stat, indicator
+
+**Estimate**:
+A distribution predicting a quantity, such as an attempt's duration, with its sample count and scope.
+_Avoid_: Prediction, forecast, guess

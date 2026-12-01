@@ -744,6 +744,10 @@ async fn the_operator_records_a_profile_and_leases_snapshot_it(pool: PgPool) {
     .unwrap();
     assert_eq!(payload["harness"], "opencode");
     assert_eq!(payload["model"], "qwen3-coder-30b");
+    // Consumers place the attempt without looking the task up.
+    assert_eq!(payload["project_id"], world.project_id.as_str());
+    assert_eq!(payload["repository_id"], world.repository_id.as_str());
+    assert_eq!(payload["attempt"], 1);
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]

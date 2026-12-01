@@ -57,6 +57,14 @@ A reservation made or moved emits `io.magentos.task.reserved.v1` with its cost
 breakdown, and `GET /v1/tasks/{task_id}` shows the live one as `reservation`:
 the agent, its host, the policy version, the cost, and when it lapses.
 
+### Seeing it
+
+- `magentos runner-hosts list` (and `get --host-id`) shows each host's
+  capacity, offer, agents, and availability while fresh; the console's
+  *Agents* screen lists the project's hosts with their busy slots.
+- `magentos tasks get`, the console's task page, and the TUI's task screen
+  show a task's requirements and its reservation, with the cost term by term.
+
 ### Trying a policy
 
 ```bash

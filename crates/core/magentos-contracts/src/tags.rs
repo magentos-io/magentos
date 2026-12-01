@@ -19,7 +19,8 @@ pub enum TagTarget {
     Repository(RepositoryId),
     /// A tagged task.
     Task(TaskId),
-    /// A tagged agent: its `requires.*` tags say which tasks it may take.
+    /// A tagged agent: its `io.magentos.agent.<kind>.<name>` tags say what it
+    /// offers the tasks that require it.
     Agent(AgentId),
 }
 

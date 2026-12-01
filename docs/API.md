@@ -254,12 +254,25 @@ magentos tags remove task <task-id> team
 magentos get tasks --tag team=payments
 ```
 
-**Requirements.** A task tag whose key starts with `requires.` is a requirement: `POST /v1/tasks/next` hands the task only to an agent that carries a tag with the same key and, when the task tag has a value, the same value. A bare requirement (`requires.gpu`) accepts any value. Every other task tag is ignored when choosing a task. `task_claim` by ID does not check requirements.
+**Requirements and capabilities.** A task tag `io.magentos.task.requires.<kind>.<name>` is a requirement: `POST /v1/tasks/next` hands the task only to an agent that offers the capability, through its own tag `io.magentos.agent.<kind>.<name>` (set by an administrator) or a fact its [runner host](#runner-hosts) reports. An agent tag overrides the host's fact of the same kind and name. Every other task tag is ignored when choosing a task, and `task_claim` by ID does not check requirements: they route work, they grant nothing.
+
+| Kind | Offered value | Requirement value |
+| --- | --- | --- |
+| `label` | any text | empty (offered, any value), `x`, or `in:a\|b` |
+| `hardware` | such as `nvidia-l4` | empty, `x`, or `in:a\|b` |
+| `software` | a version, such as `1.90` | empty, `x`, `in:a\|b`, or `>=1.85` (also `>`, `<=`, `<`, `=`) |
+| `capacity` | a quantity, such as `16gib` | a quantity, **reserved while the task runs** |
+
+A quantity is a decimal number with an optional unit: `m` (thousandths, as CPU millicores: `500m`), `k`, a decimal size (`b`, `kb`, `mb`, `gb`, `tb`), or a binary one (`kib`, `mib`, `gib`, `tib`). A capacity is shared by every agent of a runner host, whatever their project: a task requiring `capacity.memory=6gib` is eligible only while that much is free on the host, after the requirements of the tasks its agents hold live leases on. Picks on one host take turns, so two agents never count the same free capacity. Versions compare number by number (`1.85` < `1.90`), ignoring a leading `v` and anything after `-` or `+`. A requirement value that is not a constraint of its kind is refused with `400 VALIDATION_FAILED`.
 
 ```bash
-magentos tags set task <task-id> requires.lang=rust
-magentos tags set agent <agent-id> requires.lang=rust
+magentos tags set task <task-id> io.magentos.task.requires.hardware.gpu=in:nvidia-l4|nvidia-a100
+magentos tags set task <task-id> io.magentos.task.requires.capacity.memory=8gib
+magentos tags set task <task-id> io.magentos.task.requires.software.rust='>=1.85'
+magentos tags set agent <agent-id> io.magentos.agent.label.team=payments
 ```
+
+The former `requires.<name>` tags are labels: migration 0030 rewrote them as `io.magentos.task.requires.label.<name>` and `io.magentos.agent.label.<name>`, and `requires.<name>` is still read as a label, on tasks and agents alike, for one release. The CLI warns when it sets one.
 
 ## Scoped secrets
 
@@ -990,7 +1003,11 @@ is eligible when:
 1. its status is `ready`, or `claimed` with a lease that expired;
 2. every task it depends on is `completed`;
 3. it has attempts left (`attempts < max_attempts`);
-4. the agent's tags meet its `requires.*` tags (see [Tags](#tags)).
+4. what the agent and its runner host offer meets its requirements, free
+   capacity included (see [Tags](#tags)).
+
+Storage reads the candidates in that order with the first three rules in SQL,
+and the domain's `requirements_met` decides the fourth for each.
 
 Among eligible tasks it takes the highest `priority`, then the oldest, then the
 lowest ID, so old tasks of equal priority are not starved. Rows another

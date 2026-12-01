@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod accounts;
 mod agents;
 mod analytics;
+mod capabilities;
 mod catalog;
 mod change_log;
 mod changes;
@@ -32,6 +33,7 @@ mod tracker;
 pub use accounts::*;
 pub use agents::*;
 pub use analytics::*;
+pub use capabilities::*;
 pub use catalog::*;
 pub use change_log::*;
 pub use changes::*;
@@ -844,7 +846,8 @@ pub struct ClaimTaskRequest {
 ///
 /// The server picks the task: highest priority, then oldest, among the tasks
 /// whose prerequisites are completed, that have attempts left, and whose
-/// `requires.*` tags the agent's own tags meet.
+/// requirements (`io.magentos.task.requires.*` tags) the agent and its
+/// runner host meet, capacity in use on the host included.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NextTaskRequest {
@@ -1140,6 +1143,9 @@ pub enum ValidationError {
     /// A runner host's registration did not hold what it must.
     #[error("{0}")]
     InvalidRunnerHost(&'static str),
+    /// A task's requirement tag held no constraint of its kind.
+    #[error("{0}")]
+    InvalidCapability(&'static str),
     /// A project's lease cap was outside the allowed range.
     #[error("max_lease_seconds must be between 60 and 1800")]
     InvalidMaxLeaseSeconds,

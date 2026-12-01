@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use axum::{
     extract::{FromRef, FromRequestParts},
-    http::{header, request::Parts},
+    http::{Method, header, request::Parts},
 };
 use magentos_auth_token::{
     AccessClaims, AuthenticateError, Authenticator, InstanceRole, TokenKind,
 };
-use magentos_contracts::ProjectId;
+use magentos_contracts::{ProjectId, capability};
 
 use crate::error::AnalyticsError;
 
@@ -41,6 +41,13 @@ impl Scope {
             TokenKind::Agent => claims.project.map(Self::Project).ok_or_else(|| {
                 AnalyticsError::Unauthenticated("an agent token names its project".to_owned())
             }),
+            // Every project, to read only: see `Caller`.
+            TokenKind::Service if claims.has_scope(capability::ANALYTICS_READ) => {
+                Ok(Self::Deployment)
+            }
+            TokenKind::Service => Err(AnalyticsError::Forbidden(
+                "this service key may not read analytics".to_owned(),
+            )),
         }
     }
 
@@ -88,6 +95,15 @@ where
                 error => AnalyticsError::Unauthenticated(error.to_string()),
             })?;
         let scope = Scope::of(&claims)?;
+        // A service reads, and nothing else: answers, the catalog, and
+        // estimates, never a definition, an alert rule, a price, or ingest.
+        let reads = parts.method == Method::GET
+            || (parts.method == Method::POST && parts.uri.path().ends_with("/v1/query"));
+        if claims.kind == TokenKind::Service && !reads {
+            return Err(AnalyticsError::Forbidden(
+                "a service key only reads analytics".to_owned(),
+            ));
+        }
         Ok(Self { claims, scope })
     }
 }

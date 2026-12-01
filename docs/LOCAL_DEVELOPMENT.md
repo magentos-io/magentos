@@ -436,7 +436,7 @@ Both forms read these settings:
 | `MAGENTOS_WORKER_LEASE_SWEEP_SECONDS` | `30` | How often lapsed leases are recorded as `io.magentos.task.lease_expired.v1` |
 | `MAGENTOS_WORKER_PLACEMENT_SECONDS` | `15` | How often the planner reserves ready tasks for runner slots (see [PLACEMENT.md](PLACEMENT.md)) |
 | `MAGENTOS_WORKER_ANALYTICS_URL` | unset | The analytics service the planner reads estimates from; without it, estimates are neutral |
-| `MAGENTOS_WORKER_ANALYTICS_TOKEN` | unset | The access token it reads them with, set with the URL |
+| `MAGENTOS_WORKER_ANALYTICS_TOKEN` | unset | The [service key](IDENTITY.md#service-keys) it reads them with (`magentos service-keys issue --name placement-planner --scope analytics-read`), set with the URL |
 
 ### Event bus
 

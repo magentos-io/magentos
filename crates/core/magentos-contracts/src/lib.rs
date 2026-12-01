@@ -23,6 +23,7 @@ mod operations;
 mod placement;
 mod runner_hosts;
 mod secrets;
+mod service_keys;
 mod session;
 mod shell;
 mod sign_in;
@@ -47,6 +48,7 @@ pub use operations::*;
 pub use placement::*;
 pub use runner_hosts::*;
 pub use secrets::*;
+pub use service_keys::*;
 pub use session::*;
 pub use shell::*;
 pub use sign_in::*;
@@ -77,6 +79,7 @@ id_type!(RepositoryId);
 id_type!(TaskId);
 id_type!(AgentId);
 id_type!(AgentTokenId);
+id_type!(ServiceKeyId);
 id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
@@ -1161,6 +1164,9 @@ pub enum ValidationError {
     /// A placement policy held a value out of its bounds.
     #[error("{0}")]
     InvalidPlacementPolicy(&'static str),
+    /// A service key request was refused.
+    #[error("{0}")]
+    InvalidServiceKey(&'static str),
     /// A project's lease cap was outside the allowed range.
     #[error("max_lease_seconds must be between 60 and 1800")]
     InvalidMaxLeaseSeconds,

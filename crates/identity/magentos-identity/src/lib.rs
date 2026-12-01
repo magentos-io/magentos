@@ -20,6 +20,7 @@ pub mod providers;
 pub mod publish;
 mod routes;
 pub mod secrets;
+pub mod service_keys;
 pub mod sessions;
 pub mod token;
 

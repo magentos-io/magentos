@@ -27,7 +27,8 @@ pub const PLACEMENT_VARIABLE: &str = "MAGENTOS_WORKER_PLACEMENT_SECONDS";
 /// Variable holding the analytics service's base URL, for the planner's
 /// estimates; the planner works without it.
 pub const ANALYTICS_URL_VARIABLE: &str = "MAGENTOS_WORKER_ANALYTICS_URL";
-/// Variable holding the access token the planner reads analytics with.
+/// Variable holding the service key the planner reads analytics with; the
+/// analytics service exchanges it.
 pub const ANALYTICS_TOKEN_VARIABLE: &str = "MAGENTOS_WORKER_ANALYTICS_TOKEN";
 
 const DEFAULT_CONCURRENCY: u32 = 4;
@@ -138,7 +139,7 @@ impl WorkerSettings {
 pub struct AnalyticsSettings {
     /// Its base URL.
     pub url: url::Url,
-    /// The access token: a service token that may read analytics only.
+    /// A service key that may read analytics only, which analytics exchanges.
     pub token: String,
 }
 

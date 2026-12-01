@@ -48,6 +48,9 @@ pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
                 })
             })
             .ok_or_else(|| ApiError::Unauthenticated("the user access token names no user".into())),
+        TokenKind::Service => Err(ApiError::Forbidden(
+            "a service key reaches only the services its scopes name, not the control plane".into(),
+        )),
     }
 }
 
@@ -354,6 +357,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            scopes: Vec::new(),
         }
     }
 
@@ -367,6 +371,10 @@ mod tests {
         ));
         assert!(principal(&claims(TokenKind::Agent, Some(agent), None)).is_err());
         assert!(principal(&claims(TokenKind::Agent, None, Some(project))).is_err());
+        assert!(
+            principal(&claims(TokenKind::Service, Some(agent), None)).is_err(),
+            "a service token reaches no control-plane route"
+        );
         assert!(matches!(
             principal(&claims(TokenKind::Operator, None, None)),
             Ok(Principal::Operator)

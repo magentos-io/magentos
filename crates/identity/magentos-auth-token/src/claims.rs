@@ -18,6 +18,10 @@ pub enum TokenKind {
     /// The holder of the bootstrap operator token. `sub` is
     /// `mrn:io.magentos:operator`: the token names no person.
     Operator,
+    /// A background service, by its service key. `sub` is
+    /// `mrn:io.magentos:service:<key uuid>` and [`AccessClaims::scopes`] says
+    /// what it may do: control-plane routes refuse it.
+    Service,
 }
 
 impl TokenKind {
@@ -27,6 +31,7 @@ impl TokenKind {
             Self::User => "user",
             Self::Agent => "agent",
             Self::Operator => "operator",
+            Self::Service => "service",
         }
     }
 }
@@ -64,6 +69,16 @@ pub struct AccessClaims {
     /// A user's role across the deployment; absent means member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_role: Option<InstanceRole>,
+    /// What a service may do, such as `io.magentos.analytics.read`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+}
+
+impl AccessClaims {
+    /// Whether the token carries scope `scope`.
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|held| held == scope)
+    }
 }
 
 impl AccessClaims {
@@ -107,6 +122,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            scopes: Vec::new(),
         }
     }
 

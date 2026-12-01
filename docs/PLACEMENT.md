@@ -22,7 +22,9 @@ weighted terms and the rules:
 Estimates are [analytics](ANALYTICS.md)' `attempt_duration` and
 `attempt_success` for the agent and the repository, from facts the server
 observed only: a runner cannot buy itself work by reporting short durations
-or cheap attempts. Without analytics, or when its answer is more than 15
+or cheap attempts. The worker reads them with a
+[service key](IDENTITY.md#service-keys) that may read analytics and nothing
+else (`MAGENTOS_WORKER_ANALYTICS_URL` and `MAGENTOS_WORKER_ANALYTICS_TOKEN`). Without analytics, or when its answer is more than 15
 minutes behind, an attempt is taken to last 30 minutes and never to fail, so
 only waits, load, and rules order placements.
 

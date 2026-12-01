@@ -30,7 +30,7 @@ use magentos_auth_token::{
 };
 use magentos_contracts::{
     AGENT_TOKEN_MARKER, AUTHORIZATION_CODE_GRANT, DEVICE_CODE_GRANT, ProjectId,
-    REFRESH_TOKEN_GRANT, TokenResponse,
+    REFRESH_TOKEN_GRANT, SERVICE_KEY_MARKER, TokenResponse,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -220,6 +220,10 @@ enum Holder {
         agent_id: Uuid,
         project_id: ProjectId,
         key_id: Uuid,
+    },
+    Service {
+        key_id: Uuid,
+        scopes: Vec<String>,
     },
 }
 
@@ -464,13 +468,18 @@ async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse,
 
 /// The claims an access token for `credential` carries, or `None` when the
 /// credential is not valid: an agent key that is live and whose agent may
-/// act, or the operator token when one is configured and works (see
-/// [`OperatorMode`]).
+/// act, a service key that is live (its tokens carry its scopes), or the
+/// operator token when one is configured and works (see [`OperatorMode`]).
 pub(crate) async fn claims_for(
     state: &AppState,
     credential: &str,
 ) -> Result<Option<AccessClaims>, sqlx::Error> {
-    let holder = if credential.starts_with(AGENT_TOKEN_MARKER) {
+    let holder = if credential.starts_with(SERVICE_KEY_MARKER) {
+        match crate::service_keys::authenticate(&state.pool, credential).await? {
+            Some((key_id, scopes)) => Holder::Service { key_id, scopes },
+            None => return Ok(None),
+        }
+    } else if credential.starts_with(AGENT_TOKEN_MARKER) {
         match agents::authenticate(&state.pool, credential).await? {
             Some((agent, key_id)) => Holder::Agent {
                 agent_id: agent.agent_id.0,
@@ -491,8 +500,16 @@ pub(crate) async fn claims_for(
 
     let ttl = state.access_token_ttl.as_secs();
     let now = Utc::now().timestamp();
+    let mut scopes = Vec::new();
     let (kind, id, project, sid, recovery) = match holder {
         Holder::Operator { recovery } => (TokenKind::Operator, None, None, None, recovery),
+        Holder::Service {
+            key_id,
+            scopes: granted,
+        } => {
+            scopes = granted;
+            (TokenKind::Service, Some(key_id), None, Some(key_id), false)
+        }
         Holder::Agent {
             agent_id,
             project_id,
@@ -518,5 +535,6 @@ pub(crate) async fn claims_for(
         idp: None,
         recovery,
         instance_role: None,
+        scopes,
     }))
 }

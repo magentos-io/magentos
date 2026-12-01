@@ -419,3 +419,90 @@ async fn the_import_keeps_every_issued_key_working(pool: PgPool) {
     let claims = service.claims(body["access_token"].as_str().unwrap()).await;
     assert_eq!(claims.subject_id(), Some(agent));
 }
+
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
+async fn a_service_key_exchanges_for_a_token_of_its_scopes_until_revoked(pool: PgPool) {
+    let service = service(&pool, Some(OPERATOR_TOKEN)).await;
+    let operator = service.operator().await;
+    let issue = |bearer: String, key: &'static str, body: Value| {
+        let service = &service;
+        async move {
+            service
+                .send(
+                    Request::post("/identity/v1/service-keys")
+                        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                        .header("idempotency-key", key)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+        }
+    };
+    let request = json!({"name": "placement-planner", "scopes": ["io.magentos.analytics.read"]});
+    let (status, issued) = issue(operator.clone(), "s1", request.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let key = issued["token"].as_str().unwrap().to_owned();
+    assert!(key.starts_with("mags_"));
+    let (_, replayed) = issue(operator.clone(), "s1", request.clone()).await;
+    assert_eq!(replayed["id"], issued["id"]);
+    assert!(replayed.get("token").is_none(), "the secret is shown once");
+    let (status, _) = issue(operator.clone(), "s2", json!({"name": "x", "scopes": []})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = service.exchange(&key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_owned();
+    let claims = service.claims(&token).await;
+    assert_eq!(claims.kind, TokenKind::Service);
+    assert!(claims.has_scope("io.magentos.analytics.read"));
+    assert_eq!(
+        claims.subject_id().map(|id| id.to_string()),
+        issued["id"].as_str().map(str::to_owned)
+    );
+
+    // A service token manages nothing.
+    let (status, _) = issue(token, "s3", request).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, listed) = service
+        .send(
+            Request::get("/identity/v1/service-keys")
+                .header(header::AUTHORIZATION, format!("Bearer {operator}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["keys"].as_array().unwrap().len(), 1);
+    assert!(listed["keys"][0].get("token").is_none());
+
+    let (status, revoked) = service
+        .send(
+            Request::delete(format!(
+                "/identity/v1/service-keys/{}",
+                issued["id"].as_str().unwrap()
+            ))
+            .header(header::AUTHORIZATION, format!("Bearer {operator}"))
+            .header("idempotency-key", "r1")
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let (status, _) = service.exchange(&key).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a revoked key exchanges for nothing"
+    );
+
+    let hashes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM change_log WHERE table_name = 'service_keys'
+           AND (after_state ? 'key_hash' OR before_state ? 'key_hash')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(hashes, 0, "the log never shows a hash");
+}

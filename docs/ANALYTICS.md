@@ -596,7 +596,10 @@ attempts`).
 Callers present the identity service's access tokens, or a credential it
 exchanges. The operator and administrators read every project; an agent reads
 its own project; other people read nothing until organisation roles say which
-projects are theirs.
+projects are theirs. A [service key](IDENTITY.md#service-keys) with the scope
+`io.magentos.analytics.read`, such as the worker's placement planner's, reads
+every project and does nothing else: queries, the catalog, freshness, and
+estimates, never a definition, an alert rule, a price, or a report.
 
 | Route | Answer |
 |---|---|

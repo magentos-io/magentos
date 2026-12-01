@@ -72,6 +72,7 @@ wiremock = "0.6"
 # The workspace crates other crates depend on. Manifests take them from here,
 # so that a crate's folder is written once and moving it changes one line.
 magentos-api = { path = "crates/server/magentos-api" }
+magentos-analytics-client = { path = "crates/analytics/magentos-analytics-client" }
 magentos-auth-token = { path = "crates/identity/magentos-auth-token" }
 magentos-client = { path = "crates/front-ends/magentos-client" }
 magentos-contracts = { path = "crates/core/magentos-contracts" }

@@ -77,6 +77,7 @@ fn claims() -> AccessClaims {
         idp: None,
         recovery: false,
         instance_role: None,
+        scopes: Vec::new(),
     }
 }
 

@@ -8,7 +8,7 @@ use std::{
 };
 
 use clap::Parser;
-use magentos_contracts::{RepositoryId, validate_register_runner_host};
+use magentos_contracts::{RepositoryId, RunnerOffer, validate_register_runner_host};
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
     cache,
@@ -108,6 +108,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         }
     };
     let agents = select_agents(enrolled, &args, config.runner.agents)?;
+    let host = host_report(&args, &config.runner.offer)?;
     let settings = Settings {
         root,
         repository_id,
@@ -115,7 +116,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         config,
         max_tasks: args.max_tasks,
         user_agent: concat!("magentos-cli/", env!("CARGO_PKG_VERSION"), " runner").to_owned(),
-        host: host_report(&args)?,
+        host,
     };
 
     let mut problems = supervisor::preflight(&settings);
@@ -236,7 +237,7 @@ async fn cached(
 
 /// The runner host the sessions register: what was detected, with the
 /// command line's facts on top, under the ID kept in the state directory.
-fn host_report(args: &Args) -> Result<Option<HostReport>, CliError> {
+fn host_report(args: &Args, offer: &RunnerOffer) -> Result<Option<HostReport>, CliError> {
     if args.no_host {
         return Ok(None);
     }
@@ -252,6 +253,7 @@ fn host_report(args: &Args) -> Result<Option<HostReport>, CliError> {
     request.hardware.extend(args.hardware.iter().cloned());
     request.capacity.extend(args.capacity.iter().cloned());
     request.software.extend(args.software.iter().cloned());
+    request.offer.clone_from(offer);
     validate_register_runner_host(&request)
         .map_err(|error| CliError::Context(format!("the runner host: {error}")))?;
     Ok(Some(HostReport { id, request }))

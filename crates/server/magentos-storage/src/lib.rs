@@ -18,6 +18,7 @@ mod interventions;
 mod leases;
 mod next;
 mod outbox;
+mod placement;
 mod runner_hosts;
 mod secrets;
 mod tags;
@@ -45,6 +46,7 @@ use magentos_contracts::{
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
+pub use placement::{AgentFacts, BusyFacts, NewReservation, PLANNED_TASKS, PlacementFacts};
 pub use secrets::TaskSecretRef;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
@@ -1864,6 +1866,7 @@ impl Store {
         .await?
         .into_iter()
         .collect();
+        detail.reservation = placement::reservation_of(&self.pool, task_id).await?;
         Ok(detail)
     }
 
@@ -2537,12 +2540,13 @@ pub(crate) async fn claim_locked(
     let (holder_harness, holder_model) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         "INSERT INTO leases
                 (resource_type, resource_id, holder_id, epoch, expires_at,
-                 holder_harness, holder_model, renewed_at)
+                 holder_harness, holder_model, renewed_at, acquired_at)
              VALUES ($1, $2, $3, $4, $5,
                      (SELECT harness FROM agents WHERE id = $3),
-                     (SELECT model FROM agents WHERE id = $3), $6)
+                     (SELECT model FROM agents WHERE id = $3), $6, $6)
              ON CONFLICT (resource_type, resource_id) DO UPDATE
              SET holder_id = EXCLUDED.holder_id,
+                 acquired_at = EXCLUDED.acquired_at,
                  epoch = EXCLUDED.epoch,
                  expires_at = EXCLUDED.expires_at,
                  holder_harness = EXCLUDED.holder_harness,
@@ -2570,6 +2574,11 @@ pub(crate) async fn claim_locked(
     .bind(task_id.0)
     .execute(&mut **transaction)
     .await?;
+    // Whoever claims it, the task is no longer waiting for a slot.
+    sqlx::query("DELETE FROM task_reservations WHERE task_id = $1")
+        .bind(task_id.0)
+        .execute(&mut **transaction)
+        .await?;
 
     let response = ClaimTaskResponse {
         task_id,
@@ -3333,6 +3342,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             external_link,
             history: Vec::new(),
             requirements: std::collections::BTreeMap::new(),
+            reservation: None,
         })
     }
 }

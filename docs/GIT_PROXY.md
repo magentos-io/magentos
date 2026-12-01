@@ -58,6 +58,14 @@ With `[runner] git = "proxy"` in `.magentos.toml`, `magentos run` fetches and
 pushes through the proxy. Each session uses its own agent's token, passed to
 Git through the environment.
 
+Without a working copy (`magentos run --repository <id>`), the runner uses the
+proxy only: it clones a bare cache of the repository through it, at
+`~/.cache/magentos/runner/<repository_id>.git`, fetches into it with the first
+agent's token, and reads `.magentos.toml` from the default ref, never from a
+task branch. Each task's worktree comes from that cache and pushes through the
+proxy under its own agent's token, so the machine needs no other Git
+credential. See [RUNNER.md](RUNNER.md#without-a-working-copy).
+
 ## What a push must satisfy
 
 The API checks the lease before Git receives anything. The mirror's hook then

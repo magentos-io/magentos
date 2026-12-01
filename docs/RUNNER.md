@@ -96,6 +96,10 @@ with the first agent's token: what each session works on and until when at
 the latest (its claim plus `max_duration`), the capacity its tasks leave, and
 the repository it has a copy of. A failure earns one warning per outage.
 
+The host also sends its `[runner.offer]`: the repositories, priorities, and
+waits it accepts. The planner never reserves a task for the host outside it
+(see [PLACEMENT.md](PLACEMENT.md)).
+
 `--no-host` registers and reports nothing. A server that refuses the registration, or an
 older one without runner hosts, only earns a warning: the sessions work as
 before.
@@ -194,6 +198,12 @@ kind = "host"                       # host | docker
 # network = "none"                  # Docker's default network when absent
 # mounts = ["/opt/cache:/opt/cache:ro"]
 stop_timeout = "10s"
+
+[runner.offer]                      # what the host accepts; see PLACEMENT.md
+# repositories = ["<repository id>"]
+# min_priority = 10
+# warm_only = true
+# max_wait_seconds = 120
 
 [lease]
 heartbeat = "15s"

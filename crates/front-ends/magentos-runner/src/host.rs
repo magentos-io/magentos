@@ -13,7 +13,7 @@ use std::{
     process::Command,
 };
 
-use magentos_contracts::{RegisterRunnerHostRequest, RunnerHostId};
+use magentos_contracts::{RegisterRunnerHostRequest, RunnerHostId, RunnerOffer};
 use uuid::Uuid;
 
 /// The state file of the host's ID:
@@ -72,6 +72,7 @@ pub fn detect() -> RegisterRunnerHostRequest {
         hardware,
         capacity,
         software,
+        offer: RunnerOffer::default(),
     }
 }
 

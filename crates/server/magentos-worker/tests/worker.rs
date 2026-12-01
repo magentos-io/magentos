@@ -35,6 +35,7 @@ fn settings() -> WorkerSettings {
             max_attempts: MAX_ATTEMPTS,
         },
         lease_sweep_interval: Duration::from_secs(30),
+        placement_interval: Duration::from_secs(15),
     }
 }
 

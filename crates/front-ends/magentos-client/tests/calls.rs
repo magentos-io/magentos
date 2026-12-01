@@ -640,6 +640,7 @@ async fn a_host_registration_is_a_keyed_put() {
             "hardware": {},
             "capacity": {"cpu": "8"},
             "software": {},
+            "offer": {},
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(response))
         .expect(1)
@@ -657,4 +658,47 @@ async fn a_host_registration_is_a_keyed_put() {
         .unwrap();
     assert_eq!(registered.id, host);
     assert_eq!(registered.capacity["cpu"], "8");
+}
+
+#[tokio::test]
+async fn a_placement_policy_is_read_and_set() {
+    let server = MockServer::start().await;
+    let project = ProjectId(Uuid::new_v4());
+    let route = format!("/v1/projects/{}/placement-policy", project.0);
+    let response = |version: i32, strategy: &str| {
+        json!({
+            "project_id": project,
+            "version": version,
+            "policy": {"strategy": strategy, "reservation_window_seconds": 300,
+                       "switch_margin": 0.1, "exploration": 0.05, "rules": []},
+            "defined_by": null,
+            "defined_at": null,
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path(route.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(0, "balanced")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(route))
+        .and(header("idempotency-key", "policy-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(1, "pack")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = client(&server.uri());
+    assert_eq!(client.placement_policy(project).await.unwrap().version, 0);
+    let policy = magentos_contracts::PlacementPolicy {
+        strategy: magentos_contracts::PlacementStrategy::Pack,
+        ..Default::default()
+    };
+    let set = client
+        .set_placement_policy(project, &policy, "policy-1")
+        .await
+        .unwrap();
+    assert_eq!(set.version, 1);
+    assert_eq!(set.policy, policy);
 }

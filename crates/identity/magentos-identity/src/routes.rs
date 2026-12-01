@@ -17,8 +17,9 @@ use magentos_auth_token::{
     is_access_token,
 };
 use magentos_contracts::{
-    AgentId, AgentTokenId, CreateAccountRequest, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, UpdateAccountRequest, UserId,
+    AgentId, AgentTokenId, CreateAccountRequest, IssueAgentTokenRequest, IssueServiceKeyRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListServiceKeysResponse, ServiceKeyId,
+    UpdateAccountRequest, UserId, validate_issue_service_key,
 };
 use sqlx::PgPool;
 
@@ -29,6 +30,7 @@ use crate::{
     keys::KeyRing,
     login::SignInPolicy,
     providers::Providers,
+    service_keys,
     sessions::SessionPolicy,
     token::OperatorToken,
 };
@@ -144,6 +146,11 @@ pub fn router(state: AppState) -> Router {
             post(issue_agent_token).get(list_agent_tokens),
         )
         .route("/v1/agent-tokens/{token_id}", delete(revoke_agent_token))
+        .route(
+            "/v1/service-keys",
+            post(issue_service_key).get(list_service_keys),
+        )
+        .route("/v1/service-keys/{key_id}", delete(revoke_service_key))
         .route("/v1/users", post(create_user).get(list_users))
         .route("/v1/users/{user_id}", get(get_user).patch(update_user))
         .route("/v1/users/{user_id}/disable", post(disable_user));
@@ -216,7 +223,7 @@ impl Caller {
         let administers = match self.0.kind {
             TokenKind::Operator => true,
             TokenKind::User => self.0.instance_role == Some(InstanceRole::Admin),
-            TokenKind::Agent => false,
+            TokenKind::Agent | TokenKind::Service => false,
         };
         if administers {
             Ok(())
@@ -307,6 +314,49 @@ async fn revoke_agent_token(
     caller.require_administrator()?;
     Ok(Json(
         agents::revoke_key(&state.pool, token_id, Some(&caller.0.sub), &idempotency_key).await?,
+    ))
+}
+
+/// `POST /identity/v1/service-keys`: issues a key for a background service,
+/// shown in this response only.
+async fn issue_service_key(
+    State(state): State<AppState>,
+    caller: Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_administrator()?;
+    let request: IssueServiceKeyRequest = parse(&body)?;
+    validate_issue_service_key(&request)
+        .map_err(|error| IdentityError::Validation(error.to_string()))?;
+    let key = service_keys::issue_key(&state.pool, &request, Some(&caller.0.sub), &idempotency_key)
+        .await?;
+    Ok((StatusCode::CREATED, Json(key)))
+}
+
+/// `GET /identity/v1/service-keys`: every service key, without secrets.
+async fn list_service_keys(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_administrator()?;
+    Ok(Json(ListServiceKeysResponse {
+        keys: service_keys::list_keys(&state.pool).await?,
+    }))
+}
+
+/// `DELETE /identity/v1/service-keys/{key_id}`: revokes a key. Access tokens
+/// already exchanged from it last until they expire.
+async fn revoke_service_key(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(key_id): Path<ServiceKeyId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, IdentityError> {
+    caller.require_administrator()?;
+    Ok(Json(
+        service_keys::revoke_key(&state.pool, key_id, Some(&caller.0.sub), &idempotency_key)
+            .await?,
     ))
 }
 

@@ -3,6 +3,7 @@ import type { AgentId } from "./AgentId";
 import type { RunnerHostAvailability } from "./RunnerHostAvailability";
 import type { RunnerHostId } from "./RunnerHostId";
 import type { RunnerHostOwner } from "./RunnerHostOwner";
+import type { RunnerOffer } from "./RunnerOffer";
 
 /**
  * A runner host as the API reports it.
@@ -32,6 +33,10 @@ capacity: { [key in string]: string },
  * Reported versions.
  */
 software: { [key in string]: string }, 
+/**
+ * What the host accepts.
+ */
+offer: RunnerOffer, 
 /**
  * The enabled agents that last said they run on it.
  */

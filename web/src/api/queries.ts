@@ -21,8 +21,10 @@ import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
 import type { ListTasksResponse } from "@/gen/ListTasksResponse";
 import type { MeResponse } from "@/gen/MeResponse";
+import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
+import type { RunnerHostList } from "@/gen/RunnerHostList";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import type { TrackerContainer } from "@/gen/TrackerContainer";
@@ -49,6 +51,8 @@ export const keys = {
   repositories: (project: string) => [...scopes.repositories, project] as const,
   agents: (project: string) => [...scopes.agents, project] as const,
   agentTokens: (agent: string) => [...scopes.agents, "tokens", agent] as const,
+  runnerHosts: () => [...scopes.agents, "runner-hosts"] as const,
+  placementPolicy: (project: string) => ["placement-policy", project] as const,
   tasks: (project: string) => [...scopes.tasks, project] as const,
   task: (id: string) => ["task", id] as const,
   changes: (project: string) => [...scopes.changes, project] as const,
@@ -126,6 +130,31 @@ export function useAgentTokens(agent: string, enabled: boolean) {
       api.get<ListAgentTokensResponse>(`/identity/v1/agents/${agent}/tokens`, undefined, signal),
     enabled,
     staleTime: 0,
+  });
+}
+
+/** Every runner host, with its availability while fresh. Administrators only. */
+export function useRunnerHosts(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.runnerHosts(),
+    queryFn: ({ signal }) => api.get<RunnerHostList>("/v1/runner-hosts", undefined, signal),
+    enabled,
+    refetchInterval: 30_000,
+  });
+}
+
+/** The project's placement policy, or the defaults as version 0. Operator only. */
+export function usePlacementPolicy(project: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.placementPolicy(project ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<PlacementPolicyResponse>(
+        `/v1/projects/${project}/placement-policy`,
+        undefined,
+        signal,
+      ),
+    enabled: enabled && project !== null,
+    staleTime: 60_000,
   });
 }
 

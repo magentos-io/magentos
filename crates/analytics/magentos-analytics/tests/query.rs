@@ -304,3 +304,34 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
         }
     }
 }
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn a_service_token_reads_every_project_and_writes_nothing(pool: PgPool) {
+    let issuer = TestIssuer::new();
+    let app = router(AppState::new(pool, issuer.authenticator()));
+    let reader = issuer.service_token(&["io.magentos.analytics.read"]);
+    let range = json!({"from": at(0), "to": at(60)});
+    let (status, answer) = post(
+        &app,
+        &reader,
+        json!({"metrics": ["attempt.ended"], "time": range}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, _) = post(
+        &app,
+        &issuer.service_token(&[]),
+        json!({"metrics": ["attempt.ended"], "time": range}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no scope, no read");
+
+    let request = Request::post("/analytics/v1/prices")
+        .header(header::AUTHORIZATION, format!("Bearer {reader}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "it never writes");
+}

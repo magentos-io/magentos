@@ -214,6 +214,10 @@ pub fn task_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (TASK_COMPLETED, schemars::schema_for!(TaskChangeEnded)),
         (TASK_FAILED, schemars::schema_for!(TaskChangeEnded)),
         (TASK_REQUEUED, schemars::schema_for!(TaskRequeued)),
+        (
+            crate::TASK_RESERVED,
+            schemars::schema_for!(crate::TaskReserved),
+        ),
     ]
 }
 

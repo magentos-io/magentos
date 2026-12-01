@@ -2334,6 +2334,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "magentos-analytics-client",
  "magentos-auth-token",
  "magentos-contracts",
  "magentos-domain",
@@ -2433,6 +2434,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
  "ts-rs",
  "url",
  "uuid",
@@ -2443,6 +2445,7 @@ name = "magentos-domain"
 version = "2.1.0"
 dependencies = [
  "magentos-contracts",
+ "rand 0.8.8",
  "serde_json",
  "thiserror 2.0.21",
  "url",
@@ -2630,16 +2633,19 @@ dependencies = [
  "chrono",
  "clap",
  "futures-util",
+ "magentos-analytics-client",
  "magentos-contracts",
  "magentos-domain",
  "magentos-providers",
  "magentos-storage",
+ "rand 0.8.8",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

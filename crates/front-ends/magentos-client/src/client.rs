@@ -19,18 +19,19 @@ use magentos_contracts::{
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
-    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
-    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
-    ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse,
-    RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
+    PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
+    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, RegisterRunnerHostRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAvailabilityRequest,
+    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
+    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
     ReviewChangeRequest, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
     SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
-    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
-    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
-    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, UserId,
+    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
+    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -902,6 +903,51 @@ impl ApiClient {
         self.send(
             self.http
                 .get(self.route(&format!("runner-hosts/{}", host_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/projects/{project_id}/placement-policy`: the project's
+    /// latest placement policy, or the defaults as version 0. Operator only.
+    pub async fn placement_policy(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<PlacementPolicyResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("projects/{}/placement-policy", project_id.0))),
+        )
+        .await
+    }
+
+    /// `PUT /v1/projects/{project_id}/placement-policy`: sets the project's
+    /// placement policy, as a new version unless it equals the latest.
+    /// Operator only.
+    pub async fn set_placement_policy(
+        &self,
+        project_id: ProjectId,
+        policy: &PlacementPolicy,
+        key: &str,
+    ) -> Result<PlacementPolicyResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("projects/{}/placement-policy", project_id.0)))
+            .json(policy);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/projects/{project_id}/placement/simulate`: what the
+    /// planner would reserve now, under `request.policy` or the project's
+    /// own. Writes nothing. Operator only.
+    pub async fn simulate_placement(
+        &self,
+        project_id: ProjectId,
+        request: &SimulatePlacementRequest,
+    ) -> Result<PlacementPlan, ApiError> {
+        self.send(
+            self.http
+                .post(self.route(&format!("projects/{}/placement/simulate", project_id.0)))
+                .json(request),
         )
         .await
     }

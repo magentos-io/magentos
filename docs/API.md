@@ -515,8 +515,13 @@ curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id" \
   -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
   -H 'Content-Type: application/json' \
   --data '{"name": "build-1", "hardware": {"arch": "arm64"},
-           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"}}'
+           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"},
+           "offer": {"min_priority": 10, "warm_only": true}}'
 ```
+
+`offer` is optional: what the host accepts (`repositories`, `min_priority`,
+`warm_only`, `max_wait_seconds`), hard limits on what the planner reserves
+for it. See [PLACEMENT.md](PLACEMENT.md#the-runners-offer).
 
 - `name` is 1 to 100 printable characters. `hardware`, `capacity`, and
   `software` hold at most 32 facts each, named with 1 to 64 of `a-z`, `0-9`,
@@ -561,8 +566,9 @@ curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
 - Only a report that differs from the last one emits
   `io.magentos.runner_host.availability_reported.v1` and is written to the
   change log; the event adds each slot agent's `project_id`.
-- `busy_until` is a hint: placement estimates when a slot frees from what the
-  server observed, and uses a report only to bring that time earlier. `GET /v1/runner-hosts` (most
+- `busy_until` is shown, never used: placement estimates when a slot frees
+  from the claim time and the expected duration the server observed. Only a
+  report that a slot is idle brings that time earlier, to now. `GET /v1/runner-hosts` (most
 recently reported first, as `{"hosts": [...]}`) and `GET
 /v1/runner-hosts/{host_id}` are for administrators; an agent token gets `403`.
 
@@ -983,6 +989,15 @@ issued, and the server rejects any other epoch.
 - **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
 - **Duration.** A project's `max_lease_seconds` caps every lease, claim and renewal alike: 300 unless the operator changed it, from 60 to 1800. A requested duration above it is clamped to it, not refused. `requested_lease_seconds` may be left out, which asks for the cap itself. Zero is rejected with `400 VALIDATION_FAILED`.
 - **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
+- **Placement.** `GET` and `PUT /v1/projects/{project_id}/placement-policy`
+  (operators, `PUT` with an `Idempotency-Key`) read and set how the project's
+  ready tasks are matched to runner slots: a strategy, weights, aging,
+  exploration, and rules. Each different policy is a new `version`; the same
+  one again returns the latest unchanged; a project that never set one
+  answers the defaults as version 0. A value out of bounds is `400
+  VALIDATION_FAILED`. `POST /v1/projects/{project_id}/placement/simulate`
+  answers what the planner would reserve now under a policy to try, and
+  writes nothing. See [PLACEMENT.md](PLACEMENT.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).
@@ -1033,13 +1048,16 @@ is eligible when:
 2. every task it depends on is `completed`;
 3. it has attempts left (`attempts < max_attempts`);
 4. what the agent and its runner host offer meets its requirements, free
-   capacity included (see [Tags](#tags)).
+   capacity included (see [Tags](#tags));
+5. the [planner](PLACEMENT.md#the-planner) has not reserved it for another
+   agent, or that reservation lapsed.
 
-Storage reads the candidates in that order with the first three rules in SQL,
-and the domain's `requirements_met` decides the fourth for each.
+Storage reads the candidates in that order with the other rules in SQL, and
+the domain's `requirements_met` decides the fourth for each.
 
-Among eligible tasks it takes the highest `priority`, then the oldest, then the
-lowest ID, so old tasks of equal priority are not starved. Rows another
+The tasks reserved for the agent come first, highest `priority` first. Then,
+among the other eligible tasks, it takes the highest `priority`, then the
+oldest, then the lowest ID, so old tasks of equal priority are not starved. Rows another
 transaction is claiming are skipped (`FOR UPDATE SKIP LOCKED`): concurrent
 agents never receive the same task, and never wait on each other. The chosen
 task still passes every check of a claim.

@@ -11,16 +11,19 @@ async-trait.workspace = true
 chrono.workspace = true
 clap.workspace = true
 futures-util.workspace = true
+magentos-analytics-client.workspace = true
 magentos-contracts.workspace = true
 magentos-domain.workspace = true
 magentos-providers.workspace = true
 magentos-storage.workspace = true
+rand.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 uuid.workspace = true

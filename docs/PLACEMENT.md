@@ -6,11 +6,6 @@ accepts in its **offer**. The planner weighs every possible placement by the
 policy, never outside an offer, and reserves tasks for slots. Agents still
 pull their work: a reservation only decides what `task_next` hands them.
 
-> The policy and the offer are stored and checked today. The planner that
-> reserves tasks with them comes next; until then, tasks go first come,
-> first served, among the agents that meet their
-> [requirements](API.md#tasks).
-
 ## The cost of a placement
 
 Each placement of a task on a slot costs a number of minutes, the sum of five
@@ -18,16 +13,60 @@ weighted terms and the rules:
 
 | Term | Minutes | From |
 | --- | --- | --- |
-| `start_delay` | until the slot is free; 0 when idle | the server's leases and duration estimates; a runner's `busy_until` only brings it earlier |
-| `cold_start` | to prepare a repository the host has no copy of | the prepare-time estimate |
+| `start_delay` | until the slot is free; 0 when idle | the claim time of the slot's lease plus the expected duration; a fresh report that the slot is idle makes it 0 |
+| `cold_start` | to prepare a repository the host has no copy of (2 minutes) | the host's reported copies |
 | `failure` | chance of failure × the attempt's duration | the success and duration estimates |
-| `load` | the host's busy share × 10 (a full host is 10 minutes) | the host's slots |
-| `cost` | the attempt's price × 10 (a dollar is 10 minutes) | the cost estimate |
+| `load` | the host's busy share × 10 (a full host is 10 minutes) | the host's live leases, all projects together |
+| `cost` | the attempt's price × 10 (a dollar is 10 minutes) | nothing yet: prices are reported, so the term is 0 |
 
-Estimates come from [analytics](ANALYTICS.md), from facts the server
-observed only: a runner cannot buy itself work by reporting short durations.
-The planner matches tasks to slots by least total cost, highest effective
-priority first.
+Estimates are [analytics](ANALYTICS.md)' `attempt_duration` and
+`attempt_success` for the agent and the repository, from facts the server
+observed only: a runner cannot buy itself work by reporting short durations
+or cheap attempts. Without analytics, or when its answer is more than 15
+minutes behind, an attempt is taken to last 30 minutes and never to fail, so
+only waits, load, and rules order placements.
+
+## The planner
+
+The worker plans every project with enabled agents every 15 seconds
+(`MAGENTOS_WORKER_PLACEMENT_SECONDS`):
+
+1. It reads the ready tasks (at most 500, highest priority first), the
+   project's enabled agents, and their hosts. A host's capacity counts the
+   live leases of every project's agents on it.
+2. A task may go to a slot whose agent meets its
+   [requirements](API.md#tasks), whose host's offer accepts it, whose rules
+   allow it, and that frees within `reservation_window_seconds`.
+3. Tiers of effective priority are matched in turn, highest first: within a
+   tier, the assignment of least total cost (the Hungarian method), then the
+   tasks a host lacks the capacity for move to the cheapest slot left that
+   fits, or wait. A lower tier never takes a slot from a higher one.
+4. A task keeps its current reservation unless another slot is cheaper by
+   `switch_margin`.
+
+Each placement becomes a reservation for one minute, renewed by every round
+that keeps it. `POST /v1/tasks/next` hands an agent its reservations first,
+then any task reserved for no one, and never a task reserved for another
+agent while that reservation lasts. A claim, by anyone, ends the reservation;
+so does a round that no longer places the task. A planner that stops leaves
+agents to pick first come, first served within a minute.
+
+A reservation made or moved emits `io.magentos.task.reserved.v1` with its cost
+breakdown, and `GET /v1/tasks/{task_id}` shows the live one as `reservation`:
+the agent, its host, the policy version, the cost, and when it lapses.
+
+### Trying a policy
+
+```bash
+magentos projects simulate-placement --project-id <id> --policy pack.toml --seed 7
+```
+
+`POST /v1/projects/{project_id}/placement/simulate` with `{"policy": {...},
+"seed": 7}` (both optional; operators) answers what the planner would reserve
+now: each placement with its agent, host, effective priority, and cost, the
+tasks left waiting, and whether analytics' estimates were used (read with the
+caller's own token). It writes nothing. The same seed gives the same
+exploration draws.
 
 ## The policy
 

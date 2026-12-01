@@ -566,8 +566,9 @@ curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
 - Only a report that differs from the last one emits
   `io.magentos.runner_host.availability_reported.v1` and is written to the
   change log; the event adds each slot agent's `project_id`.
-- `busy_until` is a hint: placement estimates when a slot frees from what the
-  server observed, and uses a report only to bring that time earlier. `GET /v1/runner-hosts` (most
+- `busy_until` is shown, never used: placement estimates when a slot frees
+  from the claim time and the expected duration the server observed. Only a
+  report that a slot is idle brings that time earlier, to now. `GET /v1/runner-hosts` (most
 recently reported first, as `{"hosts": [...]}`) and `GET
 /v1/runner-hosts/{host_id}` are for administrators; an agent token gets `403`.
 
@@ -994,7 +995,9 @@ issued, and the server rejects any other epoch.
   exploration, and rules. Each different policy is a new `version`; the same
   one again returns the latest unchanged; a project that never set one
   answers the defaults as version 0. A value out of bounds is `400
-  VALIDATION_FAILED`. See [PLACEMENT.md](PLACEMENT.md).
+  VALIDATION_FAILED`. `POST /v1/projects/{project_id}/placement/simulate`
+  answers what the planner would reserve now under a policy to try, and
+  writes nothing. See [PLACEMENT.md](PLACEMENT.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).
@@ -1045,13 +1048,16 @@ is eligible when:
 2. every task it depends on is `completed`;
 3. it has attempts left (`attempts < max_attempts`);
 4. what the agent and its runner host offer meets its requirements, free
-   capacity included (see [Tags](#tags)).
+   capacity included (see [Tags](#tags));
+5. the [planner](PLACEMENT.md#the-planner) has not reserved it for another
+   agent, or that reservation lapsed.
 
-Storage reads the candidates in that order with the first three rules in SQL,
-and the domain's `requirements_met` decides the fourth for each.
+Storage reads the candidates in that order with the other rules in SQL, and
+the domain's `requirements_met` decides the fourth for each.
 
-Among eligible tasks it takes the highest `priority`, then the oldest, then the
-lowest ID, so old tasks of equal priority are not starved. Rows another
+The tasks reserved for the agent come first, highest `priority` first. Then,
+among the other eligible tasks, it takes the highest `priority`, then the
+oldest, then the lowest ID, so old tasks of equal priority are not starved. Rows another
 transaction is claiming are skipped (`FOR UPDATE SKIP LOCKED`): concurrent
 agents never receive the same task, and never wait on each other. The chosen
 task still passes every check of a claim.

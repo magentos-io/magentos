@@ -998,6 +998,10 @@ pub struct TaskDetailResponse {
     /// while the task runs.
     #[serde(default)]
     pub requirements: std::collections::BTreeMap<String, String>,
+    /// The slot the planner reserved the task for, and why, while the
+    /// reservation lasts.
+    #[serde(default)]
+    pub reservation: Option<TaskReservation>,
 }
 
 /// Filters for listing tasks.

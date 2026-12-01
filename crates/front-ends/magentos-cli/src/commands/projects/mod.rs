@@ -19,6 +19,8 @@ pub(crate) enum Command {
     PlacementPolicy(placement::GetArgs),
     /// Set the project's placement policy from a TOML file.
     SetPlacementPolicy(placement::SetArgs),
+    /// Show what the planner would reserve now, under a policy to try.
+    SimulatePlacement(placement::SimulateArgs),
 }
 
 impl Command {
@@ -29,6 +31,7 @@ impl Command {
             Self::Update(args) => update::run(client, args).await,
             Self::PlacementPolicy(args) => placement::get(client, args).await,
             Self::SetPlacementPolicy(args) => placement::set(client, args).await,
+            Self::SimulatePlacement(args) => placement::simulate(client, args).await,
         }
     }
 }

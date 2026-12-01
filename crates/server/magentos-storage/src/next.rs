@@ -104,7 +104,9 @@ const PAGE: i64 = 100;
 /// when set, skipping the rows another transaction holds and the tasks in
 /// `refused`.
 ///
-/// SQL reads the candidates in order with every rule but the requirements,
+/// The tasks the planner reserved for `agent` come first. Then SQL reads the
+/// other candidates in order, without the tasks reserved for other agents,
+/// with every rule but the requirements,
 /// and [`requirements_met`] decides those, against what the agent and its
 /// runner host offer. Picks on one host take turns, so two agents never both
 /// count the same free capacity.
@@ -119,6 +121,36 @@ async fn pick(
         .iter()
         .map(|status| status.as_str())
         .collect();
+    // The tasks the planner reserved for this agent come first, best first.
+    let reserved = sqlx::query_as::<_, Candidate>(&format!(
+        "SELECT task.id, task.priority, task.created_at,
+                ARRAY(SELECT tag.key FROM resource_tags tag
+                      WHERE tag.task_id = task.id AND ({requirement})
+                      ORDER BY tag.key) AS keys,
+                ARRAY(SELECT tag.value FROM resource_tags tag
+                      WHERE tag.task_id = task.id AND ({requirement})
+                      ORDER BY tag.key) AS values
+         FROM task_reservations reservation
+         JOIN tasks task ON task.id = reservation.task_id
+         WHERE reservation.agent_id = $1 AND reservation.expires_at > now()
+           AND task.status = ANY($2)
+           AND task.attempts < task.max_attempts
+           AND task.id <> ALL($3)
+           AND ($4::uuid IS NULL OR task.repository_id = $4)
+         ORDER BY task.priority DESC, (reservation.cost->>'start_delay')::float8, task.id",
+        requirement = REQUIREMENT_TAG,
+    ))
+    .bind(agent.agent_id.0)
+    .bind(&claimable)
+    .bind(refused)
+    .bind(repository_id.map(|id| id.0))
+    .fetch_all(&mut **transaction)
+    .await?;
+    for candidate in &reserved {
+        if let Some(task) = lock_if_eligible(transaction, candidate, &offer).await? {
+            return Ok(Some(task));
+        }
+    }
     let mut after: Option<(i32, DateTime<Utc>, Uuid)> = None;
     loop {
         let candidates = sqlx::query_as::<_, Candidate>(&format!(
@@ -144,6 +176,11 @@ async fn pick(
                      AND lease.expires_at > now()
                )
                AND NOT EXISTS ({prerequisites})
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_reservations reservation
+                   WHERE reservation.task_id = task.id AND reservation.agent_id <> $10
+                     AND reservation.expires_at > now()
+               )
              ORDER BY task.priority DESC, task.created_at, task.id
              LIMIT $9",
             requirement = REQUIREMENT_TAG,
@@ -158,6 +195,7 @@ async fn pick(
         .bind(after.map(|(_, created_at, _)| created_at))
         .bind(after.map(|(_, _, id)| id))
         .bind(PAGE)
+        .bind(agent.agent_id.0)
         .fetch_all(&mut **transaction)
         .await?;
         let Some(last) = candidates.last() else {
@@ -165,23 +203,33 @@ async fn pick(
         };
         after = Some((last.priority, last.created_at, last.id));
         for candidate in &candidates {
-            if !requirements_met(&candidate.tags(), &offer) {
-                continue;
-            }
-            let locked = sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM tasks WHERE id = $1 FOR UPDATE SKIP LOCKED",
-            )
-            .bind(candidate.id)
-            .fetch_optional(&mut **transaction)
-            .await?;
-            if let Some(id) = locked {
-                return Ok(Some(TaskId(id)));
+            if let Some(task) = lock_if_eligible(transaction, candidate, &offer).await? {
+                return Ok(Some(task));
             }
         }
         if i64::try_from(candidates.len()).unwrap_or(i64::MAX) < PAGE {
             return Ok(None);
         }
     }
+}
+
+/// Locks `candidate` when `offer` meets its requirements and no other
+/// transaction holds it.
+async fn lock_if_eligible(
+    transaction: &mut Transaction<'_, Postgres>,
+    candidate: &Candidate,
+    offer: &Offer,
+) -> Result<Option<TaskId>, StorageError> {
+    if !requirements_met(&candidate.tags(), offer) {
+        return Ok(None);
+    }
+    Ok(
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM tasks WHERE id = $1 FOR UPDATE SKIP LOCKED")
+            .bind(candidate.id)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .map(TaskId),
+    )
 }
 
 /// A task tag that is a requirement, in SQL over `tag`.

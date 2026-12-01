@@ -30,6 +30,7 @@ Crates sit in `crates/<layer>/<package>/`, grouped by the layers whose dependenc
 ### `crates/analytics`: the analytics service, with its own database
 
 - `magentos-analytics`: metrics and estimates over what happens in Magentos (see `docs/ANALYTICS.md`): a microservice with its own database, `magentos_analytics`, that learns everything from events and never reads another service's database. Migrations are in `migrations/analytics/`, and writes open with its own `db::begin_change`. Nothing depends on it: other services call it over HTTP and work without it.
+- `magentos-analytics-client`: how other services call analytics: typed queries over HTTP with the contracts only, answers kept for a while, and `None` whenever the service is away, refuses, or lags more than the caller accepts, so the caller falls back to what it does without analytics.
 
 ### `crates/front-ends`: the REST API's clients, which never touch a database
 

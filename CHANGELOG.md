@@ -1,3 +1,23 @@
+# [2.1.0](https://github.com/magentos-io/magentos/compare/v2.0.0...v2.1.0) (2026-12-01)
+
+
+### Features
+
+* **analytics:** accept what runners report about their attempts ([d36db2c](https://github.com/magentos-io/magentos/commit/d36db2c2ac4d29c81c61a9e1bd6bdbd816fc270f))
+* **analytics:** add the client other services call analytics with ([25668dd](https://github.com/magentos-io/magentos/commit/25668dd716c7de2f2fa1041ba79f0e2cea0d065c))
+* **analytics:** cost model usage with versioned prices ([50c2eba](https://github.com/magentos-io/magentos/commit/50c2ebac3f6e06ebab8c091d09eeba5d1d0cd18f))
+* **analytics:** define versioned metrics within a planned budget ([d9a9683](https://github.com/magentos-io/magentos/commit/d9a96835f5855ec9c786391f0a6696f37053477b))
+* **analytics:** estimate attempt duration, success, and cost ([7ba1bdb](https://github.com/magentos-io/magentos/commit/7ba1bdb6673d23c0bfbb87a3b6bc5d45a962b69d))
+* **analytics:** roll facts up hourly and measure the queue ([6936326](https://github.com/magentos-io/magentos/commit/6936326fac8ec46fa9af21bcc920fa2ba74f075a))
+* **api:** forward analytics requests to the analytics service ([4cf4902](https://github.com/magentos-io/magentos/commit/4cf49024119209d4ce868ea3bd31b2f99d3c5ddd))
+* **cli:** query analytics metrics from the command line ([02dc044](https://github.com/magentos-io/magentos/commit/02dc044e5a9aa176d31011b5541b21113729ff8e))
+* **contracts:** add the gauge metric kind ([7eda33e](https://github.com/magentos-io/magentos/commit/7eda33ef90cbcf6590998905d32780a0383c6aef))
+* **contracts:** describe estimates as distributions to sample ([0a180dd](https://github.com/magentos-io/magentos/commit/0a180ddc40cebe38664ccfb6329ef3474a2550c0))
+* **contracts:** describe metrics defined through the api ([a689d52](https://github.com/magentos-io/magentos/commit/a689d5215b49a2ddd01560a202325b1b6b332c85))
+* **contracts:** describe model prices for analytics ([80047c9](https://github.com/magentos-io/magentos/commit/80047c9fadb552763aeea7a78665f08ad5f5406a))
+* **contracts:** describe what runners report to analytics ([49c9907](https://github.com/magentos-io/magentos/commit/49c990783b3669b4e7abc25ee7e8c2414eac3e37))
+* **runner:** report phases, checks, and token usage to analytics ([dc92e1b](https://github.com/magentos-io/magentos/commit/dc92e1bd45a006dcc78a5fa1776dfd9a83f46dc6))
+
 # [2.0.0](https://github.com/magentos-io/magentos/compare/v1.18.0...v2.0.0) (2026-12-01)
 
 

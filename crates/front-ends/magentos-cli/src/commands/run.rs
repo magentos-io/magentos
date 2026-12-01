@@ -1,4 +1,5 @@
-//! `magentos run`: start coding-agent harnesses on the working copy's tasks.
+//! `magentos run`: start coding-agent harnesses on the working copy's tasks,
+//! or, with `--repository`, on a repository's tasks without a working copy.
 
 use std::{
     io::Write,
@@ -7,12 +8,17 @@ use std::{
 };
 
 use clap::Parser;
+use magentos_contracts::{RepositoryId, validate_register_runner_host};
 use magentos_runner::{
-    agents::AgentCredentials,
-    config::{CONFIG_FILE, Config},
+    agents::{AGENTS_DIR, AgentCredentials},
+    cache,
+    config::{CONFIG_FILE, Config, GitTransport},
     events::{Event, EventSink},
+    git::GitCredential,
+    host,
+    session::client_for,
     session::{Retired, Shutdown},
-    supervisor::{self, Settings},
+    supervisor::{self, HostReport, Settings},
 };
 use tokio::sync::watch;
 
@@ -28,10 +34,41 @@ pub(crate) struct Args {
     /// Start this enrolled agent; repeat to start several.
     #[arg(long = "agent", value_name = "NAME")]
     agent: Vec<String>,
-    /// The runner configuration, `.magentos.toml` of the working copy by
-    /// default.
+    /// The runner configuration: `.magentos.toml` of the working copy by
+    /// default, or, with `--repository`, of the repository's default branch.
     #[arg(long)]
     config: Option<PathBuf>,
+    /// Run on this repository's tasks without a working copy: the runner
+    /// keeps a bare clone in `--cache-dir`, fetched through the Magentos Git
+    /// proxy with the agents' tokens.
+    #[arg(long, value_name = "ID")]
+    repository: Option<uuid::Uuid>,
+    /// The bare clone `--repository` keeps;
+    /// `~/.cache/magentos/runner/<id>.git` by default.
+    #[arg(long, requires = "repository")]
+    cache_dir: Option<PathBuf>,
+    /// Where the agents' credentials files are; `.magentos/agents` of
+    /// `--dir` by default.
+    #[arg(long)]
+    agents_dir: Option<PathBuf>,
+    /// The name the machine reports as its runner host; its host name by
+    /// default.
+    #[arg(long, value_name = "NAME")]
+    host_name: Option<String>,
+    /// A hardware fact of the host, such as `gpu=nvidia-l4`; replaces what
+    /// was detected. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    hardware: Vec<(String, String)>,
+    /// A quantity the host's agents share, such as `memory=12gib`; replaces
+    /// what was detected. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    capacity: Vec<(String, String)>,
+    /// An installed version, such as `rust=1.90`. Repeat for several.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = fact)]
+    software: Vec<(String, String)>,
+    /// Do not register this machine as a runner host.
+    #[arg(long)]
+    no_host: bool,
     /// Stop each session after this many tasks.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     max_tasks: Option<u32>,
@@ -47,26 +84,38 @@ pub(crate) struct Args {
 /// Runs the sessions until they retire or the runner is stopped.
 pub(crate) async fn run(args: Args) -> Result<(), CliError> {
     let context = |error: &dyn std::fmt::Display| CliError::Context(error.to_string());
-    let project = ProjectFile::read(&args.dir)?.ok_or_else(|| {
-        CliError::Context("no project here: run `magentos init` first".to_owned())
-    })?;
-    let config_path = args
-        .config
+    let agents_dir = args
+        .agents_dir
         .clone()
-        .unwrap_or_else(|| args.dir.join(CONFIG_FILE));
-    let config = Config::load(&config_path).map_err(|error| context(&error))?;
-    let agents = select_agents(
-        AgentCredentials::read_all(&args.dir).map_err(|error| context(&error))?,
-        &args,
-        config.runner.agents,
-    )?;
+        .unwrap_or_else(|| args.dir.join(AGENTS_DIR));
+    let enrolled = AgentCredentials::read_dir(&agents_dir).map_err(|error| context(&error))?;
+    let (root, repository_id, config) = match args.repository {
+        Some(repository) => cached(&args, RepositoryId(repository), &enrolled).await?,
+        None => {
+            let project = ProjectFile::read(&args.dir)?.ok_or_else(|| {
+                CliError::Context(
+                    "no project here: run `magentos init` first, or name the repository with \
+                     --repository"
+                        .to_owned(),
+                )
+            })?;
+            let config_path = args
+                .config
+                .clone()
+                .unwrap_or_else(|| args.dir.join(CONFIG_FILE));
+            let config = Config::load(&config_path).map_err(|error| context(&error))?;
+            (working_copy_root(&args.dir)?, project.repository_id, config)
+        }
+    };
+    let agents = select_agents(enrolled, &args, config.runner.agents)?;
     let settings = Settings {
-        root: working_copy_root(&args.dir)?,
-        repository_id: project.repository_id,
+        root,
+        repository_id,
         agents,
         config,
         max_tasks: args.max_tasks,
         user_agent: concat!("magentos-cli/", env!("CARGO_PKG_VERSION"), " runner").to_owned(),
+        host: host_report(&args)?,
     };
 
     let problems = supervisor::preflight(&settings);
@@ -113,6 +162,106 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
             failed.join("\n  ")
         )))
     }
+}
+
+/// Prepares the bare clone of `repository` and reads its configuration:
+/// `--config`, or `.magentos.toml` of the default branch, or the defaults.
+/// Its prompt template file is read from the default branch too.
+async fn cached(
+    args: &Args,
+    repository: RepositoryId,
+    enrolled: &[AgentCredentials],
+) -> Result<(PathBuf, RepositoryId, Config), CliError> {
+    let context = |error: &dyn std::fmt::Display| CliError::Context(error.to_string());
+    // Any agent may fetch: the first one asked for, or enrolled.
+    let agent = args
+        .agent
+        .first()
+        .and_then(|name| enrolled.iter().find(|agent| agent.name == *name))
+        .or_else(|| enrolled.first())
+        .ok_or_else(|| {
+            CliError::Context(
+                "no agent enrolled in the agents directory: enroll one, or point --agents-dir \
+                 at its files"
+                    .to_owned(),
+            )
+        })?;
+    let user_agent = concat!("magentos-cli/", env!("CARGO_PKG_VERSION"), " runner");
+    let api = client_for(agent, user_agent).map_err(|error| context(&error))?;
+    let credential =
+        GitCredential::agent_token(api.git_remote_url(repository).as_str(), &agent.token);
+    let dir = match &args.cache_dir {
+        Some(dir) => dir.clone(),
+        None => cache::default_dir(repository).ok_or_else(|| {
+            CliError::Context("no home directory for the cache: give --cache-dir".to_owned())
+        })?,
+    };
+    let head = cache::prepare(&dir, &credential).await.map_err(|error| {
+        CliError::Context(format!(
+            "cannot fetch the repository through the Git proxy as {}: {error}",
+            agent.name
+        ))
+    })?;
+    let mut config = match &args.config {
+        Some(path) => Config::load(path).map_err(|error| context(&error))?,
+        None => match cache::read_at(&dir, &head, CONFIG_FILE)
+            .await
+            .map_err(|error| context(&error))?
+        {
+            Some(text) => Config::parse(&text)
+                .map_err(|error| CliError::Context(format!("{CONFIG_FILE}: {error}")))?,
+            None => Config::default(),
+        },
+    };
+    // The cache has no other remote, and holds no Git host credential.
+    config.runner.git = GitTransport::Proxy;
+    if config.prompt.template.is_none()
+        && let Some(file) = config.prompt.template_file.clone()
+    {
+        let path = file.to_string_lossy().replace('\\', "/");
+        let text = cache::read_at(&dir, &head, &path)
+            .await
+            .map_err(|error| context(&error))?
+            .ok_or_else(|| {
+                CliError::Context(format!("the default branch has no prompt template {path}"))
+            })?;
+        magentos_runner::prompt::validate(&text)
+            .map_err(|error| CliError::Context(format!("{path}: {error}")))?;
+        config.prompt.template = Some(text);
+        config.prompt.template_file = None;
+    }
+    Ok((working_copy_root(&dir)?, repository, config))
+}
+
+/// The runner host the sessions register: what was detected, with the
+/// command line's facts on top, under the ID kept in the state directory.
+fn host_report(args: &Args) -> Result<Option<HostReport>, CliError> {
+    if args.no_host {
+        return Ok(None);
+    }
+    let path = host::default_id_file().ok_or_else(|| {
+        CliError::Context("no home directory for the host's ID: pass --no-host".to_owned())
+    })?;
+    let id = host::load_or_create_id(&path)
+        .map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
+    let mut request = host::detect();
+    if let Some(name) = &args.host_name {
+        request.name.clone_from(name);
+    }
+    request.hardware.extend(args.hardware.iter().cloned());
+    request.capacity.extend(args.capacity.iter().cloned());
+    request.software.extend(args.software.iter().cloned());
+    validate_register_runner_host(&request)
+        .map_err(|error| CliError::Context(format!("the runner host: {error}")))?;
+    Ok(Some(HostReport { id, request }))
+}
+
+/// Parses `key=value`.
+fn fact(text: &str) -> Result<(String, String), String> {
+    let (key, value) = text
+        .split_once('=')
+        .ok_or_else(|| format!("{text}: expected KEY=VALUE"))?;
+    Ok((key.trim().to_owned(), value.trim().to_owned()))
 }
 
 /// The agents `args` asks for, among those enrolled.

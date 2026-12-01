@@ -18,6 +18,7 @@ mod interventions;
 mod leases;
 mod next;
 mod outbox;
+mod runner_hosts;
 mod secrets;
 mod tags;
 mod tasks;
@@ -2852,6 +2853,12 @@ pub enum StorageError {
     /// The agent is disabled and cannot receive tokens.
     #[error("agent is disabled")]
     AgentDisabled,
+    /// The runner host does not exist.
+    #[error("runner host not found")]
+    RunnerHostNotFound,
+    /// The runner host belongs to another owner than the caller's project.
+    #[error("this runner host belongs to another owner")]
+    RunnerHostOwnedElsewhere,
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,

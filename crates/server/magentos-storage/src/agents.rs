@@ -22,7 +22,8 @@ const AGENT_CREATE_SCOPE: &str = "agents.create";
 const AGENT_UPDATE_SCOPE: &str = "agents.update";
 const AGENT_DISABLE_SCOPE: &str = "agents.disable";
 const AGENT_NAME_CONSTRAINT: &str = "agents_project_id_name_key";
-const AGENT_COLUMNS: &str = "id, project_id, name, harness, model, created_at, disabled_at";
+const AGENT_COLUMNS: &str =
+    "id, project_id, name, harness, model, created_at, disabled_at, host_id";
 
 impl Store {
     /// Registers an agent in a project. Names are unique within a project.
@@ -201,6 +202,7 @@ struct AgentRow {
     model: Option<String>,
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
+    host_id: Option<Uuid>,
 }
 
 impl From<AgentRow> for AgentResponse {
@@ -214,6 +216,7 @@ impl From<AgentRow> for AgentResponse {
             model: row.model,
             created_at: row.created_at,
             disabled_at: row.disabled_at,
+            host_id: row.host_id.map(magentos_contracts::RunnerHostId),
         }
     }
 }

@@ -24,6 +24,10 @@ impl Store {
         actor: Option<UserId>,
         idempotency_key: &str,
     ) -> Result<TagResponse, StorageError> {
+        if matches!(target, TagTarget::Task(_)) {
+            magentos_contracts::validate_requirement_tag(key.as_str(), &value)
+                .map_err(StorageError::InvalidRequest)?;
+        }
         let hash = request_hash(TAG_SET_SCOPE, &(target, &key, &value))?;
         self.run_command(
             TAG_SET_SCOPE,

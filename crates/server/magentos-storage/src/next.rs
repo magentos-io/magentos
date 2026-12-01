@@ -5,8 +5,11 @@ use magentos_contracts::{
     AgentPrincipal, ClaimTaskResponse, ClaimedTask, NextTaskRequest, NextTaskResponse,
     RepositoryId, TaskId,
 };
-use magentos_domain::{REQUIREMENT_TAG_PREFIX, TaskStatus};
-use sqlx::{Postgres, Transaction};
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use magentos_domain::{HostFacts, Offer, TaskStatus, requirements_met, reservation};
+use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -23,7 +26,8 @@ impl Store {
     /// task is eligible.
     ///
     /// The eligibility rules and the order are those of
-    /// `magentos_domain::requirements_met` and its module. Rows locked by a
+    /// `magentos_domain::requirements_met` and its module, capacity held by
+    /// the running tasks of the agent's runner host included. Rows locked by a
     /// concurrent pick are skipped, and the chosen task still goes through
     /// every check of [`Store::claim_task`]. Only the lease is the stored
     /// outcome: a replay returns the same lease, with the task read again.
@@ -93,56 +97,187 @@ impl Store {
     }
 }
 
+/// Candidates read per round of [`pick`].
+const PAGE: i64 = 100;
+
 /// Locks and returns the first task eligible for `agent`, in `repository_id`
 /// when set, skipping the rows another transaction holds and the tasks in
 /// `refused`.
+///
+/// SQL reads the candidates in order with every rule but the requirements,
+/// and [`requirements_met`] decides those, against what the agent and its
+/// runner host offer. Picks on one host take turns, so two agents never both
+/// count the same free capacity.
 async fn pick(
     transaction: &mut Transaction<'_, Postgres>,
     agent: AgentPrincipal,
     repository_id: Option<RepositoryId>,
     refused: &[Uuid],
 ) -> Result<Option<TaskId>, StorageError> {
+    let offer = offer(transaction, agent).await?;
     let claimable: Vec<&str> = TaskStatus::claimable()
         .iter()
         .map(|status| status.as_str())
         .collect();
-    let id = sqlx::query_scalar::<_, Uuid>(&format!(
-        "SELECT task.id FROM tasks task
-         JOIN repositories repository ON repository.id = task.repository_id
-         WHERE repository.project_id = $1
-           AND task.status = ANY($2)
-           AND task.attempts < task.max_attempts
-           AND task.id <> ALL($3)
-           AND ($7::uuid IS NULL OR task.repository_id = $7)
-           AND NOT EXISTS (
-               SELECT 1 FROM leases lease
-               WHERE lease.resource_type = $4 AND lease.resource_id = task.id
-                 AND lease.expires_at > now()
-           )
-           AND NOT EXISTS ({prerequisites})
-           AND NOT EXISTS (
-               SELECT 1 FROM resource_tags requirement
-               WHERE requirement.task_id = task.id
-                 AND starts_with(requirement.key, $5)
-                 AND NOT EXISTS (
-                     SELECT 1 FROM resource_tags offer
-                     WHERE offer.agent_id = $6 AND offer.key = requirement.key
-                       AND (requirement.value = '' OR offer.value = requirement.value)
-                 )
-           )
-         ORDER BY task.priority DESC, task.created_at, task.id
-         LIMIT 1
-         FOR UPDATE OF task SKIP LOCKED",
-        prerequisites = unfinished_prerequisites("task.id"),
-    ))
-    .bind(agent.project_id.0)
-    .bind(claimable)
-    .bind(refused)
-    .bind(TASK_LEASE_RESOURCE_TYPE)
-    .bind(REQUIREMENT_TAG_PREFIX)
+    let mut after: Option<(i32, DateTime<Utc>, Uuid)> = None;
+    loop {
+        let candidates = sqlx::query_as::<_, Candidate>(&format!(
+            "SELECT task.id, task.priority, task.created_at,
+                    ARRAY(SELECT tag.key FROM resource_tags tag
+                          WHERE tag.task_id = task.id AND ({requirement})
+                          ORDER BY tag.key) AS keys,
+                    ARRAY(SELECT tag.value FROM resource_tags tag
+                          WHERE tag.task_id = task.id AND ({requirement})
+                          ORDER BY tag.key) AS values
+             FROM tasks task
+             JOIN repositories repository ON repository.id = task.repository_id
+             WHERE repository.project_id = $1
+               AND task.status = ANY($2)
+               AND task.attempts < task.max_attempts
+               AND task.id <> ALL($3)
+               AND ($5::uuid IS NULL OR task.repository_id = $5)
+               AND ($6::int IS NULL OR task.priority < $6
+                    OR (task.priority = $6 AND (task.created_at, task.id) > ($7, $8)))
+               AND NOT EXISTS (
+                   SELECT 1 FROM leases lease
+                   WHERE lease.resource_type = $4 AND lease.resource_id = task.id
+                     AND lease.expires_at > now()
+               )
+               AND NOT EXISTS ({prerequisites})
+             ORDER BY task.priority DESC, task.created_at, task.id
+             LIMIT $9",
+            requirement = REQUIREMENT_TAG,
+            prerequisites = unfinished_prerequisites("task.id"),
+        ))
+        .bind(agent.project_id.0)
+        .bind(&claimable)
+        .bind(refused)
+        .bind(TASK_LEASE_RESOURCE_TYPE)
+        .bind(repository_id.map(|id| id.0))
+        .bind(after.map(|(priority, _, _)| priority))
+        .bind(after.map(|(_, created_at, _)| created_at))
+        .bind(after.map(|(_, _, id)| id))
+        .bind(PAGE)
+        .fetch_all(&mut **transaction)
+        .await?;
+        let Some(last) = candidates.last() else {
+            return Ok(None);
+        };
+        after = Some((last.priority, last.created_at, last.id));
+        for candidate in &candidates {
+            if !requirements_met(&candidate.tags(), &offer) {
+                continue;
+            }
+            let locked = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM tasks WHERE id = $1 FOR UPDATE SKIP LOCKED",
+            )
+            .bind(candidate.id)
+            .fetch_optional(&mut **transaction)
+            .await?;
+            if let Some(id) = locked {
+                return Ok(Some(TaskId(id)));
+            }
+        }
+        if i64::try_from(candidates.len()).unwrap_or(i64::MAX) < PAGE {
+            return Ok(None);
+        }
+    }
+}
+
+/// A task tag that is a requirement, in SQL over `tag`.
+const REQUIREMENT_TAG: &str = "starts_with(tag.key, 'io.magentos.task.requires.') \
+                               OR starts_with(tag.key, 'requires.')";
+
+/// What `agent` offers: its capability tags over its runner host's facts,
+/// less the capacity the host's running tasks hold. Waits for the other
+/// picks on the same host.
+async fn offer(
+    transaction: &mut Transaction<'_, Postgres>,
+    agent: AgentPrincipal,
+) -> Result<Offer, StorageError> {
+    let host = sqlx::query_as::<_, HostRow>(
+        "SELECT host.id, host.hardware, host.capacity, host.software
+         FROM agents agent JOIN runner_hosts host ON host.id = agent.host_id
+         WHERE agent.id = $1",
+    )
     .bind(agent.agent_id.0)
-    .bind(repository_id.map(|id| id.0))
     .fetch_optional(&mut **transaction)
     .await?;
-    Ok(id.map(TaskId))
+    let scope = host.as_ref().map_or(agent.agent_id.0, |host| host.id);
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("io.magentos.runner_host:{scope}"))
+        .execute(&mut **transaction)
+        .await?;
+    let agent_tags: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, value FROM resource_tags WHERE agent_id = $1")
+            .bind(agent.agent_id.0)
+            .fetch_all(&mut **transaction)
+            .await?;
+    let running: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT tag.key, tag.value
+         FROM leases lease
+         JOIN agents holder ON holder.id = lease.holder_id
+         JOIN resource_tags tag ON tag.task_id = lease.resource_id
+         WHERE lease.resource_type = $1
+           AND lease.expires_at > now() AND lease.ended_at IS NULL
+           AND (holder.id = $2 OR holder.host_id = $3)
+           AND ({REQUIREMENT_TAG})"
+    ))
+    .bind(TASK_LEASE_RESOURCE_TYPE)
+    .bind(agent.agent_id.0)
+    .bind(host.as_ref().map(|host| host.id))
+    .fetch_all(&mut **transaction)
+    .await?;
+    let in_use = reservation(
+        &running
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let facts = host.map(HostRow::facts).unwrap_or_default();
+    Ok(Offer::new(
+        &agent_tags
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect::<Vec<_>>(),
+        &facts,
+        &in_use,
+    ))
+}
+
+#[derive(sqlx::FromRow)]
+struct Candidate {
+    id: Uuid,
+    priority: i32,
+    created_at: DateTime<Utc>,
+    keys: Vec<String>,
+    values: Vec<String>,
+}
+
+impl Candidate {
+    fn tags(&self) -> Vec<(&str, &str)> {
+        self.keys
+            .iter()
+            .zip(&self.values)
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect()
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct HostRow {
+    id: Uuid,
+    hardware: Json<BTreeMap<String, String>>,
+    capacity: Json<BTreeMap<String, String>>,
+    software: Json<BTreeMap<String, String>>,
+}
+
+impl HostRow {
+    fn facts(self) -> HostFacts {
+        HostFacts {
+            hardware: self.hardware.0,
+            capacity: self.capacity.0,
+            software: self.software.0,
+        }
+    }
 }

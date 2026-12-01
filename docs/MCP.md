@@ -266,7 +266,7 @@ runs local models should raise the cap instead of renewing more often.
 The server's MCP instructions tell the agent the working loop:
 
 1. `task_next` claims the best ready task for the agent (highest priority, then
-   oldest, prerequisites completed, `requires.*` tags met; see
+   oldest, prerequisites completed, requirements met; see
    [Choosing the next task](API.md#choosing-the-next-task)) and returns its
    lease and full detail in one call. Or find one with `task_list` or
    `task_get` and `task_claim` it. Keep the returned `lease_epoch`.

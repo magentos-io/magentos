@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, AgentTokenId, Mrn, ProjectId, UserId, ValidationError};
+use crate::{AgentId, AgentTokenId, Mrn, ProjectId, RunnerHostId, UserId, ValidationError};
 
 /// Every agent token starts with this marker.
 pub const AGENT_TOKEN_MARKER: &str = "mag_";
@@ -282,6 +282,9 @@ pub struct AgentResponse {
     pub created_at: DateTime<Utc>,
     /// When the agent was disabled; its tokens stop working from then on.
     pub disabled_at: Option<DateTime<Utc>>,
+    /// The runner host the agent last said it runs on.
+    #[serde(default)]
+    pub host_id: Option<RunnerHostId>,
 }
 
 /// Agents of one project, oldest first.

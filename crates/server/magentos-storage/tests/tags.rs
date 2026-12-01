@@ -412,3 +412,66 @@ async fn an_agent_tag_change_is_filed_under_its_agent(pool: PgPool) {
     .unwrap();
     assert_eq!(logged, 1);
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn former_requirement_tags_become_labels(pool: PgPool) {
+    let fixture = fixture(&pool).await;
+    let agent = insert_agent(&pool, fixture.project).await;
+    insert_agent_tag(&pool, agent, "requires.lang")
+        .await
+        .unwrap();
+    insert_agent_tag(&pool, agent, "requires.gpu")
+        .await
+        .unwrap();
+    insert_agent_tag(&pool, agent, "io.magentos.agent.label.gpu")
+        .await
+        .unwrap();
+    let long = format!("requires.{}", "x".repeat(50));
+    for key in ["requires.lang", long.as_str(), "team"] {
+        sqlx::query("INSERT INTO resource_tags (id, task_id, key, value) VALUES ($1, $2, $3, 'v')")
+            .bind(Uuid::new_v4())
+            .bind(fixture.task.0)
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0030_typed_capabilities.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let keys = |column: &'static str, id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(&format!(
+                "SELECT key FROM resource_tags WHERE {column} = $1 ORDER BY key"
+            ))
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        keys("agent_id", agent).await,
+        [
+            "io.magentos.agent.label.gpu",
+            "io.magentos.agent.label.lang",
+            "requires.gpu"
+        ],
+        "a key the agent already carries is left as it is"
+    );
+    assert_eq!(
+        keys("task_id", fixture.task.0).await,
+        [
+            "io.magentos.task.requires.label.lang",
+            long.as_str(),
+            "team"
+        ],
+        "a key too long to rewrite is left as it is"
+    );
+}

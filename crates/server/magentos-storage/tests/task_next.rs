@@ -11,10 +11,11 @@ mod common;
 
 use common::{agent, store};
 use magentos_contracts::{
-    AgentPrincipal, ClaimTaskRequest, CreateTaskRequest, NextTaskRequest, ProjectId, RepositoryId,
-    TagKey, TagTarget, TaskId,
+    AgentPrincipal, ClaimTaskRequest, CreateTaskRequest, NextTaskRequest, ProjectId,
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RepositoryId, RunnerHostId, TagKey, TagTarget,
+    TaskId,
 };
-use magentos_domain::{TaskStatus, requirements_met};
+use magentos_domain::{HostFacts, Offer, TaskStatus, requirements_met};
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -480,7 +481,10 @@ async fn the_pick_agrees_with_the_domain_rules(pool: PgPool) {
                         && lease != "live"
                         && prerequisite != Some(open)
                         && !exhausted
-                        && requirements_met(tags, &agent_tags);
+                        && requirements_met(
+                            tags,
+                            &Offer::new(&agent_tags, &HostFacts::default(), &Default::default()),
+                        );
                     cases.push(Case {
                         id,
                         priority,
@@ -521,4 +525,149 @@ async fn the_pick_agrees_with_the_domain_rules(pool: PgPool) {
         })
         .collect();
     assert!(order.is_sorted(), "highest priority, then oldest");
+}
+
+/// Registers `agent` on host `host` with `memory` and an L4 GPU.
+async fn on_host(store: &Store, agent: AgentPrincipal, host: Uuid, memory: &str) {
+    store
+        .register_runner_host(
+            agent,
+            RunnerHostId(host),
+            RegisterRunnerHostRequest {
+                name: "host".to_owned(),
+                hardware: [("gpu".to_owned(), "nvidia-l4".to_owned())].into(),
+                capacity: [("memory".to_owned(), memory.to_owned())].into(),
+                software: [("rust".to_owned(), "1.90".to_owned())].into(),
+            },
+            &format!("host-{}", agent.agent_id.0),
+        )
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn typed_requirements_are_met_by_the_host_and_agent_tags(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let old_rust = task(&store, repository, "old-rust", 10).await;
+    tag(
+        &store,
+        TagTarget::Task(old_rust),
+        "io.magentos.task.requires.software.rust",
+        ">=2",
+    )
+    .await;
+    let gpu = task(&store, repository, "gpu", 5).await;
+    tag(
+        &store,
+        TagTarget::Task(gpu),
+        "io.magentos.task.requires.hardware.gpu",
+        "in:nvidia-l4|nvidia-a100",
+    )
+    .await;
+    let team = task(&store, repository, "team", 1).await;
+    tag(
+        &store,
+        TagTarget::Task(team),
+        "io.magentos.task.requires.label.team",
+        "core",
+    )
+    .await;
+
+    let bare = agent(&store, project, "bare").await;
+    assert_eq!(next(&store, bare, "bare-1").await, None, "no host, no GPU");
+    let hosted = agent(&store, project, "hosted").await;
+    on_host(&store, hosted, Uuid::new_v4(), "16gib").await;
+    assert_eq!(next(&store, hosted, "hosted-1").await, Some(gpu));
+    assert_eq!(
+        next(&store, hosted, "hosted-2").await,
+        None,
+        "rust 1.90 < 2"
+    );
+    tag(
+        &store,
+        TagTarget::Agent(bare.agent_id),
+        "io.magentos.agent.label.team",
+        "core",
+    )
+    .await;
+    assert_eq!(next(&store, bare, "bare-2").await, Some(team));
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn capacity_is_counted_once_per_host_across_projects(pool: PgPool) {
+    let store = store(&pool).await;
+    let (first_project, first_repository) = project(&store, "app").await;
+    let (second_project, second_repository) = project(&store, "web").await;
+    let memory = "io.magentos.task.requires.capacity.memory";
+    let first_task = task(&store, first_repository, "first", 0).await;
+    tag(&store, TagTarget::Task(first_task), memory, "6gib").await;
+    let second_task = task(&store, second_repository, "second", 0).await;
+    tag(&store, TagTarget::Task(second_task), memory, "6gib").await;
+    let huge = task(&store, second_repository, "huge", 0).await;
+    tag(&store, TagTarget::Task(huge), memory, "8gb").await;
+
+    let host = Uuid::new_v4();
+    let first = agent(&store, first_project, "first").await;
+    let second = agent(&store, second_project, "second").await;
+    on_host(&store, first, host, "8gib").await;
+    on_host(&store, second, host, "8gib").await;
+    let small = agent(&store, second_project, "small").await;
+    on_host(&store, small, Uuid::new_v4(), "4gib").await;
+
+    assert_eq!(
+        next(&store, small, "small-1").await,
+        None,
+        "8gb never fits 4gib"
+    );
+    assert_eq!(next(&store, first, "first-1").await, Some(first_task));
+    assert_eq!(
+        next(&store, second, "second-1").await,
+        None,
+        "two 6gib tasks never share an 8gib host"
+    );
+
+    // Once the first task's lease ends, its memory is free again.
+    store
+        .release_task(
+            first_task,
+            first,
+            ReleaseTaskRequest { lease_epoch: 1 },
+            "release",
+        )
+        .await
+        .unwrap();
+    assert_eq!(next(&store, second, "second-2").await, Some(second_task));
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn picks_on_one_host_never_share_its_capacity(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let host = Uuid::new_v4();
+    let mut agents = Vec::new();
+    for index in 0..4 {
+        let task = task(&store, repository, &format!("t{index}"), 0).await;
+        tag(
+            &store,
+            TagTarget::Task(task),
+            "io.magentos.task.requires.capacity.memory",
+            "3gib",
+        )
+        .await;
+        let agent = agent(&store, project, &format!("a{index}")).await;
+        on_host(&store, agent, host, "8gib").await;
+        agents.push(agent);
+    }
+    let mut picks = tokio::task::JoinSet::new();
+    for (index, agent) in agents.into_iter().enumerate() {
+        let store = store.clone();
+        picks.spawn(async move { next(&store, agent, &format!("race-{index}")).await });
+    }
+    let claimed = picks.join_all().await;
+    assert_eq!(
+        claimed.iter().flatten().count(),
+        2,
+        "8gib holds two 3gib tasks, whatever the order: {claimed:?}"
+    );
 }

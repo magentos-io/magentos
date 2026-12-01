@@ -9,6 +9,7 @@ members = [
   "crates/identity/magentos-auth-token",
   "crates/identity/magentos-identity",
   "crates/analytics/magentos-analytics",
+  "crates/analytics/magentos-analytics-client",
   "crates/front-ends/magentos-cli",
   "crates/front-ends/magentos-client",
   "crates/front-ends/magentos-mcp",

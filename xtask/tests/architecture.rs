@@ -34,8 +34,8 @@ const SERVER: [&str; 4] = [
 /// other service uses to trust the tokens it issues.
 const IDENTITY: [&str; 2] = ["magentos-auth-token", "magentos-identity"];
 /// The analytics service, which owns its own database and learns from events
-/// (docs/adr/0001).
-const ANALYTICS: [&str; 1] = ["magentos-analytics"];
+/// (docs/adr/0001), and the client other services call it with.
+const ANALYTICS: [&str; 2] = ["magentos-analytics", "magentos-analytics-client"];
 const TOOLING: [&str; 1] = ["xtask"];
 
 /// Each layer with the folder, relative to the workspace root, that holds its
@@ -304,8 +304,23 @@ fn nothing_depends_on_the_analytics_service() {
     let violations = workspace.violations(&all, &["magentos-analytics"]);
     assert!(
         violations.is_empty(),
-        "other services reach analytics over HTTP, and work without it: \
-         {violations:?}"
+        "other services reach analytics over HTTP, with \
+         magentos-analytics-client, and work without it: {violations:?}"
+    );
+}
+
+#[test]
+fn calling_analytics_needs_no_database() {
+    let workspace = Workspace::load();
+    let client = ["magentos-analytics-client"];
+    let mut violations = workspace.violations(&client, &["sqlx", "magentos-analytics"]);
+    violations.extend(workspace.violations(&client, &SERVER));
+    violations.extend(workspace.violations(&client, &FRONT_ENDS));
+    violations.extend(workspace.violations(&client, &IDENTITY));
+    assert!(
+        violations.is_empty(),
+        "magentos-analytics-client speaks HTTP with the contracts only, so any \
+         service may call analytics: {violations:?}"
     );
 }
 

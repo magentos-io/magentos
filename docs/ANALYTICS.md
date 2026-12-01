@@ -227,6 +227,27 @@ default queries read the hourly rollups. Without `--table`, the answer is the
 service's JSON. `magentos_client::ApiClient` offers the same calls:
 `analytics_metrics`, `analytics_query`, and `analytics_freshness`.
 
+## From other services
+
+Services call analytics directly, not through the API, with
+`magentos_analytics_client::AnalyticsClient` and an access token the service
+accepts:
+
+```rust
+let analytics = AnalyticsClient::new(url, token).with_ttl(Duration::from_secs(30));
+match analytics.query(&query, Duration::from_secs(60)).await {
+    Some(result) => { /* decide with the facts */ }
+    None => { /* do what the service did before analytics */ }
+}
+```
+
+An answer is kept for the TTL (30 seconds by default), so a caller asking
+every few seconds reaches the service once per period. `None` means there is
+nothing to rely on: the service is unreachable or refuses, or its ingestion
+lags more than the caller's limit. A caller must always have a way to work
+without an answer; the architecture test keeps every crate but this client
+from depending on analytics.
+
 ## Rollups
 
 Hourly rollups hold, per hour and per combination of dimensions, how many

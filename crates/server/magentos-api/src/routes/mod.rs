@@ -45,7 +45,8 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/healthz", get(health::health))
         .route("/readyz", get(health::ready))
         .nest("/v1", v1::router(state.clone()))
-        .route("/identity/{*path}", any(crate::identity_proxy::forward))
+        .route("/identity/{*path}", any(crate::proxy::identity))
+        .route("/analytics/{*path}", any(crate::proxy::analytics))
         .merge(crate::git::router());
     #[cfg(feature = "console")]
     let router = router.fallback(crate::console::serve);

@@ -96,9 +96,28 @@ async fn run_server() {
         git_proxy,
         shell,
         secrets,
+        analytics_url(),
     )
     .await
     .expect("Magentos API must run");
+}
+
+/// Where the analytics service runs (`MAGENTOS_ANALYTICS_URL`), if the
+/// deployment runs one: `/analytics` is forwarded there.
+fn analytics_url() -> Option<url::Url> {
+    let value = env::var("MAGENTOS_ANALYTICS_URL").ok()?;
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let url = url::Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .expect(
+            "MAGENTOS_ANALYTICS_URL must be the analytics service's http or https URL, \
+             such as http://analytics:8086",
+        );
+    Some(url)
 }
 
 /// Where the identity service runs (`MAGENTOS_IDENTITY_URL`), and the `iss`

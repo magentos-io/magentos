@@ -25,7 +25,8 @@ other service works without it ([ADR 0001](adr/0001-analytics-is-a-separate-serv
 ## Running it
 
 `docker compose up analytics` starts it on port 8086, with its database
-created on first start. The API forwards `/analytics` to it.
+created on first start. The API forwards `/analytics` to it when
+`MAGENTOS_ANALYTICS_URL` names it, as compose does (docs/API.md).
 
 | Variable | Default | Meaning |
 |---|---|---|

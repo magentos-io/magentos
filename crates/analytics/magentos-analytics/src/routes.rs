@@ -11,14 +11,16 @@ use axum::{
     routing::{get, post},
 };
 use magentos_auth_token::Authenticator;
-use magentos_contracts::{MetricQuery, validate_metric_query};
+use magentos_contracts::{MetricQuery, ReportEventsRequest, validate_metric_query};
 use sqlx::PgPool;
 
 use crate::{
     auth::Caller,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
-    freshness,
+    freshness, ingest,
+    pipeline::Pipeline,
+    projections,
     semantic::{Catalog, compile},
 };
 
@@ -36,6 +38,8 @@ pub struct AppState {
     pub catalog: Arc<Catalog>,
     /// Answers queries.
     pub engine: Arc<dyn QueryEngine>,
+    /// Records what runners report.
+    pub pipeline: Pipeline,
 }
 
 impl AppState {
@@ -43,6 +47,7 @@ impl AppState {
     pub fn new(pool: PgPool, authenticator: Arc<Authenticator>) -> Self {
         Self {
             engine: Arc::new(PostgresEngine::new(pool.clone())),
+            pipeline: Pipeline::new(pool.clone(), projections()),
             pool,
             authenticator,
             catalog: Arc::new(Catalog::built_in()),
@@ -70,6 +75,7 @@ pub fn router(state: AppState) -> Router {
         .route(&format!("{PATH_PREFIX}/v1/freshness"), get(freshness))
         .route(&format!("{PATH_PREFIX}/v1/metrics"), get(metrics))
         .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
+        .route(&format!("{PATH_PREFIX}/v1/events"), post(report))
         .with_state(state)
 }
 
@@ -106,6 +112,16 @@ async fn metrics(
 }
 
 /// Metrics by dimensions over time, limited to the caller's projects.
+async fn report(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(request): Json<ReportEventsRequest>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(
+        ingest::report(&state.pool, &state.pipeline, &caller, request).await?,
+    ))
+}
+
 async fn query(
     State(state): State<AppState>,
     caller: Caller,

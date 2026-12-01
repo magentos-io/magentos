@@ -13,6 +13,7 @@ pub mod db;
 pub mod engine;
 mod error;
 pub mod freshness;
+pub mod ingest;
 pub mod pipeline;
 pub mod projection;
 pub mod projections;

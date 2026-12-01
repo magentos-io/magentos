@@ -3,10 +3,11 @@
 //! to the current one.
 
 use magentos_contracts::{
-    EventEnvelope, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED, TASK_FAILED,
+    ATTEMPT_CHECK_REPORTED, ATTEMPT_PHASE_REPORTED, ATTEMPT_USAGE_REPORTED, CheckReported,
+    EventEnvelope, PhaseReported, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED, TASK_FAILED,
     TASK_LEASE_EXPIRED, TASK_LEASE_RENEWED, TASK_RELEASED, TASK_REQUEUED, TaskChangeEnded,
     TaskChangeProposed, TaskClaimed, TaskLeaseExpired, TaskLeaseRenewed, TaskReleased,
-    TaskRequeued,
+    TaskRequeued, UsageReported,
 };
 use serde::de::DeserializeOwned;
 
@@ -28,6 +29,15 @@ pub fn upcast(mut event: EventEnvelope, upcasters: &[Box<dyn Upcaster>]) -> Even
         event = upcaster.upcast(event);
     }
     event
+}
+
+/// Whether runners report events of this type, which only the ingest route
+/// may vouch for.
+pub fn reported(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        ATTEMPT_PHASE_REPORTED | ATTEMPT_CHECK_REPORTED | ATTEMPT_USAGE_REPORTED
+    )
 }
 
 /// Brings payloads recorded before their contract was typed to its shape.
@@ -63,6 +73,9 @@ pub fn check(event: &EventEnvelope) -> Result<(), String> {
         TASK_CHANGE_PROPOSED => parse::<TaskChangeProposed>(event),
         TASK_COMPLETED | TASK_FAILED => parse::<TaskChangeEnded>(event),
         TASK_REQUEUED => parse::<TaskRequeued>(event),
+        ATTEMPT_PHASE_REPORTED => parse::<PhaseReported>(event),
+        ATTEMPT_CHECK_REPORTED => parse::<CheckReported>(event),
+        ATTEMPT_USAGE_REPORTED => parse::<UsageReported>(event),
         _ => Ok(()),
     };
     typed.map_err(|error| format!("the payload does not match {}: {error}", event.event_type))

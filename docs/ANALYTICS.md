@@ -175,10 +175,16 @@ one project's scope, to prove the second guard holds on its own.
 | `attempt.duration_p50`, `_p90` | seconds | From a claim to the end of its attempt |
 | `attempt.success_rate` | ratio | Ended attempts whose change was integrated |
 | `task.queue_depth_max`, `_avg` | count | Tasks waiting for a claim at the end of each hour, blocked ones included: the most, or the average, over a bucket |
+| `phase.duration_p50` | seconds | A phase of an attempt (`clone`, `prepare`, `harness`, `checks`, `push`), *reported* |
+| `check.pass_rate` | ratio | Local check runs that passed, *reported* |
+| `check.duration_p50` | seconds | A local check run, *reported* |
+| `usage.tokens`, `usage.input_tokens`, `usage.output_tokens` | tokens | Model tokens used, *reported* |
 
 Attempts are cut by `project`, `repository`, `agent`, `harness`, `model`,
 `outcome`, and `trust`; changes by the same with `status` for `outcome`; the
-queue by `project` and `repository`.
+queue by `project` and `repository`. Phases add `phase` and `outcome`
+(`succeeded` or `failed`), checks add `check` and `outcome` (`passed` or
+`failed`), and usage's `model` is the one the harness reported using.
 
 ### Defining a metric
 
@@ -191,7 +197,7 @@ deployment adds or replaces some with files in
 name = "attempt.expired"
 description = "Attempts whose lease lapsed."
 unit = "count"
-source = "attempts"          # attempts or changes
+source = "attempts"          # attempts, changes, queue, phases, checks, usage
 time = "ended_at"            # a time column of the source
 kind = "simple"              # simple, ratio, or percentile
 aggregate = "count"          # count, sum, avg, min, max; all but count take a column
@@ -207,6 +213,43 @@ Definitions name only the sources' declared columns and dimensions, checked
 when they load. `cargo test` writes the SQL each built-in metric compiles to
 in `crates/analytics/magentos-analytics/tests/golden/`, and CI fails when it
 differs from what is committed, so a change to generated SQL is reviewed.
+
+## Reports from runners
+
+The control plane sees claims, renewals, and proposals, not what happens in
+between. An agent's runner fills that in with `POST /analytics/v1/events`,
+under the agent's own token (the API forwards it like any analytics route):
+
+```json
+{"events": [
+  {"id": "<uuid>", "type": "phase", "task_id": "<uuid>", "lease_epoch": 2,
+   "phase": "harness", "started_at": "…", "ended_at": "…", "succeeded": true},
+  {"id": "<uuid>", "type": "check", "task_id": "<uuid>", "lease_epoch": 2,
+   "name": "test", "started_at": "…", "ended_at": "…", "passed": false},
+  {"id": "<uuid>", "type": "usage", "task_id": "<uuid>", "lease_epoch": 2,
+   "model": "claude-opus-5-5", "input_tokens": 1200, "output_tokens": 300,
+   "cache_read_tokens": 0, "cache_write_tokens": 0, "at": "…"}
+]}
+```
+
+Runners are untrusted, so each report, 1 to 100 per request, is judged on
+its own and the answer gives one `outcome` per `id`, in order:
+
+| Outcome | When |
+|---|---|
+| `accepted` | Recorded |
+| `duplicate` | Already recorded under this `id`: sending again is harmless |
+| `refused` | Another agent holds the attempt, or the report falls outside its lease, from the claim to its end (or now), give or take two minutes of clock skew. Never send it again |
+| `retry` | Analytics has not heard of the attempt's claim yet: send it again later |
+
+Only agent tokens report. An accepted report becomes the CloudEvent
+`io.magentos.attempt.phase_reported.v1`, `check_reported.v1`, or
+`usage_reported.v1` (schemas in `docs/events/`), whose `source` is the
+agent, recorded with `trust = reported` in `fact_phase`, `fact_check_run`,
+or `fact_usage`. The same types arriving on the bus are dead-lettered, so
+nothing passes for observed. Reported facts feed display and cost, never a
+decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
+reports too, `source` included.
 
 ## From the command line
 

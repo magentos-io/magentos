@@ -31,7 +31,7 @@ pub enum Applied {
 /// Why an event could not be applied now; it should be tried again.
 #[derive(Debug, Error)]
 #[error(transparent)]
-pub struct ApplyError(#[from] sqlx::Error);
+pub struct ApplyError(#[from] pub sqlx::Error);
 
 /// Applies events to the analytics database.
 #[derive(Clone)]
@@ -78,6 +78,12 @@ impl Pipeline {
         let event = contract::upcast(event, &self.upcasters);
         if let Err(reason) = contract::check(&event) {
             return self.dead_letter(&event, &reason).await;
+        }
+        // The bus carries what services witnessed; a report arriving there
+        // would pass for observed.
+        if trust == Trust::Observed && contract::reported(&event.event_type) {
+            let reason = "runners report through POST /analytics/v1/events only";
+            return self.dead_letter(&event, reason).await;
         }
 
         let mut transaction = db::begin_change(&self.pool, APPLY_OPERATION, None).await?;

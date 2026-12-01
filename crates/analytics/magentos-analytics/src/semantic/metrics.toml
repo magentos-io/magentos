@@ -121,3 +121,65 @@ time = "bucket"
 kind = "gauge"
 column = "waiting"
 over_time = "avg"
+
+# What runners report (docs/ANALYTICS.md, "Reports from runners"): for
+# display and cost, never for decisions.
+
+[[metrics]]
+name = "phase.duration_p50"
+description = "Median duration of a phase of an attempt, as runners report it; cut by phase."
+unit = "seconds"
+source = "phases"
+time = "ended_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.5
+
+[[metrics]]
+name = "check.pass_rate"
+description = "Share of local check runs that passed, as runners report them."
+unit = "ratio"
+source = "checks"
+time = "ended_at"
+kind = "ratio"
+numerator = [{ dimension = "outcome", op = "eq", values = ["passed"] }]
+
+[[metrics]]
+name = "check.duration_p50"
+description = "Median duration of a local check run, as runners report it."
+unit = "seconds"
+source = "checks"
+time = "ended_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.5
+
+[[metrics]]
+name = "usage.tokens"
+description = "Model tokens used, cache reads and writes included, as runners report them."
+unit = "tokens"
+source = "usage"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "total_tokens"
+
+[[metrics]]
+name = "usage.input_tokens"
+description = "Model tokens read, besides cache reads, as runners report them."
+unit = "tokens"
+source = "usage"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "input_tokens"
+
+[[metrics]]
+name = "usage.output_tokens"
+description = "Model tokens written, as runners report them."
+unit = "tokens"
+source = "usage"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "output_tokens"

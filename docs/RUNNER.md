@@ -91,7 +91,12 @@ magentos run --host-name gpu-box --hardware gpu=nvidia-l4 --capacity memory=48gi
   --capacity gpu=1 --software rust=1.90
 ```
 
-`--no-host` registers nothing. A server that refuses the registration, or an
+While it runs, the runner reports the host's availability every 30 seconds
+with the first agent's token: what each session works on and until when at
+the latest (its claim plus `max_duration`), the capacity its tasks leave, and
+the repository it has a copy of. A failure earns one warning per outage.
+
+`--no-host` registers and reports nothing. A server that refuses the registration, or an
 older one without runner hosts, only earns a warning: the sessions work as
 before.
 

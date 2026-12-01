@@ -22,14 +22,15 @@ use magentos_contracts::{
     NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
     PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
     RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
-    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
-    SecretResponse, SecretScope, SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
-    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse,
+    RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
+    SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
+    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -872,6 +873,21 @@ impl ApiClient {
         let request = self
             .http
             .put(self.route(&format!("runner-hosts/{}", host_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `PUT /v1/runner-hosts/{host_id}/availability`: what the host's slots
+    /// are doing. Agent tokens of the host's own agents only.
+    pub async fn report_availability(
+        &self,
+        host_id: RunnerHostId,
+        request: &ReportAvailabilityRequest,
+        key: &str,
+    ) -> Result<RunnerHostAvailability, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}/availability", host_id.0)))
             .json(request);
         self.keyed(request, key).await
     }

@@ -2,6 +2,7 @@
 //! in [`all`]; its tables go in a migration of `migrations/analytics/`.
 
 mod attempts;
+mod availability;
 mod catalog;
 mod changes;
 mod erasure;
@@ -16,6 +17,7 @@ use serde::de::DeserializeOwned;
 use crate::projection::{Projection, ProjectionError};
 
 pub use attempts::Attempts;
+pub use availability::Availability;
 pub use catalog::Catalog;
 pub use changes::Changes;
 pub use erasure::Erasure;
@@ -30,6 +32,7 @@ pub fn all() -> Vec<Arc<dyn Projection>> {
         Arc::new(Changes),
         Arc::new(Reports),
         Arc::new(Points),
+        Arc::new(Availability),
         // Last: it erases what the others wrote for the same event.
         Arc::new(Erasure),
     ]

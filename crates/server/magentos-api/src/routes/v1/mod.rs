@@ -221,6 +221,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/runner-hosts/{host_id}",
             get(runner_hosts::get).put(runner_hosts::register),
         )
+        .route(
+            "/runner-hosts/{host_id}/availability",
+            put(runner_hosts::report_availability),
+        )
         .route("/agents/{agent_id}/disable", post(agents::disable))
         .route_layer(from_fn_with_state(state, authenticate))
 }

@@ -536,7 +536,33 @@ curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id" \
   `reported_at` is not.
 
 The facts are **reported**: runners are untrusted, so they may restrict where
-work goes, never widen what an agent may do. `GET /v1/runner-hosts` (most
+work goes, never widen what an agent may do.
+
+**Availability.** Every 30 seconds, the runner reports what the host's slots
+are doing, as one of the host's agents:
+
+```bash
+curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data '{"slots": [{"agent_id": "...", "task_id": "...", "busy_until": "2026-12-01T19:00:00Z"},
+                     {"agent_id": "..."}],
+           "free_capacity": {"memory": "10gib"}, "warm_repositories": ["..."]}'
+```
+
+- One slot per agent session, each naming an agent that runs on the host,
+  as the caller must: otherwise `403 FORBIDDEN`. A busy slot names its task.
+  At most 64 slots and 64 warm repositories; `free_capacity` follows the
+  rules of `capacity`.
+- The answer is the report with its `reported_at`. The host's
+  `availability` (in `GET /v1/runner-hosts/{host_id}` and the list) is the
+  last report, or `null` once it is older than 90 seconds, three missed
+  reports.
+- Only a report that differs from the last one emits
+  `io.magentos.runner_host.availability_reported.v1` and is written to the
+  change log; the event adds each slot agent's `project_id`.
+- `busy_until` is a hint: placement estimates when a slot frees from what the
+  server observed, and uses a report only to bring that time earlier. `GET /v1/runner-hosts` (most
 recently reported first, as `{"hosts": [...]}`) and `GET
 /v1/runner-hosts/{host_id}` are for administrators; an agent token gets `403`.
 

@@ -22,9 +22,9 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest, NextTaskResponse,
-    ProposeChangeRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    TaskDetailResponse, TaskId, task_branch,
+    AgentId, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest,
+    NextTaskResponse, ProposeChangeRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
+    RepositoryId, TaskDetailResponse, TaskId, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -92,11 +92,44 @@ pub struct Shared {
     pub user_agent: String,
     /// Tasks each session handles before it stops; unlimited when `None`.
     pub max_tasks: Option<u32>,
+    /// What each agent's session works on, for the host's availability.
+    pub slots: std::sync::Mutex<std::collections::HashMap<AgentId, Slot>>,
+}
+
+/// What a session works on.
+#[derive(Clone, Debug)]
+pub struct Slot {
+    /// The task.
+    pub task_id: TaskId,
+    /// The latest it may run: its claim plus the longest a task may take.
+    pub busy_until: DateTime<Utc>,
+    /// The capacity it holds on the host.
+    pub reserved: BTreeMap<String, Quantity>,
 }
 
 impl Shared {
     fn root(&self) -> &Path {
         self.repo.root()
+    }
+
+    /// Records what agent `agent`'s session works on; `None` once idle.
+    pub fn occupy(&self, agent: AgentId, slot: Option<Slot>) {
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match slot {
+            Some(slot) => slots.insert(agent, slot),
+            None => slots.remove(&agent),
+        };
+    }
+
+    /// What each agent's session works on.
+    pub fn occupied(&self) -> std::collections::HashMap<AgentId, Slot> {
+        self.slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// The directory of agent `agent`'s records and logs.
@@ -370,6 +403,16 @@ impl Session {
             detail,
             reporter,
         };
+        self.shared.occupy(
+            self.credentials.agent_id,
+            Some(Slot {
+                task_id,
+                busy_until: sent_at
+                    + chrono::Duration::from_std(self.shared.config.lease.max_duration.0)
+                        .unwrap_or_default(),
+                reserved: reservation(&task.detail.requirements),
+            }),
+        );
         let mut keeper = Keeper {
             api: self.api.clone(),
             shared: self.shared.clone(),
@@ -449,6 +492,7 @@ impl Session {
         );
         self.finish(&mut keeper, &task, worktree.as_ref(), finish)
             .await;
+        self.shared.occupy(self.credentials.agent_id, None);
         let dropped = task.reporter.dropped();
         drop(task);
         delivery.drain().await;

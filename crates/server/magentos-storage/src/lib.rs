@@ -2870,6 +2870,9 @@ pub enum StorageError {
     /// The runner host belongs to another owner than the caller's project.
     #[error("this runner host belongs to another owner")]
     RunnerHostOwnedElsewhere,
+    /// The caller, or an agent it reports for, does not run on the host.
+    #[error("only the host's own agents report for it")]
+    NotOnRunnerHost,
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,

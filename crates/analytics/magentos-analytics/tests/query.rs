@@ -238,6 +238,27 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
         .apply(points, magentos_contracts::Trust::Reported)
         .await
         .unwrap();
+    // And a runner host's availability.
+    magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+        .apply(
+            magentos_contracts::EventEnvelope::new(
+                10_000,
+                magentos_contracts::RUNNER_HOST_AVAILABILITY_REPORTED,
+                "runner_host",
+                uuid::Uuid::new_v4(),
+                1,
+                at(30),
+                serde_json::json!({
+                    "host_id": uuid::Uuid::new_v4(),
+                    "agent_id": first.agent,
+                    "reported_at": at(30),
+                    "slots": [{"agent_id": first.agent, "project_id": first.project}],
+                }),
+            ),
+            magentos_contracts::Trust::Observed,
+        )
+        .await
+        .unwrap();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();

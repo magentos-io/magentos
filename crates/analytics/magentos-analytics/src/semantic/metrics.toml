@@ -212,3 +212,21 @@ source = "points"
 time = "at"
 kind = "simple"
 aggregate = "count"
+
+[[metrics]]
+name = "slot.reports"
+description = "Slot states runner hosts reported: one per slot each time a host's availability changed."
+unit = "count"
+source = "availability"
+time = "at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "slot.busy_share"
+description = "Share of reported slot states that were busy. Reported by runners: for display, never for placement."
+unit = "ratio"
+source = "availability"
+time = "at"
+kind = "ratio"
+numerator = [{ dimension = "state", op = "eq", values = ["busy"] }]

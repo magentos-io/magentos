@@ -159,6 +159,18 @@ impl Quantity {
     }
 }
 
+/// Writes the quantity so that [`Quantity::parse`] reads it back: whole
+/// units (bytes for a size), or thousandths with `m`.
+impl fmt::Display for Quantity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_multiple_of(1000) {
+            write!(formatter, "{}", self.0 / 1000)
+        } else {
+            write!(formatter, "{}m", self.0)
+        }
+    }
+}
+
 /// How a requirement compares a version.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VersionOperator {
@@ -350,6 +362,10 @@ mod tests {
         assert_eq!(parse("500m"), parse("0.5"));
         assert_eq!(parse("2"), Quantity(2000));
         assert_eq!(parse("1.5gb"), parse("1500mb"));
+        for text in ["16gib", "500m", "2", "0.5"] {
+            let written = parse(text).to_string();
+            assert_eq!(Quantity::parse(&written), Some(parse(text)), "{text}");
+        }
         for invalid in ["", "gb", "1.2345", "8 cores", "-1", "1..2"] {
             assert_eq!(Quantity::parse(invalid), None, "{invalid}");
         }

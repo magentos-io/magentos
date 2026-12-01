@@ -7,7 +7,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    RegisterRunnerHostRequest, RunnerHostId, RunnerHostList, validate_register_runner_host,
+    RegisterRunnerHostRequest, ReportAvailabilityRequest, RunnerHostId, RunnerHostList,
+    validate_register_runner_host, validate_report_availability,
 };
 
 use crate::{
@@ -28,6 +29,24 @@ pub(crate) async fn register(
         state
             .store
             .register_runner_host(agent, host_id, request, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// `PUT /v1/runner-hosts/{host_id}/availability`: what the host's slots are
+/// doing, reported by one of its agents.
+pub(crate) async fn report_availability(
+    State(state): State<AppState>,
+    Path(host_id): Path<RunnerHostId>,
+    AgentCaller(agent): AgentCaller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<ReportAvailabilityRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    validate_report_availability(&request).map_err(ApiError::validation)?;
+    Ok(Json(
+        state
+            .store
+            .report_runner_host_availability(agent, host_id, request, &idempotency_key)
             .await?,
     ))
 }

@@ -75,6 +75,12 @@ A tab bar under the header switches between eight views, `1` to `8`:
   before you confirm; see
   [Organising the catalog](API.md#organising-the-catalog). `c` and `C`
   connect GitHub for the selected row's owner (see *Connections*).
+- **Analytics** (`A`) shows the last 7 days in scope, newest first, from
+  the analytics service (docs/ANALYTICS.md): attempts ended, the share that
+  succeeded, their median duration, and the model cost, with how far
+  analytics lags the events; then each alert rule, firing or not, with the
+  value it last read. It reads again when tasks change and on `ctrl-l`. Without
+  an analytics service, it says so; the other views work as before.
 - **Connections** (`0`) lists every connection by name with its provider,
   owner, and status (`reconnect_required` and `revoked` stand out), and beside
   the selected one its auth method, age, ID, settings, and the repositories
@@ -184,7 +190,7 @@ where the agents and the worker should have got on alone.
 
 | Key | Action |
 |---|---|
-| `1` … `9`, `0` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog, Connections |
+| `1` … `9`, `0`, `A` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog, Connections, Analytics |
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
 | `⏎` | Open the selected item |

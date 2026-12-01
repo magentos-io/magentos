@@ -185,6 +185,7 @@ pub enum Pane {
     Graph,
     Catalog,
     Connections,
+    Analytics,
 }
 
 impl Pane {
@@ -201,6 +202,7 @@ impl Pane {
             View::Graph => &[Pane::Graph],
             View::Catalog => &[Pane::Catalog],
             View::Connections => &[Pane::Connections],
+            View::Analytics => &[Pane::Analytics],
         }
     }
 }
@@ -721,7 +723,11 @@ impl App {
                     let ids = self.graph_ids();
                     ids.get(home.graph.index(ids.iter().copied())).copied()
                 }
-                Pane::Log | Pane::DeadLetters | Pane::Catalog | Pane::Connections => None,
+                Pane::Log
+                | Pane::DeadLetters
+                | Pane::Catalog
+                | Pane::Connections
+                | Pane::Analytics => None,
             },
             Screen::Task(view) => Some(view.id),
             Screen::Lease(view) => Some(view.task),
@@ -1009,6 +1015,7 @@ impl App {
             View::Connections => {
                 wanted.insert(Query::Catalog);
             }
+            View::Analytics => wanted.extend([Query::Analytics(self.scope), Query::Alerts]),
             View::Home | View::Tasks | View::Changes | View::Agents => {}
         }
         // The header shows the interventions trend.
@@ -1954,7 +1961,7 @@ impl App {
                     .selected_task()
                     .map(|id| Screen::Task(TaskView::new(id))),
                 // The catalog scopes instead; see `Action::Open`.
-                Pane::Catalog | Pane::Connections => None,
+                Pane::Catalog | Pane::Connections | Pane::Analytics => None,
                 // A dead letter about a change opens the change, if known.
                 Pane::DeadLetters => {
                     let dead = self.selected_dead_letter_row(home)?;
@@ -2412,6 +2419,8 @@ impl App {
                 Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
                 Pane::Catalog => home.catalog.move_by(delta, &keys.catalog),
                 Pane::Connections => home.connections.move_by(delta, &keys.connections),
+                // Nothing to select: the rules are few, the table is short.
+                Pane::Analytics => {}
                 Pane::Tasks => {
                     home.tasks.move_by(delta, tasks);
                     // Reaching the end of the loaded tasks loads the next page.

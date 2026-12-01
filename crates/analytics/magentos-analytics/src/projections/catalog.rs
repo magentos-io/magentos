@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use magentos_contracts::EventEnvelope;
+use magentos_contracts::{DeleteResourceResponse, EventEnvelope, ResourceKind};
 use serde::Deserialize;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -59,7 +59,8 @@ impl Projection for Catalog {
     }
 
     fn version(&self) -> i32 {
-        1
+        // 2: records when tasks are deleted, for the queue.
+        2
     }
 
     fn reads(&self, event_type: &str) -> bool {
@@ -75,6 +76,7 @@ impl Projection for Catalog {
                 | "io.magentos.agent.created.v1"
                 | "io.magentos.agent.updated.v1"
                 | "io.magentos.agent.disabled.v1"
+                | "io.magentos.resource.deleted.v1"
         )
     }
 
@@ -138,6 +140,23 @@ impl Projection for Catalog {
                 .bind(time)
                 .execute(&mut **transaction)
                 .await?;
+            }
+            "io.magentos.resource.deleted.v1" => {
+                let deleted: DeleteResourceResponse = payload(event)?;
+                if deleted.resource == ResourceKind::Task {
+                    // A deletion may arrive before the creation, which then
+                    // fills the rest: its row is older than any event.
+                    sqlx::query(
+                        "INSERT INTO dim_task (task_id, updated_at, deleted_at)
+                         VALUES ($1, '-infinity', $2)
+                         ON CONFLICT (task_id) DO UPDATE
+                         SET deleted_at = LEAST(dim_task.deleted_at, EXCLUDED.deleted_at)",
+                    )
+                    .bind(deleted.id)
+                    .bind(time)
+                    .execute(&mut **transaction)
+                    .await?;
+                }
             }
             _ => {
                 let agent: Agent = payload(event)?;

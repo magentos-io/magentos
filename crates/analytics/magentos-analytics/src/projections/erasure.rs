@@ -17,7 +17,7 @@ use crate::projection::{Projection, ProjectionError};
 pub struct Erasure;
 
 /// Every column of the derived tables that holds a resource identifier.
-const IDENTIFIERS: [(&str, &str); 17] = [
+const IDENTIFIERS: [(&str, &str); 32] = [
     ("fact_attempt", "task_id"),
     ("fact_attempt", "project_id"),
     ("fact_attempt", "repository_id"),
@@ -33,6 +33,21 @@ const IDENTIFIERS: [(&str, &str); 17] = [
     ("dim_task", "repository_id"),
     ("dim_agent_version", "agent_id"),
     ("dim_agent_version", "project_id"),
+    ("fact_task_requeue", "task_id"),
+    ("fact_phase", "task_id"),
+    ("fact_phase", "agent_id"),
+    ("fact_check_run", "task_id"),
+    ("fact_check_run", "agent_id"),
+    ("fact_usage", "task_id"),
+    ("fact_usage", "agent_id"),
+    ("rollup_attempts_hour", "project_id"),
+    ("rollup_attempts_hour", "repository_id"),
+    ("rollup_attempts_hour", "agent_id"),
+    ("rollup_changes_hour", "project_id"),
+    ("rollup_changes_hour", "repository_id"),
+    ("rollup_changes_hour", "agent_id"),
+    ("rollup_queue_hour", "project_id"),
+    ("rollup_queue_hour", "repository_id"),
     ("projection_positions", "aggregate_id"),
     ("raw_events", "aggregate_id"),
 ];
@@ -103,8 +118,12 @@ async fn erase(transaction: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<
         "UPDATE raw_events
          SET data = replace(data::text, $1::text, $2::text)::jsonb
                     - CASE WHEN aggregate_id = $1 THEN $3::text[] ELSE '{}'::text[] END,
-             subject = replace(subject, $1::text, $2::text)
-         WHERE aggregate_id = $1 OR data::text LIKE '%' || $1::text || '%'",
+             subject = replace(subject, $1::text, $2::text),
+             -- A runner's reports carry its agent as their source.
+             source = replace(source, $1::text, $2::text)
+         WHERE aggregate_id = $1
+            OR data::text LIKE '%' || $1::text || '%'
+            OR source LIKE '%' || $1::text || '%'",
     )
     .bind(id)
     .bind(pseudonym)

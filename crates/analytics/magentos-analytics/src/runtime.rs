@@ -149,6 +149,8 @@ pub async fn rebuild(pool: &PgPool, projection: &dyn Projection) -> Result<u64, 
         .execute(&mut *transaction)
         .await?;
     projection.reset(&mut transaction).await?;
+    // Its facts may all change: every rolled-up hour is recomputed.
+    crate::rollups::invalidate(&mut transaction).await?;
     sqlx::query("DELETE FROM projection_positions WHERE projection = $1")
         .bind(projection.name())
         .execute(&mut *transaction)

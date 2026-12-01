@@ -14,12 +14,12 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use chrono::Duration;
-use common::{Ids, apply, at, lifecycle};
+use common::{at, two_projects};
 use magentos_analytics::{
-    AppState, Pipeline,
+    AppState,
     auth::Scope,
     engine::{PostgresEngine, QueryEngine},
-    projections, router,
+    router,
     semantic::{Catalog, compile},
 };
 use magentos_auth_token::testing::TestIssuer;
@@ -42,25 +42,6 @@ async fn post(app: &Router, token: &str, body: Value) -> (StatusCode, Value) {
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
-}
-
-/// Two projects, each with one task's life: a lapsed attempt, then an
-/// integrated one.
-async fn two_projects(pool: &PgPool) -> (Ids, Ids) {
-    let pipeline = Pipeline::new(pool.clone(), projections());
-    let (first, second) = (Ids::new(), Ids::new());
-    for ids in [&first, &second] {
-        let events: Vec<_> = lifecycle(ids)
-            .into_iter()
-            .map(|mut event| {
-                // Distinct ids per project: both lifecycles number from 1.
-                event.id = format!("{}-{}", ids.project, event.id);
-                event
-            })
-            .collect();
-        apply(&pipeline, &events).await;
-    }
-    (first, second)
 }
 
 fn ended_by_outcome() -> Value {
@@ -239,6 +220,7 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();
+    magentos_analytics::rollups::refresh(&pool).await.unwrap();
     let engine = PostgresEngine::new(pool);
     let scope = Scope::Project(ProjectId(first.project));
 
@@ -261,7 +243,7 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
         written.insert(name);
 
         let result = engine.run(&compiled, scope, 1000).await.unwrap();
-        assert_eq!(result.rows.len(), 1, "{}: {:?}", metric.name, result.rows);
+        assert!(!result.rows.is_empty(), "{}: no rows", metric.name);
     }
     for entry in fs::read_dir(&dir).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();

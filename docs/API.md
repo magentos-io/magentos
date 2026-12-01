@@ -298,6 +298,12 @@ The API forwards `/identity/*` to the identity service
 the access token's issuer (`MAGENTOS_IDENTITY_ISSUER`, by default
 `<MAGENTOS_IDENTITY_URL>/identity`) and its audience, `io.magentos`.
 
+It forwards `/analytics/*` the same way to the analytics service
+(`MAGENTOS_ANALYTICS_URL`, see [ANALYTICS.md](ANALYTICS.md)), which checks
+tokens itself. Without that variable, those routes answer `404
+ANALYTICS_DISABLED`; while the service is away, `503 ANALYTICS_UNAVAILABLE`,
+which is retryable. Every other route works without it.
+
 There are two kinds of credential:
 
 - **The operator token**, `MAGENTOS_OPERATOR_TOKEN`, set when the identity

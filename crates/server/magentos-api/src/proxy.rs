@@ -1,7 +1,8 @@
-//! `/identity/*`, forwarded unchanged to the identity service, so clients,
-//! the browser console included, reach it through the API's origin without
-//! knowing where it runs. The API adds nothing and checks nothing here: the
-//! identity service authenticates its own routes.
+//! `/identity/*` and `/analytics/*`, forwarded unchanged to the identity and
+//! analytics services, so clients, the browser console included, reach them
+//! through the API's origin without knowing where they run. The API adds
+//! nothing and checks nothing here: each service authenticates its own
+//! routes.
 
 use axum::{
     body::{Body, to_bytes},
@@ -10,10 +11,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::state::AppState;
+use url::Url;
 
-/// Largest request body forwarded: the identity service's requests are forms
-/// and small JSON documents.
+use crate::{error::ApiError, state::AppState};
+
+/// Largest request body forwarded: both services take forms and small JSON
+/// documents.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// Headers that describe one hop, not the message, and are never forwarded.
@@ -24,21 +27,40 @@ const HOP_BY_HOP: [HeaderName; 4] = [
     header::CONTENT_LENGTH,
 ];
 
-/// Forwards one request, path and query unchanged.
-pub(crate) async fn forward(State(state): State<AppState>, request: Request) -> Response {
+/// Forwards a request under `/identity` to the identity service.
+pub(crate) async fn identity(State(state): State<AppState>, request: Request) -> Response {
     let Some(base) = state.identity_url.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    forward(&state.identity_http, base, request)
+        .await
+        .unwrap_or_else(|| StatusCode::BAD_GATEWAY.into_response())
+}
+
+/// Forwards a request under `/analytics` to the analytics service. Without
+/// one, or while it is away, the answer says so: the rest of the API works
+/// without it.
+pub(crate) async fn analytics(State(state): State<AppState>, request: Request) -> Response {
+    let Some(base) = state.analytics_url.as_ref() else {
+        return ApiError::AnalyticsDisabled.into_response();
+    };
+    forward(&state.http, base, request)
+        .await
+        .unwrap_or_else(|| ApiError::AnalyticsUnavailable.into_response())
+}
+
+/// Forwards one request, path and query unchanged, or `None` when the
+/// service cannot be reached.
+async fn forward(http: &reqwest::Client, base: &Url, request: Request) -> Option<Response> {
     let (parts, body) = request.into_parts();
     let mut url = base.clone();
     url.set_path(parts.uri.path());
     url.set_query(parts.uri.query());
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        return Some(StatusCode::PAYLOAD_TOO_LARGE.into_response());
     };
 
-    let response = state
-        .identity_http
+    let response = http
         .request(parts.method, url)
         .headers(forwarded(&parts.headers))
         .body(body)
@@ -47,19 +69,17 @@ pub(crate) async fn forward(State(state): State<AppState>, request: Request) -> 
     let response = match response {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, "the identity service is unreachable");
-            return StatusCode::BAD_GATEWAY.into_response();
+            tracing::warn!(%error, service = %base, "a service behind the API is unreachable");
+            return None;
         }
     };
     let status = response.status();
     let headers = forwarded(response.headers());
-    let Ok(body) = response.bytes().await else {
-        return StatusCode::BAD_GATEWAY.into_response();
-    };
+    let body = response.bytes().await.ok()?;
     let mut answer = Response::new(Body::from(body));
     *answer.status_mut() = status;
     *answer.headers_mut() = headers;
-    answer
+    Some(answer)
 }
 
 /// The client of forwarded requests. It follows no redirect, so the

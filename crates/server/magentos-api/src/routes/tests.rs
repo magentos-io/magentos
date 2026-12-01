@@ -25,6 +25,7 @@ use super::{TEST_OPERATOR_TOKEN, router, test_identity};
 use crate::state::AppState;
 
 mod agents;
+mod analytics;
 mod browser;
 mod catalog;
 mod changes;

@@ -8,8 +8,8 @@ mod cors;
 mod error;
 mod git;
 mod idempotency;
-mod identity_proxy;
 mod json;
+mod proxy;
 mod routes;
 mod state;
 
@@ -68,6 +68,9 @@ use tower_http::{
 ///
 /// With `secrets`, OpenBao keeps the values of scoped secrets, which the
 /// agents holding a task's lease read.
+///
+/// With `analytics`, the analytics service's URL, `/analytics` is forwarded
+/// to it; without, those routes answer that the deployment runs none.
 #[expect(
     clippy::too_many_arguments,
     reason = "the server's settings, each read from its own environment variable by main"
@@ -83,6 +86,7 @@ pub async fn serve(
     git_proxy: Option<GitProxySettings>,
     shell: bool,
     secrets: Option<OpenBaoSettings>,
+    analytics: Option<url::Url>,
 ) -> Result<(), sqlx::Error> {
     let git_mirrors = git_proxy
         .map(git_mirrors)
@@ -127,6 +131,10 @@ pub async fn serve(
     .with_shell(shell);
     let state = match git_mirrors {
         Some(mirrors) => state.with_git_mirrors(mirrors),
+        None => state,
+    };
+    let state = match analytics {
+        Some(url) => state.with_analytics_proxy(url),
         None => state,
     };
     let state = match secrets {

@@ -1,3 +1,97 @@
+# [2.0.0](https://github.com/magentos-io/magentos/compare/v1.18.0...v2.0.0) (2026-12-01)
+
+
+* feat(api)!: take the acting user from the token, not X-Magentos-User ([7a6ef0c](https://github.com/magentos-io/magentos/commit/7a6ef0c2205d8a48fc12647b5cfc293e4632e8ca))
+* feat(api)!: trust only tokens the identity service vouches for ([fbd5056](https://github.com/magentos-io/magentos/commit/fbd50568226b994624839aef870edfde9792fcdb))
+* feat(identity)!: make users accounts of the identity service ([d82cde1](https://github.com/magentos-io/magentos/commit/d82cde179aa7b79aeeb51b075201a23fee097c74))
+
+
+### Bug Fixes
+
+* **api:** hand the identity service's redirects back to the browser ([9e74482](https://github.com/magentos-io/magentos/commit/9e74482b28cef5e49289a7b91b3dfebdc0760151))
+* **api:** keep a developer's .env out of the OAuth tests ([9ab68fe](https://github.com/magentos-io/magentos/commit/9ab68fe68aea4f06fad0f56ec0b1a79b99909c01))
+* **infra:** let compose start other services without the identity key ([41d38fe](https://github.com/magentos-io/magentos/commit/41d38fe4d6595b442210d5a66a194887008a222a))
+* **nginx:** updates resolver configuration and improve proxy settings ([739832f](https://github.com/magentos-io/magentos/commit/739832f2e17460c4c625f3c30c43d25d8edf7e0e))
+* **runner:** keep agent tokens away from hooks and redirects ([21a2659](https://github.com/magentos-io/magentos/commit/21a265937f74a22aded06b3bdcc2a3e360628cee))
+* **runner:** pass the git proxy credential from sessions ([f998ce9](https://github.com/magentos-io/magentos/commit/f998ce99db2e12880fd9fc3e2115f45ed3dcc558))
+* **runner:** skip commit hooks and drop verbatim path prefix on Windows ([10ddf05](https://github.com/magentos-io/magentos/commit/10ddf051c6527f9c2f16851e7b91340dba54dd5d))
+
+
+### Features
+
+* adds web shell feature with terminal support ([76bbc78](https://github.com/magentos-io/magentos/commit/76bbc78f219e432150b8caba54d44c18f73ba643))
+* **analytics:** answer metric queries under row-level security ([c8affd4](https://github.com/magentos-io/magentos/commit/c8affd4fd49b07f6980ee0076844c38bb10f83f1))
+* **analytics:** ingest events from the bus and the history ([095f76a](https://github.com/magentos-io/magentos/commit/095f76aaa94312561d8342aa50bb0295440779c9))
+* **analytics:** project attempts, changes, and dimensions from events ([3fc6a22](https://github.com/magentos-io/magentos/commit/3fc6a2289c89c870014b982f03f6d9fcf7efd17c))
+* **analytics:** start the analytics service with its own database ([63c8f53](https://github.com/magentos-io/magentos/commit/63c8f5391de586278bfd0f23d4f22dacf83b8382))
+* **api:** accept the access tokens of signed-in users ([d88953f](https://github.com/magentos-io/magentos/commit/d88953f0e9773d4b8b82ad776769586845ada8d8))
+* **api:** add POST /v1/tasks/next for agents ([acaae45](https://github.com/magentos-io/magentos/commit/acaae45646c6995b4d9d7aab2163a0c98fbf4bd7))
+* **api:** export the event history in pages ([bf24c8f](https://github.com/magentos-io/magentos/commit/bf24c8f8a163c6929219ac7e0b01a320a463d693))
+* **api:** let tasks/next keep to one repository ([2c24d78](https://github.com/magentos-io/magentos/commit/2c24d782abe6ab44369753d8141467c986337137))
+* **api:** serve git through a proxy that checks the lease ([5bb2400](https://github.com/magentos-io/magentos/commit/5bb240038699a103c8312627d717a61597a733be))
+* **api:** serve scoped secrets to lease holders ([979a412](https://github.com/magentos-io/magentos/commit/979a4123faa27de3cd57a21315136c4200258551))
+* **auth-token:** add access token claims, signing, and verification ([cb51fe8](https://github.com/magentos-io/magentos/commit/cb51fe8bd8a962da28e13c4403ae1b90f829e6aa))
+* **cli:** add magentos run behind the runner feature ([e13f3c8](https://github.com/magentos-io/magentos/commit/e13f3c814691979c848f4031622682d4d5c83167))
+* **cli:** add tasks next and tag agents ([5f03e32](https://github.com/magentos-io/magentos/commit/5f03e3232da0a51037399782d21db63ebb33d2b2))
+* **cli:** add the git proxy remote and credential helper ([e849059](https://github.com/magentos-io/magentos/commit/e84905933a746098e9ad443a991bae2b86d5efae))
+* **client:** add the next_task call ([6c6be8e](https://github.com/magentos-io/magentos/commit/6c6be8ecf666cb260d0724274af33ec0c3741a5e))
+* **client:** name the git proxy remote of a repository ([20a7ca4](https://github.com/magentos-io/magentos/commit/20a7ca4f366c918e81b65bb6d235f259acf7e652))
+* **cli:** give each enrolled agent its own credentials file ([87d6614](https://github.com/magentos-io/magentos/commit/87d6614360316b9ad4a0de3c640ba354f147991f))
+* **cli:** manage scoped secrets ([0885621](https://github.com/magentos-io/magentos/commit/0885621c073f43ea8362ec0ae6a06ca6e8e2f436))
+* **cli:** sign in with magentos login and keep the session ([69b1b39](https://github.com/magentos-io/magentos/commit/69b1b39cea8c3448f171a1a09ef75ae962133132))
+* **contracts:** add agent tags and the task_next request and response ([84b0e24](https://github.com/magentos-io/magentos/commit/84b0e2438b15590a8b186ca8999be3e170f3d527))
+* **contracts:** add scoped secret types ([c159ba4](https://github.com/magentos-io/magentos/commit/c159ba4e7e11742cb5775b90d799bfe476a1cad4))
+* **contracts:** add the CloudEvents envelope of the event bus ([05b9362](https://github.com/magentos-io/magentos/commit/05b9362864fdc79ade58c1512f9f9a09651bc3d9))
+* **contracts:** describe analytics queries, metrics, and estimates ([878c4eb](https://github.com/magentos-io/magentos/commit/878c4eb3e7d1f4d985ce2b0497ae3986f816276e))
+* **contracts:** name the branch of each task lease ([1e70df3](https://github.com/magentos-io/magentos/commit/1e70df3444f3ed0af8cbe7a82c39824d0109475e))
+* **contracts:** parse task branches and refuse another lease's branch ([5a6c30d](https://github.com/magentos-io/magentos/commit/5a6c30da59c41d741bdcd58b197f6a926bd66038))
+* **contracts:** type the task lifecycle event payloads ([51f5442](https://github.com/magentos-io/magentos/commit/51f544204187308017da0baa62c27962b87b6c5d))
+* **dependencies:** adds rustls-native-certs to Cargo.lock and update reqwest features ([643c4ca](https://github.com/magentos-io/magentos/commit/643c4ca11289b7ce3f54b6aca6fc0d7555d2a045))
+* **domain:** define task eligibility for task_next ([5e6c2ce](https://github.com/magentos-io/magentos/commit/5e6c2ce81445bc15420b983393caf778d0caf48b))
+* **domain:** define what a push to a task branch may change ([9748eeb](https://github.com/magentos-io/magentos/commit/9748eebca13e66f0dbf1619bde9cd0ce46f65401))
+* **downloader:** add downloader service and installation scripts for CLI client ([92737b0](https://github.com/magentos-io/magentos/commit/92737b0e21bac00e7c50d18e98a8e89590feb4f9))
+* **harness:** add learn skill for end-of-session lessons ([00fda63](https://github.com/magentos-io/magentos/commit/00fda634d2fafa139d7e08bb6f6dee4af48f9ddb))
+* **identity:** add the identity service with rotating signing keys ([b8af547](https://github.com/magentos-io/magentos/commit/b8af5479a9aaa8b839700870902ff4e58f0051a6))
+* **identity:** allow bootstrap admins to sign in without invitation ([b0cc079](https://github.com/magentos-io/magentos/commit/b0cc079fa49231fc76989e3ccc349a77257f446e))
+* **identity:** exchange agent keys and the operator token for access tokens ([61618f5](https://github.com/magentos-io/magentos/commit/61618f591cc18420ccdd55a9d2b95a7b0bd458f9))
+* **identity:** sign in devices without a browser ([31297df](https://github.com/magentos-io/magentos/commit/31297dfb7db11b5a2e4f90034747d819bdfce146))
+* **identity:** sign in with OIDC providers ([f68879f](https://github.com/magentos-io/magentos/commit/f68879ffe51938d92cb3897d994415073043b11b))
+* **identity:** turn the operator token off once sign-in is configured ([a2e8b94](https://github.com/magentos-io/magentos/commit/a2e8b9457893e16a0f9cfbf13619b74b5fcffe9e))
+* **infra:** run OpenBao in the local stack ([61918d4](https://github.com/magentos-io/magentos/commit/61918d479973967557a3acd1f789e26715256c86))
+* **infra:** ship git and a mirror volume with the api ([89292d6](https://github.com/magentos-io/magentos/commit/89292d6649f56386ec1b3e498785e5c08ea2567d))
+* **mcp:** add the task_next tool ([37c0078](https://github.com/magentos-io/magentos/commit/37c0078bfb2498bbe39d7b0dff9bf4c0ca3ac6ac))
+* **mcp:** name the task branch to push ([f494242](https://github.com/magentos-io/magentos/commit/f494242b5100f805e6acaff980329b1588b3c84d))
+* **providers:** add an OpenBao secret store ([7c36340](https://github.com/magentos-io/magentos/commit/7c36340f94a4cd84c2afe1ef71ccba7783b50ddf))
+* **providers:** give git the connection's http authorization ([107106e](https://github.com/magentos-io/magentos/commit/107106e04ce33da53ef7a3e7afd8951932708975))
+* refactors CircleCI configuration to separate steps for clarity ([ba77d6e](https://github.com/magentos-io/magentos/commit/ba77d6ed2464158771cbba939f40409b4c71359b))
+* **runner:** add the runner crate with its configuration and prompt ([caf9ed6](https://github.com/magentos-io/magentos/commit/caf9ed680ccfea792abc3ac420a0aeb854aa7492))
+* **runner:** decide when to renew a lease and how to retry ([7f2d9ff](https://github.com/magentos-io/magentos/commit/7f2d9ff37bbe1a2daea6a1e4f459d3d9e3030e40))
+* **runner:** fetch and push through the git proxy ([985db59](https://github.com/magentos-io/magentos/commit/985db593aa4b268843a73f10326c717cdad7a8bc))
+* **runner:** inject task secrets into checks and the harness ([b642aa1](https://github.com/magentos-io/magentos/commit/b642aa12b80b540da3497d69db589e66c1d61c34))
+* **runner:** run one agent's session from claim to proposal ([74324a5](https://github.com/magentos-io/magentos/commit/74324a545b2cbf96ef01b7767adc1f19366197e5))
+* **runner:** start harnesses and checks in worktrees ([6d9f875](https://github.com/magentos-io/magentos/commit/6d9f87500f8977b327f53b2493a60d0e4a016f69))
+* **runner:** start one session per agent and recover earlier runs ([6b3ce09](https://github.com/magentos-io/magentos/commit/6b3ce09eb8d927f0d765201a842588a4533640ea))
+* **storage:** check the lease before a push ([503dd54](https://github.com/magentos-io/magentos/commit/503dd548dc1bd472bc786ffa2de8f24755364020))
+* **storage:** claim every outbox event of a destination ([90d30e4](https://github.com/magentos-io/magentos/commit/90d30e4f5551dd57641aebdb29a5cac923de922f))
+* **storage:** claim the next eligible task in one transaction ([6ec4f5e](https://github.com/magentos-io/magentos/commit/6ec4f5e82830c23a2a7634cb5d42ac71a54eac4b))
+* **storage:** index tasks in task_next order ([582caf4](https://github.com/magentos-io/magentos/commit/582caf4870f5d8972113c47d9e56ef9bf6765384))
+* **storage:** keep secret metadata per scope ([485daf8](https://github.com/magentos-io/magentos/commit/485daf8cba19cbb253103e8464bcbfd636844715))
+* **storage:** let agents carry tags ([62fd4b6](https://github.com/magentos-io/magentos/commit/62fd4b6742470c663c0a3ab9a184c3065d999f30))
+* **storage:** record lapsed leases as events ([c49a6a0](https://github.com/magentos-io/magentos/commit/c49a6a0c3dccb16ca86a204c770292b0f67a98e4))
+* **tui:** add a connections view that connects github by oauth ([d5a6e4a](https://github.com/magentos-io/magentos/commit/d5a6e4a5a36a90f5c472796f26097bb73420b090))
+* updates CircleCI configuration for Rust project and add SonarCloud integration ([c9cc740](https://github.com/magentos-io/magentos/commit/c9cc7407b483b4f7078bee2380ac4d118647b512))
+* updates SonarCloud orb version to 4.0.0 in CircleCI configuration ([fb2195b](https://github.com/magentos-io/magentos/commit/fb2195b4491e433b096a69b14231c9f7bfff1f54))
+* **web:** sign in to the console through identity providers ([e1a2823](https://github.com/magentos-io/magentos/commit/e1a282375edd3caf1e3b97be05cd15a9e9f50874))
+* **worker:** publish every event to NATS JetStream ([3e47ad7](https://github.com/magentos-io/magentos/commit/3e47ad784342ccbf8e0df199248f25926140f6f8))
+* **xtask:** filter step output and fix web tests on windows ([863d1e6](https://github.com/magentos-io/magentos/commit/863d1e662eab077cd938fbd3114847c54c9db32c))
+
+
+### BREAKING CHANGES
+
+* POST /v1/users and PATCH /v1/users/{id} are removed; use POST and PATCH /identity/v1/users. magentos users create now takes --email. User names are no longer unique.
+* the API needs MAGENTOS_IDENTITY_URL and ignores MAGENTOS_OPERATOR_TOKEN, which the identity service now reads. /v1/agents/{id}/tokens and /v1/agent-tokens/{id} are now under /identity/v1. Run magentos-identity import to keep existing agent keys.
+* X-Magentos-User is ignored, magentos users use/current/clear and get --mine are removed, and groups add-member/remove-member require --user-id.
+
 # [1.18.0](https://github.com/magentos-io/magentos/compare/v1.17.1...v1.18.0) (2026-11-16)
 
 

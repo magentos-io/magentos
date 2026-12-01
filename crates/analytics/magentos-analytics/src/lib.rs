@@ -10,12 +10,17 @@ pub mod auth;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod defined;
 pub mod engine;
 mod error;
+pub mod estimates;
 pub mod freshness;
+pub mod ingest;
 pub mod pipeline;
+pub mod pricing;
 pub mod projection;
 pub mod projections;
+pub mod rollups;
 mod routes;
 pub mod runtime;
 pub mod semantic;
@@ -90,6 +95,7 @@ pub async fn run(
     let pool = connect(&settings.database_url).await?;
     let pipeline = Pipeline::new(pool.clone(), projections());
     let rebuilt = runtime::prepare(&pool, pipeline.projections()).await?;
+    pricing::install(&pool).await?;
     if !rebuilt.is_empty() {
         tracing::info!(?rebuilt, "rebuilt projections whose version changed");
     }
@@ -104,6 +110,11 @@ pub async fn run(
             None
         }
     };
+    let rollups = tokio::spawn(rollups::maintain(
+        pool.clone(),
+        settings.rollup_interval,
+        shutdown.clone(),
+    ));
     let authenticator = Arc::new(Authenticator::for_identity(
         &settings.identity_url,
         &settings.identity_issuer,
@@ -124,6 +135,7 @@ pub async fn run(
     if let Some(ingestion) = ingestion {
         ingestion.abort();
     }
+    rollups.abort();
     Ok(())
 }
 

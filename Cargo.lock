@@ -2225,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-analytics"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -2251,8 +2251,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "magentos-analytics-client"
+version = "2.0.0"
+dependencies = [
+ "chrono",
+ "magentos-contracts",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "magentos-api"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2286,7 +2301,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-auth-token"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2309,9 +2324,10 @@ dependencies = [
 
 [[package]]
 name = "magentos-cli"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "axum",
+ "chrono",
  "clap",
  "keyring",
  "magentos-client",
@@ -2331,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-client"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2350,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-contracts"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "schemars 1.2.3",
@@ -2364,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-domain"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "magentos-contracts",
  "serde_json",
@@ -2375,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-identity"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "aes-gcm",
  "async-nats",
@@ -2407,7 +2423,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-mcp"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "chrono",
@@ -2435,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-ops"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "magentos-client",
  "magentos-contracts",
@@ -2449,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-providers"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2467,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-runner"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "magentos-client",
@@ -2486,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-shell"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "clap",
@@ -2507,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-storage"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -2528,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-tui"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "crossterm",
@@ -2547,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-worker"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -5983,7 +5999,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "1.18.0"
+version = "2.0.0"
 dependencies = [
  "serde_json",
 ]

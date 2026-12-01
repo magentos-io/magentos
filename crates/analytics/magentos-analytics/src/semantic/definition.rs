@@ -53,6 +53,14 @@ pub enum Measure {
         /// Which, such as 0.9.
         percentile: f64,
     },
+    /// A level: `column` summed across what the query does not group by at
+    /// each sample, then aggregated by `over_time` across a bucket's samples.
+    Gauge {
+        /// The level.
+        column: String,
+        /// `avg`, `min`, or `max`.
+        over_time: Aggregate,
+    },
 }
 
 /// One metric.
@@ -105,6 +113,20 @@ pub enum DefinitionError {
     },
 }
 
+impl TryFrom<&magentos_contracts::MetricSpec> for MetricDefinition {
+    type Error = DefinitionError;
+
+    /// The same metric: the contract and this type share their shape, which
+    /// a test holds for every built-in metric.
+    fn try_from(spec: &magentos_contracts::MetricSpec) -> Result<Self, Self::Error> {
+        let invalid = |error: serde_json::Error| DefinitionError::Invalid {
+            metric: spec.name.clone(),
+            problem: error.to_string(),
+        };
+        serde_json::from_value(serde_json::to_value(spec).map_err(invalid)?).map_err(invalid)
+    }
+}
+
 impl MetricDefinition {
     /// Checks every name against the source, and returns it.
     pub fn check(&self) -> Result<&'static Source, DefinitionError> {
@@ -151,6 +173,14 @@ impl MetricDefinition {
                 }
                 filters.extend(numerator);
             }
+            Measure::Gauge { column, over_time } => {
+                measured(column)?;
+                if !matches!(over_time, Aggregate::Avg | Aggregate::Min | Aggregate::Max) {
+                    return Err(invalid(
+                        "a gauge is aggregated over time by avg, min, or max".to_owned(),
+                    ));
+                }
+            }
             Measure::Percentile { column, percentile } => {
                 measured(column)?;
                 if !(*percentile > 0.0 && *percentile < 1.0) {
@@ -188,6 +218,7 @@ impl MetricDefinition {
                 Measure::Simple { .. } => MetricKind::Simple,
                 Measure::Ratio { .. } => MetricKind::Ratio,
                 Measure::Percentile { .. } => MetricKind::Percentile,
+                Measure::Gauge { .. } => MetricKind::Gauge,
             },
             unit: self.unit.clone(),
             description: self.description.clone(),
@@ -256,6 +287,19 @@ impl Catalog {
         Ok(catalog)
     }
 
+    /// Adds, or replaces, one metric.
+    pub fn add(&mut self, definition: MetricDefinition) -> Result<(), DefinitionError> {
+        let source = definition.check()?;
+        self.metrics
+            .insert(definition.name.clone(), Metric { definition, source });
+        Ok(())
+    }
+
+    /// Whether a metric is named `name`.
+    pub fn contains(&self, name: &AnalyticsName) -> bool {
+        self.metrics.contains_key(name)
+    }
+
     /// Adds, or replaces, the metrics of one TOML file.
     pub fn add_toml(&mut self, file: &str, text: &str) -> Result<(), DefinitionError> {
         let parsed: File = toml::from_str(text).map_err(|error| DefinitionError::Toml {
@@ -290,6 +334,21 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_built_in_metric_reads_the_same_as_the_api_writes_it() {
+        #[derive(Deserialize)]
+        struct Specs {
+            metrics: Vec<magentos_contracts::MetricSpec>,
+        }
+        let specs: Specs = toml::from_str(BUILT_IN).unwrap();
+        let catalog = Catalog::built_in();
+        assert_eq!(specs.metrics.len(), catalog.metrics.len());
+        for spec in &specs.metrics {
+            let definition = MetricDefinition::try_from(spec).unwrap();
+            assert_eq!(&definition, &catalog.get(&spec.name).unwrap().definition);
+        }
+    }
 
     #[test]
     fn the_built_in_metrics_are_valid() {

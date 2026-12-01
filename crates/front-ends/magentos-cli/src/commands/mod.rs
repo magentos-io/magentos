@@ -1,6 +1,7 @@
 //! CLI command registration.
 
 pub(crate) mod agents;
+pub(crate) mod analytics;
 pub(crate) mod auth;
 pub(crate) mod changes;
 pub(crate) mod connections;
@@ -109,6 +110,10 @@ pub(crate) enum Command {
     /// How often the operator stepped in for each change that landed
     /// (operator token required).
     Report(report::Args),
+    /// Metrics by dimensions over time, from the analytics service
+    /// (administrators, the operator, and agents for their own project).
+    #[command(subcommand)]
+    Analytics(analytics::Command),
     /// Deliveries the worker gave up on (operator token required).
     #[command(subcommand)]
     DeadLetters(dead_letters::Command),
@@ -159,6 +164,7 @@ impl Command {
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,
+            Self::Analytics(command) => command.run(client).await,
             Self::DeadLetters(command) => command.run(client).await,
             Self::GitCredential(args) => git_credential::run(args),
             #[cfg(feature = "tui")]

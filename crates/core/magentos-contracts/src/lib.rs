@@ -20,6 +20,7 @@ mod events;
 mod groups;
 mod oauth;
 mod operations;
+mod placement;
 mod runner_hosts;
 mod secrets;
 mod session;
@@ -43,6 +44,7 @@ pub use events::*;
 pub use groups::*;
 pub use oauth::*;
 pub use operations::*;
+pub use placement::*;
 pub use runner_hosts::*;
 pub use secrets::*;
 pub use session::*;
@@ -1152,6 +1154,9 @@ pub enum ValidationError {
     /// A task's requirement tag held no constraint of its kind.
     #[error("{0}")]
     InvalidCapability(&'static str),
+    /// A placement policy held a value out of its bounds.
+    #[error("{0}")]
+    InvalidPlacementPolicy(&'static str),
     /// A project's lease cap was outside the allowed range.
     #[error("max_lease_seconds must be between 60 and 1800")]
     InvalidMaxLeaseSeconds,

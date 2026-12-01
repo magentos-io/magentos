@@ -515,8 +515,13 @@ curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id" \
   -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
   -H 'Content-Type: application/json' \
   --data '{"name": "build-1", "hardware": {"arch": "arm64"},
-           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"}}'
+           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"},
+           "offer": {"min_priority": 10, "warm_only": true}}'
 ```
+
+`offer` is optional: what the host accepts (`repositories`, `min_priority`,
+`warm_only`, `max_wait_seconds`), hard limits on what the planner reserves
+for it. See [PLACEMENT.md](PLACEMENT.md#the-runners-offer).
 
 - `name` is 1 to 100 printable characters. `hardware`, `capacity`, and
   `software` hold at most 32 facts each, named with 1 to 64 of `a-z`, `0-9`,
@@ -983,6 +988,13 @@ issued, and the server rejects any other epoch.
 - **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
 - **Duration.** A project's `max_lease_seconds` caps every lease, claim and renewal alike: 300 unless the operator changed it, from 60 to 1800. A requested duration above it is clamped to it, not refused. `requested_lease_seconds` may be left out, which asks for the cap itself. Zero is rejected with `400 VALIDATION_FAILED`.
 - **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
+- **Placement.** `GET` and `PUT /v1/projects/{project_id}/placement-policy`
+  (operators, `PUT` with an `Idempotency-Key`) read and set how the project's
+  ready tasks are matched to runner slots: a strategy, weights, aging,
+  exploration, and rules. Each different policy is a new `version`; the same
+  one again returns the latest unchanged; a project that never set one
+  answers the defaults as version 0. A value out of bounds is `400
+  VALIDATION_FAILED`. See [PLACEMENT.md](PLACEMENT.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).

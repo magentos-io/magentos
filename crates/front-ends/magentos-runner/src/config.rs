@@ -8,6 +8,7 @@
 
 use std::{collections::BTreeMap, fmt, fs, io, path::Path, path::PathBuf, time::Duration};
 
+use magentos_contracts::RunnerOffer;
 use serde::{Deserialize, Deserializer, de};
 use thiserror::Error;
 
@@ -91,6 +92,10 @@ pub struct RunnerConfig {
     pub telemetry: bool,
     /// Where the harness and the checks run.
     pub executor: ExecutorConfig,
+    /// What the host accepts: the repositories, the lowest priority, warm
+    /// repositories only, and the longest wait for a slot. The planner never
+    /// reserves a task for the host outside it.
+    pub offer: RunnerOffer,
 }
 
 /// `[runner.executor]`: where the harness and the checks run.
@@ -149,6 +154,7 @@ impl Default for RunnerConfig {
             commit_hooks: false,
             telemetry: true,
             executor: ExecutorConfig::default(),
+            offer: RunnerOffer::default(),
         }
     }
 }

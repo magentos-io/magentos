@@ -47,6 +47,10 @@ host's reported availability changed: its slots, each with its agent's
 `project_id`, the free capacity, and the warm repositories. Both are
 reported by an untrusted runner, through the API.
 
+`io.magentos.project.placement_policy_set.v1` carries each new version of a
+project's [placement policy](../PLACEMENT.md), as the API returns it, with
+the operator who set it.
+
 ## Published by analytics
 
 `io.magentos.analytics.alert.fired.v1`, `alert.resolved.v1`,

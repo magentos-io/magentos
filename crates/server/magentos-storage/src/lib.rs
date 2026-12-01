@@ -18,6 +18,7 @@ mod interventions;
 mod leases;
 mod next;
 mod outbox;
+mod placement;
 mod runner_hosts;
 mod secrets;
 mod tags;

@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AgentId, OrganizationId, ProjectId, RepositoryId, TaskId, UserId, ValidationError};
+use crate::{
+    AgentId, OrganizationId, ProjectId, RepositoryId, RunnerOffer, TaskId, UserId, ValidationError,
+};
 
 /// Opaque identifier of a runner host, chosen by the host itself and kept
 /// between its runs.
@@ -51,6 +53,9 @@ pub struct RegisterRunnerHostRequest {
     /// Installed versions, such as `rust = "1.90"`.
     #[serde(default)]
     pub software: BTreeMap<String, String>,
+    /// What the host accepts: hard limits on what is reserved for it.
+    #[serde(default)]
+    pub offer: RunnerOffer,
 }
 
 /// Who a runner host belongs to: the owner of the project of the agent that
@@ -84,6 +89,9 @@ pub struct RunnerHostResponse {
     pub capacity: BTreeMap<String, String>,
     /// Reported versions.
     pub software: BTreeMap<String, String>,
+    /// What the host accepts.
+    #[serde(default)]
+    pub offer: RunnerOffer,
     /// The enabled agents that last said they run on it.
     pub agents: Vec<AgentId>,
     /// When the host first registered.
@@ -308,6 +316,7 @@ mod tests {
             hardware: BTreeMap::from([("arch".to_owned(), "arm64".to_owned())]),
             capacity: BTreeMap::from([("memory".to_owned(), "16gb".to_owned())]),
             software: BTreeMap::new(),
+            offer: RunnerOffer::default(),
         }
     }
 

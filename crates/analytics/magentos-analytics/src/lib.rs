@@ -12,6 +12,7 @@ pub mod contract;
 pub mod db;
 pub mod engine;
 mod error;
+pub mod estimates;
 pub mod freshness;
 pub mod ingest;
 pub mod pipeline;

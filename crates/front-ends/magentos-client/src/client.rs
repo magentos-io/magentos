@@ -10,10 +10,10 @@ use magentos_contracts::{
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
     DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Freshness, GroupId, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
+    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -281,6 +281,25 @@ impl ApiClient {
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
+    }
+
+    /// `GET /analytics/v1/estimates/{name}`: a distribution to sample from,
+    /// from the narrowest scope of `query` with enough facts.
+    pub async fn analytics_estimate(
+        &self,
+        name: EstimateName,
+        query: &EstimateQuery,
+    ) -> Result<Estimate, ApiError> {
+        let name = serde_json::to_value(name)
+            .ok()
+            .and_then(|name| name.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        self.send(
+            self.http
+                .get(self.analytics_route(&format!("estimates/{name}")))
+                .query(query),
+        )
+        .await
     }
 
     /// `GET /analytics/v1/prices`: what model tokens cost, by model and moment.

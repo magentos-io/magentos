@@ -280,6 +280,38 @@ same price again answers the recorded one; another price for the same model
 and moment is a `409 CONFLICT`, since usage may already be costed with it:
 define it from a later moment instead.
 
+## Estimates
+
+`GET /analytics/v1/estimates/{name}?project=…&repository=…&agent=…` answers
+a distribution, tagged by its `family`, so a caller such as a planner can sample from it (Thompson
+sampling) rather than trust one value:
+
+| Estimate | Distribution | Facts |
+|---|---|---|
+| `attempt_duration` | `log_normal` (`mu`, `sigma` of the logarithm of seconds from claim to end) | observed attempts |
+| `attempt_success` | `beta` (`alpha`, `beta`: integrated, other endings, plus one each) | observed attempts |
+| `attempt_cost` | `empirical` (`mean`, `p10`, `p50`, `p90` dollars per attempt) | reported usage, costed |
+
+The estimate starts at the narrowest `level` the query allows
+(`agent_repository`, then `repository`, `project`, and `all` the caller may
+read) and widens until it rests on 5 attempts. Recent facts count more: a
+fact weighs half as much every 14 days (`half_life_days`), and
+`effective_samples` sums those weights. Duration and success rest on
+observed facts only, so what a runner reports never sways a decision;
+`trust` says which the estimate rests on. With no fact at all, success is
+the uniform prior `beta(1, 1)` and the others have no `distribution`. An
+agent's estimates come from its own project only.
+
+```bash
+magentos analytics estimate attempt-duration --repository <id> --agent <id>
+```
+
+Services use `AnalyticsClient::estimate(name, &query, max_lag)`, which keeps
+each answer for its TTL and gives `None` when analytics is away or lags more
+than `max_lag`. `io.magentos.analytics.estimates.updated.v1`, which would
+tell consumers when estimates move, comes with the service's outbox to NATS
+in the next milestone.
+
 ## From the command line
 
 `magentos analytics` asks through the API, with the CLI's credential:

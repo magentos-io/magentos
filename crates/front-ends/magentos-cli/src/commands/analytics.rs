@@ -4,9 +4,11 @@
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
-    AnalyticsName, Filter, FilterOp, MetricQuery, MetricResult, PriceDefinition, TimeGrain,
-    TimeRange, validate_price,
+    AgentId, AnalyticsName, EstimateName, EstimateQuery, Filter, FilterOp, MetricQuery,
+    MetricResult, PriceDefinition, ProjectId, RepositoryId, TimeGrain, TimeRange, validate_price,
 };
+
+use uuid::Uuid;
 
 use crate::{client::ApiClient, error::CliError};
 
@@ -19,11 +21,42 @@ pub(crate) enum Command {
     Query(QueryArgs),
     /// How current the analytics are.
     Freshness,
+    /// A distribution estimated from the facts: `attempt-duration`,
+    /// `attempt-success`, or `attempt-cost`.
+    Estimate(EstimateArgs),
     /// What model tokens cost, by model and from when.
     Prices,
     /// Set what a model's tokens cost from a moment on, in US dollars per
     /// million tokens (administrators and the operator).
     SetPrice(SetPriceArgs),
+}
+
+/// An estimate on the command line.
+#[derive(Clone, Copy, ValueEnum)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the variants are the estimates' names on the command line"
+)]
+enum Estimator {
+    AttemptDuration,
+    AttemptSuccess,
+    AttemptCost,
+}
+
+/// Arguments for an estimate.
+#[derive(ClapArgs)]
+pub(crate) struct EstimateArgs {
+    /// What to estimate.
+    name: Estimator,
+    /// The project.
+    #[arg(long)]
+    project: Option<Uuid>,
+    /// The repository.
+    #[arg(long)]
+    repository: Option<Uuid>,
+    /// The agent, with `--repository`.
+    #[arg(long)]
+    agent: Option<Uuid>,
 }
 
 /// Arguments for a price.
@@ -69,6 +102,20 @@ impl Command {
             Self::Freshness => {
                 let freshness = client.api().analytics_freshness().await?;
                 println!("{}", serde_json::to_string(&freshness)?);
+            }
+            Self::Estimate(args) => {
+                let name = match args.name {
+                    Estimator::AttemptDuration => EstimateName::AttemptDuration,
+                    Estimator::AttemptSuccess => EstimateName::AttemptSuccess,
+                    Estimator::AttemptCost => EstimateName::AttemptCost,
+                };
+                let query = EstimateQuery {
+                    project: args.project.map(ProjectId),
+                    repository: args.repository.map(RepositoryId),
+                    agent: args.agent.map(AgentId),
+                };
+                let estimate = client.api().analytics_estimate(name, &query).await?;
+                println!("{}", serde_json::to_string(&estimate)?);
             }
             Self::Prices => {
                 let prices = client.api().analytics_prices().await?;

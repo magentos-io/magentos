@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{FromRef, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
 };
 use magentos_auth_token::Authenticator;
 use magentos_contracts::{
-    MetricQuery, PriceDefinition, ReportEventsRequest, validate_metric_query,
+    EstimateName, EstimateQuery, MetricQuery, PriceDefinition, ReportEventsRequest,
+    validate_metric_query,
 };
 use sqlx::PgPool;
 
@@ -21,7 +22,7 @@ use crate::{
     auth::Scope,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
-    freshness, ingest,
+    estimates, freshness, ingest,
     pipeline::Pipeline,
     pricing, projections,
     semantic::{Catalog, compile},
@@ -80,6 +81,10 @@ pub fn router(state: AppState) -> Router {
         .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
         .route(&format!("{PATH_PREFIX}/v1/events"), post(report))
         .route(
+            &format!("{PATH_PREFIX}/v1/estimates/{{name}}"),
+            get(estimate),
+        )
+        .route(
             &format!("{PATH_PREFIX}/v1/prices"),
             get(prices).post(define_price),
         )
@@ -126,6 +131,17 @@ async fn report(
 ) -> Result<impl IntoResponse, AnalyticsError> {
     Ok(Json(
         ingest::report(&state.pool, &state.pipeline, &caller, request).await?,
+    ))
+}
+
+async fn estimate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(name): Path<EstimateName>,
+    Query(query): Query<EstimateQuery>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(
+        estimates::estimate(&state.pool, caller.scope, name, &query).await?,
     ))
 }
 

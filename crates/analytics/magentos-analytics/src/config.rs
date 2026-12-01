@@ -26,6 +26,11 @@ const DEFAULT_EVALUATE_SECONDS: u64 = 60;
 /// How many days OpenTelemetry points are kept.
 pub const POINT_RETENTION_DAYS_VARIABLE: &str = "MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS";
 const DEFAULT_POINT_RETENTION_DAYS: u64 = 30;
+/// Where daily exports go: `s3://bucket/prefix` or `file:///path`.
+pub const EXPORT_URL_VARIABLE: &str = "MAGENTOS_ANALYTICS_EXPORT_URL";
+/// How many hours after a day ends it is exported.
+pub const EXPORT_DELAY_HOURS_VARIABLE: &str = "MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS";
+const DEFAULT_EXPORT_DELAY_HOURS: u64 = 2;
 /// A directory of TOML files that add or replace metrics.
 pub const METRICS_DIR_VARIABLE: &str = "MAGENTOS_ANALYTICS_METRICS_DIR";
 /// Variable holding the JetStream stream of those events.
@@ -71,6 +76,8 @@ pub struct AnalyticsSettings {
     pub evaluate_interval: Duration,
     /// How long OpenTelemetry points, and their raw events, are kept.
     pub point_retention: Duration,
+    /// Daily exports, when `MAGENTOS_ANALYTICS_EXPORT_URL` turns them on.
+    pub exports: Option<crate::exports::ExportSettings>,
 }
 
 /// Why the environment does not describe usable settings. Messages name
@@ -143,6 +150,33 @@ impl AnalyticsSettings {
                 ))?,
         };
         let point_retention = Duration::from_secs(point_retention * 24 * 60 * 60);
+        let exports = match read(EXPORT_URL_VARIABLE) {
+            None => None,
+            Some(value) => {
+                let url = Url::parse(&value)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "s3" | "file"))
+                    .ok_or(ConfigError::Invalid(
+                        EXPORT_URL_VARIABLE,
+                        "expected an s3:// or file:// URL",
+                    ))?;
+                let hours = match read(EXPORT_DELAY_HOURS_VARIABLE) {
+                    None => DEFAULT_EXPORT_DELAY_HOURS,
+                    Some(value) => value
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|hours| *hours <= 24 * 7)
+                        .ok_or(ConfigError::Invalid(
+                            EXPORT_DELAY_HOURS_VARIABLE,
+                            "expected a whole number of hours, 0 to 168",
+                        ))?,
+                };
+                Some(crate::exports::ExportSettings {
+                    url,
+                    delay: Duration::from_secs(hours * 60 * 60),
+                })
+            }
+        };
         let events = read(NATS_URL_VARIABLE).map(|url| EventSettings {
             url,
             stream: read(EVENT_STREAM_VARIABLE).unwrap_or_else(|| DEFAULT_EVENT_STREAM.to_owned()),
@@ -159,6 +193,7 @@ impl AnalyticsSettings {
             rollup_interval,
             evaluate_interval,
             point_retention,
+            exports,
         })
     }
 }

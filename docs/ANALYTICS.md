@@ -40,6 +40,8 @@ created on first start. The API forwards `/analytics` to it when
 | `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
 | `MAGENTOS_ANALYTICS_ROLLUP_SECONDS` | `10` | Seconds between two refreshes of the rollups |
 | `MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS` | `30` | Days OpenTelemetry points, and their raw events, are kept |
+| `MAGENTOS_ANALYTICS_EXPORT_URL` | unset | Where daily exports go (`s3://bucket/prefix` or `file:///path`); unset, nothing is exported |
+| `MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS` | `2` | Hours after a day ends before it is exported |
 | `MAGENTOS_ANALYTICS_EVALUATE_SECONDS` | `60` | Seconds between two evaluations of the alert rules and publications of estimates |
 
 The service's PostgreSQL role creates the `magentos_analytics_reader` role on
@@ -446,6 +448,39 @@ so a publisher that stops midway is not published twice. Their `source` is
 | `io.magentos.analytics.estimates.updated.v1` | `project` | An attempt ended in the project since its estimates were last published |
 
 Without `MAGENTOS_NATS_URL`, events wait in the outbox until it is set.
+
+## Exports
+
+With `MAGENTOS_ANALYTICS_EXPORT_URL` set, the service writes the facts every
+hour as Parquet files (Snappy-compressed), one per dataset and day, for
+warehouses and notebooks:
+
+```text
+<prefix>/manifest.json
+<prefix>/attempts/day=2026-11-02/data.parquet
+<prefix>/changes/day=2026-11-02/data.parquet
+...
+```
+
+- The datasets are the query views: `attempts` and `changes` by the day they
+  ended (finished ones only), `phases` and `checks` by the day they ended,
+  `usage` and `points` by the day they happened. Identifiers are strings,
+  times microseconds in UTC.
+- A day is exported once it is over and `MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS`
+  has passed, so late events have arrived; it is not exported again when a
+  later event changes it. An erasure writes every partition exported before
+  it again, so no copy keeps an erased identifier, but copies taken from the
+  bucket meanwhile are the reader's to erase.
+- `manifest.json` lists each dataset's columns and types, and each
+  partition's key, rows, bytes, SHA-256, and when it was written; it is
+  written after the partitions, so a reader that follows it never meets a
+  partial file.
+- S3 credentials come from the usual variables: `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and, for MinIO or another
+  S3-compatible store, `AWS_ENDPOINT` and `AWS_ALLOW_HTTP=true`.
+- Exports hold every project: the bucket is for the deployment's operators,
+  who decide who reads it. A round writes at most 50 partitions per dataset,
+  so a long history is caught up over several hours.
 
 ## From the command line
 

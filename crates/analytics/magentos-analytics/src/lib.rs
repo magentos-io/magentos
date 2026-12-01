@@ -15,6 +15,7 @@ pub mod defined;
 pub mod engine;
 mod error;
 pub mod estimates;
+pub mod exports;
 pub mod freshness;
 pub mod ingest;
 pub mod otlp;
@@ -131,6 +132,16 @@ pub async fn run(
         settings.point_retention,
         shutdown.clone(),
     ));
+    let exporting = match &settings.exports {
+        Some(exports) => match exports::Exporter::new(pool.clone(), exports) {
+            Ok(exporter) => Some(tokio::spawn(exports::maintain(exporter, shutdown.clone()))),
+            Err(error) => {
+                tracing::error!(%error, "exports are off: their location cannot be used");
+                None
+            }
+        },
+        None => None,
+    };
     let evaluation = tokio::spawn(alerts::maintain(
         alerts::Evaluator::new(pool.clone(), catalog.clone()),
         settings.evaluate_interval,
@@ -158,6 +169,9 @@ pub async fn run(
     rollups.abort();
     evaluation.abort();
     pruning.abort();
+    if let Some(exporting) = exporting {
+        exporting.abort();
+    }
     Ok(())
 }
 

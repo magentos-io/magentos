@@ -11,16 +11,19 @@ use axum::{
     routing::{get, post},
 };
 use magentos_auth_token::Authenticator;
-use magentos_contracts::{MetricQuery, ReportEventsRequest, validate_metric_query};
+use magentos_contracts::{
+    MetricQuery, PriceDefinition, ReportEventsRequest, validate_metric_query,
+};
 use sqlx::PgPool;
 
 use crate::{
     auth::Caller,
+    auth::Scope,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
     freshness, ingest,
     pipeline::Pipeline,
-    projections,
+    pricing, projections,
     semantic::{Catalog, compile},
 };
 
@@ -76,6 +79,10 @@ pub fn router(state: AppState) -> Router {
         .route(&format!("{PATH_PREFIX}/v1/metrics"), get(metrics))
         .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
         .route(&format!("{PATH_PREFIX}/v1/events"), post(report))
+        .route(
+            &format!("{PATH_PREFIX}/v1/prices"),
+            get(prices).post(define_price),
+        )
         .with_state(state)
 }
 
@@ -120,6 +127,27 @@ async fn report(
     Ok(Json(
         ingest::report(&state.pool, &state.pipeline, &caller, request).await?,
     ))
+}
+
+async fn prices(
+    State(state): State<AppState>,
+    _caller: Caller,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(pricing::list(&state.pool).await?))
+}
+
+async fn define_price(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(price): Json<PriceDefinition>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    if caller.scope != Scope::Deployment {
+        return Err(AnalyticsError::Forbidden(
+            "only administrators and the operator define prices".to_owned(),
+        ));
+    }
+    let price = pricing::define(&state.pool, &caller.claims.sub, price).await?;
+    Ok((StatusCode::CREATED, Json(price)))
 }
 
 async fn query(

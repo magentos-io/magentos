@@ -179,6 +179,7 @@ one project's scope, to prove the second guard holds on its own.
 | `check.pass_rate` | ratio | Local check runs that passed, *reported* |
 | `check.duration_p50` | seconds | A local check run, *reported* |
 | `usage.tokens`, `usage.input_tokens`, `usage.output_tokens` | tokens | Model tokens used, *reported* |
+| `usage.cost` | usd | What those tokens cost, at the price in force when they were used (see [Cost](#cost)) |
 
 Attempts are cut by `project`, `repository`, `agent`, `harness`, `model`,
 `outcome`, and `trust`; changes by the same with `status` for `outcome`; the
@@ -250,6 +251,34 @@ or `fact_usage`. The same types arriving on the bus are dead-lettered, so
 nothing passes for observed. Reported facts feed display and cost, never a
 decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
 reports too, `source` included.
+
+## Cost
+
+Usage is costed at the price of its model in force when it happened, in US
+dollars per million tokens: `input`, `output`, `cache_read`, and
+`cache_write`. The `usage` view names the `price_id` it used and the
+`cost_usd`; usage of a model without a price has neither and adds nothing
+to `usage.cost`.
+
+Prices are versioned by the moment they apply from, so a new price never
+rewrites past costs. The service ships list prices for Claude models
+(`src/pricing.toml`) and writes them at startup; harnesses do not say which
+cache TTL they wrote, so cache writes use the 5-minute price, and Claude
+Haiku 5.5 is priced for prompts up to 100K tokens. Administrators and the
+operator add their own, such as a negotiated or partner rate, which wins over
+a built-in price from the same moment:
+
+```bash
+magentos analytics prices
+magentos analytics set-price claude-opus-5-5 --from 2026-12-01T00:00:00Z \
+  --input 3.2 --output 16 --cache-read 0.16 --cache-write 4
+```
+
+That is `POST /analytics/v1/prices` with a `PriceDefinition`; `GET
+/analytics/v1/prices` lists them for anyone who reads analytics. Defining the
+same price again answers the recorded one; another price for the same model
+and moment is a `409 CONFLICT`, since usage may already be costed with it:
+define it from a later moment instead.
 
 ## From the command line
 

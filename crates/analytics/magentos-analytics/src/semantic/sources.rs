@@ -138,6 +138,7 @@ pub const SOURCES: [Source; 6] = [
             "cache_read_tokens",
             "cache_write_tokens",
             "total_tokens",
+            "cost_usd",
         ],
         rollup: None,
     },

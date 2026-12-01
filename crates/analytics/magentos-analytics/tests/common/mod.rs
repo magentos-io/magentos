@@ -232,6 +232,7 @@ pub async fn apply(pipeline: &Pipeline, events: &[EventEnvelope]) {
 /// integrated one.
 pub async fn two_projects(pool: &PgPool) -> (Ids, Ids) {
     let pipeline = Pipeline::new(pool.clone(), projections());
+    magentos_analytics::pricing::install(pool).await.unwrap();
     let (first, second) = (Ids::new(), Ids::new());
     for ids in [&first, &second] {
         let events: Vec<_> = lifecycle(ids)

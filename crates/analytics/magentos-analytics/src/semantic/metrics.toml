@@ -183,3 +183,13 @@ time = "at"
 kind = "simple"
 aggregate = "sum"
 column = "output_tokens"
+
+[[metrics]]
+name = "usage.cost"
+description = "What the model tokens used cost, in US dollars, at the price in force when they were used; usage of a model without a price counts nothing."
+unit = "usd"
+source = "usage"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "cost_usd"

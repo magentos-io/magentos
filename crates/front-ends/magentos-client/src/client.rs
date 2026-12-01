@@ -18,9 +18,9 @@ use magentos_contracts::{
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
-    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest,
-    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
+    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
+    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
     RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
     ResourceTreeResponse, ReviewChangeRequest, SecretName, SecretResponse, SecretScope,
     SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
@@ -280,6 +280,20 @@ impl ApiClient {
         request: &ReportEventsRequest,
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
+            .await
+    }
+
+    /// `GET /analytics/v1/prices`: what model tokens cost, by model and moment.
+    pub async fn analytics_prices(&self) -> Result<PriceList, ApiError> {
+        self.send(self.http.get(self.analytics_route("prices")))
+            .await
+    }
+
+    /// `POST /analytics/v1/prices`: a price from a moment on (administrators
+    /// and the operator). The model and moment identify it, so defining it
+    /// again is harmless and it takes no idempotency key.
+    pub async fn analytics_define_price(&self, price: &PriceDefinition) -> Result<Price, ApiError> {
+        self.send(self.http.post(self.analytics_route("prices")).json(price))
             .await
     }
 

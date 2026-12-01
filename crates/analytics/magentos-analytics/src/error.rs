@@ -28,6 +28,9 @@ pub enum AnalyticsError {
     /// The query names a metric or dimension that does not exist.
     #[error(transparent)]
     Query(#[from] crate::semantic::QueryError),
+    /// The request contradicts what is recorded.
+    #[error("{0}")]
+    Conflict(String),
     /// The query ran past its time budget.
     #[error("the query took too long; narrow its range, grain, or grouping")]
     OverBudget,
@@ -42,6 +45,7 @@ impl IntoResponse for AnalyticsError {
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", false),
             Self::IdentityUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", true),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN", false),
+            Self::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT", false),
             Self::Validation(_) | Self::Query(_) => {
                 (StatusCode::BAD_REQUEST, "VALIDATION_FAILED", false)
             }

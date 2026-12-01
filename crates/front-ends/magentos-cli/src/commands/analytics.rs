@@ -4,7 +4,8 @@
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
-    AnalyticsName, Filter, FilterOp, MetricQuery, MetricResult, TimeGrain, TimeRange,
+    AnalyticsName, Filter, FilterOp, MetricQuery, MetricResult, PriceDefinition, TimeGrain,
+    TimeRange, validate_price,
 };
 
 use crate::{client::ApiClient, error::CliError};
@@ -18,6 +19,33 @@ pub(crate) enum Command {
     Query(QueryArgs),
     /// How current the analytics are.
     Freshness,
+    /// What model tokens cost, by model and from when.
+    Prices,
+    /// Set what a model's tokens cost from a moment on, in US dollars per
+    /// million tokens (administrators and the operator).
+    SetPrice(SetPriceArgs),
+}
+
+/// Arguments for a price.
+#[derive(ClapArgs)]
+pub(crate) struct SetPriceArgs {
+    /// The model, as harnesses report it, such as `claude-opus-5-5`.
+    model: String,
+    /// From when, RFC 3339; usage before keeps its earlier price.
+    #[arg(long)]
+    from: DateTime<Utc>,
+    /// Per million tokens read, besides cache reads.
+    #[arg(long)]
+    input: f64,
+    /// Per million tokens written.
+    #[arg(long)]
+    output: f64,
+    /// Per million tokens read from the prompt cache.
+    #[arg(long, default_value_t = 0.0)]
+    cache_read: f64,
+    /// Per million tokens written to the prompt cache.
+    #[arg(long, default_value_t = 0.0)]
+    cache_write: f64,
 }
 
 impl Command {
@@ -41,6 +69,23 @@ impl Command {
             Self::Freshness => {
                 let freshness = client.api().analytics_freshness().await?;
                 println!("{}", serde_json::to_string(&freshness)?);
+            }
+            Self::Prices => {
+                let prices = client.api().analytics_prices().await?;
+                println!("{}", serde_json::to_string(&prices)?);
+            }
+            Self::SetPrice(args) => {
+                let price = PriceDefinition {
+                    model: args.model,
+                    valid_from: args.from,
+                    input_per_mtok: args.input,
+                    output_per_mtok: args.output,
+                    cache_read_per_mtok: args.cache_read,
+                    cache_write_per_mtok: args.cache_write,
+                };
+                validate_price(&price).map_err(|error| CliError::Context(error.to_string()))?;
+                let price = client.api().analytics_define_price(&price).await?;
+                println!("{}", serde_json::to_string(&price)?);
             }
         }
         Ok(())

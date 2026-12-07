@@ -1038,11 +1038,17 @@ events are typed in `magentos_contracts::task_events`.
 `POST /v1/tasks/next` lets the server pick: in one transaction it chooses the
 best eligible task of the agent's project and claims it. It needs an agent
 token and an `Idempotency-Key`; the body may only carry
-`requested_lease_seconds`, as for a claim, and `repository_id`, which limits
-the choice to one repository of the project. A caller that can only work in one
-repository, such as `magentos run` in a working copy, sends it: a claim spends
-one of the task's attempts, so it should never claim a task it cannot do. A task
-is eligible when:
+`requested_lease_seconds`, as for a claim, and two filters, because a claim
+spends one of the task's attempts and a caller should never claim a task it
+cannot do:
+
+- `repository_id` limits the choice to one repository of the project;
+- `proxied_repositories_only` limits it to the repositories the
+  [Git proxy](GIT_PROXY.md) can serve, those with a connection and an HTTP
+  remote. A runner, which clones through the proxy, sends it.
+
+The `repositories` of the offer of the agent's runner host limit the choice too
+(see [Placement](PLACEMENT.md#the-runners-offer)). A task is eligible when:
 
 1. its status is `ready`, or `claimed` with a lease that expired;
 2. every task it depends on is `completed`;

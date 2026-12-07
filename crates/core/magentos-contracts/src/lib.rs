@@ -866,6 +866,11 @@ pub struct NextTaskRequest {
     /// Omitted, every repository of the agent's project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<RepositoryId>,
+    /// Only consider the tasks of repositories the Git proxy can serve: those
+    /// with a connection and an HTTP remote. A runner, which clones through
+    /// the proxy, asks for this so it never claims a task it cannot clone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proxied_repositories_only: bool,
 }
 
 /// Outcome of asking for the next task.

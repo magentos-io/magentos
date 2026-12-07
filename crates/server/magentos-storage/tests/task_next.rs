@@ -12,8 +12,8 @@ mod common;
 use common::{agent, store};
 use magentos_contracts::{
     AgentPrincipal, ClaimTaskRequest, CreateTaskRequest, NextTaskRequest, ProjectId,
-    RegisterRunnerHostRequest, ReleaseTaskRequest, RepositoryId, RunnerHostId, TagKey, TagTarget,
-    TaskId,
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RepositoryId, RunnerHostId, RunnerOffer, TagKey,
+    TagTarget, TaskId,
 };
 use magentos_domain::{HostFacts, Offer, TaskStatus, requirements_met};
 use magentos_storage::{StorageError, Store};
@@ -839,4 +839,92 @@ async fn the_planner_sees_ready_tasks_slots_and_shared_host_capacity(pool: PgPoo
         "the other project's task holds the host's memory too"
     );
     assert!((shared.load - 2.0 / 3.0).abs() < 1e-9, "{}", shared.load);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_proxied_only_pick_skips_repositories_the_proxy_cannot_serve(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, unconnected) = project(&store, "acme").await;
+    let connected = common::repository(&store, project, "connected").await;
+    let over_ssh = common::repository(&store, project, "ssh").await;
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO connections (id, organization_id, provider, auth_method, name, status)
+         VALUES ($1, $2, 'github', 'public', 'github', 'active')",
+    )
+    .bind(connection)
+    .bind(Uuid::nil())
+    .execute(&pool)
+    .await
+    .unwrap();
+    for repository in [connected, over_ssh] {
+        sqlx::query("UPDATE repositories SET connection_id = $2 WHERE id = $1")
+            .bind(repository.0)
+            .bind(connection)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE repositories SET git_remote_url = 'git@host:a/b.git' WHERE id = $1")
+        .bind(over_ssh.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    task(&store, unconnected, "unconnected", 30).await;
+    task(&store, over_ssh, "over-ssh", 20).await;
+    let served = task(&store, connected, "served", 0).await;
+    let runner = agent(&store, project, "runner").await;
+    let proxied = async |key: &str| {
+        store
+            .next_task(
+                runner,
+                NextTaskRequest {
+                    proxied_repositories_only: true,
+                    ..NextTaskRequest::default()
+                },
+                key,
+            )
+            .await
+            .unwrap()
+            .claimed
+            .map(|claimed| claimed.lease.task_id)
+    };
+
+    assert_eq!(proxied("1").await, Some(served));
+    assert_eq!(proxied("2").await, None);
+    assert!(
+        next(&store, runner, "3").await.is_some(),
+        "others claim any"
+    );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_host_only_pulls_the_repositories_it_offers_to_take(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, app) = project(&store, "acme").await;
+    let docs = common::repository(&store, project, "docs").await;
+    task(&store, docs, "docs", 50).await;
+    let app_task = task(&store, app, "app", 0).await;
+    let runner = agent(&store, project, "runner").await;
+    store
+        .register_runner_host(
+            runner,
+            RunnerHostId(Uuid::new_v4()),
+            RegisterRunnerHostRequest {
+                name: "host".to_owned(),
+                hardware: Default::default(),
+                capacity: Default::default(),
+                software: Default::default(),
+                offer: RunnerOffer {
+                    repositories: vec![app],
+                    ..RunnerOffer::default()
+                },
+            },
+            "host",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(next(&store, runner, "1").await, Some(app_task));
+    assert_eq!(next(&store, runner, "2").await, None);
 }

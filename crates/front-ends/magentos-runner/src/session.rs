@@ -291,6 +291,7 @@ impl Session {
             let request = NextTaskRequest {
                 requested_lease_seconds: None,
                 repository_id: Some(self.shared.repository_id),
+                proxied_repositories_only: false,
             };
             let sent = Instant::now();
             let sent_at = Utc::now();

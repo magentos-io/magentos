@@ -171,4 +171,8 @@ warm_only = true           # only repositories the host has a copy of
 max_wait_seconds = 120     # never wait longer than this for one of its slots
 ```
 
+`repositories` also limits what the host's agents pull with
+`POST /v1/tasks/next`, reservation or not; the other keys only limit the
+planner's reservations.
+
 `GET /v1/runner-hosts/{host_id}` shows the host's `offer`.

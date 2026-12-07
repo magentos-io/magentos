@@ -163,6 +163,7 @@ async fn next_task_sends_its_key_and_reads_a_claim_or_an_empty_queue() {
             &NextTaskRequest {
                 requested_lease_seconds: Some(120),
                 repository_id: Some(RepositoryId(uuid::Uuid::nil())),
+                proxied_repositories_only: false,
             },
             "next-1",
         )

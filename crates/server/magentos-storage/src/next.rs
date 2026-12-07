@@ -2,8 +2,8 @@
 //! agents never queue behind each other on the same row.
 
 use magentos_contracts::{
-    AgentPrincipal, ClaimTaskResponse, ClaimedTask, NextTaskRequest, NextTaskResponse,
-    RepositoryId, TaskId,
+    AgentPrincipal, ClaimTaskResponse, ClaimedTask, NextTaskRequest, NextTaskResponse, RunnerOffer,
+    TaskId,
 };
 use std::collections::BTreeMap;
 
@@ -50,9 +50,7 @@ impl Store {
                 200,
                 async |transaction| {
                     let mut refused = Vec::new();
-                    while let Some(task_id) =
-                        pick(transaction, agent, request.repository_id, &refused).await?
-                    {
+                    while let Some(task_id) = pick(transaction, agent, &request, &refused).await? {
                         match claim_locked(
                             transaction,
                             task_id,
@@ -100,9 +98,9 @@ impl Store {
 /// Candidates read per round of [`pick`].
 const PAGE: i64 = 100;
 
-/// Locks and returns the first task eligible for `agent`, in `repository_id`
-/// when set, skipping the rows another transaction holds and the tasks in
-/// `refused`.
+/// Locks and returns the first task eligible for `agent` among the
+/// repositories `request` asks for and the agent's runner host offers to take,
+/// skipping the rows another transaction holds and the tasks in `refused`.
 ///
 /// The tasks the planner reserved for `agent` come first. Then SQL reads the
 /// other candidates in order, without the tasks reserved for other agents,
@@ -113,10 +111,11 @@ const PAGE: i64 = 100;
 async fn pick(
     transaction: &mut Transaction<'_, Postgres>,
     agent: AgentPrincipal,
-    repository_id: Option<RepositoryId>,
+    request: &NextTaskRequest,
     refused: &[Uuid],
 ) -> Result<Option<TaskId>, StorageError> {
-    let offer = offer(transaction, agent).await?;
+    let (offer, offered) = offer(transaction, agent).await?;
+    let repository_id = request.repository_id;
     let claimable: Vec<&str> = TaskStatus::claimable()
         .iter()
         .map(|status| status.as_str())
@@ -132,11 +131,14 @@ async fn pick(
                       ORDER BY tag.key) AS values
          FROM task_reservations reservation
          JOIN tasks task ON task.id = reservation.task_id
+         JOIN repositories repository ON repository.id = task.repository_id
          WHERE reservation.agent_id = $1 AND reservation.expires_at > now()
            AND task.status = ANY($2)
            AND task.attempts < task.max_attempts
            AND task.id <> ALL($3)
            AND ($4::uuid IS NULL OR task.repository_id = $4)
+           AND (NOT $5 OR ({PROXIED_REPOSITORY}))
+           AND (cardinality($6::uuid[]) = 0 OR task.repository_id = ANY($6))
          ORDER BY task.priority DESC, (reservation.cost->>'start_delay')::float8, task.id",
         requirement = REQUIREMENT_TAG,
     ))
@@ -144,6 +146,8 @@ async fn pick(
     .bind(&claimable)
     .bind(refused)
     .bind(repository_id.map(|id| id.0))
+    .bind(request.proxied_repositories_only)
+    .bind(&offered)
     .fetch_all(&mut **transaction)
     .await?;
     for candidate in &reserved {
@@ -168,6 +172,8 @@ async fn pick(
                AND task.attempts < task.max_attempts
                AND task.id <> ALL($3)
                AND ($5::uuid IS NULL OR task.repository_id = $5)
+               AND (NOT $11 OR ({PROXIED_REPOSITORY}))
+               AND (cardinality($12::uuid[]) = 0 OR task.repository_id = ANY($12))
                AND ($6::int IS NULL OR task.priority < $6
                     OR (task.priority = $6 AND (task.created_at, task.id) > ($7, $8)))
                AND NOT EXISTS (
@@ -196,6 +202,8 @@ async fn pick(
         .bind(after.map(|(_, _, id)| id))
         .bind(PAGE)
         .bind(agent.agent_id.0)
+        .bind(request.proxied_repositories_only)
+        .bind(&offered)
         .fetch_all(&mut **transaction)
         .await?;
         let Some(last) = candidates.last() else {
@@ -232,19 +240,26 @@ async fn lock_if_eligible(
     )
 }
 
+/// A repository the Git proxy can serve, in SQL over `repository`: Magentos
+/// reaches its host through a connection, over HTTP.
+const PROXIED_REPOSITORY: &str = "repository.connection_id IS NOT NULL \
+                                  AND strpos(repository.git_remote_url, '://') > 0 \
+                                  AND NOT starts_with(repository.git_remote_url, 'ssh://')";
+
 /// A task tag that is a requirement, in SQL over `tag`.
 const REQUIREMENT_TAG: &str = "starts_with(tag.key, 'io.magentos.task.requires.') \
                                OR starts_with(tag.key, 'requires.')";
 
 /// What `agent` offers: its capability tags over its runner host's facts,
-/// less the capacity the host's running tasks hold. Waits for the other
-/// picks on the same host.
+/// less the capacity the host's running tasks hold, and the repositories the
+/// host takes tasks of, empty for any. Waits for the other picks on the same
+/// host.
 async fn offer(
     transaction: &mut Transaction<'_, Postgres>,
     agent: AgentPrincipal,
-) -> Result<Offer, StorageError> {
+) -> Result<(Offer, Vec<Uuid>), StorageError> {
     let host = sqlx::query_as::<_, HostRow>(
-        "SELECT host.id, host.hardware, host.capacity, host.software
+        "SELECT host.id, host.hardware, host.capacity, host.software, host.offer
          FROM agents agent JOIN runner_hosts host ON host.id = agent.host_id
          WHERE agent.id = $1",
     )
@@ -282,15 +297,19 @@ async fn offer(
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect::<Vec<_>>(),
     );
+    let offered = host.as_ref().map_or_else(Vec::new, |host| {
+        host.offer.0.repositories.iter().map(|id| id.0).collect()
+    });
     let facts = host.map(HostRow::facts).unwrap_or_default();
-    Ok(Offer::new(
+    let offer = Offer::new(
         &agent_tags
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect::<Vec<_>>(),
         &facts,
         &in_use,
-    ))
+    );
+    Ok((offer, offered))
 }
 
 #[derive(sqlx::FromRow)]
@@ -318,6 +337,7 @@ struct HostRow {
     hardware: Json<BTreeMap<String, String>>,
     capacity: Json<BTreeMap<String, String>>,
     software: Json<BTreeMap<String, String>>,
+    offer: Json<RunnerOffer>,
 }
 
 impl HostRow {

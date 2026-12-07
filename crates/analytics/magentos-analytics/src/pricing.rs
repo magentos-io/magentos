@@ -27,7 +27,8 @@ pub fn built_in() -> Vec<PriceDefinition> {
 }
 
 /// Writes the built-in prices, replacing what an earlier release wrote for
-/// the same model and moment, under the id it was given then.
+/// the same model and moment, under the id it was given then. A price that
+/// did not change is not written again, so a restart logs nothing.
 pub async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut transaction = db::begin_change(pool, "prices.install", None).await?;
     for price in built_in() {
@@ -48,7 +49,12 @@ async fn upsert(
              input_per_mtok = EXCLUDED.input_per_mtok,
              output_per_mtok = EXCLUDED.output_per_mtok,
              cache_read_per_mtok = EXCLUDED.cache_read_per_mtok,
-             cache_write_per_mtok = EXCLUDED.cache_write_per_mtok"
+             cache_write_per_mtok = EXCLUDED.cache_write_per_mtok
+         WHERE (prices.input_per_mtok, prices.output_per_mtok, prices.cache_read_per_mtok,
+                prices.cache_write_per_mtok)
+               IS DISTINCT FROM
+               (EXCLUDED.input_per_mtok, EXCLUDED.output_per_mtok,
+                EXCLUDED.cache_read_per_mtok, EXCLUDED.cache_write_per_mtok)"
     } else {
         "ON CONFLICT (model, valid_from, origin) DO NOTHING"
     };

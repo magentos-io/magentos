@@ -4,8 +4,14 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use chrono::Utc;
-use magentos_client::{TaskFilter, derived_key};
-use magentos_contracts::{ReleaseTaskRequest, RepositoryId, TaskListItem};
+use magentos_client::{TaskFilter, derived_key, idempotency_key};
+use std::collections::BTreeMap;
+
+use magentos_contracts::{
+    AVAILABILITY_INTERVAL_SECONDS, AgentId, Quantity, RegisterRunnerHostRequest,
+    ReleaseTaskRequest, ReportAvailabilityRequest, RepositoryId, RunnerHostId, SlotReport,
+    TaskListItem,
+};
 use tokio::{
     sync::{Semaphore, watch},
     task::JoinSet,
@@ -14,7 +20,7 @@ use tokio::{
 
 use crate::{
     agents::AgentCredentials,
-    config::{Config, ConfigError},
+    config::{Config, ConfigError, ExecutorKind},
     events::{EventSink, SessionEvent},
     git::{GitCredential, GitRepo, Worktree},
     harness::is_installed,
@@ -41,6 +47,18 @@ pub struct Settings {
     pub max_tasks: Option<u32>,
     /// Sent with every API call.
     pub user_agent: String,
+    /// The machine, which each session registers as its agent's host; none
+    /// when the run does not report it.
+    pub host: Option<HostReport>,
+}
+
+/// The runner host the sessions register.
+#[derive(Clone, Debug)]
+pub struct HostReport {
+    /// The host's ID, kept between runs.
+    pub id: RunnerHostId,
+    /// What the host says about itself.
+    pub request: RegisterRunnerHostRequest,
 }
 
 /// Lists what keeps `settings` from running, without changing anything.
@@ -80,6 +98,15 @@ pub fn preflight(settings: &Settings) -> Vec<String> {
     problems
 }
 
+/// What keeps the executor from running: for the Docker executor, Docker
+/// and the image.
+pub async fn executor_preflight(settings: &Settings) -> Vec<String> {
+    match settings.config.runner.executor.kind {
+        ExecutorKind::Host => Vec::new(),
+        ExecutorKind::Docker => crate::executor::preflight(&settings.config.runner.executor).await,
+    }
+}
+
 /// Runs one session per agent until each retires, and says why each did.
 ///
 /// Sessions take no new task once `shutdown` says [`Shutdown::Drain`], and
@@ -101,7 +128,10 @@ pub async fn run(
         user_agent: settings.user_agent,
         max_tasks: settings.max_tasks,
         config: settings.config,
+        slots: std::sync::Mutex::default(),
     });
+    let host = settings.host;
+    let agents_for_heartbeat = settings.agents.clone();
     let mut sessions = Vec::new();
     for agent in settings.agents {
         let name = agent.name.clone();
@@ -116,11 +146,15 @@ pub async fn run(
     for (index, (name, session, agent)) in sessions.into_iter().enumerate() {
         let shared = shared.clone();
         let mut shutdown = shutdown.clone();
+        let host = host.clone();
         running.spawn(async move {
             let delay = STAGGER * u32::try_from(index).unwrap_or(u32::MAX);
             tokio::select! {
                 () = sleep(delay) => {}
                 _ = shutdown.changed() => {}
+            }
+            if let Some(host) = &host {
+                register_host(&shared, &agent, host).await;
             }
             recover(&shared, &agent).await;
             let retired = session.run().await;
@@ -133,14 +167,136 @@ pub async fn run(
             (name, retired)
         });
     }
+    let heartbeat = settings_host_heartbeat(&shared, host.as_ref(), &agents_for_heartbeat);
     let mut retired = Vec::new();
     while let Some(joined) = running.join_next().await {
         if let Ok(outcome) = joined {
             retired.push(outcome);
         }
     }
+    if let Some(heartbeat) = heartbeat {
+        heartbeat.abort();
+    }
     retired.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(retired)
+}
+
+/// Reports the host's availability every
+/// [`AVAILABILITY_INTERVAL_SECONDS`] as the first agent, until the sessions
+/// end; `None` without a host.
+fn settings_host_heartbeat(
+    shared: &Arc<Shared>,
+    host: Option<&HostReport>,
+    agents: &[AgentCredentials],
+) -> Option<tokio::task::JoinHandle<()>> {
+    let host = host?.clone();
+    let agent = agents.first()?.clone();
+    let agent_ids: Vec<AgentId> = agents.iter().map(|agent| agent.agent_id).collect();
+    let shared = shared.clone();
+    Some(tokio::spawn(async move {
+        let interval = Duration::from_secs(u64::from(AVAILABILITY_INTERVAL_SECONDS));
+        let mut failing = false;
+        loop {
+            sleep(interval).await;
+            let report = availability(&shared, &host, &agent_ids);
+            let sent = match client_for(&agent, &shared.user_agent) {
+                Ok(api) => {
+                    let key = idempotency_key(None, "runner-availability");
+                    retry(None, || api.report_availability(host.id, &report, &key))
+                        .await
+                        .map(drop)
+                        .map_err(|error| error.to_string())
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            match sent {
+                Ok(()) => failing = false,
+                // Once per outage, not every 30 seconds.
+                Err(message) if !failing => {
+                    failing = true;
+                    shared.emit(
+                        &agent.name,
+                        SessionEvent::Warning {
+                            message: format!("cannot report the host's availability: {message}"),
+                        },
+                    );
+                }
+                Err(_) => {}
+            }
+        }
+    }))
+}
+
+/// What the host's slots are doing: one per agent, idle or on a task, and
+/// the capacity the running tasks leave.
+pub fn availability(
+    shared: &Shared,
+    host: &HostReport,
+    agents: &[AgentId],
+) -> ReportAvailabilityRequest {
+    let occupied = shared.occupied();
+    let mut held: BTreeMap<String, Quantity> = BTreeMap::new();
+    for slot in occupied.values() {
+        for (name, quantity) in &slot.reserved {
+            let total = held.entry(name.clone()).or_default();
+            *total = total.saturating_add(*quantity);
+        }
+    }
+    let free_capacity = host
+        .request
+        .capacity
+        .iter()
+        .filter_map(|(name, total)| {
+            let total = Quantity::parse(total)?;
+            let used = held.get(name).copied().unwrap_or_default();
+            Some((name.clone(), total.saturating_sub(used).to_string()))
+        })
+        .collect();
+    ReportAvailabilityRequest {
+        slots: agents
+            .iter()
+            .map(|agent| {
+                let slot = occupied.get(agent);
+                SlotReport {
+                    agent_id: *agent,
+                    task_id: slot.map(|slot| slot.task_id),
+                    busy_until: slot.map(|slot| slot.busy_until),
+                }
+            })
+            .collect(),
+        free_capacity,
+        warm_repositories: vec![shared.repository_id],
+    }
+}
+
+/// Registers `host` as the machine `agent` runs on. A server without runner
+/// hosts, or one that refuses, leaves the session working as before.
+pub async fn register_host(shared: &Shared, agent: &AgentCredentials, host: &HostReport) {
+    let api = match client_for(agent, &shared.user_agent) {
+        Ok(api) => api,
+        Err(error) => {
+            shared.emit(
+                &agent.name,
+                SessionEvent::Warning {
+                    message: format!("cannot register the runner host: {error}"),
+                },
+            );
+            return;
+        }
+    };
+    let key = idempotency_key(None, "runner-host");
+    if let Err(error) = retry(None, || {
+        api.register_runner_host(host.id, &host.request, &key)
+    })
+    .await
+    {
+        shared.emit(
+            &agent.name,
+            SessionEvent::Warning {
+                message: format!("cannot register the runner host {}: {error}", host.id.0),
+            },
+        );
+    }
 }
 
 /// Gives back the leases `agent` still holds on the repository's tasks, which
@@ -264,4 +420,79 @@ async fn save(
         return None;
     }
     shared.repo.push(worktree, credential).await.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use magentos_contracts::TaskId;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{events::Event, session::Slot};
+
+    struct Silent;
+
+    impl EventSink for Silent {
+        fn emit(&self, _event: Event) {}
+    }
+
+    #[test]
+    fn availability_reports_every_slot_and_the_capacity_left() {
+        let shared = Shared {
+            repo: GitRepo::new(std::env::temp_dir(), "origin".to_owned()),
+            config: Config::default(),
+            template: String::new(),
+            repository_id: RepositoryId(Uuid::nil()),
+            checks_gate: Semaphore::new(1),
+            sink: Arc::new(Silent),
+            user_agent: String::new(),
+            max_tasks: None,
+            slots: std::sync::Mutex::default(),
+        };
+        let (busy, idle) = (AgentId(Uuid::new_v4()), AgentId(Uuid::new_v4()));
+        let task = TaskId(Uuid::new_v4());
+        let until = Utc::now();
+        shared.occupy(
+            busy,
+            Some(Slot {
+                task_id: task,
+                busy_until: until,
+                reserved: BTreeMap::from([("memory".to_owned(), Quantity::parse("6gib").unwrap())]),
+            }),
+        );
+        let host = HostReport {
+            id: RunnerHostId(Uuid::nil()),
+            request: RegisterRunnerHostRequest {
+                name: "h".to_owned(),
+                capacity: BTreeMap::from([
+                    ("memory".to_owned(), "16gib".to_owned()),
+                    ("cpu".to_owned(), "8".to_owned()),
+                ]),
+                ..RegisterRunnerHostRequest::default()
+            },
+        };
+
+        let report = availability(&shared, &host, &[busy, idle]);
+
+        assert_eq!(report.slots[0].task_id, Some(task));
+        assert_eq!(report.slots[0].busy_until, Some(until));
+        assert_eq!(report.slots[1].task_id, None);
+        assert_eq!(
+            Quantity::parse(&report.free_capacity["memory"]),
+            Quantity::parse("10gib")
+        );
+        assert_eq!(report.free_capacity["cpu"], "8");
+        assert_eq!(report.warm_repositories, [RepositoryId(Uuid::nil())]);
+        assert_eq!(
+            magentos_contracts::validate_report_availability(&report),
+            Ok(())
+        );
+
+        shared.occupy(busy, None);
+        assert!(
+            availability(&shared, &host, &[busy]).slots[0]
+                .task_id
+                .is_none()
+        );
+    }
 }

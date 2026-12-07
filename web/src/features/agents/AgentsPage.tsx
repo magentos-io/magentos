@@ -5,9 +5,16 @@
  */
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { useAgentTokensOf, useProjectsData, useTagsOf } from "@/api/queries";
+import {
+  useAgentTokensOf,
+  usePlacementPolicy,
+  useProjectsData,
+  useRunnerHosts,
+  useTagsOf,
+} from "@/api/queries";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
 import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
 import { Select } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -21,9 +28,12 @@ import {
   heldBy,
   tokenSummary,
 } from "@/domain/agents";
+import { age } from "@/domain/format";
+import { offerSummary, slotSummary } from "@/domain/placement";
 import { changeIsOpen } from "@/domain/status";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import { AGENT_DISABLE } from "@/gen/ops";
+import type { RunnerHostResponse } from "@/gen/RunnerHostResponse";
 import type { TagResponse } from "@/gen/TagResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
@@ -73,6 +83,8 @@ export function AgentsPage() {
   const ids = rows.map((row) => row.agent.id);
   const tags = useTagsOf("agent", ids);
   const tokens = useAgentTokensOf(ids, canManage);
+  const hosts = useRunnerHosts(canManage);
+  const policy = usePlacementPolicy(filter || projectId || null, canManage);
   const loading = data.agents.some((query) => query.isPending);
   const working = rows.filter((row) => row.activity.kind === "working").length;
 
@@ -167,6 +179,30 @@ export function AgentsPage() {
             ))
           )}
         </main>
+
+        <section className="px-[22px] pb-10">
+          <Card aria-label="Runner hosts">
+            <CardHeader>
+              <CardTitle>Runner hosts</CardTitle>
+              <CardDescription>
+                the machines these agents run on, as they report themselves
+                {policy.data &&
+                  ` · placement: ${policy.data.policy.strategy}${
+                    policy.data.version > 0 ? ` (policy v${policy.data.version})` : " (defaults)"
+                  }, ${policy.data.policy.rules.length} rule${
+                    policy.data.policy.rules.length === 1 ? "" : "s"
+                  }`}
+              </CardDescription>
+            </CardHeader>
+            <RunnerHosts
+              hosts={(hosts.data?.hosts ?? []).filter((host) =>
+                host.agents.some((id) => ids.includes(id)),
+              )}
+              pending={hosts.isPending}
+              now={now}
+            />
+          </Card>
+        </section>
       </div>
 
       {enrolling && (
@@ -306,4 +342,68 @@ function Doing({ activity, now }: { activity: Activity; now: number }) {
     );
   }
   return <p className={cn(box, "m-0")}>{line}</p>;
+}
+
+const HOST_ROW =
+  "grid grid-cols-[minmax(120px,1fr)_minmax(140px,1fr)_120px_minmax(140px,1fr)_72px] items-center gap-2.5";
+
+/** Each host's capacity, what its slots are doing, and what it accepts. */
+function RunnerHosts({
+  hosts,
+  pending,
+  now,
+}: {
+  hosts: RunnerHostResponse[];
+  pending: boolean;
+  now: number;
+}) {
+  if (pending) return <Empty>Loading the runner hosts…</Empty>;
+  if (hosts.length === 0) {
+    return <Empty>No agent of this project has registered a runner host yet.</Empty>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <div className="min-w-[640px]">
+        <div
+          className={cn(
+            HOST_ROW,
+            "min-h-[30px] border-b border-row px-3.5 text-[11px] font-semibold text-faint",
+          )}
+        >
+          <span>HOST</span>
+          <span>CAPACITY</span>
+          <span>SLOTS</span>
+          <span>ACCEPTS</span>
+          <span>REPORTED</span>
+        </div>
+        {hosts.map((host) => (
+          <div
+            key={host.id}
+            className={cn(
+              HOST_ROW,
+              "min-h-10 border-b border-row px-3.5 text-[13px] last:border-b-0",
+            )}
+          >
+            <span className="truncate text-[#e4e4e7]" title={host.id}>
+              {host.name}
+            </span>
+            <span className="truncate font-mono text-xs text-muted-foreground">
+              {Object.entries(host.capacity)
+                .map(([name, amount]) => `${name} ${amount}`)
+                .join(" · ") || "—"}
+            </span>
+            <span className={cn("text-xs", host.availability ? "text-soft" : "text-status-stale")}>
+              {slotSummary(host.availability)}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {offerSummary(host.offer)}
+            </span>
+            <span className="font-mono text-xs text-faint">
+              {age(host.availability?.reported_at ?? host.reported_at, now)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

@@ -34,3 +34,33 @@ the analytics service (`POST /analytics/v1/events`, see
 CloudEvent whose `source` is the agent's resource name. They are `reported`
 facts: the control plane did not witness them, and no decision rests on them.
 Their schemas come from `magentos_contracts::analytics`.
+`io.magentos.telemetry.points_reported.v1` is the same kind of event, made
+by the analytics service's OTLP receiver from one export of OpenTelemetry
+metric points.
+
+## Runner hosts
+
+`io.magentos.runner_host.registered.v1` carries a host as `GET
+/v1/runner-hosts/{host_id}` returns it, with the `agent_id` that registered
+it. `io.magentos.runner_host.availability_reported.v1` is recorded when a
+host's reported availability changed: its slots, each with its agent's
+`project_id`, the free capacity, and the warm repositories. Both are
+reported by an untrusted runner, through the API.
+
+`io.magentos.task.reserved.v1` is recorded when the planner reserves a task
+for an agent's slot, or moves the reservation: the agent, its host, the policy
+version, and the placement's cost, term by term. A renewal emits nothing.
+
+`io.magentos.project.placement_policy_set.v1` carries each new version of a
+project's [placement policy](../PLACEMENT.md), as the API returns it, with
+the operator who set it.
+
+## Published by analytics
+
+`io.magentos.analytics.alert.fired.v1`, `alert.resolved.v1`,
+`slo.breached.v1`, and `estimates.updated.v1` come from the analytics
+service's outbox, with `source` `/io.magentos/analytics`, on the same stream
+as the control plane's events (see
+[ANALYTICS.md](../ANALYTICS.md#events-analytics-publishes)). Their schemas
+come from `magentos_contracts::analytics`.
+

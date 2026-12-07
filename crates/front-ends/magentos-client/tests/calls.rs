@@ -6,8 +6,9 @@ use std::time::Duration;
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
     AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, NextTaskRequest,
-    OrganizationId, ProjectId, RepositoryId, ResourceKind, SecretExposure, SecretName, SecretScope,
-    SetSecretRequest, TaskId, UpdateProjectRequest, UpdateTaskRequest,
+    OrganizationId, ProjectId, RegisterRunnerHostRequest, RepositoryId, ResourceKind, RunnerHostId,
+    SecretExposure, SecretName, SecretScope, SetSecretRequest, TaskId, UpdateProjectRequest,
+    UpdateTaskRequest,
 };
 use serde_json::json;
 use url::Url;
@@ -614,4 +615,90 @@ async fn a_deployment_without_analytics_says_so() {
 
     assert_eq!(error.code, "ANALYTICS_DISABLED");
     assert!(!error.retryable);
+}
+
+#[tokio::test]
+async fn a_host_registration_is_a_keyed_put() {
+    let server = MockServer::start().await;
+    let host = RunnerHostId(Uuid::new_v4());
+    let response = json!({
+        "id": host.0,
+        "owner": {"owner_type": "project", "owner_id": Uuid::nil()},
+        "name": "build-1",
+        "hardware": {},
+        "capacity": {"cpu": "8"},
+        "software": {},
+        "agents": [],
+        "registered_at": "2026-12-01T00:00:00Z",
+        "reported_at": "2026-12-01T00:00:00Z",
+    });
+    Mock::given(method("PUT"))
+        .and(path(format!("/v1/runner-hosts/{}", host.0)))
+        .and(header("idempotency-key", "host-1"))
+        .and(body_json(json!({
+            "name": "build-1",
+            "hardware": {},
+            "capacity": {"cpu": "8"},
+            "software": {},
+            "offer": {},
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let request = RegisterRunnerHostRequest {
+        name: "build-1".to_owned(),
+        capacity: [("cpu".to_owned(), "8".to_owned())].into(),
+        ..RegisterRunnerHostRequest::default()
+    };
+    let registered = client(&server.uri())
+        .register_runner_host(host, &request, "host-1")
+        .await
+        .unwrap();
+    assert_eq!(registered.id, host);
+    assert_eq!(registered.capacity["cpu"], "8");
+}
+
+#[tokio::test]
+async fn a_placement_policy_is_read_and_set() {
+    let server = MockServer::start().await;
+    let project = ProjectId(Uuid::new_v4());
+    let route = format!("/v1/projects/{}/placement-policy", project.0);
+    let response = |version: i32, strategy: &str| {
+        json!({
+            "project_id": project,
+            "version": version,
+            "policy": {"strategy": strategy, "reservation_window_seconds": 300,
+                       "switch_margin": 0.1, "exploration": 0.05, "rules": []},
+            "defined_by": null,
+            "defined_at": null,
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path(route.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(0, "balanced")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(route))
+        .and(header("idempotency-key", "policy-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response(1, "pack")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = client(&server.uri());
+    assert_eq!(client.placement_policy(project).await.unwrap().version, 0);
+    let policy = magentos_contracts::PlacementPolicy {
+        strategy: magentos_contracts::PlacementStrategy::Pack,
+        ..Default::default()
+    };
+    let set = client
+        .set_placement_policy(project, &policy, "policy-1")
+        .await
+        .unwrap();
+    assert_eq!(set.version, 1);
+    assert_eq!(set.policy, policy);
 }

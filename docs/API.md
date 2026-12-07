@@ -254,12 +254,25 @@ magentos tags remove task <task-id> team
 magentos get tasks --tag team=payments
 ```
 
-**Requirements.** A task tag whose key starts with `requires.` is a requirement: `POST /v1/tasks/next` hands the task only to an agent that carries a tag with the same key and, when the task tag has a value, the same value. A bare requirement (`requires.gpu`) accepts any value. Every other task tag is ignored when choosing a task. `task_claim` by ID does not check requirements.
+**Requirements and capabilities.** A task tag `io.magentos.task.requires.<kind>.<name>` is a requirement: `POST /v1/tasks/next` hands the task only to an agent that offers the capability, through its own tag `io.magentos.agent.<kind>.<name>` (set by an administrator) or a fact its [runner host](#runner-hosts) reports. An agent tag overrides the host's fact of the same kind and name. Every other task tag is ignored when choosing a task, and `task_claim` by ID does not check requirements: they route work, they grant nothing.
+
+| Kind | Offered value | Requirement value |
+| --- | --- | --- |
+| `label` | any text | empty (offered, any value), `x`, or `in:a\|b` |
+| `hardware` | such as `nvidia-l4` | empty, `x`, or `in:a\|b` |
+| `software` | a version, such as `1.90` | empty, `x`, `in:a\|b`, or `>=1.85` (also `>`, `<=`, `<`, `=`) |
+| `capacity` | a quantity, such as `16gib` | a quantity, **reserved while the task runs** |
+
+A quantity is a decimal number with an optional unit: `m` (thousandths, as CPU millicores: `500m`), `k`, a decimal size (`b`, `kb`, `mb`, `gb`, `tb`), or a binary one (`kib`, `mib`, `gib`, `tib`). A capacity is shared by every agent of a runner host, whatever their project: a task requiring `capacity.memory=6gib` is eligible only while that much is free on the host, after the requirements of the tasks its agents hold live leases on. Picks on one host take turns, so two agents never count the same free capacity. Versions compare number by number (`1.85` < `1.90`), ignoring a leading `v` and anything after `-` or `+`. A requirement value that is not a constraint of its kind is refused with `400 VALIDATION_FAILED`.
 
 ```bash
-magentos tags set task <task-id> requires.lang=rust
-magentos tags set agent <agent-id> requires.lang=rust
+magentos tags set task <task-id> io.magentos.task.requires.hardware.gpu=in:nvidia-l4|nvidia-a100
+magentos tags set task <task-id> io.magentos.task.requires.capacity.memory=8gib
+magentos tags set task <task-id> io.magentos.task.requires.software.rust='>=1.85'
+magentos tags set agent <agent-id> io.magentos.agent.label.team=payments
 ```
+
+The former `requires.<name>` tags are labels: migration 0030 rewrote them as `io.magentos.task.requires.label.<name>` and `io.magentos.agent.label.<name>`, and `requires.<name>` is still read as a label, on tasks and agents alike, for one release. The CLI warns when it sets one.
 
 ## Scoped secrets
 
@@ -489,6 +502,75 @@ claim replaces it; an agent with no profile claims with none, never with the
 previous holder's. `io.magentos.task.claimed.v1` carries `harness` and `model`,
 `io.magentos.change.proposed.v1` carries `agent_harness` and `agent_model`, and
 the update emits `io.magentos.agent.updated.v1`.
+
+### Runner hosts
+
+A runner host is the machine `magentos run` works on. Its capacity (cores,
+memory, accelerators) is shared by every agent it runs, whatever their
+project, so placement counts it once per host. The host chooses its own ID and
+keeps it between runs; each session registers it with its own agent token:
+
+```bash
+curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data '{"name": "build-1", "hardware": {"arch": "arm64"},
+           "capacity": {"cpu": "8", "memory": "16384mib"}, "software": {"git": "2.47.0"},
+           "offer": {"min_priority": 10, "warm_only": true}}'
+```
+
+`offer` is optional: what the host accepts (`repositories`, `min_priority`,
+`warm_only`, `max_wait_seconds`), hard limits on what the planner reserves
+for it. See [PLACEMENT.md](PLACEMENT.md#the-runners-offer).
+
+- `name` is 1 to 100 printable characters. `hardware`, `capacity`, and
+  `software` hold at most 32 facts each, named with 1 to 64 of `a-z`, `0-9`,
+  `_`, `-`, and `.`, each with a value of 1 to 100 printable characters.
+  Otherwise `400 VALIDATION_FAILED`.
+- The call links the calling agent to the host (`host_id` of the agent) and
+  replaces the host's facts with these. It answers `200` with the host:
+  `id`, `owner`, `name`, the facts, `agents` (the enabled agents linked to
+  it), `registered_at`, and `reported_at`.
+- The host belongs to the owner of the agent's project (`owner_type`
+  `organization` or `user`), or to the project itself (`project`) when the
+  project has no owner. An agent of a project under another owner gets
+  `403 FORBIDDEN`: it cannot join another tenant's host.
+- Agent tokens only: the operator is no host's agent (`403`).
+- It emits `io.magentos.runner_host.registered.v1` with the host and the
+  `agent_id`. Only a change to the facts is written to the change log;
+  `reported_at` is not.
+
+The facts are **reported**: runners are untrusted, so they may restrict where
+work goes, never widen what an agent may do.
+
+**Availability.** Every 30 seconds, the runner reports what the host's slots
+are doing, as one of the host's agents:
+
+```bash
+curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  --data '{"slots": [{"agent_id": "...", "task_id": "...", "busy_until": "2026-12-01T19:00:00Z"},
+                     {"agent_id": "..."}],
+           "free_capacity": {"memory": "10gib"}, "warm_repositories": ["..."]}'
+```
+
+- One slot per agent session, each naming an agent that runs on the host,
+  as the caller must: otherwise `403 FORBIDDEN`. A busy slot names its task.
+  At most 64 slots and 64 warm repositories; `free_capacity` follows the
+  rules of `capacity`.
+- The answer is the report with its `reported_at`. The host's
+  `availability` (in `GET /v1/runner-hosts/{host_id}` and the list) is the
+  last report, or `null` once it is older than 90 seconds, three missed
+  reports.
+- Only a report that differs from the last one emits
+  `io.magentos.runner_host.availability_reported.v1` and is written to the
+  change log; the event adds each slot agent's `project_id`.
+- `busy_until` is shown, never used: placement estimates when a slot frees
+  from the claim time and the expected duration the server observed. Only a
+  report that a slot is idle brings that time earlier, to now. `GET /v1/runner-hosts` (most
+recently reported first, as `{"hosts": [...]}`) and `GET
+/v1/runner-hosts/{host_id}` are for administrators; an agent token gets `403`.
 
 ### Who acts
 
@@ -822,6 +904,9 @@ attempt knows why the previous ones stopped: `status` (`stale` and `rejected`
 did not land), the worker's `outcome`, the checks on the result commit that
 completed without `success`, `neutral`, or `skipped`, and the notes of the
 operators who rejected it. Leases that ended without a change leave no entry.
+A task's detail also carries `requirements`, its requirement tags by key (see
+[Tags](#tags)), which an agent cannot read through `/v1/tags`: a runner reserves
+and enforces the capacities among them while the task runs.
 
 Credential material is never returned. `lease` is `null` until the first claim;
 after a release or expiry it still shows the last holder, with a past
@@ -904,6 +989,15 @@ issued, and the server rejects any other epoch.
 - **Operator release.** The operator may release any task's lease, such as one whose agent died, by presenting the lease's current `epoch` (read it from `GET /v1/tasks/{task_id}`). Another epoch fails with `409 STALE_LEASE`, so an operator acting on an old screen cannot release a lease someone claimed since; a task with no lease fails with `409 CONFLICT`. The change log records the operator as the actor, and `io.magentos.task.released.v1` carries `"released_by": "operator"` and the holder as `agent_id`.
 - **Duration.** A project's `max_lease_seconds` caps every lease, claim and renewal alike: 300 unless the operator changed it, from 60 to 1800. A requested duration above it is clamped to it, not refused. `requested_lease_seconds` may be left out, which asks for the cap itself. Zero is rejected with `400 VALIDATION_FAILED`.
 - **When to renew.** The claim and renew responses carry `max_lease_seconds`, the cap in force when the lease was granted, and `renew_before`, which is `expires_at` minus one third of the granted duration. A caller that can only act between slow steps, such as a local model that spends minutes on one generation, renews by that instant and does no arithmetic.
+- **Placement.** `GET` and `PUT /v1/projects/{project_id}/placement-policy`
+  (operators, `PUT` with an `Idempotency-Key`) read and set how the project's
+  ready tasks are matched to runner slots: a strategy, weights, aging,
+  exploration, and rules. Each different policy is a new `version`; the same
+  one again returns the latest unchanged; a project that never set one
+  answers the defaults as version 0. A value out of bounds is `400
+  VALIDATION_FAILED`. `POST /v1/projects/{project_id}/placement/simulate`
+  answers what the planner would reserve now under a policy to try, and
+  writes nothing. See [PLACEMENT.md](PLACEMENT.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).
@@ -953,10 +1047,17 @@ is eligible when:
 1. its status is `ready`, or `claimed` with a lease that expired;
 2. every task it depends on is `completed`;
 3. it has attempts left (`attempts < max_attempts`);
-4. the agent's tags meet its `requires.*` tags (see [Tags](#tags)).
+4. what the agent and its runner host offer meets its requirements, free
+   capacity included (see [Tags](#tags));
+5. the [planner](PLACEMENT.md#the-planner) has not reserved it for another
+   agent, or that reservation lapsed.
 
-Among eligible tasks it takes the highest `priority`, then the oldest, then the
-lowest ID, so old tasks of equal priority are not starved. Rows another
+Storage reads the candidates in that order with the other rules in SQL, and
+the domain's `requirements_met` decides the fourth for each.
+
+The tasks reserved for the agent come first, highest `priority` first. Then,
+among the other eligible tasks, it takes the highest `priority`, then the
+oldest, then the lowest ID, so old tasks of equal priority are not starved. Rows another
 transaction is claiming are skipped (`FOR UPDATE SKIP LOCKED`): concurrent
 agents never receive the same task, and never wait on each other. The chosen
 task still passes every check of a claim.

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PointsReported",
+  "description": "The payload of [`TELEMETRY_POINTS_REPORTED`].",
+  "type": "object",
+  "properties": {
+    "points": {
+      "description": "The points.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportedPoint"
+      }
+    },
+    "project_id": {
+      "description": "The project of the agent that sent them.",
+      "$ref": "#/$defs/ProjectId"
+    }
+  },
+  "required": [
+    "project_id",
+    "points"
+  ],
+  "$defs": {
+    "PointKind": {
+      "description": "What an OpenTelemetry point measures.",
+      "oneOf": [
+        {
+          "description": "A value at a moment.",
+          "type": "string",
+          "const": "gauge"
+        },
+        {
+          "description": "What was added since the previous point (delta temporality).",
+          "type": "string",
+          "const": "sum"
+        },
+        {
+          "description": "A delta histogram: `value` is its sum and `count` its count.",
+          "type": "string",
+          "const": "histogram"
+        }
+      ]
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ReportedPoint": {
+      "description": "One OpenTelemetry point, as analytics keeps it.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "attributes": {
+          "description": "The point's attributes, as text, at most [`MAX_POINT_ATTRIBUTES`].",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "count": {
+          "description": "A histogram's count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "kind": {
+          "description": "What it measures.",
+          "$ref": "#/$defs/PointKind"
+        },
+        "name": {
+          "description": "The instrument's name, such as `claude_code.token.usage`.",
+          "type": "string"
+        },
+        "service": {
+          "description": "The resource's `service.name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "description": "Its unit, as the sender gave it.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value; a histogram's sum.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "at",
+        "value"
+      ]
+    }
+  }
+}

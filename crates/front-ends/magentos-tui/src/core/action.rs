@@ -127,11 +127,13 @@ pub enum View {
     Catalog,
     /// The provider accounts Magentos reads and pushes through.
     Connections,
+    /// The last days' metrics, and where the alert rules stand.
+    Analytics,
 }
 
 impl View {
     /// Every view, in the order of their keys.
-    pub const ALL: [View; 10] = [
+    pub const ALL: [View; 11] = [
         View::Home,
         View::Tasks,
         View::Changes,
@@ -142,7 +144,25 @@ impl View {
         View::Graph,
         View::Catalog,
         View::Connections,
+        View::Analytics,
     ];
+
+    /// The key that shows the view, as the tab bar names it.
+    pub fn key(self) -> &'static str {
+        match self {
+            View::Home => "1",
+            View::Tasks => "2",
+            View::Changes => "3",
+            View::Agents => "4",
+            View::Log => "5",
+            View::Report => "6",
+            View::Queues => "7",
+            View::Graph => "8",
+            View::Catalog => "9",
+            View::Connections => "0",
+            View::Analytics => "A",
+        }
+    }
 
     /// The view's name in the tab bar and the palette.
     pub fn name(self) -> &'static str {
@@ -157,6 +177,7 @@ impl View {
             View::Graph => "Graph",
             View::Catalog => "Catalog",
             View::Connections => "Connections",
+            View::Analytics => "Analytics",
         }
     }
 }

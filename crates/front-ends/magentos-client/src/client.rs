@@ -3,28 +3,31 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, ChangeDiffResponse,
-    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
-    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
-    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
-    EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
-    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
-    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
-    MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
-    NextTaskRequest, NextTaskResponse, OrganizationResponse, PollDeviceAuthorizationRequest, Price,
+    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, AlertList,
+    AlertRule, AlertRuleSpec, AnalyticsName, ChangeDiffResponse, ChangeId,
+    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
+    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse, DefineMetricRequest,
+    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
+    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
+    GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
+    IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
+    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
+    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
+    ListProjectsResponse, ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse,
+    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog,
+    MetricQuery, MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport,
+    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan,
+    PlacementPolicy, PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price,
     PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportEventsRequest, ReportEventsResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
-    ResourceTreeResponse, ReviewChangeRequest, SecretName, SecretResponse, SecretScope,
-    SetSecretRequest, SetTagRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
+    ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse,
+    RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
+    SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
+    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
     StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
     TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
     TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
@@ -282,6 +285,37 @@ impl ApiClient {
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
+    }
+
+    /// `GET /analytics/v1/alerts`: the alert rules the caller may see, and
+    /// where each stands.
+    pub async fn analytics_alerts(&self) -> Result<AlertList, ApiError> {
+        self.send(self.http.get(self.analytics_route("alerts")))
+            .await
+    }
+
+    /// `POST /analytics/v1/alerts`: defines an alert rule, or its next
+    /// version (administrators and the operator). The same rule again
+    /// answers the current version, so it takes no idempotency key.
+    pub async fn analytics_define_alert(
+        &self,
+        rule: &AlertRuleSpec,
+    ) -> Result<AlertRule, ApiError> {
+        self.send(self.http.post(self.analytics_route("alerts")).json(rule))
+            .await
+    }
+
+    /// `DELETE /analytics/v1/alerts/{name}`: removes an alert rule and
+    /// answers it as it was (administrators and the operator).
+    pub async fn analytics_remove_alert(
+        &self,
+        name: &AnalyticsName,
+    ) -> Result<AlertRule, ApiError> {
+        self.send(
+            self.http
+                .delete(self.analytics_route(&format!("alerts/{name}"))),
+        )
+        .await
     }
 
     /// `POST /analytics/v1/metrics`: defines a metric, or its next version
@@ -825,6 +859,95 @@ impl ApiClient {
         self.send(
             self.http
                 .get(self.route(&format!("projects/{}/agents", project_id.0))),
+        )
+        .await
+    }
+
+    /// `PUT /v1/runner-hosts/{host_id}`: registers the host the calling agent
+    /// runs on, and links the agent to it. Agent tokens only.
+    pub async fn register_runner_host(
+        &self,
+        host_id: RunnerHostId,
+        request: &RegisterRunnerHostRequest,
+        key: &str,
+    ) -> Result<RunnerHostResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}", host_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `PUT /v1/runner-hosts/{host_id}/availability`: what the host's slots
+    /// are doing. Agent tokens of the host's own agents only.
+    pub async fn report_availability(
+        &self,
+        host_id: RunnerHostId,
+        request: &ReportAvailabilityRequest,
+        key: &str,
+    ) -> Result<RunnerHostAvailability, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}/availability", host_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/runner-hosts`: every runner host. Administrators only.
+    pub async fn runner_hosts(&self) -> Result<RunnerHostList, ApiError> {
+        self.send(self.http.get(self.route("runner-hosts"))).await
+    }
+
+    /// `GET /v1/runner-hosts/{host_id}`: one runner host. Administrators only.
+    pub async fn runner_host(&self, host_id: RunnerHostId) -> Result<RunnerHostResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("runner-hosts/{}", host_id.0))),
+        )
+        .await
+    }
+
+    /// `GET /v1/projects/{project_id}/placement-policy`: the project's
+    /// latest placement policy, or the defaults as version 0. Operator only.
+    pub async fn placement_policy(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<PlacementPolicyResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("projects/{}/placement-policy", project_id.0))),
+        )
+        .await
+    }
+
+    /// `PUT /v1/projects/{project_id}/placement-policy`: sets the project's
+    /// placement policy, as a new version unless it equals the latest.
+    /// Operator only.
+    pub async fn set_placement_policy(
+        &self,
+        project_id: ProjectId,
+        policy: &PlacementPolicy,
+        key: &str,
+    ) -> Result<PlacementPolicyResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("projects/{}/placement-policy", project_id.0)))
+            .json(policy);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/projects/{project_id}/placement/simulate`: what the
+    /// planner would reserve now, under `request.policy` or the project's
+    /// own. Writes nothing. Operator only.
+    pub async fn simulate_placement(
+        &self,
+        project_id: ProjectId,
+        request: &SimulatePlacementRequest,
+    ) -> Result<PlacementPlan, ApiError> {
+        self.send(
+            self.http
+                .post(self.route(&format!("projects/{}/placement/simulate", project_id.0)))
+                .json(request),
         )
         .await
     }

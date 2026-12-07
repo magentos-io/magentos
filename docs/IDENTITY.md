@@ -43,7 +43,8 @@ tokens' issuer is the URL clients see.
   names the signing key. Its claims are `iss` (the service's public URL),
   `aud` (`io.magentos`), `sub` (the holder's resource name, such as
   `mrn:io.magentos:agent:<uuid>`), `iat`, `exp`, `jti`, and `kind` (`user`,
-  `agent`, or `operator`), with `project` for agents, and for users `idp`,
+  `agent`, `operator`, or `service`), with `project` for agents, `scopes` for
+  services, and for users `idp`,
   the identity provider they signed in through, and `instance_role`
   (`admin` or `member`, absent meaning member).
 - Services verify tokens with the `magentos-auth-token` crate. It fetches the
@@ -132,6 +133,35 @@ magentos-identity import --from "postgres://…/magentos"
 The import copies agents and each key's id, prefix, and hash; running it
 again changes nothing already copied. It is the only time the identity
 service reads the control plane's database.
+
+## Service keys
+
+Background services that read another service, such as the worker's
+[placement planner](PLACEMENT.md#the-planner) reading analytics' estimates,
+hold a service key (`mags_…`). It exchanges, like an agent key, for an access
+token of `kind` `service`, whose `sub` is `mrn:io.magentos:service:<key id>`
+and whose `scopes` claim lists what it may do. The only scope is
+`io.magentos.analytics.read`: analytics lets such a token read every project
+and write nothing, and the control plane refuses service tokens on every
+route.
+
+```bash
+magentos service-keys issue --name placement-planner --scope analytics-read
+magentos service-keys list
+magentos service-keys revoke --key-id <id>
+```
+
+| Route | Does |
+|---|---|
+| `POST /identity/v1/service-keys` | Issues a key, `{"name", "scopes", "expires_in_seconds"?}`; the key is in this response only |
+| `GET /identity/v1/service-keys` | Lists every key, without secrets |
+| `DELETE /identity/v1/service-keys/{key_id}` | Revokes a key; tokens already exchanged from it last until they expire |
+
+The operator and administrators manage them, with an `Idempotency-Key` on
+each change. Only the prefix and a SHA-256 of a key are stored, and the change
+log never records the hash. Give the key to the worker as
+`MAGENTOS_WORKER_ANALYTICS_TOKEN`: analytics exchanges it itself, so the
+worker never refreshes a token.
 
 ## Accounts
 

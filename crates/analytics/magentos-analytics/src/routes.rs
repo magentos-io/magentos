@@ -8,22 +8,23 @@ use axum::{
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use magentos_auth_token::Authenticator;
 use magentos_contracts::{
-    DefineMetricRequest, EstimateName, EstimateQuery, MetricQuery, PriceDefinition,
-    ReportEventsRequest, validate_metric_query,
+    AlertRuleSpec, AnalyticsName, DefineMetricRequest, EstimateName, EstimateQuery, MetricQuery,
+    PriceDefinition, ReportEventsRequest, validate_metric_query,
 };
 use sqlx::PgPool;
 
 use crate::{
+    alerts,
     auth::Caller,
     auth::Scope,
     defined,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
-    estimates, freshness, ingest,
+    estimates, freshness, ingest, otlp,
     pipeline::Pipeline,
     pricing, projections,
     semantic::{Catalog, compile},
@@ -101,7 +102,93 @@ pub fn router(state: AppState) -> Router {
             &format!("{PATH_PREFIX}/v1/prices"),
             get(prices).post(define_price),
         )
+        .route(
+            &format!("{PATH_PREFIX}/v1/otlp/v1/metrics"),
+            post(otlp_metrics),
+        )
+        .route(
+            &format!("{PATH_PREFIX}/v1/alerts"),
+            get(alert_rules).post(define_alert),
+        )
+        .route(
+            &format!("{PATH_PREFIX}/v1/alerts/{{name}}"),
+            delete(remove_alert),
+        )
         .with_state(state)
+}
+
+/// OpenTelemetry metric points from an agent, in OTLP's JSON encoding.
+async fn otlp_metrics(
+    State(state): State<AppState>,
+    caller: Caller,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, AnalyticsError> {
+    let json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !json {
+        let body = serde_json::json!({
+            "code": "UNSUPPORTED_MEDIA_TYPE",
+            "message": "send OTLP in its JSON encoding (application/json)",
+            "retryable": false,
+        });
+        return Ok((StatusCode::UNSUPPORTED_MEDIA_TYPE, Json(body)).into_response());
+    }
+    let request: otlp::ExportRequest = serde_json::from_slice(&body).map_err(|error| {
+        AnalyticsError::Malformed(format!("not an OTLP metrics export: {error}"))
+    })?;
+    let answer = otlp::receive(&state.pipeline, &caller, &request).await?;
+    Ok(Json(answer).into_response())
+}
+
+/// Only administrators and the operator change alert rules.
+fn may_define_alerts(caller: &Caller) -> Result<(), AnalyticsError> {
+    if caller.scope == Scope::Deployment {
+        Ok(())
+    } else {
+        Err(AnalyticsError::Forbidden(
+            "only administrators and the operator define alert rules".to_owned(),
+        ))
+    }
+}
+
+/// The alert rules the caller may see, and where each stands.
+async fn alert_rules(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(alerts::list(&state.pool, caller.scope).await?))
+}
+
+/// Defines an alert rule, or a new version of one.
+async fn define_alert(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(spec): Json<AlertRuleSpec>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    may_define_alerts(&caller)?;
+    let (rule, added) =
+        alerts::define(&state.pool, &state.catalog, &caller.claims.sub, spec).await?;
+    let status = if added {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(rule)))
+}
+
+/// Removes an alert rule, answering it as it was.
+async fn remove_alert(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(name): Path<AnalyticsName>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    may_define_alerts(&caller)?;
+    Ok(Json(
+        alerts::remove(&state.pool, &caller.claims.sub, &name).await?,
+    ))
 }
 
 /// Alive: the process answers.

@@ -39,7 +39,8 @@ enum TaggableResource {
     Repository,
     /// A task.
     Task,
-    /// An agent: its `requires.*` tags say which tasks it may take.
+    /// An agent: its `io.magentos.agent.<kind>.<name>` tags say what it
+    /// offers the tasks that require it.
     Agent,
 }
 
@@ -93,6 +94,20 @@ pub(crate) struct RemoveArgs {
 
 async fn set(client: &ApiClient, args: SetArgs) -> Result<(), CliError> {
     let tag = TagSelector::parse(&args.tag)?;
+    if let Some(name) = tag
+        .key
+        .as_str()
+        .strip_prefix(magentos_contracts::LEGACY_REQUIREMENT_PREFIX)
+    {
+        let prefix = match args.target.resource {
+            TaggableResource::Agent => magentos_contracts::AGENT_CAPABILITY_PREFIX,
+            _ => magentos_contracts::TASK_REQUIREMENT_PREFIX,
+        };
+        eprintln!(
+            "warning: requires.* tags are read as labels for one release only; use \
+             {prefix}label.{name}"
+        );
+    }
     let operation = Operation::SetTag {
         resource: args.target.kind(),
         id: args.target.id,

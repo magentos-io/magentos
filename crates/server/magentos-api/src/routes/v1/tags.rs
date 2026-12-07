@@ -7,7 +7,7 @@ use axum::{
 };
 use magentos_contracts::{
     ListTagsResponse, ResourceKind, SetTagRequest, TagKey, TagSelector, TagTarget,
-    validate_tag_value,
+    validate_requirement_tag, validate_tag_value,
 };
 use uuid::Uuid;
 
@@ -42,6 +42,9 @@ pub(crate) async fn set(
     let target = TagTarget::new(resource, id).map_err(ApiError::validation)?;
     let key = TagKey::new(key).map_err(ApiError::validation)?;
     validate_tag_value(&request.value).map_err(ApiError::validation)?;
+    if matches!(target, TagTarget::Task(_)) {
+        validate_requirement_tag(key.as_str(), &request.value).map_err(ApiError::validation)?;
+    }
     Ok(Json(
         state
             .store

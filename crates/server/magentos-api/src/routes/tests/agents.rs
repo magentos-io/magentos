@@ -49,6 +49,16 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::POST, format!("/v1/projects/{id}/agents")),
         (Method::PATCH, format!("/v1/agents/{id}")),
         (Method::POST, format!("/v1/agents/{id}/disable")),
+        (Method::GET, "/v1/runner-hosts".to_owned()),
+        (Method::GET, format!("/v1/runner-hosts/{id}")),
+        (Method::PUT, format!("/v1/runner-hosts/{id}")),
+        (Method::PUT, format!("/v1/runner-hosts/{id}/availability")),
+        (Method::GET, format!("/v1/projects/{id}/placement-policy")),
+        (Method::PUT, format!("/v1/projects/{id}/placement-policy")),
+        (
+            Method::POST,
+            format!("/v1/projects/{id}/placement/simulate"),
+        ),
         (Method::GET, "/v1/repositories".to_owned()),
         (Method::POST, "/v1/repositories".to_owned()),
         (Method::GET, format!("/v1/repositories/{id}")),
@@ -1167,4 +1177,196 @@ async fn a_member_only_reads(pool: PgPool) {
             "io.magentos.code.read"
         ]
     );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_agent_registers_its_host_and_the_operator_reads_it(pool: PgPool) {
+    let world = world(pool).await;
+    let host = format!("/v1/runner-hosts/{}", Uuid::new_v4());
+    let body = json!({"name": "build-1", "capacity": {"memory": "16gb"}});
+
+    let (status, error) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an idempotency key is required: {error}"
+    );
+    let (status, registered) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        Some("host"),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{registered}");
+    assert_eq!(registered["owner"]["owner_type"], "organization");
+    assert_eq!(registered["agents"].as_array().unwrap().len(), 1);
+
+    let (status, invalid) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(&world.token),
+        Some("invalid"),
+        Some(json!({"name": "build-1", "hardware": {"GPU": "l4"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+
+    // The operator holds no lease and is no host's agent.
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &host,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("op"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, listed) = get(&world.app, "/v1/runner-hosts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["hosts"][0], registered);
+    let agent_id = registered["agents"][0].as_str().unwrap();
+    let (status, reported) = send(
+        &world.app,
+        Method::PUT,
+        &format!("{host}/availability"),
+        Some(&world.token),
+        Some("availability"),
+        Some(json!({"slots": [{"agent_id": agent_id}], "free_capacity": {"memory": "16gb"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reported}");
+    let (_, read) = get(&world.app, &host).await;
+    assert_eq!(read["availability"]["free_capacity"]["memory"], "16gb");
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &format!("/v1/runner-hosts/{}/availability", Uuid::new_v4()),
+        Some(&world.token),
+        Some("elsewhere"),
+        Some(json!({"slots": []})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "an agent reports only for its own host"
+    );
+    let (status, _) = get_as(&world.app, &world.token, "/v1/runner-hosts").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "agents do not list hosts");
+    let (status, _) = get(&world.app, &format!("/v1/runner-hosts/{}", Uuid::new_v4())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_administrator_sets_a_projects_placement_policy(pool: PgPool) {
+    let world = world(pool).await;
+    let path = format!("/v1/projects/{}/placement-policy", world.project_id);
+    let (status, defaults) = get(&world.app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{defaults}");
+    assert_eq!(defaults["version"], 0);
+    assert_eq!(defaults["policy"]["strategy"], "balanced");
+
+    let policy = json!({"strategy": "pack", "rules": [
+        {"effect": "prefer", "weight": 2, "when": {"min_priority": 50}, "slot": {"idle": true}}
+    ]});
+    let (status, set) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("policy-1"),
+        Some(policy.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["version"], 1);
+    let (_, again) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("policy-2"),
+        Some(policy.clone()),
+    )
+    .await;
+    assert_eq!(again["version"], 1, "the same policy adds no version");
+
+    let (status, invalid) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("policy-3"),
+        Some(json!({"exploration": 2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(&world.token),
+        Some("policy-4"),
+        Some(policy),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "agents do not set policies");
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_simulation_places_the_ready_task_and_writes_nothing(pool: PgPool) {
+    let world = world(pool).await;
+    let path = format!("/v1/projects/{}/placement/simulate", world.project_id);
+    let (status, plan) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        None,
+        Some(json!({"policy": {"strategy": "spread"}, "seed": 7})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["policy_version"], Value::Null, "a trial policy");
+    assert_eq!(plan["placements"][0]["task_id"], world.task_id);
+    assert_eq!(plan["estimated"], false, "no analytics here");
+    let reserved: i64 = sqlx::query_scalar("SELECT count(*) FROM task_reservations")
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(reserved, 0);
+
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        None,
+        Some(json!({"policy": {"exploration": 3}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        Some(&world.token),
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

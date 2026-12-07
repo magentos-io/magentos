@@ -8,6 +8,7 @@ import type { TaskAttemptResponse } from "./TaskAttemptResponse";
 import type { TaskExternalLinkResponse } from "./TaskExternalLinkResponse";
 import type { TaskId } from "./TaskId";
 import type { TaskRepositoryResponse } from "./TaskRepositoryResponse";
+import type { TaskReservation } from "./TaskReservation";
 
 /**
  * A task together with the authority chain that governs it.
@@ -41,6 +42,18 @@ external_link: TaskExternalLinkResponse | null,
  * did not land stopped: what a new attempt should not repeat.
  */
 history: Array<TaskAttemptResponse>, 
+/**
+ * What the task requires of the agent that takes it: its tags
+ * `io.magentos.task.requires.*` (and the former `requires.*`), by key.
+ * The capacities among them are what a runner reserves, and enforces,
+ * while the task runs.
+ */
+requirements: { [key in string]: string }, 
+/**
+ * The slot the planner reserved the task for, and why, while the
+ * reservation lasts.
+ */
+reservation: TaskReservation | null, 
 /**
  * Stable task identifier.
  */

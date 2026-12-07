@@ -4,9 +4,9 @@
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
-    AgentId, AnalyticsName, DefineMetricRequest, EstimateName, EstimateQuery, Filter, FilterOp,
-    MetricQuery, MetricResult, MetricSpec, PriceDefinition, ProjectId, RepositoryId, TimeGrain,
-    TimeRange, validate_price,
+    AgentId, AlertRuleSpec, AnalyticsName, DefineMetricRequest, EstimateName, EstimateQuery,
+    Filter, FilterOp, MetricQuery, MetricResult, MetricSpec, PriceDefinition, ProjectId,
+    RepositoryId, TimeGrain, TimeRange, validate_price,
 };
 
 use uuid::Uuid;
@@ -26,6 +26,19 @@ pub(crate) enum Command {
     /// `[[metrics]]` entry of `metrics.toml` (administrators and the
     /// operator).
     Define(DefineArgs),
+    /// The alert rules you may see, and where each stands.
+    Alerts,
+    /// Define an alert rule, or its next version, from a TOML file
+    /// (administrators and the operator).
+    DefineAlert {
+        /// The TOML file.
+        file: std::path::PathBuf,
+    },
+    /// Remove an alert rule (administrators and the operator).
+    RemoveAlert {
+        /// Its name.
+        name: String,
+    },
     /// A distribution estimated from the facts: `attempt-duration`,
     /// `attempt-success`, or `attempt-cost`.
     Estimate(EstimateArgs),
@@ -34,6 +47,13 @@ pub(crate) enum Command {
     /// Set what a model's tokens cost from a moment on, in US dollars per
     /// million tokens (administrators and the operator).
     SetPrice(SetPriceArgs),
+}
+
+/// Reads a definition from a TOML file.
+fn read_toml<T: serde::de::DeserializeOwned>(file: &std::path::Path) -> Result<T, CliError> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| CliError::Context(format!("{}: {error}", file.display())))?;
+    toml::from_str(&text).map_err(|error| CliError::Context(format!("{}: {error}", file.display())))
 }
 
 /// Arguments for a definition.
@@ -118,13 +138,24 @@ impl Command {
                 let freshness = client.api().analytics_freshness().await?;
                 println!("{}", serde_json::to_string(&freshness)?);
             }
+            Self::Alerts => {
+                let alerts = client.api().analytics_alerts().await?;
+                println!("{}", serde_json::to_string(&alerts)?);
+            }
+            Self::DefineAlert { file } => {
+                let rule: AlertRuleSpec = read_toml(&file)?;
+                let rule = client.api().analytics_define_alert(&rule).await?;
+                println!("{}", serde_json::to_string(&rule)?);
+            }
+            Self::RemoveAlert { name } => {
+                let rule = client
+                    .api()
+                    .analytics_remove_alert(&self::name(name)?)
+                    .await?;
+                println!("{}", serde_json::to_string(&rule)?);
+            }
             Self::Define(args) => {
-                let text = std::fs::read_to_string(&args.file).map_err(|error| {
-                    CliError::Context(format!("{}: {error}", args.file.display()))
-                })?;
-                let spec: MetricSpec = toml::from_str(&text).map_err(|error| {
-                    CliError::Context(format!("{}: {error}", args.file.display()))
-                })?;
+                let spec: MetricSpec = read_toml(&args.file)?;
                 let request = DefineMetricRequest {
                     spec,
                     project: args.project.map(ProjectId),
@@ -501,5 +532,18 @@ mod tests {
         .unwrap();
         assert_eq!(spec.name.as_str(), "attempt.expired");
         assert_eq!(spec.filters.len(), 1);
+    }
+
+    #[test]
+    fn an_alert_file_reads_as_documented() {
+        let rule: AlertRuleSpec = toml::from_str(
+            "name = \"attempts.slo\"\n\
+             description = \"95% of attempts succeed.\"\n\
+             window_minutes = 360\n\
+             condition = { kind = \"burn_rate\", metric = \"attempt.success_rate\", objective = 0.95, factor = 6.0 }\n",
+        )
+        .unwrap();
+        assert_eq!(rule.condition.metric().as_str(), "attempt.success_rate");
+        assert_eq!(magentos_contracts::validate_alert_rule(&rule), Ok(()));
     }
 }

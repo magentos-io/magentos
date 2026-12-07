@@ -20,7 +20,7 @@ use crate::core::{
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
     let [detail, lists] =
-        Layout::vertical([Constraint::Length(10), Constraint::Fill(1)]).areas(area);
+        Layout::vertical([Constraint::Length(11), Constraint::Fill(1)]).areas(area);
     match app.store.task(view.id) {
         Some(task) => details(frame, detail, app, task, theme),
         None => {
@@ -122,6 +122,7 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
             ),
         ]),
         lease,
+        placement(app, detail, theme),
         Line::from(vec![label("tracker"), Span::raw(link)]),
         Line::from(vec![label("tags"), tags]),
     ];
@@ -129,6 +130,49 @@ fn details(frame: &mut Frame, area: Rect, app: &App, detail: &TaskDetailResponse
         Paragraph::new(lines).block(Block::bordered().border_style(theme.dim)),
         area,
     );
+}
+
+/// What the task requires, and the slot the planner holds it for.
+fn placement(app: &App, detail: &TaskDetailResponse, theme: &Theme) -> Line<'static> {
+    let label = Span::styled(format!("{:<11}", "placement"), theme.dim);
+    let needs = if detail.requirements.is_empty() {
+        "any agent".to_owned()
+    } else {
+        detail
+            .requirements
+            .iter()
+            .map(|(key, value)| {
+                let name = key
+                    .strip_prefix("io.magentos.task.requires.")
+                    .unwrap_or(key.as_str());
+                if value.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name} {value}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match &detail.reservation {
+        Some(reservation) => {
+            let (left, _) = format::lease(app.now, reservation.expires_at);
+            Line::from(vec![
+                label,
+                Span::raw(format!("{needs} · reserved for ")),
+                Span::styled(app.agent_name(reservation.agent_id), theme.accent),
+                Span::styled(
+                    format!(" · {:.1} min · {left}", reservation.cost.total()),
+                    theme.dim,
+                ),
+            ])
+        }
+        None => Line::from(vec![
+            label,
+            Span::raw(needs),
+            Span::styled(" · not reserved", theme.dim),
+        ]),
+    }
 }
 
 fn tabs(app: &App, view: &TaskView, theme: &Theme) -> Line<'static> {

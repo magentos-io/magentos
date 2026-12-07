@@ -112,7 +112,10 @@ impl IntoResponse for ApiError {
             // The request is well formed; the repository is not in the state it claims.
             Self::Branch(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
-            Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
+            Self::Forbidden(_)
+            | Self::Storage(
+                StorageError::RunnerHostOwnedElsewhere | StorageError::NotOnRunnerHost,
+            ) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::IdentityUnavailable => {
                 retry_after = Some(1);
                 (StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE")
@@ -131,6 +134,7 @@ impl IntoResponse for ApiError {
                 | StorageError::UserNotFound
                 | StorageError::OrganizationNotFound
                 | StorageError::ProjectNotFound
+                | StorageError::RunnerHostNotFound
                 | StorageError::RepositoryNotFound
                 | StorageError::ConnectionNotFound
                 | StorageError::GroupNotFound

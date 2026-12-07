@@ -19,6 +19,7 @@ pub mod config;
 pub mod handler;
 pub mod integration;
 pub mod leases;
+pub mod placement;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -98,6 +99,8 @@ pub struct WorkerConfig {
     pub settings: WorkerSettings,
     /// The event bus, when `MAGENTOS_NATS_URL` turns it on.
     pub bus: Option<EventBusSettings>,
+    /// Where the planner reads estimates, when analytics is deployed.
+    pub analytics: Option<config::AnalyticsSettings>,
 }
 
 impl WorkerConfig {
@@ -106,6 +109,7 @@ impl WorkerConfig {
         Ok(Self {
             settings: WorkerSettings::from_env()?,
             bus: EventBusSettings::from_env()?,
+            analytics: config::AnalyticsSettings::from_env()?,
         })
     }
 }
@@ -135,7 +139,8 @@ pub async fn deployment_workers(
 /// Runs `workers` side by side until `shutdown` turns `true`, then waits for
 /// each to let its handlers in flight finish. When the bus is on, the
 /// control plane's copy of the identity service's accounts follows them too,
-/// and lapsed leases are recorded every `lease_sweep_interval`.
+/// and lapsed leases are recorded every `lease_sweep_interval`. The placement
+/// planner reserves tasks for runner slots every `placement_interval`.
 pub async fn run_deployment(
     store: Store,
     workers: Vec<Worker>,
@@ -147,6 +152,15 @@ pub async fn run_deployment(
         config.settings.lease_sweep_interval,
         shutdown.clone(),
     ));
+    let planner = tokio::spawn(placement::run_planner(
+        store.clone(),
+        config
+            .analytics
+            .as_ref()
+            .map(config::AnalyticsSettings::client),
+        config.settings.placement_interval,
+        shutdown.clone(),
+    ));
     let accounts = config
         .bus
         .clone()
@@ -154,6 +168,9 @@ pub async fn run_deployment(
     run_workers(workers, shutdown).await;
     if let Err(error) = sweep.await {
         tracing::error!(%error, "the lease sweep stopped abnormally");
+    }
+    if let Err(error) = planner.await {
+        tracing::error!(%error, "the placement planner stopped abnormally");
     }
     if let Some(accounts) = accounts
         && let Err(error) = accounts.await

@@ -1,5 +1,6 @@
 //! Drawing the core's state, and reading keys into its actions.
 
+mod analytics;
 mod catalog;
 mod change;
 mod chrome;
@@ -129,6 +130,96 @@ mod tests {
             assert!(shown.contains("Tasks  3"), "{shown}");
             assert!(shown.contains("Bump the TLS stack"), "{shown}");
         }
+    }
+
+    #[test]
+    fn the_analytics_view_shows_the_days_and_the_alerts() {
+        let mut app = app();
+        let effects = app.update(Msg::Action(Action::Show(View::Analytics)));
+        let fetched: Vec<Query> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                crate::core::app::Effect::Fetch(fetch) => Some(fetch.query.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            fetched.contains(&Query::Analytics(app.scope)),
+            "{fetched:?}"
+        );
+        assert!(fetched.contains(&Query::Alerts));
+
+        let result = json!({
+            "columns": [
+                {"kind": "time", "name": "bucket"},
+                {"kind": "metric", "name": "attempt.ended", "unit": "count"},
+                {"kind": "metric", "name": "attempt.success_rate", "unit": "ratio"},
+                {"kind": "metric", "name": "attempt.duration_p50", "unit": "seconds"},
+                {"kind": "metric", "name": "usage.cost", "unit": "usd"},
+            ],
+            "rows": [
+                ["2026-11-30T00:00:00Z", 4.0, 0.5, 754.0, 1.25],
+                ["2026-12-01T00:00:00Z", 2.0, 1.0, 95.0, null],
+            ],
+            "freshness": {"as_of": "2026-12-01T10:15:00Z", "lag_seconds": 3.0},
+            "truncated": false,
+        });
+        app.store.seed(
+            Query::Analytics(app.scope),
+            Answer::Analytics(Box::new(serde_json::from_value(result).unwrap())),
+        );
+        let alerts = json!({"rules": [{
+            "name": "attempts.slo", "description": "95% succeed.",
+            "condition": {"kind": "burn_rate", "metric": "attempt.success_rate",
+                          "objective": 0.95, "factor": 6.0},
+            "window_minutes": 360, "version": 1, "defined_by": "mrn:io.magentos:user:x",
+            "defined_at": "2026-11-30T00:00:00Z",
+            "state": {"firing": true, "value": 0.5},
+        }]});
+        app.store.seed(
+            Query::Alerts,
+            Answer::Alerts(Box::new(serde_json::from_value(alerts).unwrap())),
+        );
+
+        for (width, height) in [(80, 24), (160, 40)] {
+            let shown = screen(&app, width, height);
+            assert!(shown.contains("Mon 30 Nov"), "{shown}");
+            assert!(shown.contains("50%"), "{shown}");
+            assert!(shown.contains("13m"), "{shown}");
+            assert!(shown.contains("$1.25"), "{shown}");
+            assert!(shown.contains("Alerts  1  firing 1"), "{shown}");
+            assert!(shown.contains("attempts.slo"), "{shown}");
+        }
+        // The tab bar is cut at 80 columns, before its last views.
+        assert!(screen(&app, 160, 40).contains("A Analytics"));
+    }
+
+    #[test]
+    fn the_analytics_view_says_when_the_service_is_missing() {
+        let mut app = app();
+        let effects = app.update(Msg::Action(Action::Show(View::Analytics)));
+        for effect in effects {
+            if let crate::core::app::Effect::Fetch(fetch) = effect {
+                let missing = magentos_client::ApiError {
+                    code: "NOT_FOUND".to_owned(),
+                    message: "no route".to_owned(),
+                    retryable: false,
+                    http_status: Some(404),
+                    retry_after_seconds: None,
+                    idempotency_key: None,
+                };
+                app.update(Msg::Fetched {
+                    fetch,
+                    result: Err(missing),
+                });
+            }
+        }
+        let shown = screen(&app, 120, 30);
+        assert!(shown.contains("is MAGENTOS_ANALYTICS_URL set?"), "{shown}");
+        assert!(
+            shown.contains("6 Report"),
+            "the other views are unchanged: {shown}"
+        );
     }
 
     #[test]
@@ -505,6 +596,7 @@ mod tests {
                 model: None,
                 created_at: app.now,
                 disabled_at: None,
+                host_id: None,
             }]),
         );
         let at = |minutes: i64| (app.now - chrono::Duration::minutes(minutes)).to_rfc3339();
@@ -606,6 +698,8 @@ mod tests {
                 lease: listed.lease,
                 external_link: None,
                 history: Vec::new(),
+                requirements: Default::default(),
+                reservation: None,
             })),
         );
         app.store.seed(

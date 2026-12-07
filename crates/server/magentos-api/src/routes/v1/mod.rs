@@ -13,6 +13,7 @@ mod operations;
 mod organizations;
 mod projects;
 mod repositories;
+mod runner_hosts;
 mod secrets;
 mod tags;
 mod tasks;
@@ -108,6 +109,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(projects::get::handler)
                 .patch(projects::update::handler)
                 .delete(delete::project),
+        )
+        .route(
+            "/projects/{project_id}/placement-policy",
+            get(projects::placement::get).put(projects::placement::set),
+        )
+        .route(
+            "/projects/{project_id}/placement/simulate",
+            post(projects::placement::simulate),
         )
         .route(
             "/projects/{project_id}/move",
@@ -215,6 +224,15 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(agents::create).get(agents::list),
         )
         .route("/agents/{agent_id}", patch(agents::update))
+        .route("/runner-hosts", get(runner_hosts::list))
+        .route(
+            "/runner-hosts/{host_id}",
+            get(runner_hosts::get).put(runner_hosts::register),
+        )
+        .route(
+            "/runner-hosts/{host_id}/availability",
+            put(runner_hosts::report_availability),
+        )
         .route("/agents/{agent_id}/disable", post(agents::disable))
         .route_layer(from_fn_with_state(state, authenticate))
 }

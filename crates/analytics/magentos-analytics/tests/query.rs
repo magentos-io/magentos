@@ -217,6 +217,48 @@ async fn the_catalog_lists_every_metric(pool: PgPool) {
 #[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
 async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
     let (first, _) = two_projects(&pool).await;
+    // Points too, timed when the export is received.
+    let point = magentos_contracts::ReportedPoint {
+        name: "claude_code.token.usage".to_owned(),
+        unit: "tokens".to_owned(),
+        kind: magentos_contracts::PointKind::Sum,
+        at: at(30),
+        value: 1000.0,
+        count: None,
+        service: None,
+        attributes: std::collections::BTreeMap::new(),
+    };
+    let points = magentos_analytics::otlp::envelope(
+        first.agent,
+        ProjectId(first.project),
+        vec![point],
+        at(30),
+    );
+    magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+        .apply(points, magentos_contracts::Trust::Reported)
+        .await
+        .unwrap();
+    // And a runner host's availability.
+    magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+        .apply(
+            magentos_contracts::EventEnvelope::new(
+                10_000,
+                magentos_contracts::RUNNER_HOST_AVAILABILITY_REPORTED,
+                "runner_host",
+                uuid::Uuid::new_v4(),
+                1,
+                at(30),
+                serde_json::json!({
+                    "host_id": uuid::Uuid::new_v4(),
+                    "agent_id": first.agent,
+                    "reported_at": at(30),
+                    "slots": [{"agent_id": first.agent, "project_id": first.project}],
+                }),
+            ),
+            magentos_contracts::Trust::Observed,
+        )
+        .await
+        .unwrap();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();
@@ -228,7 +270,17 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
     for metric in catalog.describe().metrics {
         let query = MetricQuery {
             metrics: vec![metric.name.clone()],
-            group_by: vec![AnalyticsName::new("repository").unwrap()],
+            // By repository, or by agent where facts have no repository.
+            group_by: vec![
+                AnalyticsName::new(
+                    if metric.dimensions.iter().any(|d| d.as_str() == "repository") {
+                        "repository"
+                    } else {
+                        "agent"
+                    },
+                )
+                .unwrap(),
+            ],
             filters: Vec::new(),
             time: TimeRange {
                 from: at(0),
@@ -251,4 +303,35 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
             fs::remove_file(dir.join(name)).unwrap();
         }
     }
+}
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn a_service_token_reads_every_project_and_writes_nothing(pool: PgPool) {
+    let issuer = TestIssuer::new();
+    let app = router(AppState::new(pool, issuer.authenticator()));
+    let reader = issuer.service_token(&["io.magentos.analytics.read"]);
+    let range = json!({"from": at(0), "to": at(60)});
+    let (status, answer) = post(
+        &app,
+        &reader,
+        json!({"metrics": ["attempt.ended"], "time": range}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, _) = post(
+        &app,
+        &issuer.service_token(&[]),
+        json!({"metrics": ["attempt.ended"], "time": range}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no scope, no read");
+
+    let request = Request::post("/analytics/v1/prices")
+        .header(header::AUTHORIZATION, format!("Bearer {reader}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "it never writes");
 }

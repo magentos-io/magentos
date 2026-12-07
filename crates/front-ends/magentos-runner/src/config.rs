@@ -8,6 +8,7 @@
 
 use std::{collections::BTreeMap, fmt, fs, io, path::Path, path::PathBuf, time::Duration};
 
+use magentos_contracts::RunnerOffer;
 use serde::{Deserialize, Deserializer, de};
 use thiserror::Error;
 
@@ -89,6 +90,54 @@ pub struct RunnerConfig {
     /// tokens used, under the agent's token. On by default; a deployment
     /// without analytics just ignores it.
     pub telemetry: bool,
+    /// Where the harness and the checks run.
+    pub executor: ExecutorConfig,
+    /// What the host accepts: the repositories, the lowest priority, warm
+    /// repositories only, and the longest wait for a slot. The planner never
+    /// reserves a task for the host outside it.
+    pub offer: RunnerOffer,
+}
+
+/// `[runner.executor]`: where the harness and the checks run.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct ExecutorConfig {
+    /// On the host, or in one container per task.
+    pub kind: ExecutorKind,
+    /// The image of the task containers; required with `kind = "docker"`.
+    pub image: Option<String>,
+    /// The Docker network of the task containers; Docker's default when
+    /// absent. `"none"` cuts them off.
+    pub network: Option<String>,
+    /// More bind mounts, as `docker run --volume` takes them
+    /// (`/host/path:/container/path[:ro]`).
+    pub mounts: Vec<String>,
+    /// How long a container's processes get to stop before they are killed.
+    pub stop_timeout: Span,
+}
+
+impl Default for ExecutorConfig {
+    fn default() -> Self {
+        Self {
+            kind: ExecutorKind::Host,
+            image: None,
+            network: None,
+            mounts: Vec::new(),
+            stop_timeout: Span::seconds(10),
+        }
+    }
+}
+
+/// Where the harness and the checks run.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExecutorKind {
+    /// As processes of the runner's user, in the worktree.
+    #[default]
+    Host,
+    /// In a Docker container per task, limited to the capacity the task
+    /// reserves.
+    Docker,
 }
 
 impl Default for RunnerConfig {
@@ -104,6 +153,8 @@ impl Default for RunnerConfig {
             commit_leftovers: true,
             commit_hooks: false,
             telemetry: true,
+            executor: ExecutorConfig::default(),
+            offer: RunnerOffer::default(),
         }
     }
 }
@@ -381,6 +432,18 @@ impl Config {
                     check.name
                 )));
             }
+        }
+        let executor = &self.runner.executor;
+        if executor.kind == ExecutorKind::Docker
+            && executor
+                .image
+                .as_deref()
+                .is_none_or(|image| image.trim().is_empty())
+        {
+            return invalid("runner.executor.image must name an image with kind = \"docker\"");
+        }
+        if executor.mounts.iter().any(|mount| !mount.contains(':')) {
+            return invalid("each runner.executor.mounts entry is /host/path:/container/path");
         }
         if self.prompt.template.is_some() && self.prompt.template_file.is_some() {
             return invalid("set prompt.template or prompt.template_file, not both");

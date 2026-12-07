@@ -2,6 +2,7 @@
 import type { AgentId } from "./AgentId";
 import type { Mrn } from "./Mrn";
 import type { ProjectId } from "./ProjectId";
+import type { RunnerHostId } from "./RunnerHostId";
 
 /**
  * A registered agent.
@@ -38,4 +39,8 @@ created_at: string,
 /**
  * When the agent was disabled; its tokens stop working from then on.
  */
-disabled_at: string | null, };
+disabled_at: string | null, 
+/**
+ * The runner host the agent last said it runs on.
+ */
+host_id: RunnerHostId | null, };

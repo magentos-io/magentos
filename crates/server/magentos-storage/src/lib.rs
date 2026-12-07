@@ -18,6 +18,8 @@ mod interventions;
 mod leases;
 mod next;
 mod outbox;
+mod placement;
+mod runner_hosts;
 mod secrets;
 mod tags;
 mod tasks;
@@ -44,6 +46,7 @@ use magentos_contracts::{
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
+pub use placement::{AgentFacts, BusyFacts, NewReservation, PLANNED_TASKS, PlacementFacts};
 pub use secrets::TaskSecretRef;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
@@ -1852,6 +1855,18 @@ impl Store {
         .ok_or(StorageError::TaskNotFound)?;
         let mut detail = TaskDetailResponse::try_from(row)?;
         detail.history = tasks::task_history(&self.pool, task_id).await?;
+        detail.requirements = sqlx::query_as::<_, (String, String)>(
+            "SELECT key, value FROM resource_tags
+             WHERE task_id = $1
+               AND (starts_with(key, 'io.magentos.task.requires.')
+                    OR starts_with(key, 'requires.'))",
+        )
+        .bind(task_id.0)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
+        detail.reservation = placement::reservation_of(&self.pool, task_id).await?;
         Ok(detail)
     }
 
@@ -2525,12 +2540,13 @@ pub(crate) async fn claim_locked(
     let (holder_harness, holder_model) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         "INSERT INTO leases
                 (resource_type, resource_id, holder_id, epoch, expires_at,
-                 holder_harness, holder_model, renewed_at)
+                 holder_harness, holder_model, renewed_at, acquired_at)
              VALUES ($1, $2, $3, $4, $5,
                      (SELECT harness FROM agents WHERE id = $3),
-                     (SELECT model FROM agents WHERE id = $3), $6)
+                     (SELECT model FROM agents WHERE id = $3), $6, $6)
              ON CONFLICT (resource_type, resource_id) DO UPDATE
              SET holder_id = EXCLUDED.holder_id,
+                 acquired_at = EXCLUDED.acquired_at,
                  epoch = EXCLUDED.epoch,
                  expires_at = EXCLUDED.expires_at,
                  holder_harness = EXCLUDED.holder_harness,
@@ -2558,6 +2574,11 @@ pub(crate) async fn claim_locked(
     .bind(task_id.0)
     .execute(&mut **transaction)
     .await?;
+    // Whoever claims it, the task is no longer waiting for a slot.
+    sqlx::query("DELETE FROM task_reservations WHERE task_id = $1")
+        .bind(task_id.0)
+        .execute(&mut **transaction)
+        .await?;
 
     let response = ClaimTaskResponse {
         task_id,
@@ -2852,6 +2873,15 @@ pub enum StorageError {
     /// The agent is disabled and cannot receive tokens.
     #[error("agent is disabled")]
     AgentDisabled,
+    /// The runner host does not exist.
+    #[error("runner host not found")]
+    RunnerHostNotFound,
+    /// The runner host belongs to another owner than the caller's project.
+    #[error("this runner host belongs to another owner")]
+    RunnerHostOwnedElsewhere,
+    /// The caller, or an agent it reports for, does not run on the host.
+    #[error("only the host's own agents report for it")]
+    NotOnRunnerHost,
     /// A persisted tag violates the tag contract.
     #[error("stored tag is invalid")]
     InvalidTag,
@@ -3311,6 +3341,8 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             lease,
             external_link,
             history: Vec::new(),
+            requirements: std::collections::BTreeMap::new(),
+            reservation: None,
         })
     }
 }

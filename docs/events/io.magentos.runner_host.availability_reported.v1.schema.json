@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RunnerHostAvailabilityReported",
+  "description": "A host's availability changed, as one of its agents reported it. Recorded\nonly when the report differs from the previous one. Reported, never\nproven: no decision may rest on it alone.",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "description": "The agent that reported it.",
+      "$ref": "#/$defs/AgentId"
+    },
+    "free_capacity": {
+      "description": "Capacity no running task holds.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
+    "host_id": {
+      "description": "The host.",
+      "$ref": "#/$defs/RunnerHostId"
+    },
+    "reported_at": {
+      "description": "When.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "slots": {
+      "description": "One per agent session on the host, with the agent's project.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportedSlot"
+      }
+    },
+    "warm_repositories": {
+      "description": "Repositories the host has a copy of.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RepositoryId"
+      }
+    }
+  },
+  "required": [
+    "host_id",
+    "agent_id",
+    "reported_at",
+    "slots"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Opaque identifier for a AgentId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ReportedSlot": {
+      "description": "One slot of a [`RunnerHostAvailabilityReported`].",
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "description": "The agent the slot runs.",
+          "$ref": "#/$defs/AgentId"
+        },
+        "busy_until": {
+          "description": "When the runner expects the slot to be free.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "default": null
+        },
+        "project_id": {
+          "description": "The agent's project.",
+          "$ref": "#/$defs/ProjectId"
+        },
+        "task_id": {
+          "description": "The task it works on; none when idle.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "agent_id",
+        "project_id"
+      ]
+    },
+    "RepositoryId": {
+      "description": "Opaque identifier for a RepositoryId resource.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "RunnerHostId": {
+      "description": "Opaque identifier of a runner host, chosen by the host itself and kept\nbetween its runs.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

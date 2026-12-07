@@ -39,6 +39,10 @@ created on first start. The API forwards `/analytics` to it when
 | `MAGENTOS_EVENT_CONSUMER` | `magentos-analytics` | Durable consumer name, shared by the replicas |
 | `MAGENTOS_ANALYTICS_METRICS_DIR` | unset | TOML files that add or replace metrics |
 | `MAGENTOS_ANALYTICS_ROLLUP_SECONDS` | `10` | Seconds between two refreshes of the rollups |
+| `MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS` | `30` | Days OpenTelemetry points, and their raw events, are kept |
+| `MAGENTOS_ANALYTICS_EXPORT_URL` | unset | Where daily exports go (`s3://bucket/prefix` or `file:///path`); unset, nothing is exported |
+| `MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS` | `2` | Hours after a day ends before it is exported |
+| `MAGENTOS_ANALYTICS_EVALUATE_SECONDS` | `60` | Seconds between two evaluations of the alert rules and publications of estimates |
 
 The service's PostgreSQL role creates the `magentos_analytics_reader` role on
 its first start, which takes `CREATEROLE`; without it, an administrator
@@ -252,6 +256,65 @@ nothing passes for observed. Reported facts feed display and cost, never a
 decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
 reports too, `source` included.
 
+## OpenTelemetry
+
+`POST /analytics/v1/otlp/v1/metrics` receives OTLP/HTTP metrics in OTLP's
+**JSON** encoding (`Content-Type: application/json`); protobuf is answered
+`415` for now. Point an exporter at `<API>/analytics/v1/otlp` with an agent's
+token, for example an OpenTelemetry Collector's `otlphttp` exporter with
+`encoding: json`:
+
+```yaml
+exporters:
+  otlphttp/magentos:
+    metrics_endpoint: https://magentos.example/analytics/v1/otlp/v1/metrics
+    encoding: json
+    headers: { authorization: "Bearer ${env:MAGENTOS_AGENT_TOKEN}" }
+```
+
+- Only agent tokens send points, which belong to the agent's project. Each
+  export becomes one CloudEvent from the agent,
+  `io.magentos.telemetry.points_reported.v1`, applied as `reported`, so the
+  bus may not carry it. Its id derives from what it holds: an exporter
+  retrying an export records it once.
+- Kept: gauges, and sums and histograms with **delta** temporality (a
+  histogram as its sum and count; set
+  `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`). Not kept, and
+  counted in the answer's `partialSuccess`: cumulative points, exponential
+  histograms, summaries, and points older than a day or ahead of the clock.
+  An export carries at most 1,000 points.
+- A point keeps its instrument's name and unit, the resource's
+  `service.name`, and at most 16 of its attributes as text (256 characters
+  each). Attributes are kept but are not dimensions; erasure rewrites the
+  identifiers they hold in raw events, not in `fact_point.attributes`, so
+  exporters should not put people's data there.
+- The `points` source is cut by `project`, `agent`, `harness`, `model`,
+  `name`, `unit`, `kind`, `service`, and `trust`, and measures `value` and
+  `count`. The built-in `point.sum` and `point.count` read every instrument:
+  filter or group them by `name`, or define a metric per instrument.
+- Points are deleted after `MAGENTOS_ANALYTICS_POINT_RETENTION_DAYS`, raw
+  events included, so a rebuild of the `points` projection keeps only that
+  window.
+
+The runner does not forward its harness's telemetry yet: the harness runs
+without a Magentos token.
+
+### Runner host availability
+
+`io.magentos.runner_host.availability_reported.v1`, which the control plane
+records when a runner host's availability changed (see
+[API.md](API.md#runner-hosts)), becomes one row of `fact_availability` per slot:
+its agent, the agent's project (which the control plane adds), `state` `busy`
+or `idle`, the task, and `busy_until`. Each row is visible in its agent's
+project only, and every row is `reported`: the runner said so, and placement
+never rests on it alone.
+
+The `availability` source is cut by `project`, `agent`, `harness`, `model`,
+`host`, `state`, and `trust`. `slot.reports` counts the slot states reported and
+`slot.busy_share` is the share that were busy, each report counting once per
+slot: a host whose slots stay busy reports nothing new until one frees.
+It is not exported to Parquet yet; the `bi.availability` view reads it.
+
 ## Cost
 
 Usage is costed at the price of its model in force when it happened, in US
@@ -308,9 +371,10 @@ magentos analytics estimate attempt-duration --repository <id> --agent <id>
 
 Services use `AnalyticsClient::estimate(name, &query, max_lag)`, which keeps
 each answer for its TTL and gives `None` when analytics is away or lags more
-than `max_lag`. `io.magentos.analytics.estimates.updated.v1`, which would
-tell consumers when estimates move, comes with the service's outbox to NATS
-in the next milestone.
+than `max_lag`. Consumers that would rather be told learn from
+`io.magentos.analytics.estimates.updated.v1` (see "Events analytics
+publishes"): after each attempt that ends in a project, at the next
+evaluation, it carries the project's duration and success estimates.
 
 ### Defining a metric through the API
 
@@ -336,6 +400,131 @@ magentos analytics define expired.toml --project <id>
 - A project's metric is seen by that project's agents and by the deployment,
   by no one else. A stored metric that stops checking after a source changes
   is left out of the catalog, with a warning in the service's log.
+
+## Alerts and SLOs
+
+An alert rule reads one metric over a window ending now, as its project (or
+the deployment, without one) would query it, and fires when its condition
+holds:
+
+| `condition.kind` | Fires when |
+|---|---|
+| `threshold` | The value is above `above`, or below `below` |
+| `burn_rate` | A service level objective, on a ratio metric of good facts: the error budget (`1 - objective`) burns at `factor` times the sustainable rate or faster, over the window **and** over its last twelfth, so a spike that is over does not fire |
+| `baseline` | The value moved by `change` (relative: `0.5` is a rise of half, `-0.5` a fall of half) from its value over the `baseline_days` before the window |
+
+```toml
+# attempts-slo.toml
+name = "attempts.slo"
+description = "95% of attempts succeed."
+window_minutes = 360
+condition = { kind = "burn_rate", metric = "attempt.success_rate", objective = 0.95, factor = 6.0 }
+# project = "<id>"       # watch one project; without, every project at once
+# filters = [{ dimension = "repository", op = "eq", values = ["<id>"] }]
+```
+
+```bash
+magentos analytics define-alert attempts-slo.toml
+magentos analytics alerts                         # each rule and where it stands
+magentos analytics remove-alert attempts.slo
+```
+
+- `POST /analytics/v1/alerts` and `DELETE /analytics/v1/alerts/{name}` are
+  for administrators and the operator; `GET /analytics/v1/alerts` lists the
+  rules a caller may see: an agent sees its project's and the deployment's.
+- A rule is checked when defined: its metric and filters as a query, a burn
+  rate on a ratio metric over an hour or more, a window of 5 minutes to 30
+  days. Each change adds a version; the same rule again answers the current
+  one with `200`. A new version keeps the state, so a firing rule whose new
+  threshold no longer holds resolves at the next evaluation.
+- Every `MAGENTOS_ANALYTICS_EVALUATE_SECONDS`, each rule is evaluated. Only a
+  change of state is announced: `io.magentos.analytics.alert.fired.v1`, then
+  `alert.resolved.v1`, with `slo.breached.v1` after a burn rate's `fired`.
+  The state and its events are written in one transaction, so an event is
+  published exactly when the state changed. A rule that cannot be evaluated,
+  such as one whose metric was redefined away, keeps its state, with a
+  warning in the log.
+- Rules read whatever their metric reads: an alert on a `reported` metric
+  (usage, checks) is for display, like the metric.
+
+## Events analytics publishes
+
+The service writes its own events to an outbox in the transaction of the
+change they announce, and publishes them to the control plane's stream as
+the identity service does: claimed in batches, published outside any
+transaction, with the JetStream message id `analytics-<aggregate id>-<sequence>`
+so a publisher that stops midway is not published twice. Their `source` is
+`/io.magentos/analytics`; their schemas are in `docs/events`.
+
+| Type | Aggregate | When |
+|---|---|---|
+| `io.magentos.analytics.alert.fired.v1` | `alert_rule` | A rule's condition started to hold |
+| `io.magentos.analytics.alert.resolved.v1` | `alert_rule` | It stopped holding |
+| `io.magentos.analytics.slo.breached.v1` | `alert_rule` | A burn rate fired, with the ratio and both burn rates |
+| `io.magentos.analytics.estimates.updated.v1` | `project` | An attempt ended in the project since its estimates were last published |
+
+Without `MAGENTOS_NATS_URL`, events wait in the outbox until it is set.
+
+## Exports
+
+With `MAGENTOS_ANALYTICS_EXPORT_URL` set, the service writes the facts every
+hour as Parquet files (Snappy-compressed), one per dataset and day, for
+warehouses and notebooks:
+
+```text
+<prefix>/manifest.json
+<prefix>/attempts/day=2026-11-02/data.parquet
+<prefix>/changes/day=2026-11-02/data.parquet
+...
+```
+
+- The datasets are the query views: `attempts` and `changes` by the day they
+  ended (finished ones only), `phases` and `checks` by the day they ended,
+  `usage` and `points` by the day they happened. Identifiers are strings,
+  times microseconds in UTC.
+- A day is exported once it is over and `MAGENTOS_ANALYTICS_EXPORT_DELAY_HOURS`
+  has passed, so late events have arrived; it is not exported again when a
+  later event changes it. An erasure writes every partition exported before
+  it again, so no copy keeps an erased identifier, but copies taken from the
+  bucket meanwhile are the reader's to erase.
+- `manifest.json` lists each dataset's columns and types, and each
+  partition's key, rows, bytes, SHA-256, and when it was written; it is
+  written after the partitions, so a reader that follows it never meets a
+  partial file.
+- S3 credentials come from the usual variables: `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and, for MinIO or another
+  S3-compatible store, `AWS_ENDPOINT` and `AWS_ALLOW_HTTP=true`.
+- Exports hold every project: the bucket is for the deployment's operators,
+  who decide who reads it. A round writes at most 50 partitions per dataset,
+  so a long history is caught up over several hours.
+
+## BI access
+
+BI tools read the facts directly through the `bi` schema: `bi.attempts`,
+`changes`, `phases`, `checks`, `usage`, `points`, `projects`,
+`repositories`, and `agents`. Row-level security limits them as it limits
+the service's queries, by grant:
+
+```bash
+# A login of your own, then the projects it reads (or none: every project)
+psql -c "CREATE ROLE metabase LOGIN PASSWORD '...'"
+magentos-analytics bi grant metabase <project-id>
+magentos-analytics bi grant auditors              # every project
+magentos-analytics bi list
+magentos-analytics bi revoke metabase <project-id>
+```
+
+- A grant records the role and project in `bi_grants`, with the change
+  log, and makes the role a member of `magentos_analytics_bi`, which may
+  read the views; revoking a role's last grant takes the membership back.
+- A login reads the projects granted to any role it is a member of.
+  Superusers, roles that bypass row-level security, and the service's own
+  roles are refused: no grant would limit them.
+- The settings the service's reader states its caller's scope with
+  (`magentos.scope`, `magentos.project_id`) count only for that reader, so
+  a BI login that sets them itself gains nothing.
+- The `bi` views follow the query views: a column added there appears in
+  `bi` after the next migration recreates the view.
 
 ## From the command line
 
@@ -407,7 +596,10 @@ attempts`).
 Callers present the identity service's access tokens, or a credential it
 exchanges. The operator and administrators read every project; an agent reads
 its own project; other people read nothing until organisation roles say which
-projects are theirs.
+projects are theirs. A [service key](IDENTITY.md#service-keys) with the scope
+`io.magentos.analytics.read`, such as the worker's placement planner's, reads
+every project and does nothing else: queries, the catalog, freshness, and
+estimates, never a definition, an alert rule, a price, or a report.
 
 | Route | Answer |
 |---|---|
@@ -416,14 +608,15 @@ projects are theirs.
 | `GET /analytics/v1/freshness` | `as_of` and `lag_seconds` of the newest event applied |
 | `GET /analytics/v1/metrics` | Every metric a query may name, with its unit and dimensions |
 | `POST /analytics/v1/query` | Metrics by dimensions over time (below) |
+| `GET /analytics/v1/alerts` | The alert rules the caller may see, and where each stands |
 
 ## Database
 
 Two kinds of tables live in `magentos_analytics`
 (`migrations/analytics/`):
 
-- state people change, such as metric definitions, with the `record_change`
-  trigger and the change log, as in the other services;
+- state people change (metric definitions, prices, alert rules), with the
+  `record_change` trigger and the change log, as in the other services;
 - derived data (raw events, facts, rollups, projection positions), rebuilt
   from events and written by the pipeline only, without the trigger.
 

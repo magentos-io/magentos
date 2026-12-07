@@ -73,6 +73,9 @@ impl Affected {
             }
             Query::Agents(_) | Query::AgentTokens(_) => self.agents,
             Query::Report => self.report,
+            // Analytics learns from the same events a moment later; a task
+            // that changed is the likeliest moment its numbers moved.
+            Query::Analytics(_) | Query::Alerts => self.lists,
             Query::Dependencies(_) => self.dependencies,
             // The worker gives up on a delivery without a commit, so any
             // commit is as good a moment as any.

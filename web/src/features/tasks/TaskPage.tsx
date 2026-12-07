@@ -22,6 +22,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { attemptReason } from "@/domain/attempts";
 import { age, changeLabel, countdown, dateTime, shortSha, taskLabel } from "@/domain/format";
+import { costTerms, costTotal, minutes, requirementName } from "@/domain/placement";
 import {
   changeStatusLabel,
   changeTone,
@@ -324,6 +325,39 @@ export function TaskPage() {
                 <span className="pt-0.5 text-muted-foreground">Tags</span>
                 <TagEditor resource="task" id={detail.id} />
               </div>
+            </div>
+          </Card>
+
+          <Card aria-label="Placement">
+            <CardHeader>
+              <CardTitle>Placement</CardTitle>
+              <CardDescription>
+                what it needs, and the slot the planner holds it for
+              </CardDescription>
+            </CardHeader>
+            <div className="flex flex-col gap-0.5 px-3.5 pb-2.5">
+              <Prop label="Requires">
+                {Object.keys(detail.requirements).length === 0
+                  ? "any agent"
+                  : Object.entries(detail.requirements)
+                      .map(([key, value]) =>
+                        value ? `${requirementName(key)} ${value}` : requirementName(key),
+                      )
+                      .join(" · ")}
+              </Prop>
+              <Prop label="Reserved for">
+                {detail.reservation
+                  ? `${agentName(detail.reservation.agent_id)} · ${countdown(detail.reservation.expires_at, now)} left`
+                  : "no one: the first eligible agent takes it"}
+              </Prop>
+              {detail.reservation && (
+                <Prop label="Cost">
+                  {minutes(costTotal(detail.reservation.cost))}
+                  {costTerms(detail.reservation.cost).length > 0 &&
+                    ` (${costTerms(detail.reservation.cost).join(", ")})`}
+                  {` · policy v${detail.reservation.policy_version}`}
+                </Prop>
+              )}
             </div>
           </Card>
 

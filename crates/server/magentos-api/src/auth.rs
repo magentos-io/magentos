@@ -48,6 +48,9 @@ pub(crate) fn principal(claims: &AccessClaims) -> Result<Principal, ApiError> {
                 })
             })
             .ok_or_else(|| ApiError::Unauthenticated("the user access token names no user".into())),
+        TokenKind::Service => Err(ApiError::Forbidden(
+            "a service key reaches only the services its scopes name, not the control plane".into(),
+        )),
     }
 }
 
@@ -77,6 +80,8 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/release")
             | ("GET", "/tasks/{task_id}/secrets")
             | ("POST", "/tasks/{task_id}/changes")
+            | ("PUT", "/runner-hosts/{host_id}")
+            | ("PUT", "/runner-hosts/{host_id}/availability")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
             | ("GET", "/changes/{change_id}/integration")
@@ -111,6 +116,8 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/projects"
                 | "/projects/{project_id}"
                 | "/projects/{project_id}/agents"
+                | "/projects/{project_id}/placement-policy"
+                | "/projects/{project_id}/placement/simulate"
                 | "/repositories"
                 | "/repositories/{repository_id}"
                 | "/repositories/{repository_id}/head"
@@ -273,6 +280,8 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/release"),
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
+            (Method::PUT, "/v1/runner-hosts/{host_id}"),
+            (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
             (Method::GET, "/v1/changes/{change_id}/integration"),
@@ -323,6 +332,11 @@ mod tests {
             (Method::GET, "/v1/organizations/{organization_id}/secrets"),
             (Method::GET, "/v1/users/{user_id}/secrets"),
             (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
+            (Method::GET, "/v1/runner-hosts"),
+            (Method::GET, "/v1/runner-hosts/{host_id}"),
+            (Method::GET, "/v1/projects/{project_id}/placement-policy"),
+            (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
+            (Method::POST, "/v1/projects/{project_id}/placement/simulate"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");
@@ -343,6 +357,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            scopes: Vec::new(),
         }
     }
 
@@ -356,6 +371,10 @@ mod tests {
         ));
         assert!(principal(&claims(TokenKind::Agent, Some(agent), None)).is_err());
         assert!(principal(&claims(TokenKind::Agent, None, Some(project))).is_err());
+        assert!(
+            principal(&claims(TokenKind::Service, Some(agent), None)).is_err(),
+            "a service token reaches no control-plane route"
+        );
         assert!(matches!(
             principal(&claims(TokenKind::Operator, None, None)),
             Ok(Principal::Operator)

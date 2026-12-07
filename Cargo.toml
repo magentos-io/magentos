@@ -22,7 +22,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0"
@@ -43,6 +43,8 @@ jsonwebtoken = { version = "10", default-features = false, features = ["rust_cry
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 nix = { version = "0.31", features = ["signal"] }
 portable-pty = "0.9"
+object_store = { version = "0.12", default-features = false, features = ["aws", "fs"] }
+parquet = { version = "60", default-features = false, features = ["snap"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }
 rand = "0.8"
 ratatui = "0.30"
@@ -70,6 +72,7 @@ wiremock = "0.6"
 # The workspace crates other crates depend on. Manifests take them from here,
 # so that a crate's folder is written once and moving it changes one line.
 magentos-api = { path = "crates/server/magentos-api" }
+magentos-analytics-client = { path = "crates/analytics/magentos-analytics-client" }
 magentos-auth-token = { path = "crates/identity/magentos-auth-token" }
 magentos-client = { path = "crates/front-ends/magentos-client" }
 magentos-contracts = { path = "crates/core/magentos-contracts" }

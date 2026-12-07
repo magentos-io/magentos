@@ -193,3 +193,40 @@ time = "at"
 kind = "simple"
 aggregate = "sum"
 column = "cost_usd"
+
+[[metrics]]
+name = "point.sum"
+description = "Sum of the OpenTelemetry points agents sent, by instrument: filter or group by name."
+unit = "instrument"
+source = "points"
+time = "at"
+kind = "simple"
+aggregate = "sum"
+column = "value"
+
+[[metrics]]
+name = "point.count"
+description = "How many OpenTelemetry points agents sent."
+unit = "count"
+source = "points"
+time = "at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "slot.reports"
+description = "Slot states runner hosts reported: one per slot each time a host's availability changed."
+unit = "count"
+source = "availability"
+time = "at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "slot.busy_share"
+description = "Share of reported slot states that were busy. Reported by runners: for display, never for placement."
+unit = "ratio"
+source = "availability"
+time = "at"
+kind = "ratio"
+numerator = [{ dimension = "state", op = "eq", values = ["busy"] }]

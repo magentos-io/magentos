@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SloBreached",
+  "description": "The payload of [`SLO_BREACHED`].",
+  "type": "object",
+  "properties": {
+    "burn_rate": {
+      "description": "How fast the error budget burns, over the window: 1 spends it\nexactly by the window's end.",
+      "type": "number",
+      "format": "double"
+    },
+    "from": {
+      "description": "The window read.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "good_ratio": {
+      "description": "The share measured over the window.",
+      "type": "number",
+      "format": "double"
+    },
+    "objective": {
+      "description": "The share of good facts the objective asks for.",
+      "type": "number",
+      "format": "double"
+    },
+    "project_id": {
+      "description": "The one project it watches, if any.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rule": {
+      "description": "The rule.",
+      "$ref": "#/$defs/AnalyticsName"
+    },
+    "short_burn_rate": {
+      "description": "The same over the window's last twelfth.",
+      "type": "number",
+      "format": "double"
+    },
+    "to": {
+      "description": "Its end.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "description": "Its version.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "rule",
+    "version",
+    "objective",
+    "good_ratio",
+    "burn_rate",
+    "short_burn_rate",
+    "from",
+    "to"
+  ],
+  "$defs": {
+    "AnalyticsName": {
+      "description": "Name of a metric or a dimension: lower-case segments of letters, digits,\nand `_`, joined by `.`, such as `attempt.success_rate` or `repository`.",
+      "type": "string"
+    },
+    "ProjectId": {
+      "description": "Opaque identifier for a ProjectId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

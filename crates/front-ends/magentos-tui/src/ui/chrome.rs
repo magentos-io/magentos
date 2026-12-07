@@ -101,14 +101,13 @@ pub fn tabs(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let mut spans = vec![Span::raw(" ")];
     match app.screen() {
         Screen::Home(home) => {
-            for (key, view) in View::ALL.into_iter().enumerate() {
+            for view in View::ALL {
                 let style = if view == home.view {
                     theme.focus
                 } else {
                     theme.dim
                 };
-                // The tenth view is on 0.
-                spans.push(Span::styled(format!("{} ", (key + 1) % 10), theme.dim));
+                spans.push(Span::styled(format!("{} ", view.key()), theme.dim));
                 spans.push(Span::styled(format!("{}   ", view.name()), style));
             }
             spans.push(Span::styled("◆", theme.mark));
@@ -226,6 +225,10 @@ fn hints(app: &App, theme: &Theme) -> Line<'static> {
                 Action::Help,
                 Action::Quit,
             ],
+        ),
+        Screen::Home(home) if home.view == View::Analytics => (
+            Scope::Home,
+            &[Action::Refresh, Action::Palette, Action::Help, Action::Quit],
         ),
         Screen::Home(home) if home.view == View::Graph => (
             Scope::Home,

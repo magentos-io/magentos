@@ -1,8 +1,9 @@
 # Agent runner
 
 `magentos run` starts coding-agent harnesses (Claude Code, Codex, opencode, or
-any command) on the tasks of a working copy and keeps the Magentos protocol for
-them. The model only reads, codes, tests, and commits. The runner claims the
+any command) on the tasks of its agents' projects and keeps the Magentos
+protocol for them. It needs no checkout: it clones each task's repository
+through the [Git proxy](GIT_PROXY.md) when it first needs it. The model only reads, codes, tests, and commits. The runner claims the
 task, renews the lease while the session shows activity, runs the local checks,
 pushes the branch, and proposes the change, or gives the task back when the
 harness dies, idles, or runs out of time.
@@ -34,13 +35,15 @@ agent again renews its token without restarting the runner.
 
 Each session loops:
 
-1. **Claim** with `POST /v1/tasks/next`, restricted to the repository of
-   `.magentos/project.json` (`repository_id`), so a task of another repository
-   of the project never spends one of its attempts here. With no task ready,
-   wait `poll_interval` (30 s, give or take a fifth) and ask again.
-2. **Prepare** a worktree in `.magentos/worktrees/<task>-e<epoch>` on the
-   branch `magentos/<task>-e<epoch>` at the task's `base_sha`, fetched first
-   (from `runner.remote`, or through the Git proxy with `git = "proxy"`). The branch name carries the lease epoch, so a session that
+1. **Claim** with `POST /v1/tasks/next`, for any repository of the agent's
+   project, or the one `--repository` names. It asks only for repositories the
+   proxy can serve (`proxied_repositories_only`), so a task it cannot clone
+   never spends an attempt. With no task ready, wait `poll_interval` (30 s,
+   give or take a fifth) and ask again.
+2. **Prepare**: clone the task's repository into the [cache](#repositories),
+   or fetch what is new, read its [`.magentos.toml`](#configuration), and add
+   a worktree on the branch `magentos/<task>-e<epoch>` at the task's
+   `base_sha`. The branch name carries the lease epoch, so a session that
    lost its lease can never write the branch of the next one.
 3. **Work**: start the harness in the worktree with the rendered prompt.
 4. **Check**: when it exits with success, run the `[[checks]]` in order. When
@@ -60,13 +63,15 @@ Each session loops:
 
 A session retires when its agent's token expires within `max_duration` (it
 says which `enroll` command renews it), when the API refuses the token, after
-`--max-tasks` tasks, or when the harness died within 20 seconds twice in a
-row: a missing program or a bad configuration would otherwise spend the
-attempts of the whole backlog.
+`--max-tasks` tasks, when the harness died within 20 seconds twice in a row,
+or when three tasks in a row could not be prepared: a missing program, a bad
+configuration, or a Git proxy that is off would otherwise spend the attempts
+of the whole backlog. After a task it could not prepare, a session waits
+`poll_interval` before the next claim.
 
 Sessions start two seconds apart. Before its first claim, each one pushes what
 an earlier run left in its worktree and gives back the leases its agent still
-holds on the repository's tasks, which only a run that was killed can leave.
+holds, which only a run that was killed can leave.
 
 Ctrl-C once stops new claims and lets the current tasks finish. Twice, or a
 termination signal, stops the harnesses and gives their tasks back. Three
@@ -94,38 +99,41 @@ magentos run --host-name gpu-box --hardware gpu=nvidia-l4 --capacity memory=48gi
 While it runs, the runner reports the host's availability every 30 seconds
 with the first agent's token: what each session works on and until when at
 the latest (its claim plus `max_duration`), the capacity its tasks leave, and
-the repository it has a copy of. A failure earns one warning per outage.
+the repositories it has cached (at most 64). A failure earns one warning per outage.
 
 The host also sends its `[runner.offer]`: the repositories, priorities, and
 waits it accepts. The planner never reserves a task for the host outside it
-(see [PLACEMENT.md](PLACEMENT.md)).
+(see [PLACEMENT.md](PLACEMENT.md)); `repositories` also limits what its
+sessions claim.
 
 `--no-host` registers and reports nothing. A server that refuses the registration, or an
 older one without runner hosts, only earns a warning: the sessions work as
 before.
 
-## Without a working copy
+## Repositories
 
-`magentos run --repository <id>` needs no checkout. It keeps a bare clone of
-the repository in `~/.cache/magentos/runner/<id>.git` (or `--cache-dir`),
-fetched through the [Git proxy](GIT_PROXY.md) with an agent's token, and runs
-each task in a worktree of it, as above. No Git host credential is needed.
+The runner keeps a bare clone of every repository it has worked on in
+`~/.cache/magentos/runner/<id>.git` (`$XDG_CACHE_HOME` when set; `--cache-dir`
+names another directory for all of them). The first task of a repository
+clones it; later ones fetch only what is new. No Git host credential is
+needed: every fetch and push goes through the [Git proxy](GIT_PROXY.md) with
+the token of the session's agent. A repository can therefore be run only when
+the proxy is enabled and the repository has a connection and an `http` or
+`https` remote.
 
 ```bash
-magentos run --repository <id> --agents-dir ~/agents/acme-app --agents 3
+magentos run                      # every repository of the agents' projects
+magentos run --repository <id>    # one of them only
+magentos run --agents-dir ~/agents/acme-app --agents 3
 ```
 
-- The agents' credentials files come from `--agents-dir`, `.magentos/agents`
-  of `--dir` by default; `magentos agents enroll` writes them.
-- `.magentos.toml` and its prompt template file are read from the
-  repository's **default branch**, fetched again at each start, never from a
-  task branch, which a harness could write. `--config` uses a local file
-  instead. Without either, the defaults apply.
-- Fetches and pushes always go through the proxy (`git = "proxy"`), each
-  session with its own agent's token; `runner.remote` is not used.
-- The cache holds the worktrees and the sessions' records under its
-  `.magentos/`, and survives between runs, so later starts fetch only what is
-  new.
+The agents' credentials files come from `--agents-dir`, `.magentos/agents` of
+`--dir` by default; `magentos agents enroll` writes them. Remove a cache
+directory to reclaim its space while no runner is using it.
+
+Commits the runner and the harness make use the machine's Git identity: set
+`user.name` and `user.email` (`git config --global`) on a machine that has
+none.
 
 ## Leases
 
@@ -168,23 +176,35 @@ When a proposal's outcome stays unknown after its retries, the runner looks
 for the change with `GET /v1/changes?task_id=` instead of proposing again under
 a new key.
 
-## `.magentos.toml`
+## Configuration
 
-The configuration is read from the working copy (`--config` names another
-file), never from a task branch, so a model cannot change the checks it is
-judged by. Every section is optional: without a file, a session runs the preset
-its agent's `harness` profile names, with no checks and the built-in prompt.
+Two files, because one runner serves many repositories:
+
+| File | Read from | Decides |
+| --- | --- | --- |
+| The host's, `.magentos/runner.toml` of `--dir` (`--config` names another) | this machine, at start | `[runner]`, `[harness.<name>]`, `[lease]` |
+| A repository's, `.magentos.toml` | its default branch, at each task | `[[checks]]`, `[prompt]`, `[lease]` |
+
+A repository is never read from a task branch, so a model cannot change the
+checks it is judged by, and it decides nothing about how the machine runs
+([why](adr/0006-repositories-do-not-configure-the-host.md)): `[runner]` and
+`[harness]` in its file are ignored with a warning, as are `[[checks]]` and
+`[prompt]` in the host's. A repository's `[lease]` replaces the host's, but
+never raises `max_duration` above it.
+
+Every section is optional: without any file, a session runs the preset its
+agent's `harness` profile names, with no checks and the built-in prompt.
 Unknown keys are refused. Durations take seconds (`30`) or a unit (`30s`,
 `10m`, `1h`).
+
+The host's `.magentos/runner.toml`:
 
 ```toml
 version = 1
 
 [runner]
 agents = 3                          # default of --agents
-remote = "origin"                   # must be the task's repository
-git = "direct"                      # direct | proxy
-worktree_dir = ".magentos/worktrees"
+worktree_dir = ".magentos/worktrees" # in each repository's cache
 poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
@@ -219,6 +239,12 @@ model_args = ["--model", "{model}"]       # added when the agent declares a mode
 allow_args = ["--allowedTools", "Bash({command}:*)"]  # once per allowed command
 prompt_via = "arg"                        # arg | stdin | file
 env = { }
+```
+
+A repository's `.magentos.toml`:
+
+```toml
+version = 1
 
 [[checks]]
 name = "fmt"
@@ -232,9 +258,23 @@ timeout = "20m"
 env = { CARGO_TARGET_DIR = "target/runner" }
 
 [prompt]
-template_file = ".magentos/prompt.md"     # or template = """..."""
+template_file = ".magentos/prompt.md"     # in the repository; or template = """..."""
 fix_rounds = 1
 ```
+
+### Upgrading from a working copy
+
+Earlier runners worked in a checkout and read one `.magentos.toml` there.
+
+- Move `[runner]` and `[harness]` to `.magentos/runner.toml` on each runner
+  machine. Checks and the prompt stay in the repository.
+- `runner.remote` and `runner.git` are ignored: connect each repository and
+  enable the Git proxy.
+- `magentos run` now claims tasks of every repository of the project; pass
+  `--repository` to keep to one.
+- Records and logs moved from `.magentos/runs` to the state directory. Let
+  tasks finish before upgrading: the new runner does not clean up what an old
+  one left in a checkout.
 
 Placeholders of a harness command: `{prompt}`, `{prompt_file}`, `{model}`,
 `{worktree}`, `{task_id}`, and `{branch}`. With `prompt_via = "stdin"` the
@@ -257,7 +297,7 @@ Presets, used when no `[harness.<name>]` has the agent's harness name:
 ### Prompt template
 
 `{{name}}` inserts a variable; an unknown one is refused when the
-configuration loads. The built-in template is
+configuration is read. The built-in template is
 [`default_prompt.md`](../crates/front-ends/magentos-runner/src/default_prompt.md).
 
 | Variable | Value |
@@ -303,22 +343,28 @@ the runner publishes:
 The container isolates the task from the host and from the other tasks, not
 from the repository: it can write the shared Git directory, as a harness on the
 host can. `MAGENTOS_TEST_DOCKER_IMAGE=magentos-shell:latest cargo test -p
-magentos-runner` also runs a task in a container.
+magentos-runner` also runs a task in a container. The executor is the host's
+choice, in `.magentos/runner.toml`.
 
 ## Files
 
 ```text
 .magentos/agents/<name>.env           credentials of one agent (0600, git-ignored)
-.magentos/runs/<name>/current.json    the task in progress, to clean up after a crash
-.magentos/runs/<name>/<task>-e<epoch>/
-  task.json                           the task as claimed
-  prompt.md                           the rendered prompt
-  harness.log                         the harness's output
-  checks.log                          the checks' output
-.magentos/worktrees/<task>-e<epoch>/  the worktree
-```
+.magentos/runner.toml                 the host's configuration
 
-`enroll` git-ignores the three directories.
+~/.local/state/magentos/runner/       ($XDG_STATE_HOME when set)
+  host-id                             the runner host's ID
+  runs/<name>/current.json            the task in progress, to clean up after a crash
+  runs/<name>/<task>-e<epoch>/
+    task.json                         the task as claimed
+    prompt.md                         the rendered prompt
+    harness.log                       the harness's output
+    checks.log                        the checks' output
+
+~/.cache/magentos/runner/             ($XDG_CACHE_HOME when set)
+  <repository id>.git/                the bare clone
+    .magentos/worktrees/<task>-e<epoch>/  the worktree
+```
 
 ## Telemetry
 
@@ -350,23 +396,23 @@ display and cost only: what a runner says never decides where a task goes.
   model cannot claim, release, or propose by itself, and a harness left behind
   cannot act on Magentos. Without a token, the `magentos` server of a
   committed `.mcp.json` cannot start inside the harness either.
-- With `git = "direct"` (the default), the runner fetches and pushes through
-  `runner.remote` with the developer's own Git credentials, which the harness
-  inherits too. Run it only where those credentials may write to the
-  repository's branches.
-- With `git = "proxy"`, each session fetches from and pushes to the Magentos
-  Git proxy, `<api>/git/<repository_id>.git`, with its own agent's token, and
-  `runner.remote` is not used: no Git host credential is needed, and the proxy
-  accepts a push only to the branch of the lease the session holds (see
-  [GIT_PROXY.md](GIT_PROXY.md)). The token reaches Git through the
-  environment, only for the proxy's URL, with hooks and fsmonitor off.
+- Each session fetches from and pushes to the Magentos Git proxy,
+  `<api>/git/<repository_id>.git`, with its own agent's token: no Git host
+  credential is needed, and the proxy accepts a push only to the branch of the
+  lease the session holds (see [GIT_PROXY.md](GIT_PROXY.md)). The token reaches
+  Git through the environment, only for the proxy's URL, with hooks and
+  fsmonitor off.
+- A repository's checks are commands that run on the runner, in the executor
+  the host chose. Whoever can write a repository's default branch can run code
+  there: use the Docker executor when that is not everyone you trust with the
+  machine.
 - The task's [scoped secrets](SECRETS.md) are fetched with the lease after
   the worktree is ready and held in memory only. Every check gets them all;
   the harness gets only those whose exposure is `harness`. Each process's
   output is redacted line by line, so `harness.log`, `checks.log`, quoted
   failures, and fix-round prompts show `[secret NAME]` instead of a value of
   four characters or more. A secret replaces a variable of the same name from
-  this file or the harness profile, with a warning naming it. The checks run
+  a check or the harness profile, with a warning naming it. The checks run
   code the model wrote, so give runners test credentials only.
 - Check results gate the proposal on this machine only. They are not evidence:
   the server trusts what its own verifiers reproduce.
@@ -375,9 +421,9 @@ display and cost only: what a runner says never decides where a task goes.
 
 `crates/front-ends/magentos-runner` is a front end on `magentos-client` and never touches
 the database. `config`, `presets`, `prompt`, `lease`, and `activity` are pure;
-`usage` reads a harness's token usage; `telemetry` sends reports;
+`cache` keeps the clones; `usage` reads a harness's token usage; `telemetry` sends reports;
 `process`, `git`, `harness`, and `checks` start processes; `session` is the
 per-agent state machine and `supervisor` starts the sessions. The integration
 tests in `crates/front-ends/magentos-runner/tests/session.rs` run sessions against a
-wiremock API, a real Git repository with a bare `origin`, and a shell script as
-the harness.
+wiremock API, real bare repositories standing in for the proxy, and a shell
+script as the harness.

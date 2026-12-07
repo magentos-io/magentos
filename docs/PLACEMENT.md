@@ -159,8 +159,8 @@ every slot keeps producing the samples its estimates need; at most 0.5.
 
 ## The runner's offer
 
-What a host accepts is set under `[runner.offer]` in `.magentos.toml` (or the
-file given with `--config`) and sent when the runner registers its host. No
+What a host accepts is set under `[runner.offer]` in `.magentos/runner.toml`
+(or the file given with `--config`) and sent when the runner registers its host. No
 policy overrides it:
 
 ```toml

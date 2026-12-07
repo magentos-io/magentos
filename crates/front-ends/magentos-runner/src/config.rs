@@ -1,10 +1,13 @@
-//! `.magentos.toml`: how the runner starts a harness, which local checks gate
-//! a proposal, and the prompt the model reads.
+//! The runner's configuration, from two places.
 //!
-//! Every section is optional. Without a file, an agent's harness comes from
-//! the built-in presets, there are no checks, and the prompt is the built-in
-//! one. The file is read from the developer's checkout, never from a task's
-//! branch, so a task cannot change the commands the runner executes.
+//! The host's file (`.magentos/runner.toml`) says how this machine works: how
+//! harnesses start, where they run, and what the host accepts. A repository's
+//! `.magentos.toml`, read from its default branch and never from a task's
+//! branch, says what its tasks need: the checks, the prompt, and the lease
+//! timings. A runner serves many repositories, so nothing a repository says
+//! changes how the machine runs them.
+//!
+//! Every section of both files is optional.
 
 use std::{collections::BTreeMap, fmt, fs, io, path::Path, path::PathBuf, time::Duration};
 
@@ -14,12 +17,15 @@ use thiserror::Error;
 
 use crate::{presets, prompt};
 
-/// Name of the file, at the root of the working copy.
+/// Name of a repository's file, at its root.
 pub const CONFIG_FILE: &str = ".magentos.toml";
+/// The host's file, relative to the runner's directory.
+pub const HOST_CONFIG_FILE: &str = ".magentos/runner.toml";
 /// The only version of the file this runner reads.
 pub const CONFIG_VERSION: u32 = 1;
 
-/// The whole `.magentos.toml`.
+/// The host's configuration; with [`Config::with_repository`], the one a
+/// task is worked with.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -61,17 +67,64 @@ impl Default for Config {
     }
 }
 
+/// A repository's `.magentos.toml`: the part of the configuration a
+/// repository decides.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RepositoryConfig {
+    /// Version of the file format; 1 when absent.
+    pub version: Option<u32>,
+    /// When to renew a lease and when to give a task up.
+    pub lease: Option<LeaseConfig>,
+    /// Commands that must pass in the worktree before a change is proposed.
+    pub checks: Vec<Check>,
+    /// The prompt the model reads.
+    pub prompt: PromptConfig,
+    /// The host's to decide: read, then ignored.
+    runner: Option<toml::Value>,
+    /// The host's to decide: read, then ignored.
+    harness: Option<toml::Value>,
+}
+
+impl RepositoryConfig {
+    /// Parses the text of a repository's file. What it says is checked by
+    /// [`Config::with_repository`].
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let config: Self =
+            toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))?;
+        if config
+            .version
+            .is_some_and(|version| version != CONFIG_VERSION)
+        {
+            return Err(ConfigError::Invalid("version must be 1".to_owned()));
+        }
+        Ok(config)
+    }
+
+    /// The sections the runner does not take from a repository.
+    pub fn ignored(&self) -> Vec<&'static str> {
+        [
+            (self.runner.is_some(), "[runner]"),
+            (self.harness.is_some(), "[harness]"),
+        ]
+        .into_iter()
+        .filter_map(|(present, section)| present.then_some(section))
+        .collect()
+    }
+}
+
 /// `[runner]`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct RunnerConfig {
     /// Sessions `magentos run` starts without `--agents`.
     pub agents: Option<u32>,
-    /// Remote the runner fetches from and pushes to, with `git = "direct"`.
-    pub remote: String,
-    /// How sessions reach the repository's Git host.
-    pub git: GitTransport,
-    /// Directory of the worktrees, relative to the working copy.
+    /// Ignored: the runner reaches repositories through the Git proxy only.
+    /// Read so that files naming it still parse.
+    pub remote: Option<String>,
+    /// Ignored, like `remote`.
+    pub git: Option<String>,
+    /// Directory of the worktrees, relative to the repository's cache.
     pub worktree_dir: PathBuf,
     /// Wait before asking again when no task is eligible.
     pub poll_interval: Span,
@@ -144,8 +197,8 @@ impl Default for RunnerConfig {
     fn default() -> Self {
         Self {
             agents: None,
-            remote: "origin".to_owned(),
-            git: GitTransport::Direct,
+            remote: None,
+            git: None,
             worktree_dir: PathBuf::from(".magentos/worktrees"),
             poll_interval: Span::seconds(30),
             max_parallel_checks: 1,
@@ -157,19 +210,6 @@ impl Default for RunnerConfig {
             offer: RunnerOffer::default(),
         }
     }
-}
-
-/// How the runner's sessions fetch and push.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub enum GitTransport {
-    /// Through `runner.remote`, with the developer's own Git credentials.
-    #[default]
-    Direct,
-    /// Through the Magentos Git proxy, `<api>/git/<repository_id>.git`, each
-    /// session with its agent's token: no Git host credential is needed, and
-    /// a session can push only the branch of the lease it holds.
-    Proxy,
 }
 
 /// Which worktrees the runner keeps after their task.
@@ -287,7 +327,7 @@ impl fmt::Display for CommandLine {
 pub struct PromptConfig {
     /// The template itself.
     pub template: Option<String>,
-    /// A file holding the template, relative to the working copy.
+    /// A file holding the template, relative to the repository's root.
     pub template_file: Option<PathBuf>,
     /// Times the harness is started again, with the failure, after the checks
     /// failed.
@@ -388,9 +428,6 @@ impl Config {
         if self.version != CONFIG_VERSION {
             return invalid("version must be 1");
         }
-        if self.runner.remote.trim().is_empty() {
-            return invalid("runner.remote must name a Git remote");
-        }
         if self.runner.max_parallel_checks == 0 {
             return invalid("runner.max_parallel_checks must be at least 1");
         }
@@ -454,23 +491,37 @@ impl Config {
         Ok(())
     }
 
-    /// The prompt template: the configured one, read from `root` when it is a
-    /// file, or the built-in one. A template file is checked here.
-    pub fn template(&self, root: &Path) -> Result<String, ConfigError> {
-        if let Some(template) = &self.prompt.template {
-            return Ok(template.clone());
+    /// What the host's file says that the runner does not take from it.
+    pub fn ignored_in_host_file(text: &str) -> Vec<&'static str> {
+        let table: toml::Table = toml::from_str(text).unwrap_or_default();
+        let mut ignored = Vec::new();
+        if table.contains_key("checks") || table.contains_key("prompt") {
+            ignored.push("[[checks]] and [prompt] come from each repository's .magentos.toml");
         }
-        let Some(file) = &self.prompt.template_file else {
-            return Ok(prompt::DEFAULT_TEMPLATE.to_owned());
-        };
-        let path = root.join(file);
-        let template = fs::read_to_string(&path).map_err(|source| ConfigError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        prompt::validate(&template)
-            .map_err(|error| ConfigError::Invalid(format!("{}: {error}", path.display())))?;
-        Ok(template)
+        if table
+            .get("runner")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|runner| runner.contains_key("remote") || runner.contains_key("git"))
+        {
+            ignored.push("runner.remote and runner.git: repositories go through the Git proxy");
+        }
+        ignored
+    }
+
+    /// The configuration of a task of a repository whose file is
+    /// `repository`: its checks, prompt, and lease timings on top of the
+    /// host's. The host's `lease.max_duration` stays the longest a task takes.
+    pub fn with_repository(&self, repository: RepositoryConfig) -> Result<Self, ConfigError> {
+        let mut config = self.clone();
+        config.checks = repository.checks;
+        config.prompt = repository.prompt;
+        if let Some(mut lease) = repository.lease {
+            lease.max_duration = lease.max_duration.min(self.lease.max_duration);
+            lease.idle_timeout = lease.idle_timeout.min(lease.max_duration);
+            config.lease = lease;
+        }
+        config.validate()?;
+        Ok(config)
     }
 
     /// The harness that agent `agent` runs, from its `harness` profile.
@@ -497,8 +548,6 @@ mod tests {
         let config = Config::parse("").unwrap();
 
         assert_eq!(config, Config::default());
-        assert_eq!(config.runner.remote, "origin");
-        assert_eq!(config.runner.git, GitTransport::Direct);
         assert_eq!(config.lease.idle_timeout, Span::seconds(600));
         assert_eq!(config.prompt.fix_rounds, 1);
     }
@@ -538,7 +587,7 @@ mod tests {
         assert_eq!(config.runner.agents, Some(3));
         assert_eq!(config.runner.poll_interval, Span::seconds(60));
         assert_eq!(config.runner.keep_worktree, KeepWorktree::Always);
-        assert_eq!(config.runner.git, GitTransport::Proxy);
+        assert_eq!(config.runner.git.as_deref(), Some("proxy"));
         assert_eq!(config.lease.heartbeat, Span::seconds(5));
         assert_eq!(config.harness["mine"].prompt_via, PromptVia::Stdin);
         assert_eq!(
@@ -600,5 +649,52 @@ mod tests {
         let path = std::env::temp_dir().join("magentos-runner-no-such-file.toml");
 
         assert_eq!(Config::load(&path).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn a_repository_decides_its_checks_prompt_and_lease_within_the_hosts() {
+        let host = Config::parse(
+            "[lease]\nmax_duration = \"30m\"\n\n[[checks]]\nname = \"host\"\nrun = \"true\"\n",
+        )
+        .unwrap();
+        let repository = RepositoryConfig::parse(
+            "[lease]\nidle_timeout = \"2h\"\nmax_duration = \"4h\"\n\n\
+             [[checks]]\nname = \"repo\"\nrun = \"true\"\n\n\
+             [runner]\nagents = 9\n",
+        )
+        .unwrap();
+        assert_eq!(repository.ignored(), ["[runner]"]);
+
+        let merged = host.with_repository(repository).unwrap();
+
+        assert_eq!(merged.checks.len(), 1);
+        assert_eq!(merged.checks[0].name, "repo");
+        assert_eq!(merged.lease.max_duration, Span::seconds(30 * 60));
+        assert_eq!(merged.lease.idle_timeout, Span::seconds(30 * 60));
+        assert_eq!(merged.runner, host.runner);
+
+        let silent = host.with_repository(RepositoryConfig::default()).unwrap();
+        assert!(silent.checks.is_empty(), "a host's checks are no one's");
+        assert_eq!(silent.lease, host.lease);
+    }
+
+    #[test]
+    fn a_repository_file_is_checked() {
+        assert!(RepositoryConfig::parse("surprise = 1\n").is_err());
+        assert!(RepositoryConfig::parse("version = 2\n").is_err());
+        let empty_check = RepositoryConfig::parse("[[checks]]\nname = \"a\"\nrun = \"\"\n");
+        assert!(
+            Config::default()
+                .with_repository(empty_check.unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn what_a_host_file_says_in_vain_is_named() {
+        assert!(Config::ignored_in_host_file("[runner]\nagents = 2\n").is_empty());
+        let old = "[runner]\ngit = \"proxy\"\n\n[[checks]]\nname = \"a\"\nrun = \"true\"\n";
+        assert!(Config::parse(old).is_ok());
+        assert_eq!(Config::ignored_in_host_file(old).len(), 2);
     }
 }

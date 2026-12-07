@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     future::Future,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -36,11 +36,12 @@ use tokio::{
 use crate::{
     activity::{ActivityProbe, Sample},
     agents::AgentCredentials,
+    cache::{self, Repositories},
     checks::run_checks,
-    config::{Config, ConfigError, ExecutorKind, GitTransport, HarnessConfig, KeepWorktree},
+    config::{CONFIG_FILE, Config, ConfigError, ExecutorKind, HarnessConfig, KeepWorktree},
     events::{Event, EventSink, SessionEvent},
     executor::{Container, Mounts},
-    git::{GitCredential, GitRepo, Worktree, git, same_repository},
+    git::{GitCredential, GitError, GitRepo, Worktree, git},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     process::Process,
@@ -51,8 +52,8 @@ use crate::{
     usage,
 };
 
-/// Directory of the sessions' records and logs, relative to the working copy.
-pub const RUNS_DIR: &str = ".magentos/runs";
+/// Directory of the sessions' records and logs, in the state directory.
+pub const RUNS_DIR: &str = "runs";
 /// How long one API call may take before its outcome counts as unknown.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a harness or check gets to stop before it is killed.
@@ -62,6 +63,9 @@ const FAST_CRASH: Duration = Duration::from_secs(20);
 /// Fast crashes in a row that retire a session: a missing program or a bad
 /// configuration would otherwise spend the attempts of the whole backlog.
 const CRASH_LOOP: u32 = 2;
+/// Tasks in a row that could not be prepared that retire a session: a Git
+/// proxy that is off would otherwise spend the attempts of the whole backlog.
+const PREPARE_LOOP: u32 = 3;
 
 /// Whether the runner keeps taking tasks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,14 +80,17 @@ pub enum Shutdown {
 
 /// What every session shares.
 pub struct Shared {
-    /// The working copy's repository.
-    pub repo: GitRepo,
-    /// `.magentos.toml`.
+    /// The clones of the repositories worked on.
+    pub repositories: Repositories,
+    /// The host's configuration.
     pub config: Config,
-    /// The prompt template.
-    pub template: String,
-    /// The repository the working copy is, whose tasks the sessions claim.
-    pub repository_id: RepositoryId,
+    /// Where the sessions' records and logs go.
+    pub state_dir: PathBuf,
+    /// The only repository whose tasks the sessions claim; any when `None`.
+    pub repository_id: Option<RepositoryId>,
+    /// Where `<id>.git` repositories are fetched from instead of the Git
+    /// proxy of the agent's API.
+    pub git_base: Option<String>,
     /// Limits how many sessions run their checks at once.
     pub checks_gate: Semaphore,
     /// Where events go.
@@ -108,10 +115,6 @@ pub struct Slot {
 }
 
 impl Shared {
-    fn root(&self) -> &Path {
-        self.repo.root()
-    }
-
     /// Records what agent `agent`'s session works on; `None` once idle.
     pub fn occupy(&self, agent: AgentId, slot: Option<Slot>) {
         let mut slots = self
@@ -134,21 +137,23 @@ impl Shared {
 
     /// The directory of agent `agent`'s records and logs.
     pub fn runs_dir(&self, agent: &str) -> PathBuf {
-        self.root().join(RUNS_DIR).join(agent)
+        self.state_dir.join(RUNS_DIR).join(agent)
     }
 
     /// What a session acting through `api` with `token` presents to fetch
-    /// and push: with `git = "proxy"`, the token, for the repository's remote
-    /// on the Magentos Git proxy; with `git = "direct"`, nothing, and Git uses
-    /// the developer's own credentials for `runner.remote`.
-    pub fn git_credential(&self, api: &ApiClient, token: &str) -> Option<GitCredential> {
-        match self.config.runner.git {
-            GitTransport::Direct => None,
-            GitTransport::Proxy => Some(GitCredential::agent_token(
-                api.git_remote_url(self.repository_id).as_str(),
-                token,
-            )),
-        }
+    /// and push `repository`: the token, for the repository's remote on the
+    /// Magentos Git proxy.
+    pub fn git_credential(
+        &self,
+        api: &ApiClient,
+        token: &str,
+        repository: RepositoryId,
+    ) -> GitCredential {
+        let url = match &self.git_base {
+            Some(base) => format!("{base}/{}.git", repository.0),
+            None => api.git_remote_url(repository).to_string(),
+        };
+        GitCredential::agent_token(&url, token)
     }
 
     pub(crate) fn emit(&self, agent: &str, event: SessionEvent) {
@@ -177,6 +182,8 @@ pub struct Record {
     pub task_id: TaskId,
     /// The lease epoch.
     pub lease_epoch: i64,
+    /// The task's repository.
+    pub repository_id: RepositoryId,
     /// The lease's branch.
     pub branch: String,
     /// The commit the task started from.
@@ -201,8 +208,8 @@ pub enum Retired {
     Unauthenticated,
     /// The harness kept dying at once.
     CrashLoop,
-    /// The configuration or the working copy cannot serve its tasks.
-    Misconfigured(String),
+    /// Task after task could not be cloned or set up.
+    Unprepared(String),
 }
 
 impl fmt::Display for Retired {
@@ -221,7 +228,10 @@ impl fmt::Display for Retired {
             Self::CrashLoop => formatter.write_str(
                 "the harness died within seconds twice in a row; check its command and its log",
             ),
-            Self::Misconfigured(message) => formatter.write_str(message),
+            Self::Unprepared(message) => write!(
+                formatter,
+                "{PREPARE_LOOP} tasks in a row could not be prepared: {message}"
+            ),
         }
     }
 }
@@ -235,6 +245,7 @@ pub struct Session {
     shutdown: watch::Receiver<Shutdown>,
     done: u32,
     fast_crashes: u32,
+    unprepared: u32,
 }
 
 impl Session {
@@ -257,6 +268,7 @@ impl Session {
             shutdown,
             done: 0,
             fast_crashes: 0,
+            unprepared: 0,
         })
     }
 
@@ -264,10 +276,10 @@ impl Session {
         self.shared.emit(&self.credentials.name, event);
     }
 
-    /// The session's Git credential, with its current token.
-    fn git_credential(&self) -> Option<GitCredential> {
+    /// The session's Git credential for `repository`, with its current token.
+    fn git_credential(&self, repository: RepositoryId) -> GitCredential {
         self.shared
-            .git_credential(&self.api, &self.credentials.token)
+            .git_credential(&self.api, &self.credentials.token, repository)
     }
 
     /// Claims and works on tasks until the session retires.
@@ -290,8 +302,8 @@ impl Session {
             let key = idempotency_key(None, "runner-next");
             let request = NextTaskRequest {
                 requested_lease_seconds: None,
-                repository_id: Some(self.shared.repository_id),
-                proxied_repositories_only: false,
+                repository_id: self.shared.repository_id,
+                proxied_repositories_only: true,
             };
             let sent = Instant::now();
             let sent_at = Utc::now();
@@ -318,8 +330,16 @@ impl Session {
                     waiting = false;
                     let outcome = self.work(claimed, sent, sent_at).await;
                     self.done += 1;
-                    if let Some(message) = outcome.misconfigured {
-                        return Retired::Misconfigured(message);
+                    if let Some(message) = outcome.unprepared {
+                        self.unprepared += 1;
+                        if self.unprepared >= PREPARE_LOOP {
+                            return Retired::Unprepared(message);
+                        }
+                        if self.shared.max_tasks.is_none_or(|max| self.done < max) {
+                            self.pause(poll).await;
+                        }
+                    } else {
+                        self.unprepared = 0;
                     }
                     if outcome.fast_crash {
                         self.fast_crashes += 1;
@@ -396,11 +416,7 @@ impl Session {
             branch: task_branch(task_id, lease.epoch),
             base_sha: detail.task.base_sha.clone(),
             run_dir: self.shared.runs_dir(&self.credentials.name).join(&slug),
-            worktree: self
-                .shared
-                .root()
-                .join(&self.shared.config.runner.worktree_dir)
-                .join(&slug),
+            slug,
             detail,
             reporter,
         };
@@ -427,7 +443,7 @@ impl Session {
             shutdown: self.shutdown.clone(),
         };
 
-        let mut misconfigured = None;
+        let mut unprepared = None;
         let preparing = Utc::now();
         let prepared = keeper.guard(self.prepare(&task), Watch::busy()).await;
         task.phase(
@@ -435,14 +451,15 @@ impl Session {
             preparing,
             matches!(prepared, Ok(Ok(_))),
         );
-        let (worktree, finish) = match prepared {
+        let (checkout, finish) = match prepared {
             Err(interrupt) => (None, Finish::from(interrupt)),
-            Ok(Err(Prepare::Misconfigured(message))) => {
-                misconfigured = Some(message.clone());
+            Ok(Err(message)) => {
+                unprepared = Some(message.clone());
                 (None, Finish::release(message))
             }
-            Ok(Err(Prepare::Failed(message))) => (None, Finish::release(message)),
-            Ok(Ok(worktree)) => {
+            Ok(Ok(checkout)) => {
+                // The repository may time its leases differently.
+                keeper.policy = Policy::from(&checkout.config.lease);
                 let deadline = keeper
                     .lease
                     .expires_at
@@ -455,9 +472,9 @@ impl Session {
                     Err(interrupt) => Finish::from(interrupt),
                     Ok(Err(message)) => Finish::release(message),
                     Ok(Ok(secrets)) => {
-                        self.warn_overridden(&secrets);
+                        self.warn_overridden(&checkout.config, &secrets);
                         let started = keeper
-                            .guard(self.container(&task, &worktree), Watch::busy())
+                            .guard(self.container(&task, &checkout), Watch::busy())
                             .await;
                         match started {
                             Err(interrupt) => Finish::from(interrupt),
@@ -467,7 +484,7 @@ impl Session {
                                     .develop(
                                         &mut keeper,
                                         &task,
-                                        &worktree,
+                                        &checkout,
                                         &secrets,
                                         container.as_ref(),
                                     )
@@ -481,7 +498,7 @@ impl Session {
                         }
                     }
                 };
-                (Some(worktree), finish)
+                (Some(checkout), finish)
             }
         };
         let fast_crash = matches!(
@@ -491,7 +508,7 @@ impl Session {
                 ..
             }
         );
-        self.finish(&mut keeper, &task, worktree.as_ref(), finish)
+        self.finish(&mut keeper, &task, checkout.as_ref(), finish)
             .await;
         self.shared.occupy(self.credentials.agent_id, None);
         let dropped = task.reporter.dropped();
@@ -504,30 +521,21 @@ impl Session {
         }
         Outcome {
             fast_crash,
-            misconfigured,
+            unprepared,
         }
     }
 
-    async fn prepare(&self, task: &Task) -> Result<Worktree, Prepare> {
-        let repo = &self.shared.repo;
-        let failed =
-            |what: &str, error: &dyn fmt::Display| Prepare::Failed(format!("{what}: {error}"));
-        let credential = self.git_credential();
-        if credential.is_none() {
-            // Through the proxy, the remote is the task's repository by
-            // construction; directly, it must be the one the task names.
-            let remote = repo
-                .remote_url()
-                .await
-                .map_err(|error| failed("cannot read the remote", &error))?;
-            let expected = &task.detail.repository.git_remote_url;
-            if !same_repository(&remote, expected) {
-                return Err(Prepare::Misconfigured(format!(
-                    "remote {} is {remote}, but the task's repository is {expected}",
-                    repo.remote()
-                )));
-            }
-        }
+    /// Clones or fetches the task's repository, reads how its tasks are
+    /// worked on, and creates the task's worktree.
+    async fn prepare(&self, task: &Task) -> Result<Checkout, String> {
+        let failed = |what: &str, error: &dyn fmt::Display| format!("{what}: {error}");
+        let repository_id = task.detail.repository.id;
+        let repo = self.shared.repositories.get(repository_id);
+        let path = repo
+            .root()
+            .join(&self.shared.config.runner.worktree_dir)
+            .join(&task.slug);
+        let credential = self.git_credential(repository_id);
         tokio::fs::create_dir_all(&task.run_dir)
             .await
             .map_err(|error| failed("cannot create the run directory", &error))?;
@@ -538,9 +546,10 @@ impl Session {
         let record = Record {
             task_id: task.id,
             lease_epoch: task.epoch,
+            repository_id,
             branch: task.branch.clone(),
             base_sha: task.base_sha.clone(),
-            worktree: task.worktree.clone(),
+            worktree: path.clone(),
         };
         let record_path = self
             .shared
@@ -553,12 +562,35 @@ impl Session {
         .await
         .map_err(|error| failed("cannot write the session record", &error))?;
         let fetching = Utc::now();
-        let fetched = repo.fetch_commit(&task.base_sha, credential.as_ref()).await;
+        let fetched = async {
+            let head = repo.sync(&credential).await?;
+            repo.fetch_commit(&task.base_sha, &credential).await?;
+            Ok::<_, GitError>(head)
+        }
+        .await;
         task.phase(AttemptPhase::Clone, fetching, fetched.is_ok());
-        fetched.map_err(|error| failed("cannot fetch the base commit", &error))?;
-        repo.add_worktree(&task.worktree, &task.branch, &task.base_sha)
+        let head = fetched.map_err(|error| failed("cannot fetch the repository", &error))?;
+        let project = cache::project(&self.shared.config, repo.root(), &head)
             .await
-            .map_err(|error| failed("cannot create the worktree", &error))
+            .map_err(|error| failed("cannot read the repository's configuration", &error))?;
+        if !project.ignored.is_empty() {
+            self.emit(SessionEvent::Warning {
+                message: format!(
+                    "ignored in the repository's {CONFIG_FILE}, which the host decides: {}",
+                    project.ignored.join(", ")
+                ),
+            });
+        }
+        let worktree = repo
+            .add_worktree(&path, &task.branch, &task.base_sha)
+            .await
+            .map_err(|error| failed("cannot create the worktree", &error))?;
+        Ok(Checkout {
+            repo,
+            worktree,
+            config: project.config,
+            template: project.template,
+        })
     }
 
     /// Reads the task's secrets, which live in memory only. A deployment
@@ -576,12 +608,10 @@ impl Session {
     }
 
     /// Says which variables of the configuration a secret replaces, by name.
-    fn warn_overridden(&self, secrets: &TaskSecrets) {
+    fn warn_overridden(&self, config: &Config, secrets: &TaskSecrets) {
         let configured = |name: &str| {
             self.harness.env.contains_key(name)
-                || self
-                    .shared
-                    .config
+                || config
                     .checks
                     .iter()
                     .any(|check| check.env.contains_key(name))
@@ -614,8 +644,9 @@ impl Session {
     async fn container(
         &self,
         task: &Task,
-        worktree: &Worktree,
+        checkout: &Checkout,
     ) -> Result<Option<Container>, String> {
+        let worktree = &checkout.worktree;
         let config = &self.shared.config.runner.executor;
         if config.kind == ExecutorKind::Host {
             return Ok(None);
@@ -631,12 +662,8 @@ impl Session {
             git_dir: PathBuf::from(git_dir.trim()),
             run_dir: task.run_dir.clone(),
         };
-        let slug = task.worktree.file_name().map_or_else(
-            || task.id.0.to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
         let reserved = reservation(&task.detail.requirements);
-        let container = Container::start(config, &slug, &mounts, &reserved).await?;
+        let container = Container::start(config, &task.slug, &mounts, &reserved).await?;
         self.emit(SessionEvent::ContainerStarted {
             name: container.name().to_owned(),
         });
@@ -649,11 +676,12 @@ impl Session {
         &self,
         keeper: &mut Keeper,
         task: &Task,
-        worktree: &Worktree,
+        checkout: &Checkout,
         secrets: &TaskSecrets,
         container: Option<&Container>,
     ) -> Finish {
-        let config = &self.shared.config;
+        let worktree = &checkout.worktree;
+        let config = &checkout.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
         let mut failure: Option<String> = None;
@@ -661,12 +689,12 @@ impl Session {
         for round in 0..=config.prompt.fix_rounds {
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
-            let rendered = match prompt::render(&self.shared.template, &values) {
+            let rendered = match prompt::render(&checkout.template, &values) {
                 Ok(rendered) => rendered,
                 Err(error) => return Finish::release(error.to_string()),
             };
             let failure_block = values.get("check_failure").map_or("", String::as_str);
-            let text = prompt::with_failure(rendered, &self.shared.template, failure_block);
+            let text = prompt::with_failure(rendered, &checkout.template, failure_block);
             let prompt_file = task.run_dir.join("prompt.md");
             if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
                 return Finish::release(format!("cannot write the prompt: {error}"));
@@ -794,17 +822,17 @@ impl Session {
         &self,
         keeper: &mut Keeper,
         task: &Task,
-        worktree: Option<&Worktree>,
+        checkout: Option<&Checkout>,
         finish: Finish,
     ) {
         let mut pushed = None;
-        let ending = match (finish, worktree) {
-            (Finish::Propose, Some(worktree)) => {
-                self.publish(keeper, task, worktree, &mut pushed).await
+        let ending = match (finish, checkout) {
+            (Finish::Propose, Some(checkout)) => {
+                self.publish(keeper, task, checkout, &mut pushed).await
             }
-            (finish, worktree) => {
-                if let Some(worktree) = worktree {
-                    pushed = self.push_work(task, worktree).await;
+            (finish, checkout) => {
+                if let Some(checkout) = checkout {
+                    pushed = self.push_work(task, checkout).await;
                 }
                 match finish {
                     Finish::Lost => self.lost(task),
@@ -816,7 +844,7 @@ impl Session {
                 }
             }
         };
-        self.cleanup(task, worktree, ending, pushed).await;
+        self.cleanup(task, checkout, ending, pushed).await;
     }
 
     /// Commits what is left, pushes, and proposes the change.
@@ -824,16 +852,17 @@ impl Session {
         &self,
         keeper: &mut Keeper,
         task: &Task,
-        worktree: &Worktree,
+        checkout: &Checkout,
         pushed: &mut Option<String>,
     ) -> Ending {
+        let worktree = &checkout.worktree;
         let commit_leftovers = self.shared.config.runner.commit_leftovers;
         let commit_hooks = self.shared.config.runner.commit_hooks;
         let message = format!(
             "{}\n\nCommitted by magentos run for task {}.",
             task.detail.task.title, task.id.0
         );
-        let credential = self.git_credential();
+        let credential = self.git_credential(task.detail.repository.id);
         let pushing_at = Utc::now();
         let pushing = keeper
             .guard(
@@ -844,11 +873,7 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
-                    self.shared
-                        .repo
-                        .push(worktree, credential.as_ref())
-                        .await
-                        .map(Some)
+                    checkout.repo.push(worktree, &credential).await.map(Some)
                 },
                 Watch::busy(),
             )
@@ -984,8 +1009,9 @@ impl Session {
 
     /// Commits and pushes what a session that stops leaves, so the work is not
     /// lost; returns the commit pushed.
-    async fn push_work(&self, task: &Task, worktree: &Worktree) -> Option<String> {
-        let credential = self.git_credential();
+    async fn push_work(&self, task: &Task, checkout: &Checkout) -> Option<String> {
+        let worktree = &checkout.worktree;
+        let credential = self.git_credential(task.detail.repository.id);
         let pushing_at = Utc::now();
         let result = async {
             if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
@@ -1000,11 +1026,7 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
-            self.shared
-                .repo
-                .push(worktree, credential.as_ref())
-                .await
-                .map(Some)
+            checkout.repo.push(worktree, &credential).await.map(Some)
         }
         .await;
         match &result {
@@ -1035,7 +1057,7 @@ impl Session {
     async fn cleanup(
         &self,
         task: &Task,
-        worktree: Option<&Worktree>,
+        checkout: Option<&Checkout>,
         ending: Ending,
         pushed: Option<String>,
     ) {
@@ -1044,7 +1066,7 @@ impl Session {
             .runs_dir(&self.credentials.name)
             .join(RECORD_FILE);
         let _ = tokio::fs::remove_file(record).await;
-        let Some(worktree) = worktree else {
+        let Some(Checkout { repo, worktree, .. }) = checkout else {
             return;
         };
         let keep = match self.shared.config.runner.keep_worktree {
@@ -1064,12 +1086,7 @@ impl Session {
             .await
             .is_ok_and(|count| count == 0);
         let delete_branch = nothing_new || (pushed.is_some() && pushed == head);
-        if let Err(error) = self
-            .shared
-            .repo
-            .remove_worktree(worktree, delete_branch)
-            .await
-        {
+        if let Err(error) = repo.remove_worktree(worktree, delete_branch).await {
             self.emit(SessionEvent::Warning {
                 message: format!("could not remove {}: {error}", worktree.path.display()),
             });
@@ -1084,7 +1101,8 @@ struct Task {
     branch: String,
     base_sha: String,
     run_dir: PathBuf,
-    worktree: PathBuf,
+    /// Names the task's attempt in its directories and container.
+    slug: String,
     detail: TaskDetailResponse,
     /// Tells analytics how the attempt goes.
     reporter: Reporter,
@@ -1100,14 +1118,17 @@ impl Task {
 /// How a task went, for the session's own bookkeeping.
 struct Outcome {
     fast_crash: bool,
-    misconfigured: Option<String>,
+    unprepared: Option<String>,
 }
 
-enum Prepare {
-    /// The working copy cannot serve this repository's tasks at all.
-    Misconfigured(String),
-    /// This task could not be prepared.
-    Failed(String),
+/// A task's repository, ready to work in.
+struct Checkout {
+    repo: Arc<GitRepo>,
+    worktree: Worktree,
+    /// The host's configuration with the repository's.
+    config: Config,
+    /// The prompt template.
+    template: String,
 }
 
 /// What to do once the work stopped.

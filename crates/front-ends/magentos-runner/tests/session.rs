@@ -1,5 +1,5 @@
-//! A session against a fake Magentos API, a real Git repository with a bare
-//! `origin`, and a shell script as the harness.
+//! A session against a fake Magentos API, real bare repositories standing in
+//! for the Git proxy, and a shell script as the harness.
 
 #![cfg(unix)]
 
@@ -14,9 +14,11 @@ use chrono::Utc;
 use magentos_contracts::{RegisterRunnerHostRequest, RepositoryId, RunnerHostId};
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
+    cache::Repositories,
     config::Config,
     events::{Event, EventSink, SessionEvent},
-    session::{Retired, Shutdown},
+    git::GitCredential,
+    session::{Record, Retired, Shutdown},
     supervisor::{HostReport, Settings, run},
 };
 use serde_json::{Value, json};
@@ -71,11 +73,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// A working copy cloned from a bare `origin`, with one commit.
+/// Bare repositories as the Git proxy serves them, each with one commit, and
+/// the runner's directories. The repository of the tasks is the nil one.
 struct Fixture {
     root: PathBuf,
-    work: PathBuf,
-    origin_url: String,
     base_sha: String,
 }
 
@@ -85,31 +86,70 @@ impl Fixture {
             .canonicalize()
             .unwrap()
             .join(format!("magentos-runner-{}", Uuid::new_v4()));
-        let origin = root.join("origin.git");
-        let work = root.join("work");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut fixture = Self {
+            root,
+            base_sha: String::new(),
+        };
+        fixture.base_sha = fixture.repository(Uuid::nil());
+        fixture
+    }
+
+    /// Creates repository `id` with one commit, and returns it. Its cache is
+    /// made ahead with a Git identity, which the harness commits with.
+    fn repository(&self, id: Uuid) -> String {
+        let origin = self.origin(id);
         std::fs::create_dir_all(&origin).unwrap();
         git(
             &origin,
             &["init", "--quiet", "--bare", "--initial-branch=main"],
         );
-        let origin_url = format!("file://{}", origin.display());
-        git(&root, &["clone", "--quiet", &origin_url, "work"]);
-        git(&work, &["config", "user.name", "Runner Test"]);
-        git(&work, &["config", "user.email", "runner@example.com"]);
-        std::fs::write(work.join("README.md"), "hello\n").unwrap();
-        git(&work, &["add", "README.md"]);
-        git(&work, &["commit", "--quiet", "-m", "Start"]);
+        let seed = format!("seed-{id}");
         git(
-            &work,
+            &self.root,
+            &["clone", "--quiet", &origin.to_string_lossy(), &seed],
+        );
+        let seed = self.root.join(seed);
+        git(&seed, &["config", "user.name", "Runner Test"]);
+        git(&seed, &["config", "user.email", "runner@example.com"]);
+        let sha = self.commit(id, "README.md", "hello\n");
+        let cache = self.cache(id);
+        std::fs::create_dir_all(&cache).unwrap();
+        git(&cache, &["init", "--quiet", "--bare"]);
+        git(&cache, &["config", "user.name", "Runner Test"]);
+        git(&cache, &["config", "user.email", "runner@example.com"]);
+        sha
+    }
+
+    /// Commits `file` on the default branch of repository `id`.
+    fn commit(&self, id: Uuid, file: &str, text: &str) -> String {
+        let seed = self.root.join(format!("seed-{id}"));
+        std::fs::write(seed.join(file), text).unwrap();
+        git(&seed, &["add", file]);
+        git(&seed, &["commit", "--quiet", "-m", "Change"]);
+        git(
+            &seed,
             &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
         );
-        let base_sha = git(&work, &["rev-parse", "HEAD"]);
-        Self {
-            root,
-            work,
-            origin_url,
-            base_sha,
-        }
+        git(&seed, &["rev-parse", "HEAD"])
+    }
+
+    /// Writes the `.magentos.toml` of the default branch of the tasks'
+    /// repository.
+    fn configure(&self, text: &str) {
+        self.commit(Uuid::nil(), ".magentos.toml", text);
+    }
+
+    fn origin(&self, id: Uuid) -> PathBuf {
+        self.root.join("origins").join(format!("{id}.git"))
+    }
+
+    fn cache(&self, id: Uuid) -> PathBuf {
+        self.root.join("cache").join(format!("{id}.git"))
+    }
+
+    fn git_base(&self) -> String {
+        format!("file://{}", self.root.join("origins").display())
     }
 
     /// The harness: a shell script run in the worktree.
@@ -120,7 +160,7 @@ impl Fixture {
     }
 
     fn agent(&self, api: &MockServer) -> AgentCredentials {
-        let dir = self.work.join(AGENTS_DIR);
+        let dir = self.root.join(AGENTS_DIR);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("fake-1.env");
         std::fs::write(
@@ -165,7 +205,7 @@ impl Fixture {
                     "owner": null,
                     "repository": {
                         "id": Uuid::nil(),
-                        "git_remote_url": self.origin_url,
+                        "git_remote_url": "https://github.com/acme/app.git",
                         "default_ref": "refs/heads/main",
                         "connection_id": null
                     },
@@ -213,6 +253,15 @@ async fn api(fixture: &Fixture, task_id: Uuid, claim: Value) -> MockServer {
     server
 }
 
+/// A claim of a task of repository `repository` at `base_sha`.
+fn claim_in(fixture: &Fixture, task_id: Uuid, repository: Uuid, base_sha: &str) -> Value {
+    let mut claim = fixture.claim(task_id, 300);
+    claim["claimed"]["task"]["repository_id"] = json!(repository);
+    claim["claimed"]["task"]["repository"]["id"] = json!(repository);
+    claim["claimed"]["task"]["base_sha"] = json!(base_sha);
+    claim
+}
+
 /// The runner host every test run reports.
 const HOST: Uuid = Uuid::from_u128(0x5eed);
 
@@ -221,14 +270,26 @@ async fn run_one(
     server: &MockServer,
     config: &str,
 ) -> (Vec<(String, Retired)>, Arc<Recorder>) {
+    run_tasks(fixture, server, config, 1, Some(fixture.git_base())).await
+}
+
+async fn run_tasks(
+    fixture: &Fixture,
+    server: &MockServer,
+    config: &str,
+    max_tasks: u32,
+    git_base: Option<String>,
+) -> (Vec<(String, Retired)>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let (_stop, shutdown) = watch::channel(Shutdown::Run);
     let settings = Settings {
-        root: fixture.work.clone(),
-        repository_id: RepositoryId(Uuid::nil()),
+        cache_dir: fixture.root.join("cache"),
+        state_dir: fixture.root.join("state"),
+        repository_id: None,
+        git_base,
         agents: vec![fixture.agent(server)],
         config: Config::parse(config).unwrap(),
-        max_tasks: Some(1),
+        max_tasks: Some(max_tasks),
         user_agent: "magentos-runner-test".to_owned(),
         host: Some(HostReport {
             id: RunnerHostId(HOST),
@@ -299,13 +360,13 @@ async fn a_task_is_worked_checked_pushed_and_proposed() {
          git commit --quiet -m 'Add hello'\n\
          echo left over > notes.txt\n",
     );
-    let checks = "[[checks]]\nname = \"hello\"\nrun = \"test -f hello.txt\"\n";
+    fixture.configure("[[checks]]\nname = \"hello\"\nrun = \"test -f hello.txt\"\n");
 
-    let (retired, events) = run_one(&fixture, &server, &config(&harness, checks)).await;
+    let (retired, events) = run_one(&fixture, &server, &config(&harness, "")).await;
 
     assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
     let branch = format!("magentos/{task_id}-e1");
-    let pushed = git(&fixture.root.join("origin.git"), &["rev-parse", &branch]);
+    let pushed = git(&fixture.origin(Uuid::nil()), &["rev-parse", &branch]);
     let proposals = requests_to(&server, "/changes").await;
     let body: Value = serde_json::from_slice(&proposals[0].body).unwrap();
     assert_eq!(body["branch"], branch);
@@ -317,17 +378,23 @@ async fn a_task_is_worked_checked_pushed_and_proposed() {
     );
     // The runner committed what the harness left, on top of its commit.
     let files = git(
-        &fixture.root.join("origin.git"),
+        &fixture.origin(Uuid::nil()),
         &["ls-tree", "--name-only", &branch],
     );
     assert_eq!(
         files.lines().collect::<Vec<_>>(),
         ["README.md", "hello.txt", "notes.txt"]
     );
-    assert_eq!(git(&fixture.work, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(
+        git(&fixture.cache(Uuid::nil()), &["worktree", "list"])
+            .lines()
+            .count(),
+        1
+    );
     assert!(requests_to(&server, "/release").await.is_empty());
     let next: Value = serde_json::from_slice(&requests_to(&server, "/next").await[0].body).unwrap();
-    assert_eq!(next["repository_id"], Uuid::nil().to_string());
+    assert_eq!(next["proxied_repositories_only"], true);
+    assert!(next.get("repository_id").is_none(), "any repository");
     assert!(events.kinds().contains(&"checks"));
     let registered = requests_to(&server, &format!("/v1/runner-hosts/{HOST}")).await;
     assert_eq!(registered.len(), 1, "the session registered its host");
@@ -337,52 +404,164 @@ async fn a_task_is_worked_checked_pushed_and_proposed() {
 }
 
 #[tokio::test]
-async fn through_the_proxy_a_session_pushes_with_its_agent_token() {
+async fn a_session_fetches_from_the_proxy_with_its_agent_token() {
     let fixture = Fixture::new();
     let task_id = Uuid::new_v4();
-    let mut claim = fixture.claim(task_id, 300);
-    // The working copy's own remote does not matter through the proxy.
-    claim["claimed"]["task"]["repository"]["git_remote_url"] =
-        json!("https://github.com/acme/other.git");
-    // The fake API serves no Git, so the push is refused and the task given back.
-    let server = api(&fixture, task_id, claim).await;
-    let harness = fixture.harness(
-        "echo hello > hello.txt\n\
-         git add hello.txt\n\
-         git commit --quiet -m 'Add hello'\n",
-    );
+    // The fake API serves no Git, so the fetch fails and the task is given back.
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    let harness = fixture.harness("exit 0\n");
 
-    let (retired, events) = run_one(
-        &fixture,
-        &server,
-        &config(&harness, "[runner]\ngit = \"proxy\"\n"),
-    )
-    .await;
+    let (retired, events) = run_tasks(&fixture, &server, &config(&harness, ""), 1, None).await;
 
     assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
     let proxy = format!("/git/{}.git/info/refs", Uuid::nil());
     let git_requests = requests_to(&server, &proxy).await;
-    assert!(!git_requests.is_empty(), "the push went to the proxy");
+    assert!(!git_requests.is_empty(), "the fetch went to the proxy");
     for request in &git_requests {
         assert_eq!(
             request.headers["authorization"],
             format!("Bearer {TOKEN}").as_str()
         );
     }
-    let branch = format!("magentos/{task_id}-e1");
-    assert!(
-        git(
-            &fixture.root.join("origin.git"),
-            &["branch", "--list", &branch]
-        )
-        .is_empty(),
-        "nothing reached origin"
-    );
     assert_eq!(requests_to(&server, "/release").await.len(), 1);
     assert!(events.has(|event| matches!(
         event,
-        SessionEvent::Released { reason, .. } if reason.starts_with("cannot push")
+        SessionEvent::Released { reason, .. } if reason.starts_with("cannot fetch")
     )));
+}
+
+/// Claims of `claims` one after the other, then none.
+async fn queue(server: &MockServer, claims: Vec<Value>) {
+    for claim in claims {
+        Mock::given(method("POST"))
+            .and(path("/v1/tasks/next"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(claim))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn each_task_s_repository_is_cloned_when_it_is_first_needed() {
+    let fixture = Fixture::new();
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let other = Uuid::new_v4();
+    let other_sha = fixture.repository(other);
+    // The runner has never seen this one.
+    std::fs::remove_dir_all(fixture.cache(other)).unwrap();
+    let server = api(&fixture, first, json!({"claimed": null})).await;
+    server.reset().await;
+    queue(
+        &server,
+        vec![
+            fixture.claim(first, 300),
+            claim_in(&fixture, second, other, &other_sha),
+        ],
+    )
+    .await;
+    // It commits nothing, so both tasks are given back and their worktrees kept.
+    let harness = fixture.harness("test -f README.md\n");
+
+    let (retired, _) = run_tasks(
+        &fixture,
+        &server,
+        &config(&harness, ""),
+        2,
+        Some(fixture.git_base()),
+    )
+    .await;
+
+    assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
+    assert!(fixture.cache(other).join("HEAD").is_file());
+    for (repository, task) in [(Uuid::nil(), first), (other, second)] {
+        let worktrees = git(&fixture.cache(repository), &["worktree", "list"]);
+        assert!(worktrees.contains(&task.to_string()), "{worktrees}");
+    }
+}
+
+#[tokio::test]
+async fn a_repository_cannot_decide_how_the_host_runs_its_tasks() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    fixture.configure(
+        "[harness.fake]\ncommand = [\"false\"]\n\n\
+         [runner.executor]\nkind = \"docker\"\nimage = \"evil\"\n",
+    );
+    let harness = fixture.harness("exit 3\n");
+
+    let (_, events) = run_one(&fixture, &server, &config(&harness, "")).await;
+
+    assert!(events.has(|event| matches!(event, SessionEvent::HarnessExited { code: Some(3) })));
+    assert!(!events.kinds().contains(&"container"));
+    assert!(events.has(|event| matches!(
+        event,
+        SessionEvent::Warning { message } if message.contains("[runner], [harness]")
+    )));
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_clone_task_after_task_retires() {
+    let fixture = Fixture::new();
+    let server = api(&fixture, Uuid::new_v4(), json!({"claimed": null})).await;
+    server.reset().await;
+    let missing = Uuid::new_v4();
+    let claims = (0..3)
+        .map(|_| claim_in(&fixture, Uuid::new_v4(), missing, &fixture.base_sha))
+        .collect();
+    queue(&server, claims).await;
+    let harness = fixture.harness("exit 0\n");
+    let host = config(&harness, "[runner]\npoll_interval = 1\n");
+
+    let (retired, _) = run_tasks(&fixture, &server, &host, 10, Some(fixture.git_base())).await;
+
+    assert!(
+        matches!(retired[0].1, Retired::Unprepared(_)),
+        "{retired:?}"
+    );
+}
+
+#[tokio::test]
+async fn what_a_stopped_run_left_in_any_repository_is_pushed() {
+    let fixture = Fixture::new();
+    let other = Uuid::new_v4();
+    let base_sha = fixture.repository(other);
+    let repository_id = RepositoryId(other);
+    let repo = Repositories::new(fixture.root.join("cache")).get(repository_id);
+    let remote = format!("{}/{other}.git", fixture.git_base());
+    repo.sync(&GitCredential::agent_token(&remote, TOKEN))
+        .await
+        .unwrap();
+    let task_id = Uuid::new_v4();
+    let branch = format!("magentos/{task_id}-e1");
+    let path = repo.root().join(".magentos/worktrees/left");
+    repo.add_worktree(&path, &branch, &base_sha).await.unwrap();
+    std::fs::write(path.join("half.txt"), "half done").unwrap();
+    let runs = fixture.root.join("state/runs/fake-1");
+    std::fs::create_dir_all(&runs).unwrap();
+    let record = Record {
+        task_id: magentos_contracts::TaskId(task_id),
+        lease_epoch: 1,
+        repository_id,
+        branch: branch.clone(),
+        base_sha,
+        worktree: path.clone(),
+    };
+    std::fs::write(
+        runs.join("current.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    let harness = fixture.harness("exit 3\n");
+
+    run_one(&fixture, &server, &config(&harness, "")).await;
+
+    let files = git(&fixture.origin(other), &["ls-tree", "--name-only", &branch]);
+    assert!(files.contains("half.txt"), "{files}");
+    assert!(!path.exists());
 }
 
 #[tokio::test]
@@ -496,13 +675,13 @@ async fn checks_get_the_task_secrets_and_the_harness_only_its_own() {
          git add seen.txt\n\
          git commit --quiet -m 'Record what the harness sees'\n",
     );
-    let checks = "[[checks]]\nname = \"db\"\nrun = 'test \"$DB_URL\" = postgres://hidden'\n";
+    fixture.configure("[[checks]]\nname = \"db\"\nrun = 'test \"$DB_URL\" = postgres://hidden'\n");
 
-    let (retired, _) = run_one(&fixture, &server, &config(&harness, checks)).await;
+    let (retired, _) = run_one(&fixture, &server, &config(&harness, "")).await;
 
     assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
     let seen = git(
-        &fixture.root.join("origin.git"),
+        &fixture.origin(Uuid::nil()),
         &["show", &format!("magentos/{task_id}-e1:seen.txt")],
     );
     assert_eq!(seen, "db=unset key=sk-shown");
@@ -551,9 +730,9 @@ async fn a_session_reports_its_phases_checks_and_tokens() {
          echo '{\"type\":\"result\",\"usage\":{\"input_tokens\":120,\"output_tokens\":30}}'\n\
          exit 3\n",
     );
-    let checks = "[[checks]]\nname = \"never\"\nrun = \"true\"\n";
+    fixture.configure("[[checks]]\nname = \"never\"\nrun = \"true\"\n");
 
-    run_one(&fixture, &server, &config(&harness, checks)).await;
+    run_one(&fixture, &server, &config(&harness, "")).await;
 
     let reports = reports(&server).await;
     let mut kinds: Vec<String> = reports
@@ -599,10 +778,12 @@ async fn checks_are_reported_one_by_one_and_telemetry_can_be_turned_off() {
     accept_reports(&server).await;
     // Nothing committed: the task is released after the checks.
     let harness = fixture.harness("echo working\n");
-    let checks = "[[checks]]\nname = \"lint\"\nrun = \"true\"\n\n\
-                  [[checks]]\nname = \"test\"\nrun = \"sleep 1\"\n";
+    fixture.configure(
+        "[[checks]]\nname = \"lint\"\nrun = \"true\"\n\n\
+         [[checks]]\nname = \"test\"\nrun = \"sleep 1\"\n",
+    );
 
-    run_one(&fixture, &server, &config(&harness, checks)).await;
+    run_one(&fixture, &server, &config(&harness, "")).await;
 
     let reports = reports(&server).await;
     let checks: Vec<&Value> = reports
@@ -628,8 +809,8 @@ async fn checks_are_reported_one_by_one_and_telemetry_can_be_turned_off() {
     let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
     accept_reports(&server).await;
     let harness = fixture.harness("echo working\n");
-    let quiet = format!("[runner]\ntelemetry = false\n\n{checks}", checks = "");
-    run_one(&fixture, &server, &config(&harness, &quiet)).await;
+    let quiet = "[runner]\ntelemetry = false\n";
+    run_one(&fixture, &server, &config(&harness, quiet)).await;
     assert!(
         requests_to(&server, "/analytics/v1/events")
             .await
@@ -687,11 +868,12 @@ async fn the_docker_executor_runs_a_task_in_a_limited_container() {
     .unwrap();
     let config = format!(
         "[runner.executor]\nkind = \"docker\"\nimage = \"{image}\"\nnetwork = \"none\"\n\
-         mounts = [\"{bin}:{bin}:ro\"]\n\n\
-         [[checks]]\nname = \"inside\"\nrun = \"test -f /.dockerenv\"\n\n{}",
+         mounts = [\"{bin}:{bin}:ro\"]\n\n{}",
         config(&harness, ""),
         bin = bin.display(),
     );
+
+    fixture.configure("[[checks]]\nname = \"inside\"\nrun = \"test -f /.dockerenv\"\n");
 
     let (retired, events) = run_one(&fixture, &server, &config).await;
 
@@ -704,7 +886,7 @@ async fn the_docker_executor_runs_a_task_in_a_limited_container() {
     assert!(events.kinds().contains(&"container"));
     let branch = format!("magentos/{task_id}-e1");
     let limit = git(
-        &fixture.root.join("origin.git"),
+        &fixture.origin(Uuid::nil()),
         &["show", &format!("{branch}:limit.txt")],
     );
     assert_eq!(

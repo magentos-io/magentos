@@ -101,6 +101,10 @@ with the first agent's token: what each session works on and until when at
 the latest (its claim plus `max_duration`), the capacity its tasks leave, and
 the repositories it has cached (at most 64). A failure earns one warning per outage.
 
+The report carries the host's load, `cpu_percent` (one-minute load average over
+the CPUs) and, on Linux, `memory_percent`, for display only. The runner reads
+its agent file again before each report, so a new token is used at once.
+
 The host also sends its `[runner.offer]`: the repositories, priorities, and
 waits it accepts. The planner never reserves a task for the host outside it
 (see [PLACEMENT.md](PLACEMENT.md)); `repositories` also limits what its

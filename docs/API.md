@@ -546,6 +546,10 @@ work goes, never widen what an agent may do.
 **Availability.** Every 30 seconds, the runner reports what the host's slots
 are doing, as one of the host's agents:
 
+`load` is optional: up to 8 percentages such as `cpu_percent` and
+`memory_percent`, for display only. A server that predates it refuses the
+field, and the runner then reports without it.
+
 ```bash
 curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
   -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \

@@ -22,6 +22,7 @@ pub mod harness;
 pub mod host;
 pub mod lease;
 pub mod live;
+pub mod load;
 pub mod messages;
 pub mod presets;
 pub mod process;

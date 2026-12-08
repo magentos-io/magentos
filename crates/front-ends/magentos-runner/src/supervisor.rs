@@ -25,6 +25,7 @@ use crate::{
     events::{EventSink, SessionEvent},
     git::{GitCredential, GitRepo, Identity, Worktree},
     harness::is_installed,
+    load,
     retry::retry,
     session::{RECORD_FILE, Record, Retired, Session, Shared, Shutdown, client_for, identity},
 };
@@ -247,22 +248,42 @@ fn settings_host_heartbeat(
     agents: &[AgentCredentials],
 ) -> Option<tokio::task::JoinHandle<()>> {
     let host = host?.clone();
-    let agent = agents.first()?.clone();
+    let mut agent = agents.first()?.clone();
     let agent_ids: Vec<AgentId> = agents.iter().map(|agent| agent.agent_id).collect();
     let shared = shared.clone();
     Some(tokio::spawn(async move {
         let interval = Duration::from_secs(u64::from(AVAILABILITY_INTERVAL_SECONDS));
         let mut failing = false;
+        // Off once the server refused a report that carried it.
+        let mut with_load = true;
         loop {
             sleep(interval).await;
-            let report = availability(&shared, &host, &agent_ids);
+            // The agent may have been enrolled again, with a new token.
+            if let Ok(fresh) = AgentCredentials::read(&agent.file) {
+                agent = fresh;
+            }
+            let mut report = availability(&shared, &host, &agent_ids);
+            if with_load {
+                report.load = load::measure().await;
+            }
             let sent = match client_for(&agent, &shared.user_agent) {
                 Ok(api) => {
                     let key = idempotency_key(None, "runner-availability");
-                    retry(None, || api.report_availability(host.id, &report, &key))
-                        .await
-                        .map(drop)
-                        .map_err(|error| error.to_string())
+                    let mut sent =
+                        retry(None, || api.report_availability(host.id, &report, &key)).await;
+                    // An older server refuses the field it does not know.
+                    if !report.load.is_empty()
+                        && sent
+                            .as_ref()
+                            .is_err_and(|error| matches!(error.http_status, Some(400 | 422)))
+                    {
+                        with_load = false;
+                        report.load.clear();
+                        let key = idempotency_key(None, "runner-availability");
+                        sent =
+                            retry(None, || api.report_availability(host.id, &report, &key)).await;
+                    }
+                    sent.map(drop).map_err(|error| error.to_string())
                 }
                 Err(error) => Err(error.to_string()),
             };
@@ -328,6 +349,8 @@ pub fn availability(
             .into_iter()
             .take(MAX_WARM_REPOSITORIES)
             .collect(),
+        // Measured by the caller, which may wait.
+        load: BTreeMap::new(),
     }
 }
 

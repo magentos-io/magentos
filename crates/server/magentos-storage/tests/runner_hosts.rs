@@ -232,6 +232,7 @@ async fn the_schema_refuses_a_host_without_one_owner_or_with_bad_facts(pool: PgP
 
 fn slots(agents: &[&magentos_contracts::AgentPrincipal]) -> ReportAvailabilityRequest {
     ReportAvailabilityRequest {
+        load: Default::default(),
         slots: agents
             .iter()
             .map(|agent| SlotReport {

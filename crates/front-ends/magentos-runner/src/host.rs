@@ -16,15 +16,19 @@ use std::{
 use magentos_contracts::{RegisterRunnerHostRequest, RunnerHostId, RunnerOffer};
 use uuid::Uuid;
 
-/// The state file of the host's ID:
-/// `$XDG_STATE_HOME/magentos/runner/host-id`, or
-/// `~/.local/state/magentos/runner/host-id`.
-pub fn default_id_file() -> Option<PathBuf> {
+/// The runner's state directory: `$XDG_STATE_HOME/magentos/runner`, or
+/// `~/.local/state/magentos/runner`.
+pub fn default_state_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".local").join("state")))?;
-    Some(base.join("magentos").join("runner").join("host-id"))
+    Some(base.join("magentos").join("runner"))
+}
+
+/// The state file of the host's ID, in [`default_state_dir`].
+pub fn default_id_file() -> Option<PathBuf> {
+    default_state_dir().map(|dir| dir.join("host-id"))
 }
 
 /// The ID kept in `path`, or a new one written there.

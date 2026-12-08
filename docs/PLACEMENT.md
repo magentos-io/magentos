@@ -159,8 +159,8 @@ every slot keeps producing the samples its estimates need; at most 0.5.
 
 ## The runner's offer
 
-What a host accepts is set under `[runner.offer]` in `.magentos.toml` (or the
-file given with `--config`) and sent when the runner registers its host. No
+What a host accepts is set under `[runner.offer]` in `.magentos/runner.toml`
+(or the file given with `--config`) and sent when the runner registers its host. No
 policy overrides it:
 
 ```toml
@@ -170,5 +170,9 @@ min_priority = 10          # only tasks of at least this effective priority
 warm_only = true           # only repositories the host has a copy of
 max_wait_seconds = 120     # never wait longer than this for one of its slots
 ```
+
+`repositories` also limits what the host's agents pull with
+`POST /v1/tasks/next`, reservation or not; the other keys only limit the
+planner's reservations.
 
 `GET /v1/runner-hosts/{host_id}` shows the host's `offer`.

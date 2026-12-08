@@ -299,6 +299,7 @@ impl MagentosTools {
             requested_lease_seconds: args.requested_lease_seconds,
             // An MCP agent works wherever its project's tasks are.
             repository_id: None,
+            proxied_repositories_only: false,
         };
         mutation(
             "task_next",

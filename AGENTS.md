@@ -38,7 +38,7 @@ Crates sit in `crates/<layer>/<package>/`, grouped by the layers whose dependenc
 - `magentos-ops`: catalog of user-facing operations (release, delete, tags): their capability, how dangerous they are, idempotency keys, and the typed call, shared by the CLI and the console.
 - `magentos-cli`: terminal client.
 - `magentos-tui`: operator console behind the CLI's `tui` feature: `core` (state and update, no I/O), `ui` (ratatui), `runtime` (terminal and effects).
-- `magentos-runner`: the agent runner behind the CLI's `runner` feature (`magentos run`): one session per enrolled agent claims a task, runs its harness in a Git worktree without a Magentos token, keeps the lease while the session is active, runs the local checks of `.magentos.toml`, then pushes and proposes or releases. A front end on `magentos-client`.
+- `magentos-runner`: the agent runner behind the CLI's `runner` feature (`magentos run`): one session per enrolled agent claims a task, clones its repository through the Git proxy when it has no copy, runs its harness in a Git worktree without a Magentos token, keeps the lease while the session is active, runs the checks of the repository's `.magentos.toml`, then pushes and proposes or releases. A front end on `magentos-client`.
 - `magentos-mcp`: MCP adapter (stdio and Streamable HTTP) that lets coding agents claim, renew, and propose tasks. A thin layer over `magentos-client` with the agent's own token: every rule stays in the API.
 - `magentos-shell`: the web shell's server (opt-in, see `docs/SHELL.md`): each console WebSocket gets `bash` in a terminal with the CLI, under the caller's token, only when `GET /v1/me` lists `io.magentos.shell.use`. A front end like the MCP adapter: it holds no credentials and every rule stays in the API.
 

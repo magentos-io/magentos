@@ -92,9 +92,7 @@ export function AttemptPanel({ task }: { task: string }) {
           ))}
         </ul>
       )}
-      {output.epoch > 0 && offers(TASK_MESSAGE) && (
-        <MessageBox task={task} epoch={output.epoch} />
-      )}
+      {output.epoch > 0 && offers(TASK_MESSAGE) && <MessageBox task={task} epoch={output.epoch} />}
       {releasing && detail.data && (
         <ReleaseLeaseDialog task={detail.data} open onOpenChange={setReleasing} />
       )}

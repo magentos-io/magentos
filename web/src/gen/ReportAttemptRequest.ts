@@ -18,4 +18,8 @@ activity: ActivityReport,
 /**
  * Output since the last report, oldest first.
  */
-lines: Array<OutputLine>, };
+lines: Array<OutputLine>, 
+/**
+ * Messages the runner passed to the model.
+ */
+delivered?: Array<string>, };

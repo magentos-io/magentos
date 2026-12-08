@@ -20,8 +20,11 @@ pub fn runners(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Th
             let (task, phase, tokens, last) = match app.live.attempt_of(agent.id) {
                 Some(attempt) => (
                     format::short(&attempt.task_id.0.to_string()).to_owned(),
-                    format!("{:?}", attempt.phase).to_lowercase(),
-                    format!("{} / {}", attempt.input_tokens, attempt.output_tokens),
+                    format!("{:?}", attempt.activity.phase).to_lowercase(),
+                    format!(
+                        "{} / {}",
+                        attempt.activity.input_tokens, attempt.activity.output_tokens
+                    ),
                     attempt
                         .last_output_at
                         .map_or_else(|| "—".to_owned(), |at| format::ago(app.now, at)),

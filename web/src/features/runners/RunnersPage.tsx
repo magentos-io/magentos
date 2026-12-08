@@ -71,7 +71,10 @@ export function RunnersPage() {
             </div>
             {attempts === null && <Empty>Connecting…</Empty>}
             {attempts?.map((attempt) => (
-              <div key={`${attempt.task_id}:${attempt.lease_epoch}`} className={cn(ROW, "min-h-10")}>
+              <div
+                key={`${attempt.task_id}:${attempt.lease_epoch}`}
+                className={cn(ROW, "min-h-10")}
+              >
                 <span className="truncate">{agentName(attempt.agent_id)}</span>
                 <Link
                   to="/runners"

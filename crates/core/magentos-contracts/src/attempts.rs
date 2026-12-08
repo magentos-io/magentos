@@ -20,6 +20,13 @@ pub const MAX_ATTEMPT_OUTPUT_BYTES: i64 = 10 * 1024 * 1024;
 /// Most lines one page of output holds.
 pub const MAX_OUTPUT_PAGE: u32 = 1000;
 
+/// Server-sent event carrying an [`AttemptOutputPage`].
+pub const ATTEMPT_OUTPUT_EVENT: &str = "io.magentos.attempt.output.v1";
+/// Server-sent event carrying an [`AttemptActivityList`].
+pub const ATTEMPT_ACTIVITY_EVENT: &str = "io.magentos.attempt.activity.v1";
+/// An attempt counts as live this long after its last report.
+pub const LIVE_ATTEMPT_SECONDS: u64 = 60;
+
 /// What an attempt is busy with.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,11 +189,56 @@ pub struct AttemptActivity {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AttemptOutputPage {
+    /// The attempt the lines belong to; 0 when the task has had none.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
     /// Lines in order.
     pub lines: Vec<OutputLine>,
     /// Ask for lines after this number to continue.
     #[cfg_attr(test, ts(type = "number"))]
     pub next: i64,
+}
+
+/// Which output of a task to read.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptOutputQuery {
+    /// The attempt's lease epoch; the latest attempt when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub epoch: Option<i64>,
+    /// Only lines after this number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub after: Option<i64>,
+    /// Most lines in a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// The live attempts the caller may see.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptActivityList {
+    /// Most recently reported first.
+    pub attempts: Vec<AttemptActivity>,
+}
+
+/// Verifies a query: no negative number, and a page of a sensible size.
+pub fn validate_attempt_output_query(query: &AttemptOutputQuery) -> Result<(), ValidationError> {
+    let negative = |value: Option<i64>| value.is_some_and(|value| value < 0);
+    if negative(query.epoch)
+        || negative(query.after)
+        || query
+            .limit
+            .is_some_and(|limit| limit == 0 || limit > MAX_OUTPUT_PAGE)
+    {
+        return Err(ValidationError::InvalidAttemptReport(
+            "epoch and after are not negative, and limit is 1 to 1000",
+        ));
+    }
+    Ok(())
 }
 
 /// Verifies a report: numbers from 1 and rising, and every limit held.

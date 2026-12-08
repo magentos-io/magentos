@@ -9,6 +9,7 @@ pub(crate) mod next;
 pub(crate) mod release;
 pub(crate) mod renew;
 pub(crate) mod requeue;
+pub(crate) mod tail;
 pub(crate) mod update;
 
 use std::{
@@ -62,6 +63,8 @@ pub(crate) enum Command {
     /// Claim the best eligible task of the agent's project: highest
     /// priority, then oldest (agent token required).
     Next(next::Args),
+    /// Follow the output of a task's agent as it works.
+    Tail(tail::Args),
     /// Acquire a task lease.
     Claim(claim::Args),
     /// Extend a task lease.
@@ -89,6 +92,7 @@ impl Command {
             Self::Get(args) => get::run(client, args).await,
             Self::List(args) => list::run(client, args).await,
             Self::Next(args) => next::run(client, args).await,
+            Self::Tail(args) => tail::run(client, args).await,
             Self::Claim(args) => claim::run(client, args).await,
             Self::Renew(args) => renew::run(client, args).await,
             Self::Release(args) => release::run(client, args).await,

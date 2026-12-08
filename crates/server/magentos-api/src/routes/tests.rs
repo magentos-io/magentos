@@ -26,6 +26,7 @@ use crate::state::AppState;
 
 mod agents;
 mod analytics;
+mod attempts;
 mod browser;
 mod catalog;
 mod changes;

@@ -1,6 +1,7 @@
 //! Version 1 of the public HTTP API.
 
 mod agents;
+mod attempts;
 mod catalog;
 mod changes;
 mod connections;
@@ -225,6 +226,13 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(agents::create).get(agents::list),
         )
         .route("/agents/{agent_id}", patch(agents::update))
+        .route("/attempts", get(attempts::list))
+        .route("/attempts/stream", get(attempts::stream))
+        .route("/tasks/{task_id}/output", get(attempts::output))
+        .route(
+            "/tasks/{task_id}/output/stream",
+            get(attempts::output_stream),
+        )
         .route("/runner-hosts", get(runner_hosts::list))
         .route(
             "/runner-hosts/{host_id}",

@@ -1,9 +1,12 @@
-//! Following the change log as it is written, across dropped connections.
+//! Following a server-sent event feed across dropped connections: the change
+//! log, and the output and activity of attempts. For the latter, a
+//! [`Commit`] holds the event's JSON.
 
 use std::{collections::VecDeque, time::Duration};
 
-use magentos_contracts::{CHANGE_LOG_COMMITTED_EVENT, ChangeLogCommit, ChangeLogStreamQuery};
+use magentos_contracts::{ChangeLogCommit, ChangeLogStreamQuery};
 use reqwest::header::ACCEPT;
+use serde::Serialize;
 use url::Url;
 
 use crate::{ApiClient, error::ApiError, sse};
@@ -50,10 +53,12 @@ pub enum StreamItem {
 ///
 /// Each reconnection sends the last event ID received as `Last-Event-ID`, so
 /// no commit is missed or repeated.
-pub struct ChangeLogStream {
+pub struct ChangeLogStream<Q = ChangeLogStreamQuery> {
     client: ApiClient,
     url: Url,
-    query: ChangeLogStreamQuery,
+    query: Q,
+    /// The event reported; others are skipped.
+    event: &'static str,
     /// Last event ID received, sent back to resume.
     last_event_id: Option<String>,
     /// Whether any connection was accepted.
@@ -73,12 +78,13 @@ struct Open {
     ready: VecDeque<sse::Event>,
 }
 
-impl ChangeLogStream {
-    pub(crate) fn new(client: ApiClient, url: Url, query: ChangeLogStreamQuery) -> Self {
+impl<Q: Serialize> ChangeLogStream<Q> {
+    pub(crate) fn new(client: ApiClient, url: Url, query: Q, event: &'static str) -> Self {
         Self {
             client,
             url,
             query,
+            event,
             last_event_id: None,
             opened: false,
             open: None,
@@ -126,7 +132,7 @@ impl ChangeLogStream {
                     self.last_event_id = Some(id);
                 }
                 // The opening frame carries only the start position.
-                if event.event.as_deref() == Some(CHANGE_LOG_COMMITTED_EVENT) {
+                if event.event.as_deref() == Some(self.event) {
                     return Ok(StreamItem::Commit(Commit { data: event.data }));
                 }
                 continue;

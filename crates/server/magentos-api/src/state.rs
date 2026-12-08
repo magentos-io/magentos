@@ -11,7 +11,10 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::{auth::Authenticator, change_feed::ChangeFeed, error::ApiError, git::Mirrors};
+use crate::{
+    attempt_feed::AttemptFeed, auth::Authenticator, change_feed::ChangeFeed, error::ApiError,
+    git::Mirrors,
+};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -31,6 +34,7 @@ pub(crate) struct AppState {
     /// analytics service.
     pub(crate) analytics_url: Option<Url>,
     pub(crate) change_feed: ChangeFeed,
+    pub(crate) attempt_feed: AttemptFeed,
     /// The Git proxy's mirrors, when the proxy is enabled.
     pub(crate) git_mirrors: Option<Arc<Mirrors>>,
     /// Whether operators may open the web shell (see [`AppState::with_shell`]).
@@ -109,6 +113,7 @@ impl AppState {
     ) -> Self {
         let store = Store::with_secret_cipher(pool, secret_cipher);
         Self {
+            attempt_feed: AttemptFeed::start(store.clone(), shutdown.clone()),
             change_feed: ChangeFeed::start(store.clone(), shutdown),
             store,
             connection_providers: ConnectionProviderRegistry::with_builtin_policy(tracker_policy),

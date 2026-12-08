@@ -3,8 +3,9 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, AlertList,
-    AlertRule, AlertRuleSpec, AnalyticsName, ChangeDiffResponse, ChangeId,
+    ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse, AgentId, AgentResponse,
+    AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
+    AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
     ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
     CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
@@ -758,7 +759,38 @@ impl ApiClient {
     /// `GET /v1/logs/stream`: follows the change log from the point `query`
     /// names. Nothing is sent until the first [`ChangeLogStream::next`].
     pub fn change_log_stream(&self, query: ChangeLogStreamQuery) -> ChangeLogStream {
-        ChangeLogStream::new(self.clone(), self.route("logs/stream"), query)
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("logs/stream"),
+            query,
+            CHANGE_LOG_COMMITTED_EVENT,
+        )
+    }
+
+    /// `GET /v1/tasks/{task_id}/output/stream`: follows an attempt's output.
+    /// Each [`Commit`](crate::Commit) holds an `AttemptOutputPage`.
+    pub fn attempt_output_stream(
+        &self,
+        task_id: TaskId,
+        query: AttemptOutputQuery,
+    ) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route(&format!("tasks/{}/output/stream", task_id.0)),
+            query,
+            ATTEMPT_OUTPUT_EVENT,
+        )
+    }
+
+    /// `GET /v1/attempts/stream`: follows what live attempts are doing. Each
+    /// [`Commit`](crate::Commit) holds an `AttemptActivityList`.
+    pub fn attempt_activity_stream(&self) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("attempts/stream"),
+            AttemptOutputQuery::default(),
+            ATTEMPT_ACTIVITY_EVENT,
+        )
     }
 
     /// `GET /v1/changes`, filtered across tasks.

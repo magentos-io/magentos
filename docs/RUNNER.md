@@ -128,12 +128,20 @@ magentos run --agents-dir ~/agents/acme-app --agents 3
 ```
 
 The agents' credentials files come from `--agents-dir`, `.magentos/agents` of
-`--dir` by default; `magentos agents enroll` writes them. Remove a cache
-directory to reclaim its space while no runner is using it.
+`--dir` by default; `magentos agents enroll` writes them.
 
-Commits the runner and the harness make use the machine's Git identity: set
-`user.name` and `user.email` (`git config --global`) on a machine that has
-none.
+When it starts, the runner deletes the clones no task has used for
+`cache_retention` (30 days; `"never"` keeps them all). A clone is kept
+whatever its age if deleting it would lose work, that is when a worktree has
+uncommitted changes or a commit is on no branch of the repository, and also
+when no agent can fetch it to check. Files Git ignores, such as build outputs,
+do not keep a clone.
+
+Commits by the runner and the harness use the machine's Git identity
+(`GIT_AUTHOR_*`, `GIT_COMMITTER_*`, or the Git configuration). Where it says
+nothing, they are by the agent, as `<name>
+<<agent id>@agents.magentos.invalid>`. The identity reaches task containers
+too.
 
 ## Leases
 
@@ -208,6 +216,7 @@ worktree_dir = ".magentos/worktrees" # in each repository's cache
 poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
+cache_retention = "30d"             # delete clones unused this long, or "never"
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
 telemetry = true                    # report phases, checks, and tokens to analytics

@@ -1,6 +1,6 @@
 /**
- * Enroll an agent: a side panel of the Agents screen, what `magentos agents
- * enroll` does from the console. It reuses the project's agent of that name
+ * Enroll an agent: a side panel of the Agents screen and of the organization's
+ * home, what `magentos agents enroll` does from the console. It reuses the project's agent of that name
  * or registers one with its requirement tags, issues it a token that
  * expires, and shows the files to paste for the runner or an MCP harness.
  *

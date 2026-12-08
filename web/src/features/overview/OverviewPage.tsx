@@ -149,9 +149,13 @@ export function OverviewPage() {
 
       {workspace.projectId === null && (
         <Card className="px-3.5 py-3 text-xs text-muted-foreground">
-          No project yet. Create one with{" "}
-          <span className="font-mono">magentos projects create</span>, then register a repository
-          and tasks.
+          No project yet.{" "}
+          {workspace.readsCatalog && (
+            <>
+              <Link to="/organization">Create one from the organization</Link>, then register a
+              repository and add tasks.
+            </>
+          )}
         </Card>
       )}
 

@@ -139,10 +139,13 @@ export function organizationNeeds(
   return result;
 }
 
-/** One step of the organization's setup list. */
-/** `to` is the screen that does the step, null when no screen does. */
-export type SetupStep = { label: string; done: boolean; to: SetupLink | null };
-export type SetupLink = "/connections" | "/project" | "/agents";
+/** What finishes a step of the organization's setup list, each done in a
+ * side panel of the organization's home. */
+export type SetupAction = "connection" | "project" | "repository" | "agent" | "secret";
+
+/** One step of the organization's setup list; `action` is null when nothing
+ * is left to do from the console. */
+export type SetupStep = { label: string; done: boolean; action: SetupAction | null };
 
 export function setupSteps(facts: {
   connections: number;
@@ -152,13 +155,13 @@ export function setupSteps(facts: {
   secrets: number | null;
 }): SetupStep[] {
   return [
-    { label: "Create the organization", done: true, to: null },
-    { label: "Connect a Git host", done: facts.connections > 0, to: "/connections" },
-    { label: "Create a project", done: facts.projects > 0, to: "/project" },
-    { label: "Register a repository", done: facts.repositories > 0, to: "/connections" },
-    { label: "Enroll an agent", done: facts.agents > 0, to: "/agents" },
+    { label: "Create the organization", done: true, action: null },
+    { label: "Connect a Git host", done: facts.connections > 0, action: "connection" },
+    { label: "Create a project", done: facts.projects > 0, action: "project" },
+    { label: "Register a repository", done: facts.repositories > 0, action: "repository" },
+    { label: "Enroll an agent", done: facts.agents > 0, action: "agent" },
     ...(facts.secrets === null
       ? []
-      : [{ label: "Add secrets for checks", done: facts.secrets > 0, to: "/project" as const }]),
+      : [{ label: "Add secrets for checks", done: facts.secrets > 0, action: "secret" as const }]),
   ];
 }

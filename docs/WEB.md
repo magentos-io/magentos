@@ -95,30 +95,40 @@ connection from another origin. Who acts is the token's holder (see
 | Task | `↵` on a task | Its description and priority, with *Edit* to change them and the title; properties, the lease timeline read back from the change log (one bar per epoch, renewals as gaps, the TTL left dashed), tags, its placement (what it requires, and the agent the [planner](PLACEMENT.md) reserved it for, with the cost term by term), changes with why each one that did not land stopped (the rejection note, the failed checks, or the worker's outcome), history, the diff of the latest change, and its evidence (checks, approvals, pull request) |
 | Changes | `g c` | The review queue, oldest first, by Open, Stale, Integrated, Rejected; the selected change with its pull request, checks, approvals, and history, its diff below, and `a` to approve or `x` to reject it |
 | Change log | `g l` | Every write with its actor, transaction, and request; filters by actor kind, table, and resource; new commits arrive at the top, `Space` pauses; the selected entry shows its row before and after; export as JSONL |
-| Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
+| Task graph | `g g`, sidebar *Tasks › Graph* | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
 | Agents | `g a` | One card per agent of the organization's projects, filtered by project: what it is doing (working, silent, lease expired, awaiting review, idle, disabled), linked to the task or change, its harness and model, its tags, and how many of its tokens still work; *New token* and *Disable* on each. *Enroll agent* (also in the palette and the organization's *Create*) opens a panel that reuses or registers an agent with its `requires.*` tags, issues a token that expires, and shows the files to paste, the token once: `.magentos/agents/<name>.env` and a starting `.magentos.toml` for `magentos run`, or `.env` and `.mcp.json` for a harness on MCP; below, the runner hosts its agents run on, with their capacity, busy slots, what they accept, and the project's placement strategy; operator token only |
 | Code | `g r` | A repository's directories and files, read from its Git host at one commit: pick a repository, name a branch or a commit, click through the tree, read a file with numbered lines. A change's detail links to the code at its result; operator token only |
 | Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub* authorizes at GitHub and returns to the console; each GitHub connection lists the repositories it reaches and registers one in a click; operator token only |
-| Organization | `g h` | The organization's home: what needs someone across its projects (stuck or silent leases, changes to approve, failed or blocked tasks, changes in review), each card opening the first project concerned; its projects with their repositories, open tasks, agents working, and lease cap; how far its setup went; the latest commits of the stream; *New project* (on the Projects card and in *Create*) opens a dialog that creates a project in the organization; *Create* also leads to the setup wizard or to the screens that create a repository, a connection, an agent, or a secret |
+| Organization | `g h` | The organization's home: what needs someone across its projects (stuck or silent leases, changes to approve, failed or blocked tasks, changes in review), each card opening the first project concerned; its projects with their repositories, open tasks, agents working, and lease cap; how far its setup went; the latest commits of the stream. Each unfinished step of the setup list, *New project* on the Projects card, and the entries of *Create* open a side panel over the screen: connect GitHub, create a project and register the repositories its connection reaches with their approvals and merge method (the same form as the wizard's project step), register more in a project, enroll an agent, or add the organization's secrets. *Create* also leads to the setup wizard and to a new task |
 | Setup | palette, *New organization…* | A wizard from nothing to a working agent: create an organization; connect GitHub on its behalf (the browser goes to GitHub and the callback returns to the wizard, which keeps its progress in the tab), or go on without a connection; create a project, register repositories the connection reaches, and set their approvals and merge method; enroll an agent and copy its `.env` and `.mcp.json`. Each step names its CLI command, and a retry creates nothing twice; operator token or an administrator |
 | Members & groups | `g m` | The organization's group tree and the people of the selected group, with *Include nested groups* to add those of the groups under it, or *Everyone* for every person the deployment knows; each row shows the account's status (invited, active, disabled) and the groups that hold the person. *Invite people* invites a pasted list of addresses and adds each to a group, waiting the few seconds the control plane's copy of a new account takes; *New group*, *Rename*, *Move…*, and *Delete* shape the tree, *Add people* and *Remove* change memberships, and *Disable account* stops a person's sign-ins for good. Each write names its CLI command; reading needs a person's or the operator's token, writing an administrator's |
-| Project settings | `g p` | The project's name and lease cap; its repositories' approvals, merge method, and connection; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its tags; and, in the danger zone, moving it to another organization after a preview of what it detaches, and deleting it after a list of what goes. Each write asks first and names its CLI command; operator token only |
+| Project settings | `g p`, sidebar *Project › Settings* | The project's name and lease cap; its repositories' approvals, merge method, and connection, with *Register repositories* opening the same side panel as the organization's home; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its tags; and, in the danger zone, moving it to another organization after a preview of what it detaches, and deleting it after a list of what goes. Each write asks first and names its CLI command; operator token only |
 | Secrets | `g k` | The organization's secrets, which every project it owns passes to its agents, added, replaced, and deleted without ever showing a value; the signed-in user's own when they own projects; and each project's own secrets, with those that override an organization secret of the same name and a link to its settings. Each write asks first and names its CLI command; an administrator's (`io.magentos.secret.manage`) |
 | Dead letters | `g d` | The deliveries the worker gave up on, newest first, by destination: the event, the task or change it concerns (linked), its attempts, and its last error; *Retry* sends one back with a fresh set of attempts after a confirmation that names the CLI command. The outbox is not in the change log, so the list is read again every minute, on focus, and with *Refresh*; the sidebar shows how many there are; an administrator's (`io.magentos.delivery.manage`) |
 | Shell | `g x` | A terminal running `bash` with the `magentos` command line, signed in with your token, in a container; only where the deployment builds and turns it on ([SHELL.md](SHELL.md)); operator token only |
-| Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
+| Account & token | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
 
-`Ctrl K` opens the command palette (pages, tasks, changes, sign out), `Ctrl B`
+`Ctrl K` opens the command palette (the sidebar's pages, tasks, changes, sign out), `Ctrl B`
 folds the sidebar, `j` and `k` move in lists, `↵` opens, `r` releases the
 selected lease, and on Changes `a` approves and `x` rejects the selected
 change. Filters, tabs, periods, and selections are in the URL, so a
 link shows what its sender saw.
 
-The sidebar groups the screens into Work (the project shown), Organization,
-and Audit. Its switcher picks the organization; the header then offers that
-organization's projects, and *All projects* offers every project the token
-reads, whoever owns it. An operator with several projects picks one in the
-header; both choices are remembered in the browser.
+The sidebar groups the screens by scope, under the organization switcher:
+
+- **Project**: the project picker (the organization's projects, or every
+  project the token reads with *All projects*), then Overview, Tasks (its
+  sub-menu holds the Graph), Changes, Code, and Settings (its sub-menu leads
+  to Repositories, Secrets, Tags, and the Danger zone).
+- **Organization**: its Overview (the home), Members & groups, Agents with
+  what each is doing, Git connections, and Secrets.
+- **Operations**: the Change log, Dead letters, and the Shell.
+
+Each section folds from its title, and a sub-menu opens with its page or
+from the chevron on hover; the folding, the organization, and the project
+are remembered in the browser. A caller sees only what its token may open,
+and a section with nothing in it is left out. The palette lists the same
+pages, named by section (*Project · Settings · Secrets*).
 
 ## Connecting GitHub and reading code
 
@@ -126,10 +136,12 @@ header; both choices are remembered in the browser.
 client, then sends the browser to GitHub. GitHub returns to
 `<console origin>/oauth/callback`, a page that hands the one-time `state` and
 `code` to the API; the API exchanges them for a token and keeps it encrypted.
-No token reaches the page. Both Connections and the
-setup wizard have the organization own the connection, so each of its projects
-can use it; the callback returns to the wizard when it started there, and to
-Connections otherwise.
+No token reaches the page. Connections, the
+setup wizard, and the side panels of the organization's home and of Project
+settings have the organization own the connection, so each of its projects can
+use it. The callback returns to the wizard when it started there,
+else to the screen that started (Organization, Project settings, or
+Connections), which the tab remembers in `sessionStorage`.
 
 This needs the web OAuth App described in
 [Connections](CONNECTIONS.md#web-console): its callback must be exactly

@@ -11,11 +11,10 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Check, Minus, Plug, Plus } from "lucide-react";
+import { Check, Plug } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, describeError, request } from "@/api/client";
-import { newIdempotencyKey } from "@/api/idempotency";
+import { api, describeError } from "@/api/client";
 import {
   keys,
   scopes,
@@ -27,15 +26,21 @@ import {
 } from "@/api/queries";
 import { getStoredSetup, setStoredSetup } from "@/api/session";
 import { issueKey, Snippet } from "@/components/operations/AgentToken";
+import { useConnectGithub } from "@/components/operations/ConnectGithub";
 import { CommandLine } from "@/components/operations/OperationDialog";
+import {
+  DEFAULT_POLICY,
+  isRegistered,
+  type MergePolicy,
+  MergePolicyFields,
+  RepositoryPicker,
+  registerRepositories,
+} from "@/components/operations/RepositoryPicker";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { isWebUrl, remoteKey, remoteOf } from "@/domain/code";
 import { envFile, mcpConfig, TOKEN_LIFETIMES } from "@/domain/enroll";
-import { MAX_REQUIRED_APPROVALS, MERGE_METHODS, type MergeMethod } from "@/domain/project-settings";
 import {
-  approvalHint,
   NO_PROGRESS,
   nameProblem,
   parseProgress,
@@ -49,33 +54,15 @@ import type { AgentResponse } from "@/gen/AgentResponse";
 import type { AgentTokenResponse } from "@/gen/AgentTokenResponse";
 import type { ConnectionResponse } from "@/gen/ConnectionResponse";
 import type { OrganizationResponse } from "@/gen/OrganizationResponse";
-import { CATALOG_CREATE, REPOSITORY_UPDATE } from "@/gen/ops";
+import { CATALOG_CREATE } from "@/gen/ops";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
-import type { RepositoryResponse } from "@/gen/RepositoryResponse";
-import type { StartOAuthConnectionRequest } from "@/gen/StartOAuthConnectionRequest";
-import type { StartOAuthConnectionResponse } from "@/gen/StartOAuthConnectionResponse";
-import type { TrackerContainer } from "@/gen/TrackerContainer";
+import { type KeyFor, useIntentKeys } from "@/hooks/use-intent-keys";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE, CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 const AGENT_CREATE = "io.magentos.agent.create";
 const TOKEN_ISSUE = "io.magentos.agent.token.issue";
-
-/** One key per intent, kept while the page is open. */
-function useIntentKeys() {
-  const [store] = useState(() => new Map<string, string>());
-  return (operation: string, intent: string) => {
-    const id = `${operation}\u0000${intent}`;
-    let key = store.get(id);
-    if (!key) {
-      key = newIdempotencyKey(operation);
-      store.set(id, key);
-    }
-    return key;
-  };
-}
-type KeyFor = ReturnType<typeof useIntentKeys>;
 
 type Lifetime = (typeof TOKEN_LIFETIMES)[number];
 type Enrolled = { agent: AgentResponse; token: AgentTokenResponse };
@@ -120,8 +107,7 @@ export function SetupPage() {
   const [connectionName, setConnectionName] = useState("github");
   const [projectName, setProjectName] = useState("");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [approvals, setApprovals] = useState(1);
-  const [merge, setMerge] = useState<MergeMethod>("squash");
+  const [policy, setPolicy] = useState<MergePolicy>(DEFAULT_POLICY);
   const [agentName, setAgentName] = useState("claude-runner-1");
   const [lifetime, setLifetime] = useState<Lifetime>(TOKEN_LIFETIMES[1]);
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
@@ -295,10 +281,8 @@ export function SetupPage() {
                 onName={setProjectName}
                 picked={picked}
                 onPicked={setPicked}
-                approvals={approvals}
-                onApprovals={setApprovals}
-                merge={merge}
-                onMerge={setMerge}
+                policy={policy}
+                onPolicy={setPolicy}
                 keyFor={keyFor}
                 command={command}
                 onProject={(created) => {
@@ -582,29 +566,7 @@ function ConnectionStep({
   onNext: (skipped: boolean) => void;
 }) {
   const trimmed = name.trim();
-  const authorize = useMutation({
-    mutationFn: () => {
-      const body: StartOAuthConnectionRequest = {
-        owner: { owner_type: "organization", owner_id: organization.id },
-        provider: "github",
-        name: trimmed,
-        provider_config: {},
-        client: "web",
-      };
-      return request<StartOAuthConnectionResponse>("POST", "/v1/connections/oauth/authorize", {
-        body,
-      });
-    },
-    onSuccess: ({ authorization_url }) => {
-      // The API names where to go; never follow anything but a web address.
-      if (!isWebUrl(authorization_url)) {
-        toast.error("The API returned an address the console will not open.");
-        return;
-      }
-      onLeave();
-      window.location.assign(authorization_url);
-    },
-  });
+  const authorize = useConnectGithub(organization.id, onLeave);
   return (
     <>
       <StepHeading eyebrow="Git connection" title="Connect where your code lives">
@@ -637,7 +599,7 @@ function ConnectionStep({
               size="lg"
               variant="primary"
               disabled={!trimmed || authorize.isPending || authorize.isSuccess}
-              onClick={() => authorize.mutate()}
+              onClick={() => authorize.mutate(trimmed)}
             >
               <Plug className="size-4" aria-hidden />
               {authorize.isSuccess ? "Opening GitHub…" : "Authorize on GitHub"}
@@ -672,10 +634,8 @@ function ProjectStep({
   onName,
   picked,
   onPicked,
-  approvals,
-  onApprovals,
-  merge,
-  onMerge,
+  policy,
+  onPolicy,
   keyFor,
   command,
   onProject,
@@ -689,10 +649,8 @@ function ProjectStep({
   onName: (name: string) => void;
   picked: ReadonlySet<string>;
   onPicked: (picked: ReadonlySet<string>) => void;
-  approvals: number;
-  onApprovals: (approvals: number) => void;
-  merge: MergeMethod;
-  onMerge: (merge: MergeMethod) => void;
+  policy: MergePolicy;
+  onPolicy: (policy: MergePolicy) => void;
   keyFor: KeyFor;
   command: string | null;
   onProject: (project: ProjectResponse) => void;
@@ -700,17 +658,12 @@ function ProjectStep({
   onNext: (project: ProjectResponse) => void;
 }) {
   const found = useDiscoveredRepositories(connection?.id ?? "", connection !== null);
-  const registered = useRepositories(project?.id ?? null);
-  const [filter, setFilter] = useState("");
+  const registered = useRepositories(project?.id ?? null).data?.repositories ?? [];
   const items = found.data?.pages.flatMap((page) => page.items) ?? [];
-  const known = new Set(
-    (registered.data?.repositories ?? []).map((repository) => remoteKey(repository.git_remote_url)),
-  );
-  const isRegistered = (item: TrackerContainer) => known.has(remoteKey(remoteOf(item.url) ?? ""));
 
   const trimmed = name.trim();
   const problem = project ? null : nameProblem(name, "project");
-  const chosen = items.filter((item) => picked.has(item.target) && !isRegistered(item));
+  const chosen = items.filter((item) => picked.has(item.target) && !isRegistered(item, registered));
 
   const create = useMutation({
     mutationFn: async () => {
@@ -723,26 +676,13 @@ function ProjectStep({
         ));
       // Kept before the repositories, so a retry reuses the project.
       if (!project) onProject(owned);
-      for (const item of chosen) {
-        const repository = await api.post<RepositoryResponse>(
-          "/v1/repositories",
-          {
-            project_id: owned.id,
-            name: item.name,
-            git_remote_url: remoteOf(item.url),
-            default_ref: item.default_ref,
-            connection_id: connection?.id,
-          },
-          keyFor(CATALOG_CREATE.id, `repository:${owned.id}:${item.target}`),
-        );
-        if (repository.required_approvals !== approvals || repository.merge_method !== merge) {
-          await api.patch<RepositoryResponse>(
-            `/v1/repositories/${repository.id}`,
-            { required_approvals: approvals, merge_method: merge },
-            keyFor(REPOSITORY_UPDATE.id, `${repository.id}:${approvals}:${merge}`),
-          );
-        }
-      }
+      await registerRepositories({
+        projectId: owned.id,
+        items: chosen,
+        connection,
+        policy,
+        keyFor,
+      });
       return owned;
     },
     onSuccess: (owned) => {
@@ -754,14 +694,6 @@ function ProjectStep({
       onNext(owned);
     },
   });
-
-  const shown = items.filter((item) => item.target.toLowerCase().includes(filter.toLowerCase()));
-  const toggle = (target: string) => {
-    const next = new Set(picked);
-    if (next.has(target)) next.delete(target);
-    else next.add(target);
-    onPicked(next);
-  };
 
   return (
     <>
@@ -791,142 +723,23 @@ function ProjectStep({
           <span className="text-xs font-medium text-soft">
             {connection ? `Repositories ${connection.name} reaches` : "Repositories"}
           </span>
-          {!connection ? (
-            <p className="m-0 text-[13px] leading-5 text-soft">
-              No connection: register repositories later, from Connections.
-            </p>
+          {connection ? (
+            <RepositoryPicker
+              id="setup-repo-filter"
+              connection={connection}
+              registered={registered}
+              picked={picked}
+              onPicked={onPicked}
+              disabled={create.isPending}
+            />
           ) : (
-            <div className="overflow-hidden rounded-lg border border-border">
-              <div className="border-b border-border bg-panel px-3 py-2">
-                <label htmlFor="setup-repo-filter" className="sr-only">
-                  Filter repositories
-                </label>
-                <Input
-                  id="setup-repo-filter"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  placeholder={`Filter ${items.length} repositories…`}
-                  className="h-8 text-[13px]"
-                />
-              </div>
-              {found.isPending ? (
-                <Empty>Asking GitHub what this account can reach…</Empty>
-              ) : found.isError ? (
-                <Empty>
-                  <span role="alert">{describeError(found.error)}</span>
-                </Empty>
-              ) : shown.length === 0 ? (
-                <Empty>
-                  {items.length === 0 ? "This account reaches no repository." : "None matches."}
-                </Empty>
-              ) : (
-                <ul className="m-0 max-h-[320px] list-none overflow-auto p-0">
-                  {shown.map((item) => {
-                    const done = isRegistered(item);
-                    const on = done || picked.has(item.target);
-                    const usable = remoteOf(item.url) !== null;
-                    return (
-                      <li key={item.target} className="border-b border-row last:border-b-0">
-                        <label
-                          className={cn(
-                            "flex min-h-11 w-full cursor-pointer items-center gap-3 px-3.5 py-2 text-foreground has-disabled:cursor-default",
-                            on && "bg-surface-2",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={on}
-                            disabled={done || !usable || create.isPending}
-                            onChange={() => toggle(item.target)}
-                            className="size-4 flex-none accent-primary"
-                          />
-                          <span className="flex-1 font-mono text-[13px]">{item.target}</span>
-                          <span className="text-xs text-faint">
-                            {done ? "registered" : (item.default_ref ?? "")}
-                          </span>
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {found.hasNextPage && (
-                <div className="border-t border-border px-3.5 py-2">
-                  <Button
-                    size="sm"
-                    disabled={found.isFetchingNextPage}
-                    onClick={() => void found.fetchNextPage()}
-                  >
-                    {found.isFetchingNextPage ? "Loading…" : "Load more"}
-                  </Button>
-                </div>
-              )}
-            </div>
+            <p className="m-0 text-[13px] leading-5 text-soft">
+              No connection: register repositories later, from Project settings.
+            </p>
           )}
         </div>
 
-        {connection && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-              <legend className="mb-1.5 p-0 text-xs font-medium text-soft">
-                Approvals before merge
-              </legend>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="icon"
-                  className="size-9"
-                  aria-label="Fewer approvals"
-                  disabled={approvals === 0}
-                  onClick={() => onApprovals(approvals - 1)}
-                >
-                  <Minus className="size-4" aria-hidden />
-                </Button>
-                <span className="min-w-8 text-center font-mono text-base" aria-live="polite">
-                  {approvals}
-                </span>
-                <Button
-                  size="icon"
-                  className="size-9"
-                  aria-label="More approvals"
-                  disabled={approvals === MAX_REQUIRED_APPROVALS}
-                  onClick={() => onApprovals(approvals + 1)}
-                >
-                  <Plus className="size-4" aria-hidden />
-                </Button>
-              </div>
-              <span
-                className={cn(
-                  "text-xs leading-[18px]",
-                  approvals === 0 ? "text-status-stale" : "text-faint",
-                )}
-              >
-                {approvalHint(approvals)}
-              </span>
-            </fieldset>
-            <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-              <legend className="mb-1.5 p-0 text-xs font-medium text-soft">Merge method</legend>
-              <div className="inline-flex self-start rounded-lg border border-border bg-surface p-[3px]">
-                {MERGE_METHODS.map((method) => (
-                  <button
-                    key={method}
-                    type="button"
-                    aria-pressed={merge === method}
-                    onClick={() => onMerge(method)}
-                    className={cn(
-                      "h-8 cursor-pointer rounded-md border-0 bg-transparent px-3 font-[inherit] text-[13px] font-medium text-soft",
-                      merge === method && "bg-surface-2 text-foreground",
-                    )}
-                  >
-                    {method}
-                  </button>
-                ))}
-              </div>
-              <span className="text-xs leading-[18px] text-faint">
-                Applies to the repositories picked here; each can change it in Project settings.
-              </span>
-            </fieldset>
-          </div>
-        )}
+        {connection && <MergePolicyFields policy={policy} onPolicy={onPolicy} />}
       </div>
       <StepFooter command={command} error={create.error} onBack={onBack}>
         <Button

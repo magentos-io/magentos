@@ -1,13 +1,18 @@
 /**
  * The settings of the project the console shows: every write the CLI can make
- * on a project has a form here, and each form names its CLI command.
+ * on a project has a form here, and each form names its CLI command. The
+ * sidebar's Settings sub-menu leads to each section.
  */
 import { Link } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
+import { useState } from "react";
 import { useOrganizations } from "@/api/queries";
+import { ProjectForm } from "@/components/operations/ProjectForm";
 import { TagEditor } from "@/components/operations/TagEditor";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SidePanel } from "@/components/ui/dialog";
 import { Empty } from "@/components/ui/empty";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
@@ -15,14 +20,6 @@ import { DangerZone } from "./DangerZone";
 import { GeneralSection } from "./GeneralSection";
 import { RepositoriesSection } from "./RepositoriesSection";
 import { SecretsSection } from "./SecretsSection";
-
-const ANCHORS = [
-  { id: "general", label: "General" },
-  { id: "repositories", label: "Repositories" },
-  { id: "secrets", label: "Secrets" },
-  { id: "tags", label: "Tags" },
-  { id: "danger", label: "Danger zone" },
-] as const;
 
 export function ProjectSettingsPage() {
   const { project, can } = useWorkspace();
@@ -36,13 +33,7 @@ export function ProjectSettingsPage() {
       </div>
     );
   }
-  if (!project) {
-    return (
-      <div className="px-[22px] py-6">
-        <Empty>No project yet. Create one with magentos projects create.</Empty>
-      </div>
-    );
-  }
+  if (!project) return <NoProject />;
 
   const ownerName =
     project.owner?.owner_type === "organization"
@@ -70,25 +61,6 @@ export function ProjectSettingsPage() {
       </header>
 
       <div className="flex flex-wrap items-start gap-8 px-[22px] pt-6 pb-16">
-        <nav
-          aria-label="Settings sections"
-          className="flex flex-[0_1_160px] flex-col gap-0.5 md:sticky md:top-4"
-        >
-          {ANCHORS.map((anchor) => (
-            <a
-              key={anchor.id}
-              href={`#${anchor.id}`}
-              className={
-                anchor.id === "danger"
-                  ? "rounded-md px-2.5 py-1.5 text-[13px] text-destructive no-underline hover:bg-surface-2"
-                  : "rounded-md px-2.5 py-1.5 text-[13px] text-soft no-underline hover:bg-surface-2 hover:text-foreground"
-              }
-            >
-              {anchor.label}
-            </a>
-          ))}
-        </nav>
-
         <div className="flex min-w-0 max-w-[900px] flex-[999_1_560px] flex-col gap-9">
           <GeneralSection
             key={`${project.id}:${project.name}:${project.max_lease_seconds}`}
@@ -113,6 +85,47 @@ export function ProjectSettingsPage() {
           <DangerZone key={project.id} project={project} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** No project to show: create one here, or the organization first. */
+function NoProject() {
+  const { organization, setProject } = useWorkspace();
+  const [creating, setCreating] = useState(false);
+  return (
+    <div className="flex flex-col items-center gap-3 px-[22px] py-10">
+      <Empty className="py-0">
+        {organization
+          ? `${organization.name} has no project yet.`
+          : "No organization yet: a project belongs to one."}
+      </Empty>
+      {organization ? (
+        <>
+          <Button size="lg" variant="primary" onClick={() => setCreating(true)}>
+            <Plus className="size-3.5" aria-hidden /> New project
+          </Button>
+          <SidePanel
+            open={creating}
+            onOpenChange={setCreating}
+            title={`New project in ${organization.name}`}
+          >
+            <ProjectForm
+              organization={organization}
+              project={null}
+              returnTo="/project"
+              onDone={(created) => {
+                setProject(created.id);
+                setCreating(false);
+              }}
+            />
+          </SidePanel>
+        </>
+      ) : (
+        <Button asChild size="lg" variant="primary">
+          <Link to="/setup">Set up an organization</Link>
+        </Button>
+      )}
     </div>
   );
 }

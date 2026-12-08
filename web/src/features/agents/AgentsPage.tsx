@@ -13,6 +13,7 @@ import {
   useTagsOf,
 } from "@/api/queries";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
+import { EnrollAgentPanel } from "@/components/operations/EnrollAgentPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
@@ -40,7 +41,6 @@ import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { EnrollAgentPanel } from "./EnrollAgentPanel";
 
 type Row = {
   agent: AgentResponse;

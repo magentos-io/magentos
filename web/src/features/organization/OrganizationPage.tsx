@@ -24,6 +24,7 @@ import {
   NEED_CARDS,
   type NeedCard,
   organizationNeeds,
+  type SetupAction,
   setupSteps,
   summarizeProject,
 } from "@/domain/organizations";
@@ -32,7 +33,7 @@ import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE, CATALOG_MANAGE, LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { NewProjectDialog } from "./NewProjectDialog";
+import { OrganizationPanels } from "./OrganizationPanels";
 
 const NEED_TONE: Record<NeedCard, string> = {
   lease: "bg-status-stale",
@@ -41,51 +42,50 @@ const NEED_TONE: Record<NeedCard, string> = {
   review: "bg-status-validating",
 };
 
-type CreateTarget = "/connections" | "/agents" | "/secrets" | "/setup" | "/tasks";
-
-/** What "Create" offers: only what a screen of the console does today. */
+/** What "Create" offers: a side panel of this screen, or the screen that
+ * creates it when that is a page of its own. */
 const CREATE: {
   label: string;
   sub: string;
-  to: CreateTarget;
-  hash?: string;
+  target: SetupAction | "/setup" | "/tasks";
   capability: string;
 }[] = [
   {
-    label: "Organization",
-    sub: "Set up with a connection, a project, an agent",
-    to: "/setup",
+    label: "Project",
+    sub: "In this organization, with its repositories",
+    target: "project",
     capability: CATALOG_MANAGE,
-  },
-  {
-    label: "Task",
-    sub: "From an issue, in the current project",
-    to: "/tasks",
-    capability: TASK_CREATE.capability,
   },
   {
     label: "Repository",
     sub: "Register one a connection reaches",
-    to: "/connections",
+    target: "repository",
     capability: CATALOG_MANAGE,
   },
   {
     label: "Git connection",
     sub: "GitHub through OAuth",
-    to: "/connections",
+    target: "connection",
     capability: CATALOG_MANAGE,
   },
-  {
-    label: "Agent",
-    sub: "Enroll and mint a token",
-    to: "/agents",
-    capability: AGENT_MANAGE,
-  },
+  { label: "Agent", sub: "Enroll and mint a token", target: "agent", capability: AGENT_MANAGE },
   {
     label: "Secret",
     sub: "Shared by the organization's projects",
-    to: "/secrets",
+    target: "secret",
     capability: SECRET_SET.capability,
+  },
+  {
+    label: "Task",
+    sub: "From an issue, in the current project",
+    target: "/tasks",
+    capability: TASK_CREATE.capability,
+  },
+  {
+    label: "Organization",
+    sub: "Set up with a connection, a project, an agent",
+    target: "/setup",
+    capability: CATALOG_MANAGE,
   },
 ];
 
@@ -93,8 +93,12 @@ export function OrganizationPage() {
   const workspace = useWorkspace();
   const { organization, projects, setProject, can } = workspace;
   const navigate = useNavigate();
-  const [creatingProject, setCreatingProject] = useState(false);
+  const [panel, setPanel] = useState<SetupAction | null>(null);
   const canCreateProject = organization !== null && can(CATALOG_MANAGE);
+  /** Whether this screen can open `action`'s panel for the operator. */
+  const opens = (action: SetupAction) =>
+    organization !== null &&
+    can(CREATE.find((item) => item.target === action)?.capability ?? CATALOG_MANAGE);
   const now = useNow(5000);
   const waiting = useWaiting(now);
   const ids = projects.map((project) => project.id);
@@ -160,14 +164,14 @@ export function OrganizationPage() {
             <div className="mt-0.5 font-mono text-[11px] text-faint">{organization.mrn}</div>
           )}
         </div>
-        <CreateMenu onNewProject={canCreateProject ? () => setCreatingProject(true) : null} />
+        <CreateMenu onOpen={(action) => opens(action) && setPanel(action)} />
       </header>
       {organization && (
-        <NewProjectDialog
+        <OrganizationPanels
           organization={organization}
-          open={creatingProject}
-          onOpenChange={setCreatingProject}
-          onCreated={(created) => setProject(created.id)}
+          panel={panel}
+          onPanel={setPanel}
+          agentsOf={(id) => data.agents[ids.indexOf(id)]?.data?.agents ?? []}
         />
       )}
 
@@ -212,7 +216,7 @@ export function OrganizationPage() {
               {canCreateProject && (
                 <>
                   <span className="flex-1" />
-                  <Button size="sm" onClick={() => setCreatingProject(true)}>
+                  <Button size="sm" onClick={() => setPanel("project")}>
                     <Plus className="size-3.5" aria-hidden /> New project
                   </Button>
                 </>
@@ -225,7 +229,7 @@ export function OrganizationPage() {
                   <button
                     type="button"
                     className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-link underline-offset-2 hover:underline"
-                    onClick={() => setCreatingProject(true)}
+                    onClick={() => setPanel("project")}
                   >
                     Create the first
                   </button>
@@ -350,14 +354,18 @@ export function OrganizationPage() {
                         )}
                       />
                       <span className="sr-only">{step.done ? "Done:" : "To do:"}</span>
-                      {step.done || step.to === null ? (
+                      {step.done || step.action === null || !opens(step.action) ? (
                         <span className={step.done ? "text-faint line-through" : "text-foreground"}>
                           {step.label}
                         </span>
                       ) : (
-                        <Link to={step.to} className="text-foreground">
+                        <button
+                          type="button"
+                          onClick={() => step.action && setPanel(step.action)}
+                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-foreground underline-offset-2 hover:underline"
+                        >
                           {step.label}
-                        </Link>
+                        </button>
                       )}
                     </li>
                   ))}
@@ -372,11 +380,14 @@ export function OrganizationPage() {
   );
 }
 
-function CreateMenu({ onNewProject }: { onNewProject: (() => void) | null }) {
-  const { can } = useWorkspace();
+function CreateMenu({ onOpen }: { onOpen: (action: SetupAction) => void }) {
+  const { can, organization } = useWorkspace();
   const navigate = useNavigate();
-  const items = CREATE.filter((item) => can(item.capability));
-  if (items.length === 0 && !onNewProject) return null;
+  // A panel needs the organization it creates in.
+  const items = CREATE.filter(
+    (item) => can(item.capability) && (item.target.startsWith("/") || organization !== null),
+  );
+  if (items.length === 0) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -387,25 +398,15 @@ function CreateMenu({ onNewProject }: { onNewProject: (() => void) | null }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[280px]">
-        {onNewProject && (
-          <DropdownMenuItem onSelect={onNewProject}>
-            <span className="flex flex-col">
-              <span>Project</span>
-              <span className="text-[11px] text-muted-foreground">
-                In this organization, for repositories and agents
-              </span>
-            </span>
-          </DropdownMenuItem>
-        )}
         {items.map((item) => (
           <DropdownMenuItem
             key={item.label}
             onSelect={() =>
-              void (item.to === "/tasks"
-                ? navigate({ to: "/tasks", search: { new: true } })
-                : item.to === "/agents"
-                  ? navigate({ to: "/agents", search: { enroll: true } })
-                  : navigate({ to: item.to, hash: item.hash }))
+              item.target === "/tasks"
+                ? void navigate({ to: "/tasks", search: { new: true } })
+                : item.target === "/setup"
+                  ? void navigate({ to: "/setup" })
+                  : onOpen(item.target)
             }
           >
             <span className="flex flex-col">

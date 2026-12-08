@@ -3,6 +3,7 @@ import {
   approvalHint,
   NO_PROGRESS,
   nameProblem,
+  oauthReturn,
   parseProgress,
   returnsToSetup,
   SETUP_DONE,
@@ -138,5 +139,19 @@ describe("approvalHint", () => {
     expect(approvalHint(0)).toMatch(/no person reads them/);
     expect(approvalHint(1)).toBe("1 approval before the worker merges.");
     expect(approvalHint(2)).toBe("2 approvals before the worker merges.");
+  });
+});
+
+describe("oauthReturn", () => {
+  const waiting = JSON.stringify({ step: 1, organizationId: "o1", awaitingGithub: true });
+  it("returns to the wizard while it waits, whoever else started", () => {
+    expect(oauthReturn(waiting, "/organization")).toBe("/setup");
+  });
+
+  it("returns to the screen that started, and only to a known one", () => {
+    expect(oauthReturn(null, "/organization")).toBe("/organization");
+    expect(oauthReturn(null, "/project")).toBe("/project");
+    expect(oauthReturn(null, "https://evil.example")).toBe("/connections");
+    expect(oauthReturn(null, null)).toBe("/connections");
   });
 });

@@ -10,9 +10,11 @@ import { toast } from "sonner";
 import { api, describeError } from "@/api/client";
 import { scopes, useConnections, useRepositories } from "@/api/queries";
 import { ConfirmUpdate, type FieldUpdate } from "@/components/operations/ConfirmUpdate";
+import { ProjectForm } from "@/components/operations/ProjectForm";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SidePanel } from "@/components/ui/dialog";
 import { Empty } from "@/components/ui/empty";
 import { Select } from "@/components/ui/input";
 import { APPROVAL_CHOICES, eligibleConnections, MERGE_METHODS } from "@/domain/project-settings";
@@ -33,13 +35,20 @@ type Pending = {
 const DETACHED = "";
 
 export function RepositoriesSection({ project }: { project: ProjectResponse }) {
-  const { can, offers } = useWorkspace();
+  const { can, offers, organizations } = useWorkspace();
   const queryClient = useQueryClient();
   const repositories = useRepositories(project.id);
   const manages = can(CATALOG_MANAGE);
   const connections = useConnections(manages);
   const editable = offers(REPOSITORY_UPDATE);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [registering, setRegistering] = useState(false);
+  // Repositories are picked from the owning organization's connections; a
+  // project a user owns registers them from Connections.
+  const owner =
+    project.owner?.owner_type === "organization"
+      ? (organizations.find(({ id }) => id === project.owner?.owner_id) ?? null)
+      : null;
 
   const all = connections.data?.connections ?? [];
   const eligible = eligibleConnections(all, project);
@@ -98,11 +107,16 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
       title="Repositories"
       description="The worker merges a change once it has the approvals its repository asks for, with the repository's merge method. A new policy applies to the next decision, changes already open included."
       action={
-        manages && (
+        manages &&
+        (owner ? (
+          <Button size="lg" onClick={() => setRegistering(true)}>
+            Register repositories
+          </Button>
+        ) : (
           <Button asChild size="lg">
             <Link to="/connections">Register repository</Link>
           </Button>
-        )
+        ))
       }
     >
       <Card>
@@ -228,6 +242,20 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
         }}
         onCancel={() => setPending(null)}
       />
+      {owner && (
+        <SidePanel
+          open={registering}
+          onOpenChange={setRegistering}
+          title={`Register repositories in ${project.name}`}
+        >
+          <ProjectForm
+            organization={owner}
+            project={project}
+            returnTo="/project"
+            onDone={() => setRegistering(false)}
+          />
+        </SidePanel>
+      )}
     </Section>
   );
 }

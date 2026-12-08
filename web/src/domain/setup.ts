@@ -69,6 +69,18 @@ export function parseProgress(text: string | null): SetupProgress {
 /** Whether the OAuth callback should return to the wizard. */
 export const returnsToSetup = (stored: string | null) => parseProgress(stored).awaitingGithub;
 
+/** The screens that start a GitHub connection and get the browser back. */
+export const OAUTH_RETURNS = ["/connections", "/organization", "/project"] as const;
+export type OAuthReturn = (typeof OAUTH_RETURNS)[number];
+
+/** Where the OAuth callback goes once the connection exists: the wizard while
+ * it waits, else the screen that started it, else Connections. Only a screen
+ * of `OAUTH_RETURNS`, whatever the tab's storage holds. */
+export function oauthReturn(setup: string | null, started: string | null): "/setup" | OAuthReturn {
+  if (returnsToSetup(setup)) return "/setup";
+  return OAUTH_RETURNS.find((path) => path === started) ?? "/connections";
+}
+
 /** Longest organization or project name the console sends; the API stores
  * names as text, and a longer one is a mistake rather than a name. */
 export const LONGEST_NAME = 200;

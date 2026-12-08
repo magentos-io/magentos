@@ -4,7 +4,7 @@
  * when they own projects; and, per project, the secrets that override them.
  * A project's own secrets are edited on its settings page.
  */
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useProjectSecrets, useSecrets } from "@/api/queries";
 import { ExposureBadge, SecretEditor } from "@/components/operations/SecretEditor";
 import { Section } from "@/components/Section";
@@ -13,10 +13,11 @@ import { Card } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
 import { overriddenNames } from "@/domain/project-settings";
 import { SECRET_SET } from "@/gen/ops";
+import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 export function SecretsPage() {
-  const { me, organization, organizations, setOrganization, projects, allProjects, offers } =
+  const { me, organization, organizations, setOrganization, projects, allProjects, offers, can } =
     useWorkspace();
   const manages = offers(SECRET_SET);
 
@@ -32,9 +33,14 @@ export function SecretsPage() {
       <div className="flex flex-col items-center gap-3 px-[22px] py-10">
         <Empty className="py-0">
           {organizations.length === 0
-            ? "No organization yet: organization secrets belong to one. Create it with magentos organizations create."
+            ? "No organization yet: organization secrets belong to one."
             : "Organization secrets belong to one organization. Pick the one to show."}
         </Empty>
+        {organizations.length === 0 && can(CATALOG_MANAGE) && (
+          <Button asChild size="lg" variant="primary">
+            <Link to="/setup">Set up an organization</Link>
+          </Button>
+        )}
         <div className="flex flex-wrap justify-center gap-2">
           {organizations.map((candidate) => (
             <Button key={candidate.id} size="lg" onClick={() => setOrganization(candidate.id)}>

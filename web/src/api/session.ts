@@ -101,3 +101,15 @@ export function getStoredSetup(): string | null {
 export function setStoredSetup(progress: string | null) {
   write(session, SETUP_KEY, progress);
 }
+
+const OAUTH_RETURN_KEY = "magentos.oauth-return";
+
+/** The screen that sent the browser to GitHub, kept for this tab until the
+ * OAuth callback returns to it (see `oauthReturn` in `domain/setup.ts`). */
+export function getOAuthReturn(): string | null {
+  return read(session, OAUTH_RETURN_KEY);
+}
+
+export function setOAuthReturn(path: string | null) {
+  write(session, OAUTH_RETURN_KEY, path);
+}

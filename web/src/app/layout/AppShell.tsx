@@ -31,6 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const hash = useRouterState({ select: (state) => state.location.hash });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -83,9 +84,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
         <Logo />
         <span className="font-semibold">Magentos</span>
-        <ProjectPicker />
-        {repositoryName && (
-          <span className="hidden text-xs text-muted-foreground sm:inline">/ {repositoryName}</span>
+        {workspace.project && (
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            / {workspace.project.name}
+          </span>
         )}
         <button
           type="button"
@@ -116,6 +118,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sidebar
           collapsed={collapsed}
           pathname={pathname}
+          hash={hash}
+          repositoryName={repositoryName}
           taskCount={tasks.data?.tasks.length}
           openChanges={openChanges}
           tasks={tasks.data?.tasks ?? []}
@@ -129,31 +133,5 @@ export function AppShell({ children }: { children: ReactNode }) {
         changes={changes.data?.changes ?? []}
       />
     </div>
-  );
-}
-
-function ProjectPicker() {
-  const { projects, projectId, setProject, readsCatalog, project } = useWorkspace();
-  if (!readsCatalog) {
-    return <span className="text-xs text-muted-foreground">agent project</span>;
-  }
-  if (projects.length <= 1) {
-    return <span className="text-xs text-muted-foreground">{project?.name ?? "no project"}</span>;
-  }
-  return (
-    <label className="text-xs text-muted-foreground">
-      <span className="sr-only">Project</span>
-      <select
-        value={projectId ?? ""}
-        onChange={(event) => setProject(event.target.value)}
-        className="h-7 cursor-pointer rounded-md border border-border-strong bg-surface px-1.5 font-[inherit] text-xs text-soft"
-      >
-        {projects.map((candidate) => (
-          <option key={candidate.id} value={candidate.id}>
-            {candidate.name}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }

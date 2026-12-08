@@ -4,31 +4,28 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { signOut } from "@/api/sign-in";
 import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
+import { navigation, pages as navPages } from "@/domain/navigation";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import { TASK_CREATE } from "@/gen/ops";
 import type { TaskListItem } from "@/gen/TaskListItem";
-import { AGENT_MANAGE, CATALOG_MANAGE, SHELL_USE } from "@/workspace/capabilities";
+import { AGENT_MANAGE, CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { useNavAccess } from "./use-nav-access";
 
-const PAGES = [
-  { to: "/", label: "Overview", keys: "G O" },
-  { to: "/tasks", label: "Tasks", keys: "G T" },
-  { to: "/changes", label: "Changes", keys: "G C" },
-  { to: "/graph", label: "Task graph", keys: "G G" },
-  { to: "/agents", label: "Agents", keys: "G A" },
-  { to: "/code", label: "Code", keys: "G R" },
-  { to: "/connections", label: "Connections", keys: "G N" },
-  { to: "/organization", label: "Organization", keys: "G H" },
-  { to: "/members", label: "Members & groups", keys: "G M" },
-  { to: "/project", label: "Project settings", keys: "G P" },
-  { to: "/secrets", label: "Secrets", keys: "G K" },
-  { to: "/log", label: "Change log", keys: "G L" },
-  { to: "/dead-letters", label: "Dead letters", keys: "G D" },
-  { to: "/settings", label: "Settings", keys: "G S" },
-] as const;
-const SHELL_PAGE = { to: "/shell", label: "Shell", keys: "G X" } as const;
-const SETUP_PAGE = { to: "/setup", label: "Set up an organization", keys: "" } as const;
+/** Pages outside the sidebar's sections. */
+const ACCOUNT_PAGE = {
+  id: "account",
+  to: "/settings",
+  label: "Account & token",
+  keys: "G S",
+} as const;
+const SETUP_PAGE = {
+  id: "setup",
+  to: "/setup",
+  label: "Set up an organization",
+  keys: "",
+} as const;
 
 const item =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-soft data-[selected=true]:bg-surface-2 data-[selected=true]:text-foreground";
@@ -49,9 +46,10 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const { can, offers, projectId } = useWorkspace();
+  // The sidebar's pages, so both offer the same ones to the same caller.
   const pages = [
-    ...PAGES,
-    ...(can(SHELL_USE) ? [SHELL_PAGE] : []),
+    ...navPages(navigation(useNavAccess())),
+    ACCOUNT_PAGE,
     ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : []),
   ];
   const go = (action: () => void) => {
@@ -78,10 +76,18 @@ export function CommandPalette({
               <Command.Group heading="Go to" className={group}>
                 {pages.map((page) => (
                   <Command.Item
-                    key={page.to}
+                    key={page.id}
                     value={`page ${page.label}`}
                     className={item}
-                    onSelect={() => go(() => void navigate({ to: page.to }))}
+                    onSelect={() =>
+                      go(
+                        () =>
+                          void navigate({
+                            to: page.to,
+                            hash: "hash" in page ? page.hash : undefined,
+                          }),
+                      )
+                    }
                   >
                     {page.label}
                     <span className="ml-auto font-mono text-[11px] text-faint">{page.keys}</span>

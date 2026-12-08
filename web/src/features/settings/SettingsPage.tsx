@@ -22,7 +22,7 @@ export function SettingsPage() {
 
   return (
     <div className="flex max-w-[1100px] flex-col gap-4 px-[22px] pt-[18px] pb-8">
-      <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Settings</h1>
+      <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Account &amp; token</h1>
 
       <Card aria-label="Session">
         <CardHeader>

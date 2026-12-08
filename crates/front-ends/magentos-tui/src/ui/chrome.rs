@@ -666,6 +666,9 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agent"),
             Span::raw(app.agent_name(*agent_id)),
         ])],
+        Operation::SendMessage { body, .. } => {
+            vec![Line::from(vec![label("message"), Span::raw(body.clone())])]
+        }
         Operation::RequeueTask {
             task_id,
             extra_attempts,

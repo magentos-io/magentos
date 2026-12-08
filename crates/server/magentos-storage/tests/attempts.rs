@@ -10,8 +10,8 @@ use std::time::Duration;
 use chrono::Utc;
 use common::{agent, project, store, task, user};
 use magentos_contracts::{
-    ActivityReport, ClaimTaskRequest, LivePhase, MAX_OUTPUT_LINE_BYTES, OutputLine, OutputSource,
-    ReleaseTaskRequest, ReportAttemptRequest,
+    ActivityReport, ClaimTaskRequest, LivePhase, MAX_OUTPUT_LINE_BYTES, MessageState, OutputLine,
+    OutputSource, ReleaseTaskRequest, ReportAttemptRequest, SendMessageRequest,
 };
 use magentos_storage::StorageError;
 use sqlx::PgPool;
@@ -36,6 +36,7 @@ fn report(epoch: i64, lines: impl IntoIterator<Item = (i64, String)>) -> ReportA
                 at: Utc::now(),
             })
             .collect(),
+        delivered: Vec::new(),
     }
 }
 
@@ -170,4 +171,57 @@ async fn output_is_limited_owned_and_pruned(pool: PgPool) {
             .unwrap()
             .is_empty()
     );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_message_waits_for_the_runner_and_is_delivered_once(pool: PgPool) {
+    let store = store(&pool).await;
+    let project = project(&store, "app").await;
+    let holder = agent(&store, project, "holder").await;
+    let task = task(&store, project, "one").await;
+    let lease = store
+        .claim_task(task, holder, ClaimTaskRequest::default(), "claim")
+        .await
+        .unwrap();
+    let message = |epoch| SendMessageRequest {
+        lease_epoch: epoch,
+        body: "use the other branch".to_owned(),
+    };
+
+    assert!(matches!(
+        store
+            .send_attempt_message(task, message(lease.lease_epoch + 1), None, "stale")
+            .await,
+        Err(StorageError::StaleLeaseEpoch)
+    ));
+    let sent = store
+        .send_attempt_message(task, message(lease.lease_epoch), None, "send")
+        .await
+        .unwrap();
+    let replay = store
+        .send_attempt_message(task, message(lease.lease_epoch), None, "send")
+        .await
+        .unwrap();
+    assert_eq!(replay, sent);
+    assert_eq!(sent.state, MessageState::Queued);
+    let signals = store.agent_signals(holder).await.unwrap();
+    assert_eq!(signals.messages.len(), 1);
+    assert_eq!(signals.held.len(), 1);
+
+    let mut delivery = report(lease.lease_epoch, []);
+    delivery.delivered = vec![sent.id];
+    store.report_attempt(holder, task, &delivery).await.unwrap();
+    store.report_attempt(holder, task, &delivery).await.unwrap();
+
+    assert!(
+        store
+            .agent_signals(holder)
+            .await
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    let listed = store.list_attempt_messages(task).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, MessageState::Delivered);
 }

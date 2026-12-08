@@ -15,9 +15,9 @@ use magentos_contracts::{
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateTaskRequest, GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
     OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest,
-    ResourceKind, ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SetSecretRequest,
-    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, capability,
+    ResourceKind, ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
+    SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -133,6 +133,15 @@ pub const RESUME_AGENT: Spec = Spec {
     capability: capability::ATTEMPT_STEER,
     danger: Danger::Safe,
     intervention: false,
+};
+
+/// Tells the agent working on a task something.
+pub const SEND_MESSAGE: Spec = Spec {
+    id: "io.magentos.task.message",
+    title: "Send message",
+    capability: capability::ATTEMPT_STEER,
+    danger: Danger::Safe,
+    intervention: true,
 };
 
 /// Approves a change: the worker merges it once its checks pass and the
@@ -253,7 +262,7 @@ pub const DELETE_RESOURCE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 23] = [
+pub const CATALOG: [&Spec; 24] = [
     &CREATE_TASK,
     &EDIT_TASK,
     &ADD_DEPENDENCY,
@@ -267,6 +276,7 @@ pub const CATALOG: [&Spec; 23] = [
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
+    &SEND_MESSAGE,
     &APPROVE_CHANGE,
     &REJECT_CHANGE,
     &REQUEUE_TASK,
@@ -323,6 +333,12 @@ pub enum Operation {
     CommandAgent {
         agent_id: AgentId,
         command: AgentCommand,
+    },
+    /// Tell the agent working on an attempt something.
+    SendMessage {
+        task_id: TaskId,
+        lease_epoch: i64,
+        body: String,
     },
     /// Approve a change, with an optional note for the record.
     ApproveChange {
@@ -494,6 +510,7 @@ impl Operation {
             Self::SetSecret { .. } => &SET_SECRET,
             Self::DeleteSecret { .. } => &DELETE_SECRET,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
+            Self::SendMessage { .. } => &SEND_MESSAGE,
             Self::CommandAgent {
                 command: AgentCommand::Drain,
                 ..
@@ -538,6 +555,14 @@ impl Operation {
             Self::DisableAgent { agent_id } => {
                 Some(format!("magentos agents disable --agent-id {}", agent_id.0))
             }
+            Self::SendMessage {
+                task_id,
+                lease_epoch,
+                ..
+            } => Some(format!(
+                "magentos tasks send --task-id {} --epoch {lease_epoch} --message '…'",
+                task_id.0
+            )),
             Self::CommandAgent { agent_id, command } => Some(format!(
                 "magentos agents {} --agent-id {}",
                 verb(*command),
@@ -769,6 +794,17 @@ impl Operation {
             }
             Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
+            Self::SendMessage {
+                task_id,
+                lease_epoch,
+                body,
+            } => {
+                let request = SendMessageRequest {
+                    lease_epoch: *lease_epoch,
+                    body: body.clone(),
+                };
+                json(api.send_message(*task_id, &request, key).await)
+            }
             Self::CommandAgent { agent_id, command } => {
                 let request = AgentCommandRequest { command: *command };
                 json(api.command_agent(*agent_id, &request, key).await)
@@ -1073,6 +1109,9 @@ impl fmt::Display for Operation {
             ),
             Self::DisableAgent { agent_id } => {
                 write!(formatter, "disable agent {} and its tokens", agent_id.0)
+            }
+            Self::SendMessage { task_id, .. } => {
+                write!(formatter, "message the agent on task {}", task_id.0)
             }
             Self::CommandAgent { agent_id, command } => {
                 write!(formatter, "{} agent {}", verb(*command), agent_id.0)

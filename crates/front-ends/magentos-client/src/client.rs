@@ -5,18 +5,19 @@ use std::{sync::Arc, time::Duration};
 use magentos_contracts::{
     AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse,
     AgentCommandRequest, AgentDrain, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse,
-    AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptOutputQuery,
-    CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
-    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest,
-    ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse, DefineMetricRequest,
-    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
-    GroupResponse, InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptMessage, AttemptMessageList,
+    AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
+    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
+    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
+    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
+    EstimateQuery, Freshness, GroupId, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -28,12 +29,13 @@ use magentos_contracts::{
     ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
     RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
     ResourceTreeResponse, ReviewChangeRequest, RunnerHostAvailability, RunnerHostId,
-    RunnerHostList, RunnerHostResponse, SecretName, SecretResponse, SecretScope, SetSecretRequest,
-    SetTagRequest, SimulatePlacementRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
-    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    RunnerHostList, RunnerHostResponse, SecretName, SecretResponse, SecretScope,
+    SendMessageRequest, SetSecretRequest, SetTagRequest, SimulatePlacementRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
+    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -1018,6 +1020,33 @@ impl ApiClient {
             .http
             .post(self.route(&format!("agents/{}/disable", agent_id.0)));
         self.keyed(request, key).await
+    }
+
+    /// `POST /v1/tasks/{task_id}/messages`.
+    pub async fn send_message(
+        &self,
+        task_id: TaskId,
+        request: &SendMessageRequest,
+        key: &str,
+    ) -> Result<AttemptMessage, ApiError> {
+        self.mutate(&format!("tasks/{}/messages", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/tasks/{task_id}/messages`.
+    pub async fn attempt_messages(&self, task_id: TaskId) -> Result<AttemptMessageList, ApiError> {
+        let url = self.route(&format!("tasks/{}/messages", task_id.0));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/output`.
+    pub async fn attempt_output(
+        &self,
+        task_id: TaskId,
+        query: &AttemptOutputQuery,
+    ) -> Result<AttemptOutputPage, ApiError> {
+        let url = self.route(&format!("tasks/{}/output", task_id.0));
+        self.send(self.http.get(url).query(query)).await
     }
 
     /// `POST /v1/agents/{agent_id}/commands`: drains or resumes an agent.

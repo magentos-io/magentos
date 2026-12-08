@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ProjectId, TaskId, ValidationError};
+use crate::{AgentId, ProjectId, TaskId, UserId, ValidationError};
 
 /// Longest output line, in bytes.
 pub const MAX_OUTPUT_LINE_BYTES: usize = 8 * 1024;
@@ -137,6 +137,78 @@ pub struct ActivityReport {
     pub output_tokens: u64,
 }
 
+/// Longest message, in characters.
+pub const MAX_MESSAGE_LENGTH: usize = 4000;
+
+/// `POST /v1/tasks/{task_id}/messages`: something to tell the agent working
+/// on the attempt. It reaches the model as text and grants nothing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SendMessageRequest {
+    /// The attempt's lease epoch, so a message cannot reach a later agent.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// The message.
+    pub body: String,
+}
+
+/// Where a message stands.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum MessageState {
+    /// Waiting for the runner.
+    Queued,
+    /// The runner passed it to the model.
+    Delivered,
+    /// The attempt ended first.
+    Undelivered,
+}
+
+/// A message sent to an attempt.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptMessage {
+    /// Its identifier.
+    pub id: uuid::Uuid,
+    /// The task.
+    pub task_id: TaskId,
+    /// The attempt's lease epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// Who sent it; absent for the operator token.
+    pub author_id: Option<UserId>,
+    /// The message.
+    pub body: String,
+    /// When it was sent.
+    pub created_at: DateTime<Utc>,
+    /// Where it stands.
+    pub state: MessageState,
+}
+
+/// `GET /v1/tasks/{task_id}/messages`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptMessageList {
+    /// Oldest first.
+    pub messages: Vec<AttemptMessage>,
+}
+
+/// Verifies a message: not blank, not too long, and no NUL.
+pub fn validate_send_message(request: &SendMessageRequest) -> Result<(), ValidationError> {
+    if request.body.trim().is_empty()
+        || request.body.chars().count() > MAX_MESSAGE_LENGTH
+        || request.body.contains('\0')
+        || request.lease_epoch <= 0
+    {
+        return Err(ValidationError::InvalidAttemptReport(
+            "a message is 1 to 4000 characters, for a lease epoch above zero",
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /v1/tasks/{task_id}/reports`: sent by the holder of the lease. It
 /// takes no idempotency key: lines are stored once per number.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -151,6 +223,9 @@ pub struct ReportAttemptRequest {
     /// Output since the last report, oldest first.
     #[serde(default)]
     pub lines: Vec<OutputLine>,
+    /// Messages the runner passed to the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered: Vec<uuid::Uuid>,
 }
 
 /// The answer to a report.
@@ -298,6 +373,7 @@ mod tests {
                     at: DateTime::<Utc>::UNIX_EPOCH,
                 })
                 .collect(),
+            delivered: Vec::new(),
         }
     }
 

@@ -1151,6 +1151,19 @@ The command takes an `Idempotency-Key`. The operator and administrators may
 command any agent, a user those of projects they own
 (`io.magentos.attempt.steer`).
 
+## Messages to an attempt
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /v1/tasks/{task_id}/messages` | `{"lease_epoch": 3, "body": "…"}` | 201 with the message |
+| `GET /v1/tasks/{task_id}/messages` | | `{"messages": [...]}`, the latest 100, oldest first |
+
+Whoever may watch the attempt may send (an `Idempotency-Key` is required);
+agents may not. `lease_epoch` must name the task's live lease, so a message
+cannot reach a later agent (`STALE_LEASE`). A body holds 1 to 4000
+characters; put no credential in it, since it is stored and shown. `state` is
+`queued`, `delivered`, or `undelivered` when the attempt ended first.
+
 ## Task dependencies
 
 A task may wait on other tasks of its project: agents cannot claim it until

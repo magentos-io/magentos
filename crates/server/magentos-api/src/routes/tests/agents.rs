@@ -99,6 +99,8 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, "/v1/agents/me/signals".to_owned()),
         (Method::POST, format!("/v1/agents/{id}/commands")),
         (Method::GET, "/v1/agent-drains".to_owned()),
+        (Method::GET, format!("/v1/tasks/{id}/messages")),
+        (Method::POST, format!("/v1/tasks/{id}/messages")),
         (Method::GET, format!("/v1/logs/task/{id}")),
     ]
     .into()

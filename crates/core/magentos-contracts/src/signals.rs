@@ -20,6 +20,19 @@ pub struct HeldLease {
     pub lease_epoch: i64,
 }
 
+/// A message waiting for the agent's runner.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PendingMessage {
+    /// Its identifier, sent back in a report once delivered.
+    pub id: uuid::Uuid,
+    /// The task.
+    pub task_id: TaskId,
+    /// The attempt's lease epoch.
+    pub lease_epoch: i64,
+    /// The message.
+    pub body: String,
+}
+
 /// `GET /v1/agents/me/signals`.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AgentSignals {
@@ -30,6 +43,9 @@ pub struct AgentSignals {
     pub ready_revision: Option<String>,
     /// Whether the agent is asked to claim no new task.
     pub draining: bool,
+    /// Messages not yet delivered, for the leases held.
+    #[serde(default)]
+    pub messages: Vec<PendingMessage>,
 }
 
 /// What an agent can be asked to do.

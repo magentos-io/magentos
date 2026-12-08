@@ -2289,9 +2289,9 @@ impl App {
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
             | Operation::DeleteSecret { .. } => None,
-            Operation::RequeueTask { task_id, .. } | Operation::EditTask { task_id, .. } => {
-                Some(*task_id)
-            }
+            Operation::RequeueTask { task_id, .. }
+            | Operation::EditTask { task_id, .. }
+            | Operation::SendMessage { task_id, .. } => Some(*task_id),
             Operation::RetryDeadLetter { .. } | Operation::CreateTask { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {

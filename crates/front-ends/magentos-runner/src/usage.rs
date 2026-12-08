@@ -116,9 +116,12 @@ impl Tally {
                 self.round.1 = self.round.1.saturating_add(output);
                 true
             }
-            // The round's own total replaces what was counted along it.
+            // The turn's own total replaces what was counted along it.
             Some("result") => {
-                self.round = count(&value["usage"]);
+                let (input, output) = count(&value["usage"]);
+                self.done.0 = self.done.0.saturating_add(input);
+                self.done.1 = self.done.1.saturating_add(output);
+                self.round = (0, 0);
                 true
             }
             _ => false,

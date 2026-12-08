@@ -23,8 +23,9 @@ use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
     AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
-    NextTaskRequest, NextTaskResponse, OutputSource, ProposeChangeRequest, Quantity,
-    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
+    Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId,
+    task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,7 @@ use crate::{
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     live::Live,
+    messages::{Mailbox, with_messages},
     process::Process,
     prompt,
     retry::retry,
@@ -81,6 +83,8 @@ pub enum Shutdown {
     Abort,
 }
 
+/// Most rounds started only to deliver messages.
+const MAX_REPLY_ROUNDS: u32 = 5;
 /// Shortest configured value taken for a credential in live output: shorter
 /// ones are flags and levels, whose replacement would mangle the output.
 const MIN_CREDENTIAL_LENGTH: usize = 12;
@@ -795,7 +799,24 @@ impl Session {
         let task_id = task.id.0.to_string();
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
-        for round in 0..=config.prompt.fix_rounds {
+        let mut mailbox = Mailbox::new(
+            keeper.signals.clone(),
+            HeldLease {
+                task_id: task.id,
+                lease_epoch: task.epoch,
+            },
+        );
+        let live = self.shared.live_of(&self.credentials.name);
+        let delivered = |message: &PendingMessage| {
+            self.emit(SessionEvent::Message {
+                body: message.body.clone(),
+            });
+            if let Some(live) = &live {
+                live.delivered(message.id);
+            }
+        };
+        let (mut round, mut fixes, mut replies) = (0, 0, 0);
+        loop {
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
             let rendered = match prompt::render(&checkout.template, &values) {
@@ -804,6 +825,8 @@ impl Session {
             };
             let failure_block = values.get("check_failure").map_or("", String::as_str);
             let text = prompt::with_failure(rendered, &checkout.template, failure_block);
+            let mail = mailbox.take();
+            let text = with_messages(text, &mail);
             let prompt_file = task.run_dir.join("prompt.md");
             if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
                 return Finish::release(format!("cannot write the prompt: {error}"));
@@ -851,13 +874,25 @@ impl Session {
                     };
                 }
             };
+            mail.iter().for_each(delivered);
+            round += 1;
             let output = process.lines();
             let watch = Watch {
                 worktree: Some(worktree),
                 output: Some(output),
                 busy: false,
             };
-            let waited = keeper.guard(process.wait(), watch).await;
+            let conversation = process.take_input();
+            let waiting = async {
+                match conversation {
+                    Some((input, turns)) => tokio::select! {
+                        status = process.wait() => status,
+                        () = mailbox.converse(input, turns, delivered) => unreachable!(),
+                    },
+                    None => process.wait().await,
+                }
+            };
+            let waited = keeper.guard(waiting, watch).await;
             if waited.is_err() {
                 process.terminate(GRACE).await;
             }
@@ -882,13 +917,18 @@ impl Session {
                     fast_crash: started.elapsed() < FAST_CRASH,
                 };
             }
+            // A message the harness did not read gets a round of its own.
+            let reply = mailbox.has_mail() && replies < MAX_REPLY_ROUNDS;
             if checks.is_empty() {
+                if reply {
+                    replies += 1;
+                    continue;
+                }
                 return Finish::Propose;
             }
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
-            let live = self.shared.live_of(&self.credentials.name);
             let checked = keeper
                 .guard(
                     async {
@@ -927,6 +967,11 @@ impl Session {
                 self.emit(SessionEvent::ChecksPassed {
                     count: outcomes.len(),
                 });
+                if mailbox.has_mail() && replies < MAX_REPLY_ROUNDS {
+                    replies += 1;
+                    failure = None;
+                    continue;
+                }
                 return Finish::Propose;
             };
             self.emit(SessionEvent::CheckFailed {
@@ -934,6 +979,10 @@ impl Session {
             });
             failed_check.clone_from(&failed.name);
             failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
+            if fixes == config.prompt.fix_rounds {
+                break;
+            }
+            fixes += 1;
         }
         Finish::release(format!("the check {failed_check} still fails"))
     }

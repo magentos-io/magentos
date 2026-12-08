@@ -104,6 +104,10 @@ pub async fn git_as(
     if let Some(credential) = credential {
         credential.apply(&mut command);
     }
+    run(command, dir, args).await
+}
+
+async fn run(mut command: Command, dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let output = command
         .arg("-C")
         .arg(dir)
@@ -121,6 +125,83 @@ pub async fn git_as(
         message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     })
 }
+
+/// Who the commits of a task are by: what the machine's Git configuration
+/// says, or the agent when it says nothing, as on a fresh runner machine or in
+/// a task's container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Identity {
+    variables: [(&'static str, String); 4],
+}
+
+impl Identity {
+    /// The identity of commits in the repository at `dir`, falling back to
+    /// `name` and `email`.
+    pub async fn resolve(dir: &Path, name: &str, email: &str) -> Self {
+        let mut configured = std::collections::HashMap::new();
+        for key in [
+            "user.name",
+            "user.email",
+            "author.name",
+            "author.email",
+            "committer.name",
+            "committer.email",
+        ] {
+            if let Ok(value) = git(dir, &["config", "--get", key]).await {
+                configured.insert(key, value.trim().to_owned());
+            }
+        }
+        Self::choose(
+            |variable| std::env::var(variable).ok(),
+            |key| configured.get(key).cloned(),
+            name,
+            email,
+        )
+    }
+
+    /// Each variable as Git would choose it: the environment, then the
+    /// configuration of the role, then `user.*`, and the fallback last.
+    fn choose(
+        environment: impl Fn(&str) -> Option<String>,
+        configured: impl Fn(&str) -> Option<String>,
+        name: &str,
+        email: &str,
+    ) -> Self {
+        let pick = |variable: &str, role: &str, user: &str, fallback: &str| {
+            let given = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+            given(environment(variable))
+                .or_else(|| given(configured(role)))
+                .or_else(|| given(configured(user)))
+                .unwrap_or_else(|| fallback.to_owned())
+        };
+        let variable = |variable: &'static str, role: &str, user: &str, fallback: &str| {
+            (variable, pick(variable, role, user, fallback))
+        };
+        Self {
+            variables: [
+                variable("GIT_AUTHOR_NAME", "author.name", "user.name", name),
+                variable("GIT_AUTHOR_EMAIL", "author.email", "user.email", email),
+                variable("GIT_COMMITTER_NAME", "committer.name", "user.name", name),
+                variable(
+                    "GIT_COMMITTER_EMAIL",
+                    "committer.email",
+                    "user.email",
+                    email,
+                ),
+            ],
+        }
+    }
+
+    /// The variables that make Git commit as this identity.
+    pub fn variables(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.variables
+            .iter()
+            .map(|(variable, value)| (*variable, value.as_str()))
+    }
+}
+
+/// File of a cache holding when a task last used it.
+const LAST_USED_FILE: &str = "magentos-last-used";
 
 /// A bare repository of the cache. It has no remote of its own: every fetch
 /// and push goes to the URL of the credential it presents.
@@ -151,6 +232,7 @@ impl GitRepo {
             tokio::fs::create_dir_all(&self.root).await?;
             git(&self.root, &["init", "--quiet", "--bare"]).await?;
         }
+        self.touch().await?;
         git_as(
             &self.root,
             &["fetch", "--quiet", credential.proxy_url(), "HEAD"],
@@ -161,6 +243,73 @@ impl GitRepo {
             .await?
             .trim()
             .to_owned())
+    }
+
+    /// Notes that the repository is in use now.
+    async fn touch(&self) -> Result<(), GitError> {
+        tokio::fs::write(
+            self.root.join(LAST_USED_FILE),
+            chrono::Utc::now().to_rfc3339(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// How long ago a task last used the repository. One that does not say,
+    /// cloned by an earlier runner, counts from now.
+    pub async fn idle_for(&self) -> Result<std::time::Duration, GitError> {
+        let noted = tokio::fs::read_to_string(self.root.join(LAST_USED_FILE))
+            .await
+            .ok()
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text.trim()).ok());
+        let Some(at) = noted else {
+            self.touch().await?;
+            return Ok(std::time::Duration::ZERO);
+        };
+        Ok((chrono::Utc::now() - at.to_utc())
+            .to_std()
+            .unwrap_or_default())
+    }
+
+    /// Whether deleting the repository would lose work: a worktree with
+    /// uncommitted changes, or a commit no branch of the remote has.
+    pub async fn holds_unpushed_work(&self, credential: &GitCredential) -> Result<bool, GitError> {
+        let _guard = self.lock.lock().await;
+        git_as(
+            &self.root,
+            &[
+                "fetch",
+                "--quiet",
+                "--prune",
+                credential.proxy_url(),
+                "+refs/heads/*:refs/remotes/magentos/*",
+            ],
+            Some(credential),
+        )
+        .await?;
+        let listed = git(&self.root, &["worktree", "list", "--porcelain"]).await?;
+        let mut heads = Vec::new();
+        for entry in listed.split("\n\n") {
+            let field = |name: &str| entry.lines().find_map(|line| line.strip_prefix(name));
+            let (Some(path), Some(head)) = (field("worktree "), field("HEAD ")) else {
+                // The bare repository itself.
+                continue;
+            };
+            let path = Path::new(path);
+            if path.exists()
+                && !git(path, &["status", "--porcelain"])
+                    .await?
+                    .trim()
+                    .is_empty()
+            {
+                return Ok(true);
+            }
+            heads.push(head.to_owned());
+        }
+        let mut args = vec!["rev-list", "--count", "--all"];
+        args.extend(heads.iter().map(String::as_str));
+        args.extend(["--not", "--remotes=magentos"]);
+        Ok(git(&self.root, &args).await?.trim() != "0")
     }
 
     /// Whether the repository holds commit `sha`.
@@ -336,14 +485,21 @@ impl Worktree {
     /// repository's commit hooks do not run: they depend on what is installed
     /// on the host (a virtualenv, a Windows path, a shell), so the runner's own
     /// commits rely on the `[[checks]]` it runs itself instead.
-    pub async fn commit_all(&self, message: &str, hooks: bool) -> Result<(), GitError> {
+    pub async fn commit_all(
+        &self,
+        message: &str,
+        hooks: bool,
+        identity: &Identity,
+    ) -> Result<(), GitError> {
         git(&self.path, &["add", "--all"]).await?;
         let mut args = vec!["commit", "--quiet"];
         if !hooks {
             args.push("--no-verify");
         }
         args.extend(["--message", message]);
-        git(&self.path, &args).await?;
+        let mut command = Command::new("git");
+        command.envs(identity.variables());
+        run(command, &self.path, &args).await?;
         Ok(())
     }
 
@@ -460,9 +616,47 @@ mod tests {
         };
         std::fs::write(work.join("a.txt"), "a").unwrap();
 
-        assert!(worktree.commit_all("with hooks", true).await.is_err());
-        worktree.commit_all("without hooks", false).await.unwrap();
+        let identity = Identity::resolve(&work, "agent", "agent@example.com").await;
+        assert!(
+            worktree
+                .commit_all("with hooks", true, &identity)
+                .await
+                .is_err()
+        );
+        worktree
+            .commit_all("without hooks", false, &identity)
+            .await
+            .unwrap();
         assert_eq!(run(&work, &["log", "-1", "--format=%s"]), "without hooks");
         let _ = std::fs::remove_dir_all(work);
+    }
+
+    #[test]
+    fn a_machine_without_a_git_identity_commits_as_the_agent() {
+        let none = |_: &str| None;
+        let bare = Identity::choose(none, none, "claude-1", "a@agents.magentos.invalid");
+        assert_eq!(
+            bare.variables().map(|(_, value)| value).collect::<Vec<_>>(),
+            [
+                "claude-1",
+                "a@agents.magentos.invalid",
+                "claude-1",
+                "a@agents.magentos.invalid"
+            ]
+        );
+
+        let configured = |key: &str| match key {
+            "user.name" => Some("Dev".to_owned()),
+            "user.email" => Some("dev@example.com".to_owned()),
+            "committer.name" => Some("Bot".to_owned()),
+            _ => None,
+        };
+        let environment =
+            |variable: &str| (variable == "GIT_AUTHOR_NAME").then(|| "Env".to_owned());
+        let kept = Identity::choose(environment, configured, "claude-1", "a@x.invalid");
+        assert_eq!(
+            kept.variables().map(|(_, value)| value).collect::<Vec<_>>(),
+            ["Env", "dev@example.com", "Bot", "dev@example.com"]
+        );
     }
 }

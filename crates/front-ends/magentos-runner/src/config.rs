@@ -133,6 +133,10 @@ pub struct RunnerConfig {
     pub max_parallel_checks: u32,
     /// Which worktrees survive their task.
     pub keep_worktree: KeepWorktree,
+    /// How long a repository's clone may sit unused before the runner
+    /// deletes it when it starts: a duration, or `"never"`. A clone holding
+    /// work that was not pushed is kept whatever its age.
+    pub cache_retention: Retention,
     /// Commit what the model left uncommitted before publishing.
     pub commit_leftovers: bool,
     /// Run the repository's commit hooks (`pre-commit` and the like) on the
@@ -203,12 +207,40 @@ impl Default for RunnerConfig {
             poll_interval: Span::seconds(30),
             max_parallel_checks: 1,
             keep_worktree: KeepWorktree::OnFailure,
+            cache_retention: Retention::default(),
             commit_leftovers: true,
             commit_hooks: false,
             telemetry: true,
             executor: ExecutorConfig::default(),
             offer: RunnerOffer::default(),
         }
+    }
+}
+
+/// How long unused clones are kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Retention {
+    /// Clones are never deleted.
+    Never,
+    /// Deleted once unused for this long.
+    For(Span),
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self::For(Span::seconds(30 * 24 * 60 * 60))
+    }
+}
+
+impl<'de> Deserialize<'de> for Retention {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text.trim() == "never" {
+            return Ok(Self::Never);
+        }
+        magentos_client::parse_lifetime(&text)
+            .map(|seconds| Self::For(Span::seconds(u64::from(seconds))))
+            .map_err(de::Error::custom)
     }
 }
 
@@ -688,6 +720,25 @@ mod tests {
                 .with_repository(empty_check.unwrap())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn clones_are_kept_a_month_unless_the_host_says_otherwise() {
+        let retention =
+            |text: &str| Config::parse(text).map(|config| config.runner.cache_retention);
+        assert_eq!(
+            retention("").unwrap(),
+            Retention::For(Span::seconds(2_592_000))
+        );
+        assert_eq!(
+            retention("[runner]\ncache_retention = \"never\"\n").unwrap(),
+            Retention::Never
+        );
+        assert_eq!(
+            retention("[runner]\ncache_retention = \"7d\"\n").unwrap(),
+            Retention::For(Span::seconds(604_800))
+        );
+        assert!(retention("[runner]\ncache_retention = \"soon\"\n").is_err());
     }
 
     #[test]

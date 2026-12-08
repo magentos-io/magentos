@@ -4,7 +4,7 @@
 use std::{fmt, path::PathBuf, time::Duration};
 
 use chrono::{DateTime, Utc};
-use magentos_contracts::{ChangeId, TaskId};
+use magentos_contracts::{ChangeId, RepositoryId, TaskId};
 
 /// Something that happened in one session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,6 +13,11 @@ pub enum SessionEvent {
     Started {
         /// The harness it runs.
         harness: String,
+    },
+    /// The clone of a repository unused for too long was deleted.
+    Pruned {
+        /// The repository.
+        repository_id: RepositoryId,
     },
     /// A lease left by an earlier run was released at startup.
     Recovered {
@@ -116,6 +121,7 @@ impl SessionEvent {
         match self {
             Self::Started { .. } => "started",
             Self::Recovered { .. } => "recovered",
+            Self::Pruned { .. } => "pruned",
             Self::Waiting { .. } => "waiting",
             Self::Claimed { .. } => "claimed",
             Self::Renewed { .. } => "renewed",
@@ -139,6 +145,9 @@ impl fmt::Display for SessionEvent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Started { harness } => write!(formatter, "runs {harness}"),
+            Self::Pruned { repository_id } => {
+                write!(formatter, "deleted the unused clone of {}", repository_id.0)
+            }
             Self::Recovered { task_id, epoch } => {
                 write!(
                     formatter,

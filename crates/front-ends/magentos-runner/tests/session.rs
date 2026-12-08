@@ -481,6 +481,62 @@ async fn each_task_s_repository_is_cloned_when_it_is_first_needed() {
     }
 }
 
+/// Marks the clone of `id` as last used long ago.
+fn age(fixture: &Fixture, id: Uuid) {
+    std::fs::write(
+        fixture.cache(id).join("magentos-last-used"),
+        "2000-01-01T00:00:00Z",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn unused_clones_are_deleted_unless_they_hold_unpushed_work() {
+    let fixture = Fixture::new();
+    let (idle, unpushed, recent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let uncommitted = Uuid::new_v4();
+    let repositories = Repositories::new(fixture.root.join("cache"));
+    for id in [idle, unpushed, uncommitted, recent] {
+        let base_sha = fixture.repository(id);
+        let repo = repositories.get(RepositoryId(id));
+        let remote = format!("{}/{id}.git", fixture.git_base());
+        repo.sync(&GitCredential::agent_token(&remote, TOKEN))
+            .await
+            .unwrap();
+        let path = repo.root().join(".magentos/worktrees/kept");
+        repo.add_worktree(&path, "magentos/kept-e1", &base_sha)
+            .await
+            .unwrap();
+        if id == uncommitted {
+            std::fs::write(path.join("draft.txt"), "draft").unwrap();
+        }
+        if id == unpushed {
+            git(
+                &path,
+                &["commit", "--quiet", "--allow-empty", "-m", "local"],
+            );
+        }
+    }
+    age(&fixture, idle);
+    age(&fixture, unpushed);
+    age(&fixture, uncommitted);
+    let server = api(&fixture, Uuid::new_v4(), json!({"claimed": null})).await;
+    server.reset().await;
+    queue(&server, vec![fixture.claim(Uuid::new_v4(), 300)]).await;
+    let harness = fixture.harness("exit 3\n");
+
+    let (_, events) = run_one(&fixture, &server, &config(&harness, "")).await;
+
+    assert!(!fixture.cache(idle).exists(), "all of it is on the remote");
+    assert!(fixture.cache(unpushed).exists(), "a commit only it has");
+    assert!(fixture.cache(uncommitted).exists(), "a file only it has");
+    assert!(fixture.cache(recent).exists());
+    assert!(events.has(|event| matches!(
+        event,
+        SessionEvent::Pruned { repository_id } if repository_id.0 == idle
+    )));
+}
+
 #[tokio::test]
 async fn a_repository_cannot_decide_how_the_host_runs_its_tasks() {
     let fixture = Fixture::new();

@@ -96,6 +96,9 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::GET, format!("/v1/tasks/{id}/output/stream")),
         (Method::GET, "/v1/attempts".to_owned()),
         (Method::GET, "/v1/attempts/stream".to_owned()),
+        (Method::GET, "/v1/agents/me/signals".to_owned()),
+        (Method::POST, format!("/v1/agents/{id}/commands")),
+        (Method::GET, "/v1/agent-drains".to_owned()),
         (Method::GET, format!("/v1/logs/task/{id}")),
     ]
     .into()
@@ -1180,7 +1183,8 @@ async fn a_member_only_reads(pool: PgPool) {
             "io.magentos.task.read",
             "io.magentos.change.read",
             "io.magentos.code.read",
-            "io.magentos.attempt.watch"
+            "io.magentos.attempt.watch",
+            "io.magentos.attempt.steer"
         ]
     );
 }

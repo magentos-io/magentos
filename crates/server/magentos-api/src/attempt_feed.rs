@@ -9,8 +9,8 @@ use std::{convert::Infallible, future::pending, time::Duration};
 
 use axum::response::sse::Event;
 use magentos_contracts::{
-    ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AttemptActivityList, LIVE_ATTEMPT_SECONDS,
-    MAX_OUTPUT_PAGE, TaskId, UserId,
+    AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AgentPrincipal,
+    AttemptActivityList, ChangeLogPosition, LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, TaskId, UserId,
 };
 use magentos_storage::{StorageError, Store};
 use tokio::{
@@ -80,6 +80,20 @@ impl AttemptFeed {
         let reports = self.reports.subscribe();
         self.run(sender.clone(), async move {
             relay_activity(store, reports, sender, owner).await;
+        });
+        ReceiverStream::new(receiver).map(Ok)
+    }
+
+    /// Streams what concerns `agent`: now, then whenever a commit changes it.
+    pub(crate) fn signals(
+        &self,
+        agent: AgentPrincipal,
+        commits: watch::Receiver<ChangeLogPosition>,
+    ) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
+        let (sender, receiver) = mpsc::channel(BUFFERED_EVENTS);
+        let store = self.store.clone();
+        self.run(sender.clone(), async move {
+            relay_signals(store, commits, sender, agent).await;
         });
         ReceiverStream::new(receiver).map(Ok)
     }
@@ -218,6 +232,45 @@ async fn relay_activity(
         }
         sleep(SNAPSHOT_PAUSE).await;
         wake(&mut reports, None).await;
+    }
+}
+
+async fn relay_signals(
+    store: Store,
+    mut commits: watch::Receiver<ChangeLogPosition>,
+    sender: mpsc::Sender<Event>,
+    agent: AgentPrincipal,
+) {
+    let mut previous = None;
+    loop {
+        // Seen before reading, so a commit made meanwhile wakes the wait.
+        commits.borrow_and_update();
+        let signals = match store.agent_signals(agent).await {
+            Ok(signals) => signals,
+            Err(error) => return unreadable(error),
+        };
+        if previous.as_ref() != Some(&signals) {
+            let Ok(event) = Event::default()
+                .event(AGENT_SIGNALS_EVENT)
+                .json_data(&signals)
+            else {
+                return;
+            };
+            if sender.send(event).await.is_err() {
+                return;
+            }
+            previous = Some(signals);
+        }
+        sleep(SNAPSHOT_PAUSE).await;
+        // Leases and reservations also lapse with time alone.
+        tokio::select! {
+            changed = commits.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = sleep(REREAD_INTERVAL) => {}
+        }
     }
 }
 

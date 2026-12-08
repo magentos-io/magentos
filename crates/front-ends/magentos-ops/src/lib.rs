@@ -11,17 +11,24 @@ use std::fmt;
 
 use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
-    AgentId, ChangeId, ConnectionId, CreateAccountRequest, CreateGroupRequest,
-    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId,
-    ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SetSecretRequest,
+    AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
+    CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
+    CreateTaskRequest, GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
+    OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest,
+    ResourceKind, ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SetSecretRequest,
     TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
     UpdateTaskRequest, capability,
 };
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
+
+fn verb(command: AgentCommand) -> &'static str {
+    match command {
+        AgentCommand::Drain => "drain",
+        AgentCommand::Resume => "resume",
+    }
+}
 
 /// How much a front end must confirm before running an operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +114,24 @@ pub const DISABLE_AGENT: Spec = Spec {
     title: "Disable agent",
     capability: capability::AGENT_MANAGE,
     danger: Danger::Destructive,
+    intervention: false,
+};
+
+/// Asks an agent to finish its task and claim no other.
+pub const DRAIN_AGENT: Spec = Spec {
+    id: "io.magentos.agent.drain",
+    title: "Drain agent",
+    capability: capability::ATTEMPT_STEER,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+
+/// Lets a drained agent claim tasks again.
+pub const RESUME_AGENT: Spec = Spec {
+    id: "io.magentos.agent.resume",
+    title: "Resume agent",
+    capability: capability::ATTEMPT_STEER,
+    danger: Danger::Safe,
     intervention: false,
 };
 
@@ -228,7 +253,7 @@ pub const DELETE_RESOURCE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 21] = [
+pub const CATALOG: [&Spec; 23] = [
     &CREATE_TASK,
     &EDIT_TASK,
     &ADD_DEPENDENCY,
@@ -240,6 +265,8 @@ pub const CATALOG: [&Spec; 21] = [
     &SET_SECRET,
     &DELETE_SECRET,
     &DISABLE_AGENT,
+    &DRAIN_AGENT,
+    &RESUME_AGENT,
     &APPROVE_CHANGE,
     &REJECT_CHANGE,
     &REQUEUE_TASK,
@@ -291,6 +318,11 @@ pub enum Operation {
     /// Disable an agent and every token it holds.
     DisableAgent {
         agent_id: AgentId,
+    },
+    /// Drain an agent, or let it claim again.
+    CommandAgent {
+        agent_id: AgentId,
+        command: AgentCommand,
     },
     /// Approve a change, with an optional note for the record.
     ApproveChange {
@@ -462,6 +494,11 @@ impl Operation {
             Self::SetSecret { .. } => &SET_SECRET,
             Self::DeleteSecret { .. } => &DELETE_SECRET,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
+            Self::CommandAgent {
+                command: AgentCommand::Drain,
+                ..
+            } => &DRAIN_AGENT,
+            Self::CommandAgent { .. } => &RESUME_AGENT,
             Self::ApproveChange { .. } => &APPROVE_CHANGE,
             Self::RejectChange { .. } => &REJECT_CHANGE,
             Self::RequeueTask { .. } => &REQUEUE_TASK,
@@ -501,6 +538,11 @@ impl Operation {
             Self::DisableAgent { agent_id } => {
                 Some(format!("magentos agents disable --agent-id {}", agent_id.0))
             }
+            Self::CommandAgent { agent_id, command } => Some(format!(
+                "magentos agents {} --agent-id {}",
+                verb(*command),
+                agent_id.0
+            )),
             Self::ApproveChange { change_id, note } | Self::RejectChange { change_id, note } => {
                 let verb = if matches!(self, Self::ApproveChange { .. }) {
                     "approve"
@@ -727,6 +769,10 @@ impl Operation {
             }
             Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
+            Self::CommandAgent { agent_id, command } => {
+                let request = AgentCommandRequest { command: *command };
+                json(api.command_agent(*agent_id, &request, key).await)
+            }
             Self::ApproveChange { change_id, note } => {
                 let request = ReviewChangeRequest { note: note.clone() };
                 json(api.approve_change(*change_id, &request, key).await)
@@ -1027,6 +1073,9 @@ impl fmt::Display for Operation {
             ),
             Self::DisableAgent { agent_id } => {
                 write!(formatter, "disable agent {} and its tokens", agent_id.0)
+            }
+            Self::CommandAgent { agent_id, command } => {
+                write!(formatter, "{} agent {}", verb(*command), agent_id.0)
             }
             Self::ApproveChange { change_id, .. } => {
                 write!(formatter, "approve change {}", change_id.0)

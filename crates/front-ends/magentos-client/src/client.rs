@@ -3,11 +3,12 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse, AgentId, AgentResponse,
-    AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
-    AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId,
-    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse,
+    AgentCommandRequest, AgentDrain, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse,
+    AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptOutputQuery,
+    CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
+    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest,
+    ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
     CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
     CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
     CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse, DefineMetricRequest,
@@ -793,6 +794,17 @@ impl ApiClient {
         )
     }
 
+    /// `GET /v1/agents/me/signals`: follows what concerns the calling agent.
+    /// Each [`Commit`](crate::Commit) holds an `AgentSignals`.
+    pub fn agent_signals_stream(&self) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("agents/me/signals"),
+            AttemptOutputQuery::default(),
+            AGENT_SIGNALS_EVENT,
+        )
+    }
+
     /// `GET /v1/changes`, filtered across tasks.
     pub async fn find_changes(
         &self,
@@ -1006,6 +1018,17 @@ impl ApiClient {
             .http
             .post(self.route(&format!("agents/{}/disable", agent_id.0)));
         self.keyed(request, key).await
+    }
+
+    /// `POST /v1/agents/{agent_id}/commands`: drains or resumes an agent.
+    pub async fn command_agent(
+        &self,
+        agent_id: AgentId,
+        request: &AgentCommandRequest,
+        key: &str,
+    ) -> Result<AgentDrain, ApiError> {
+        self.mutate(&format!("agents/{}/commands", agent_id.0), request, key)
+            .await
     }
 
     /// `GET /identity/v1/agents/{agent_id}/tokens`: an agent's keys, oldest

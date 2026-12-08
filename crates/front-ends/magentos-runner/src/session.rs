@@ -22,9 +22,9 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AgentId, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest,
-    NextTaskResponse, OutputSource, ProposeChangeRequest, Quantity, ReleaseTaskRequest,
-    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
+    NextTaskRequest, NextTaskResponse, OutputSource, ProposeChangeRequest, Quantity,
+    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,7 @@ use crate::{
     retry::retry,
     secrets::Redactor,
     secrets::TaskSecrets,
+    signals::{LeaseWatch, Signals},
     telemetry::Reporter,
     usage,
 };
@@ -326,6 +327,8 @@ impl Session {
         });
         let poll = self.shared.config.runner.poll_interval.0;
         let mut waiting = false;
+        let signals = Signals::follow(self.api.clone());
+        let mut news = signals.subscribe();
         loop {
             if *self.shutdown.borrow() != Shutdown::Run {
                 return Retired::Stopped;
@@ -335,6 +338,13 @@ impl Session {
             }
             if let Err(retired) = self.refresh() {
                 return retired;
+            }
+            // Seen before asking, so work that appears meanwhile wakes the wait.
+            let seen = news.borrow_and_update().clone();
+            if seen.draining {
+                waiting = false;
+                self.pause_for_news(poll, &mut news, &seen).await;
+                continue;
             }
             let key = idempotency_key(None, "runner-next");
             let request = NextTaskRequest {
@@ -359,13 +369,13 @@ impl Session {
                         self.emit(SessionEvent::Waiting { wait });
                         waiting = true;
                     }
-                    self.pause(wait).await;
+                    self.pause_for_news(wait, &mut news, &seen).await;
                 }
                 Ok(NextTaskResponse {
                     claimed: Some(claimed),
                 }) => {
                     waiting = false;
-                    let outcome = self.work(claimed, sent, sent_at).await;
+                    let outcome = self.work(claimed, sent, sent_at, signals.subscribe()).await;
                     self.done += 1;
                     if let Some(message) = outcome.unprepared {
                         self.unprepared += 1;
@@ -426,11 +436,35 @@ impl Session {
         }
     }
 
+    /// Waits `wait`, or less when the runner shuts down or the signals say
+    /// the work or the drain changed since `seen`.
+    async fn pause_for_news(
+        &mut self,
+        wait: Duration,
+        news: &mut watch::Receiver<AgentSignals>,
+        seen: &AgentSignals,
+    ) {
+        let relevant = news.wait_for(|now| {
+            now.draining != seen.draining
+                || (!now.draining && now.ready_revision != seen.ready_revision)
+        });
+        let woken = tokio::select! {
+            () = sleep(wait) => false,
+            _ = self.shutdown.changed() => false,
+            Ok(_) = relevant => true,
+        };
+        if woken {
+            // Sessions told of the same work do not all ask at once.
+            sleep(jitter(Duration::from_millis(500))).await;
+        }
+    }
+
     async fn work(
         &mut self,
         claimed: ClaimedTask,
         sent: Instant,
         sent_at: DateTime<Utc>,
+        signals: watch::Receiver<AgentSignals>,
     ) -> Outcome {
         let detail = claimed.task;
         let lease = Lease::granted(&claimed.lease, sent, sent_at);
@@ -487,6 +521,9 @@ impl Session {
             last_activity: sent,
             probe: ActivityProbe::default(),
             shutdown: self.shutdown.clone(),
+            signals,
+            lease_watch: LeaseWatch::default(),
+            listening: true,
         };
 
         let mut unprepared = None;
@@ -946,6 +983,7 @@ impl Session {
             "{}\n\nCommitted by magentos run for task {}.",
             task.detail.task.title, task.id.0
         );
+        keeper.listening = false;
         let credential = self.git_credential(task.detail.repository.id);
         let pushing_at = Utc::now();
         let pushing = keeper
@@ -1303,6 +1341,11 @@ struct Keeper {
     last_activity: Instant,
     probe: ActivityProbe,
     shutdown: watch::Receiver<Shutdown>,
+    signals: watch::Receiver<AgentSignals>,
+    lease_watch: LeaseWatch,
+    /// Whether a signalled loss is acted on: not while publishing, which
+    /// ends the lease itself.
+    listening: bool,
 }
 
 impl Keeper {
@@ -1326,7 +1369,7 @@ impl Keeper {
                 {
                     Decision::Stop(reason) => return Err(Interrupt::Stopped(reason)),
                     Decision::Renew => {
-                        self.renew().await?;
+                        self.renew_unless_aborted().await?;
                         continue;
                     }
                     Decision::Wait(at) => at,
@@ -1334,11 +1377,33 @@ impl Keeper {
             tokio::select! {
                 output = &mut step => return Ok(output),
                 () = sleep_until(wake) => self.sample(&watch).await,
+                Ok(()) = self.signals.changed(), if self.listening => {
+                    let held = HeldLease {
+                        task_id: self.task_id,
+                        lease_epoch: self.lease.epoch,
+                    };
+                    let signals = self.signals.borrow_and_update().clone();
+                    // The renewal says whether the signal is right.
+                    if self.lease_watch.gone(&signals, held) {
+                        self.renew_unless_aborted().await?;
+                    }
+                }
                 changed = self.shutdown.changed() => {
                     if changed.is_err() {
                         return Err(Interrupt::Abort);
                     }
                 }
+            }
+        }
+    }
+
+    /// Renews, giving up at once when the runner aborts.
+    async fn renew_unless_aborted(&mut self) -> Result<(), Interrupt> {
+        let mut shutdown = self.shutdown.clone();
+        tokio::select! {
+            renewed = self.renew() => renewed,
+            _ = shutdown.wait_for(|shutdown| *shutdown == Shutdown::Abort) => {
+                Err(Interrupt::Abort)
             }
         }
     }

@@ -79,6 +79,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/renew")
             | ("POST", "/tasks/{task_id}/release")
             | ("POST", "/tasks/{task_id}/reports")
+            | ("GET", "/agents/me/signals")
             | ("GET", "/tasks/{task_id}/secrets")
             | ("POST", "/tasks/{task_id}/changes")
             | ("PUT", "/runner-hosts/{host_id}")
@@ -96,10 +97,15 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
 /// Organization roles will widen this.
 pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
     let route = route.strip_prefix("/v1").unwrap_or(route);
+    // What a user may steer in projects they own; the handler checks it.
+    if method == Method::POST {
+        return route == "/agents/{agent_id}/commands";
+    }
     method == Method::GET
         && matches!(
             route,
             "/me"
+                | "/agent-drains"
                 | "/attempts"
                 | "/attempts/stream"
                 | "/tasks/{task_id}/output"
@@ -284,6 +290,7 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/renew"),
             (Method::POST, "/v1/tasks/{task_id}/release"),
             (Method::POST, "/v1/tasks/{task_id}/reports"),
+            (Method::GET, "/v1/agents/me/signals"),
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),

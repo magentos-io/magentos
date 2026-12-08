@@ -662,6 +662,10 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
                 Span::raw("stay until they lapse; release them to free the tasks sooner"),
             ]),
         ],
+        Operation::CommandAgent { agent_id, .. } => vec![Line::from(vec![
+            label("agent"),
+            Span::raw(app.agent_name(*agent_id)),
+        ])],
         Operation::RequeueTask {
             task_id,
             extra_attempts,

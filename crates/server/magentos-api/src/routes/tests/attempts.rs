@@ -71,3 +71,59 @@ async fn output_an_agent_reports_is_read_by_the_operator_only(pool: PgPool) {
     .await;
     assert_eq!(live["attempts"], json!([]));
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn draining_an_agent_is_idempotent_and_not_an_agents_to_ask(pool: PgPool) {
+    let world = super::agents::world(pool).await;
+    let (agent, token) = super::agent_token(&world.app, &world.project_id, "drained").await;
+    let path = format!("/v1/agents/{agent}/commands");
+    let drain = json!({ "command": "drain" });
+
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        Some(&token),
+        Some("a"),
+        Some(drain.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        None,
+        None,
+        Some(drain.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a key is required");
+    let key = Some("d");
+    let (status, first) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        None,
+        key,
+        Some(drain.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (_, replay) = send(&world.app, Method::POST, &path, None, key, Some(drain)).await;
+    assert_eq!(replay, first);
+    let resume = Some(json!({ "command": "resume" }));
+    let (status, _) = send(&world.app, Method::POST, &path, None, key, resume).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the key was used for a drain");
+
+    let (_, drains) = send(
+        &world.app,
+        Method::GET,
+        "/v1/agent-drains",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(drains["agents"], json!([agent]));
+}

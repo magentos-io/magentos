@@ -24,8 +24,11 @@ use uuid::Uuid;
 const TEST_ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 /// Tables that are bookkeeping rather than state, plus the log itself.
-const UNLOGGED_TABLES: [&str; 7] = [
+const UNLOGGED_TABLES: [&str; 9] = [
     "_sqlx_migrations",
+    // Reported, short-lived, and too frequent for the log (ADR 0007).
+    "attempt_activity",
+    "attempt_output",
     "change_log",
     "change_log_commits",
     "consumed_events",

@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod accounts;
 mod agents;
 mod analytics;
+mod attempts;
 mod capabilities;
 mod catalog;
 mod change_log;
@@ -35,6 +36,7 @@ mod tracker;
 pub use accounts::*;
 pub use agents::*;
 pub use analytics::*;
+pub use attempts::*;
 pub use capabilities::*;
 pub use catalog::*;
 pub use change_log::*;
@@ -1163,6 +1165,9 @@ pub enum ValidationError {
     /// A runner host's registration did not hold what it must.
     #[error("{0}")]
     InvalidRunnerHost(&'static str),
+    /// A report about an attempt was malformed or over a limit.
+    #[error("{0}")]
+    InvalidAttemptReport(&'static str),
     /// A task's requirement tag held no constraint of its kind.
     #[error("{0}")]
     InvalidCapability(&'static str),

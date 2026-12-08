@@ -1,0 +1,269 @@
+//! Watching attempts while they run: what a runner reports about the lease it
+//! holds, and what viewers read back (`docs/adr/0007`).
+//!
+//! All of it is *reported*: runners are untrusted, so it is shown to people
+//! and decides nothing.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{AgentId, ProjectId, TaskId, ValidationError};
+
+/// Longest output line, in bytes.
+pub const MAX_OUTPUT_LINE_BYTES: usize = 8 * 1024;
+/// Most output, in bytes, one report may carry.
+pub const MAX_REPORT_OUTPUT_BYTES: usize = 256 * 1024;
+/// Most lines one report may carry.
+pub const MAX_REPORT_LINES: usize = 500;
+/// Most output, in bytes, kept for one attempt; later lines are dropped.
+pub const MAX_ATTEMPT_OUTPUT_BYTES: i64 = 10 * 1024 * 1024;
+/// Most lines one page of output holds.
+pub const MAX_OUTPUT_PAGE: u32 = 1000;
+
+/// What an attempt is busy with.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum LivePhase {
+    /// Cloning, creating the worktree, reading secrets.
+    Preparing,
+    /// The harness is working.
+    Harness,
+    /// The repository's checks are running.
+    Checks,
+    /// Pushing and proposing.
+    Publishing,
+    /// The runner is done with it.
+    Finished,
+}
+
+impl LivePhase {
+    /// The stored form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::Harness => "harness",
+            Self::Checks => "checks",
+            Self::Publishing => "publishing",
+            Self::Finished => "finished",
+        }
+    }
+
+    /// The phase stored as `value`.
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Preparing,
+            Self::Harness,
+            Self::Checks,
+            Self::Publishing,
+            Self::Finished,
+        ]
+        .into_iter()
+        .find(|phase| phase.as_str() == value)
+    }
+}
+
+/// Where an output line came from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum OutputSource {
+    /// The harness's standard output or error.
+    Harness,
+    /// A check's output.
+    Check,
+    /// The runner's own account of the session.
+    Runner,
+}
+
+impl OutputSource {
+    /// The stored form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Harness => "harness",
+            Self::Check => "check",
+            Self::Runner => "runner",
+        }
+    }
+
+    /// The source stored as `value`.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Harness, Self::Check, Self::Runner]
+            .into_iter()
+            .find(|source| source.as_str() == value)
+    }
+}
+
+/// One line of an attempt's output.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct OutputLine {
+    /// Its number in the attempt, from 1, given by the runner.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub seq: i64,
+    /// Where it came from.
+    pub source: OutputSource,
+    /// The line, redacted, without its newline.
+    pub text: String,
+    /// When the runner read it.
+    pub at: DateTime<Utc>,
+}
+
+/// What the attempt is doing now.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ActivityReport {
+    /// What it is busy with.
+    pub phase: LivePhase,
+    /// The harness round, from 0.
+    #[serde(default)]
+    pub round: u32,
+    /// Model input tokens so far.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub input_tokens: u64,
+    /// Model output tokens so far.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub output_tokens: u64,
+}
+
+/// `POST /v1/tasks/{task_id}/reports`: sent by the holder of the lease. It
+/// takes no idempotency key: lines are stored once per number.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportAttemptRequest {
+    /// The fencing epoch of the lease.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// What the attempt is doing.
+    pub activity: ActivityReport,
+    /// Output since the last report, oldest first.
+    #[serde(default)]
+    pub lines: Vec<OutputLine>,
+}
+
+/// The answer to a report.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportAttemptResponse {
+    /// The attempt reached its output limit: sending more lines is useless.
+    pub truncated: bool,
+}
+
+/// What one attempt is doing, as viewers read it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptActivity {
+    /// The task.
+    pub task_id: TaskId,
+    /// The lease epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// The agent that holds or held the lease.
+    pub agent_id: AgentId,
+    /// The task's project.
+    pub project_id: ProjectId,
+    /// What the runner last said.
+    #[serde(flatten)]
+    pub activity: ActivityReport,
+    /// Whether output was dropped for being over the limit.
+    pub truncated: bool,
+    /// When a line last arrived.
+    pub last_output_at: Option<DateTime<Utc>>,
+    /// When the runner last reported.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A page of an attempt's output.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptOutputPage {
+    /// Lines in order.
+    pub lines: Vec<OutputLine>,
+    /// Ask for lines after this number to continue.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub next: i64,
+}
+
+/// Verifies a report: numbers from 1 and rising, and every limit held.
+pub fn validate_report_attempt(request: &ReportAttemptRequest) -> Result<(), ValidationError> {
+    let refuse = |why| Err(ValidationError::InvalidAttemptReport(why));
+    if request.lines.len() > MAX_REPORT_LINES {
+        return refuse("a report holds at most 500 lines");
+    }
+    let mut previous = 0;
+    let mut bytes = 0;
+    for line in &request.lines {
+        if line.seq <= previous {
+            return refuse("line numbers start at 1 and rise");
+        }
+        previous = line.seq;
+        if line.text.len() > MAX_OUTPUT_LINE_BYTES {
+            return refuse("an output line holds at most 8192 bytes");
+        }
+        // PostgreSQL text cannot hold it.
+        if line.text.contains('\0') {
+            return refuse("an output line holds no NUL character");
+        }
+        bytes += line.text.len();
+    }
+    if bytes > MAX_REPORT_OUTPUT_BYTES {
+        return refuse("a report holds at most 256 KiB of output");
+    }
+    let activity = request.activity;
+    if i32::try_from(activity.round).is_err()
+        || i64::try_from(activity.input_tokens).is_err()
+        || i64::try_from(activity.output_tokens).is_err()
+    {
+        return refuse("a count is out of range");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(lines: Vec<(i64, String)>) -> ReportAttemptRequest {
+        ReportAttemptRequest {
+            lease_epoch: 1,
+            activity: ActivityReport {
+                phase: LivePhase::Harness,
+                round: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+            },
+            lines: lines
+                .into_iter()
+                .map(|(seq, text)| OutputLine {
+                    seq,
+                    source: OutputSource::Harness,
+                    text,
+                    at: DateTime::<Utc>::UNIX_EPOCH,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn reports_are_held_to_their_limits() {
+        let line = |seq| (seq, "ok".to_owned());
+        assert!(validate_report_attempt(&report(vec![line(1), line(3)])).is_ok());
+        for lines in [
+            vec![line(0)],
+            vec![line(2), line(2)],
+            vec![(1, "a".repeat(MAX_OUTPUT_LINE_BYTES + 1))],
+            vec![(1, "a\0b".to_owned())],
+            (1..=501).map(line).collect(),
+            (1..=33)
+                .map(|seq| (seq, "a".repeat(MAX_OUTPUT_LINE_BYTES)))
+                .collect(),
+        ] {
+            assert!(validate_report_attempt(&report(lines)).is_err());
+        }
+    }
+}

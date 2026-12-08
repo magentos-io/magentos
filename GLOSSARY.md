@@ -24,6 +24,14 @@ _Avoid_: Pull request (the Git host's object a change may open), patch
 One lease on a task from claim to its outcome: proposed, released, failed, or expired.
 _Avoid_: Run, try
 
+**Attempt activity**:
+What the runner last said an attempt is doing: its phase, round, and tokens.
+_Avoid_: Progress, status (the task has the status)
+
+**Attempt output**:
+The redacted lines an attempt's harness, checks, and runner produced, kept for a short time so people can watch.
+_Avoid_: Log (the change log is something else), transcript
+
 ## Runners
 
 **Agent**:

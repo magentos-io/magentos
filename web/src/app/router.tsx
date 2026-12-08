@@ -172,6 +172,15 @@ const agentsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
 });
 
+const runnersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/runners",
+  component: lazyRouteComponent(() => import("@/features/runners/RunnersPage"), "RunnersPage"),
+  validateSearch: (search: Record<string, unknown>): { task?: string } => ({
+    task: text(search.task),
+  }),
+});
+
 const codeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/code",
@@ -234,6 +243,7 @@ const routeTree = rootRoute.addChildren([
   logRoute,
   graphRoute,
   agentsRoute,
+  runnersRoute,
   codeRoute,
   connectionsRoute,
   oauthCallbackRoute,

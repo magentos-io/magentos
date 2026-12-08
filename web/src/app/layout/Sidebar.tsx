@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Activity,
   Bot,
   FolderGit2,
   GitPullRequestArrow,
@@ -18,7 +19,13 @@ import { leaseIsLive, leaseIsStuck } from "@/domain/status";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
-import { AGENT_MANAGE, CATALOG_MANAGE, CODE_READ, SHELL_USE } from "@/workspace/capabilities";
+import {
+  AGENT_MANAGE,
+  ATTEMPT_WATCH,
+  CATALOG_MANAGE,
+  CODE_READ,
+  SHELL_USE,
+} from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
 type Item = {
@@ -28,6 +35,7 @@ type Item = {
     | "/changes"
     | "/graph"
     | "/agents"
+    | "/runners"
     | "/code"
     | "/connections"
     | "/log"
@@ -73,6 +81,9 @@ export function Sidebar({
       ),
     },
     { to: "/graph", label: "Task graph", icon: <Network className={icon} />, hint: <Kbd>G G</Kbd> },
+    ...(can(ATTEMPT_WATCH)
+      ? [{ to: "/runners" as const, label: "Runners", icon: <Activity className={icon} /> }]
+      : []),
     // The agent list is the operator's: an agent token reads none of it.
     ...(can(AGENT_MANAGE)
       ? [

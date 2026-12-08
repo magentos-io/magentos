@@ -21,6 +21,7 @@ pub mod git;
 pub mod harness;
 pub mod host;
 pub mod lease;
+pub mod live;
 pub mod presets;
 pub mod process;
 pub mod prompt;

@@ -1088,6 +1088,27 @@ stored under the key like any other, so a retry with the same key answers
 lease, with the task read again. The claim emits `io.magentos.task.claimed.v1`.
 The CLI is `magentos tasks next [--lease-seconds N] [--repository-id ID]`.
 
+## Attempt reports
+
+`POST /v1/tasks/{task_id}/reports` is how the holder of a lease says what its
+attempt is doing, so people can watch it. Only agents call it, and only for
+the lease they hold, or held until less than a minute ago.
+
+```json
+{
+  "lease_epoch": 3,
+  "activity": { "phase": "harness", "round": 0, "input_tokens": 1200, "output_tokens": 300 },
+  "lines": [{ "seq": 1, "source": "harness", "text": "…", "at": "2026-12-08T10:00:00Z" }]
+}
+```
+
+It takes **no** `Idempotency-Key`: the runner numbers the lines, and a number
+is stored once per attempt, so repeating a request adds nothing. A report
+holds at most 500 lines and 256 KiB, a line at most 8 KiB, and an attempt
+10 MiB; `truncated: true` in the answer says the attempt is full. This data is
+reported, not proven, is not in the change log, and is deleted after the
+retention (see [the decision](adr/0007-live-attempt-data-over-sse-and-post.md)).
+
 ## Task dependencies
 
 A task may wait on other tasks of its project: agents cannot claim it until

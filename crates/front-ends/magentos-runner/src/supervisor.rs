@@ -133,6 +133,7 @@ pub async fn run(
         max_tasks: settings.max_tasks,
         config: settings.config,
         slots: std::sync::Mutex::default(),
+        live: std::sync::Mutex::default(),
     });
     // Before any session works in a clone.
     prune(&shared, &settings.agents).await;
@@ -522,6 +523,7 @@ mod tests {
             user_agent: String::new(),
             max_tasks: None,
             slots: std::sync::Mutex::default(),
+            live: std::sync::Mutex::default(),
         };
         let (busy, idle) = (AgentId(Uuid::new_v4()), AgentId(Uuid::new_v4()));
         let task = TaskId(Uuid::new_v4());

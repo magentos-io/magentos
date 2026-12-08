@@ -147,6 +147,10 @@ pub struct RunnerConfig {
     /// tokens used, under the agent's token. On by default; a deployment
     /// without analytics just ignores it.
     pub telemetry: bool,
+    /// Send the redacted output of the harness and the checks to Magentos
+    /// while a task runs, so people can watch it. On by default; off, only
+    /// what the attempt is doing is sent.
+    pub live_output: bool,
     /// Where the harness and the checks run.
     pub executor: ExecutorConfig,
     /// What the host accepts: the repositories, the lowest priority, warm
@@ -211,6 +215,7 @@ impl Default for RunnerConfig {
             commit_leftovers: true,
             commit_hooks: false,
             telemetry: true,
+            live_output: true,
             executor: ExecutorConfig::default(),
             offer: RunnerOffer::default(),
         }

@@ -66,6 +66,9 @@ process's output, line by line, before the output reaches `harness.log`,
 matched on its own. Redaction catches a value printed as is, not one that was
 encoded or split.
 
+The same redaction applies to the output the runner sends to Magentos so
+people can watch the attempt (see [RUNNER.md](RUNNER.md#watching-attempts)).
+
 ## Using them
 
 Only administrators manage secrets (`io.magentos.secret.manage` in

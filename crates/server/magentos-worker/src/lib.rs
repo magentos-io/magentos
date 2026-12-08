@@ -14,6 +14,7 @@
 //! environment (see [`config`]).
 
 pub mod accounts;
+pub mod attempts;
 pub mod bus;
 pub mod config;
 pub mod handler;
@@ -140,7 +141,8 @@ pub async fn deployment_workers(
 /// each to let its handlers in flight finish. When the bus is on, the
 /// control plane's copy of the identity service's accounts follows them too,
 /// and lapsed leases are recorded every `lease_sweep_interval`. The placement
-/// planner reserves tasks for runner slots every `placement_interval`.
+/// planner reserves tasks for runner slots every `placement_interval`. Attempt
+/// output older than `attempt_retention` is deleted.
 pub async fn run_deployment(
     store: Store,
     workers: Vec<Worker>,
@@ -150,6 +152,11 @@ pub async fn run_deployment(
     let sweep = tokio::spawn(leases::sweep_lapsed_leases(
         store.clone(),
         config.settings.lease_sweep_interval,
+        shutdown.clone(),
+    ));
+    let pruner = tokio::spawn(attempts::prune_attempts(
+        store.clone(),
+        config.settings.attempt_retention,
         shutdown.clone(),
     ));
     let planner = tokio::spawn(placement::run_planner(
@@ -168,6 +175,9 @@ pub async fn run_deployment(
     run_workers(workers, shutdown).await;
     if let Err(error) = sweep.await {
         tracing::error!(%error, "the lease sweep stopped abnormally");
+    }
+    if let Err(error) = pruner.await {
+        tracing::error!(%error, "the attempt pruner stopped abnormally");
     }
     if let Err(error) = planner.await {
         tracing::error!(%error, "the placement planner stopped abnormally");

@@ -22,16 +22,16 @@ use magentos_contracts::{
     NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
     PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
     ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, RegisterRunnerHostRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAvailabilityRequest,
-    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
-    SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
-    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
-    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
+    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, RunnerHostAvailability, RunnerHostId,
+    RunnerHostList, RunnerHostResponse, SecretName, SecretResponse, SecretScope, SetSecretRequest,
+    SetTagRequest, SimulatePlacementRequest, StartDeviceAuthorizationRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue,
+    TrackerPage, TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest,
+    UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -430,6 +430,17 @@ impl ApiClient {
     ) -> Result<TaskResponse, ApiError> {
         self.mutate(&format!("tasks/{}/release", task_id.0), request, key)
             .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/reports`: what the attempt is doing. It
+    /// takes no idempotency key: the API stores each line number once.
+    pub async fn report_attempt(
+        &self,
+        task_id: TaskId,
+        request: &ReportAttemptRequest,
+    ) -> Result<ReportAttemptResponse, ApiError> {
+        let url = self.route(&format!("tasks/{}/reports", task_id.0));
+        self.send(self.http.post(url).json(request)).await
     }
 
     /// `POST /v1/tasks/{task_id}/changes`.

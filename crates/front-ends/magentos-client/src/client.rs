@@ -4,12 +4,12 @@ use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
     AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse,
-    AgentCommandRequest, AgentDrain, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse,
-    AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptMessage, AttemptMessageList,
-    AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse,
-    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
-    ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
-    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    AgentCommandRequest, AgentDrain, AgentDrainList, AgentId, AgentResponse, AgentTokenId,
+    AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptMessage,
+    AttemptMessageList, AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT,
+    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
+    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
+    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
     CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
     DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
@@ -1036,6 +1036,12 @@ impl ApiClient {
     /// `GET /v1/tasks/{task_id}/messages`.
     pub async fn attempt_messages(&self, task_id: TaskId) -> Result<AttemptMessageList, ApiError> {
         let url = self.route(&format!("tasks/{}/messages", task_id.0));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/agent-drains`.
+    pub async fn agent_drains(&self) -> Result<AgentDrainList, ApiError> {
+        let url = self.route("agent-drains");
         self.send(self.http.get(url)).await
     }
 

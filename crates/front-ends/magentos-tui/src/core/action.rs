@@ -37,6 +37,12 @@ pub enum Action {
     Wait,
     /// Disable the selected agent and every token it holds.
     DisableAgent,
+    /// Tell the agent of the attempt shown something.
+    SendMessage,
+    /// Ask the selected agent to claim no more tasks.
+    Drain,
+    /// Let the selected agent claim tasks again.
+    Resume,
     /// Open the selected task's whole history.
     FullLog,
     /// Delete the selected task.
@@ -115,6 +121,8 @@ pub enum View {
     Changes,
     /// Every agent and what it is doing.
     Agents,
+    /// What every runner is doing now.
+    Runners,
     /// The latest commits of the change log.
     Log,
     /// How often the operator stepped in, and the dead letters.
@@ -133,11 +141,12 @@ pub enum View {
 
 impl View {
     /// Every view, in the order of their keys.
-    pub const ALL: [View; 11] = [
+    pub const ALL: [View; 12] = [
         View::Home,
         View::Tasks,
         View::Changes,
         View::Agents,
+        View::Runners,
         View::Log,
         View::Report,
         View::Queues,
@@ -154,6 +163,7 @@ impl View {
             View::Tasks => "2",
             View::Changes => "3",
             View::Agents => "4",
+            View::Runners => "F",
             View::Log => "5",
             View::Report => "6",
             View::Queues => "7",
@@ -171,6 +181,7 @@ impl View {
             View::Tasks => "Tasks",
             View::Changes => "Changes",
             View::Agents => "Agents",
+            View::Runners => "Runners",
             View::Log => "Log",
             View::Report => "Report",
             View::Queues => "Queues",

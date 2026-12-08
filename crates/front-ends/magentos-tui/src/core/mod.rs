@@ -15,6 +15,7 @@ pub mod filter;
 #[cfg(test)]
 pub(crate) mod fixtures;
 pub mod graph;
+pub mod live;
 pub mod palette;
 pub mod query;
 pub mod store;

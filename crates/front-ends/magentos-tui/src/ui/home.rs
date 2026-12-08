@@ -15,7 +15,8 @@ use ratatui::{
 use magentos_contracts::TaskListItem;
 
 use super::{
-    analytics, catalog, connections, format, graph, keymap, queues, report, task, theme::Theme,
+    analytics, catalog, connections, format, graph, keymap, live, queues, report, task,
+    theme::Theme,
 };
 use crate::core::{
     action::{Action, View},
@@ -43,6 +44,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &The
         View::Tasks => task_list(frame, area, app, home, theme),
         View::Changes => changes(frame, area, app, home, theme),
         View::Agents => agents(frame, area, app, home, theme),
+        View::Runners => live::runners(frame, area, app, home, theme),
         View::Log => log(frame, area, app, home, theme),
         View::Report => report::render(frame, area, app, home, theme),
         View::Queues => queues::render(frame, area, app, home, theme),

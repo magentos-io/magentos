@@ -100,6 +100,10 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
         && matches!(
             route,
             "/me"
+                | "/attempts"
+                | "/attempts/stream"
+                | "/tasks/{task_id}/output"
+                | "/tasks/{task_id}/output/stream"
                 | "/tasks"
                 | "/tasks/{task_id}"
                 | "/changes"

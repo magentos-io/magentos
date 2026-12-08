@@ -418,6 +418,9 @@ oldest and says so, and an API without the route is left alone. Magentos keeps
 up to 10 MiB per attempt, in lines of at most 8 KiB, for seven days by default
 (`MAGENTOS_WORKER_ATTEMPT_RETENTION_DAYS`).
 
+Follow a task with `magentos tasks tail --task-id <id>`, and every running
+attempt with `magentos runner-hosts watch` (see [API.md](API.md#watching-attempts)).
+
 ## Security
 
 - The harness never receives a Magentos token: `MAGENTOS_TOKEN` and

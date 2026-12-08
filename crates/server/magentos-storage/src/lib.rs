@@ -24,7 +24,7 @@ mod runner_hosts;
 mod secrets;
 mod tags;
 mod tasks;
-pub use attempts::ATTEMPTS_CHANNEL;
+pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};

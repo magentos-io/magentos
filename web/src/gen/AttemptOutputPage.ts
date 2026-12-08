@@ -6,6 +6,10 @@ import type { OutputLine } from "./OutputLine";
  */
 export type AttemptOutputPage = { 
 /**
+ * The attempt the lines belong to; 0 when the task has had none.
+ */
+lease_epoch: number, 
+/**
  * Lines in order.
  */
 lines: Array<OutputLine>, 

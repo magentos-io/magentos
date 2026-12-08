@@ -12,7 +12,10 @@ use magentos_contracts::{
     MAX_ATTEMPT_OUTPUT_BYTES, MAX_OUTPUT_PAGE, OutputLine, OutputSource, ProjectId,
     ReportAttemptRequest, ReportAttemptResponse, TaskId, UserId, validate_report_attempt,
 };
-use sqlx::FromRow;
+use sqlx::{
+    FromRow, PgPool,
+    postgres::{PgListener, PgPoolOptions},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -25,6 +28,31 @@ pub const ATTEMPTS_CHANNEL: &str = "io.magentos.attempts";
 /// How long after a lease ends its holder may still report, so the last lines
 /// of an attempt are not lost.
 const REPORT_GRACE: chrono::Duration = chrono::Duration::seconds(60);
+
+/// Announcements of reports, received after each is visible.
+pub struct AttemptListener {
+    listener: PgListener,
+    store: PgPool,
+}
+
+impl AttemptListener {
+    /// The task of the next report; `None` when the connection was lost and
+    /// reports may have been missed. Fails once the store's pool is closed.
+    pub async fn next(&mut self) -> Result<Option<TaskId>, StorageError> {
+        loop {
+            let received = tokio::select! {
+                received = self.listener.try_recv() => received?,
+                () = self.store.close_event() => return Err(sqlx::Error::PoolClosed.into()),
+            };
+            let Some(notification) = received else {
+                return Ok(None);
+            };
+            if let Ok(task) = notification.payload().parse() {
+                return Ok(Some(TaskId(task)));
+            }
+        }
+    }
+}
 
 const ACTIVITY_COLUMNS: &str = "activity.task_id, activity.lease_epoch, activity.agent_id, \
     repository.project_id, activity.phase, activity.round, activity.input_tokens, \
@@ -200,7 +228,36 @@ impl Store {
             })
             .collect::<Result<Vec<_>, StorageError>>()?;
         let next = lines.last().map_or(after, |line| line.seq);
-        Ok(AttemptOutputPage { lines, next })
+        Ok(AttemptOutputPage {
+            lease_epoch,
+            lines,
+            next,
+        })
+    }
+
+    /// The lease epoch of the latest attempt of `task_id` that reported.
+    pub async fn latest_attempt_epoch(&self, task_id: TaskId) -> Result<Option<i64>, StorageError> {
+        let mut transaction = self.begin_read().await?;
+        Ok(
+            sqlx::query_scalar("SELECT max(lease_epoch) FROM attempt_activity WHERE task_id = $1")
+                .bind(task_id.0)
+                .fetch_one(&mut *transaction)
+                .await?,
+        )
+    }
+
+    /// Listens for reports on a connection of its own, like
+    /// [`Store::listen_for_commits`].
+    pub async fn listen_for_attempts(&self) -> Result<AttemptListener, StorageError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(self.pool.connect_options().as_ref().clone());
+        let mut listener = PgListener::connect_with(&pool).await?;
+        listener.listen(ATTEMPTS_CHANNEL).await?;
+        Ok(AttemptListener {
+            listener,
+            store: self.pool.clone(),
+        })
     }
 
     /// What attempts reported within `within`, newest first: all of them, or

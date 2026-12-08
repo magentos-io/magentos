@@ -1109,6 +1109,26 @@ holds at most 500 lines and 256 KiB, a line at most 8 KiB, and an attempt
 reported, not proven, is not in the change log, and is deleted after the
 retention (see [the decision](adr/0007-live-attempt-data-over-sse-and-post.md)).
 
+## Watching attempts
+
+| Request | Answer |
+|---|---|
+| `GET /v1/tasks/{task_id}/output?epoch=&after=&limit=` | A page of an attempt's output; the latest attempt without `epoch` |
+| `GET /v1/tasks/{task_id}/output/stream?epoch=&after=` | The same as server-sent events `io.magentos.attempt.output.v1`, then every later line |
+| `GET /v1/attempts` | What the attempts reporting in the last minute are doing |
+| `GET /v1/attempts/stream` | `io.magentos.attempt.activity.v1`: that list, again whenever it changes |
+
+The operator and administrators watch everything; another user only the
+projects they own (`io.magentos.attempt.watch`); agents nothing. Output event
+IDs are `<epoch>:<line>`, so a client that reconnects with `Last-Event-ID`
+misses nothing; without `epoch` the stream moves on to later attempts. The API
+ends each stream after five minutes, so access is checked again: reconnect.
+
+```bash
+magentos tasks tail --task-id <id>
+magentos runner-hosts watch
+```
+
 ## Task dependencies
 
 A task may wait on other tasks of its project: agents cannot claim it until

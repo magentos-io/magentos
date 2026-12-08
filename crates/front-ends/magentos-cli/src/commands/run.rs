@@ -1,5 +1,5 @@
-//! `magentos run`: start coding-agent harnesses on the working copy's tasks,
-//! or, with `--repository`, on a repository's tasks without a working copy.
+//! `magentos run`: start coding-agent harnesses on the tasks of the agents'
+//! projects, cloning each task's repository through the Magentos Git proxy.
 
 use std::{
     io::Write,
@@ -12,17 +12,15 @@ use magentos_contracts::{RepositoryId, RunnerOffer, validate_register_runner_hos
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
     cache,
-    config::{CONFIG_FILE, Config, GitTransport},
+    config::{Config, HOST_CONFIG_FILE},
     events::{Event, EventSink},
-    git::GitCredential,
     host,
-    session::client_for,
     session::{Retired, Shutdown},
     supervisor::{self, HostReport, Settings},
 };
 use tokio::sync::watch;
 
-use crate::{error::CliError, workspace::ProjectFile};
+use crate::error::CliError;
 
 /// Arguments of `magentos run`.
 #[derive(Debug, Parser)]
@@ -34,18 +32,18 @@ pub(crate) struct Args {
     /// Start this enrolled agent; repeat to start several.
     #[arg(long = "agent", value_name = "NAME")]
     agent: Vec<String>,
-    /// The runner configuration: `.magentos.toml` of the working copy by
-    /// default, or, with `--repository`, of the repository's default branch.
+    /// The host's configuration; `.magentos/runner.toml` of `--dir` by
+    /// default. Each repository's `.magentos.toml` adds its checks, prompt,
+    /// and lease timings.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Run on this repository's tasks without a working copy: the runner
-    /// keeps a bare clone in `--cache-dir`, fetched through the Magentos Git
-    /// proxy with the agents' tokens.
+    /// Claim only this repository's tasks; every repository of the agents'
+    /// projects by default.
     #[arg(long, value_name = "ID")]
     repository: Option<uuid::Uuid>,
-    /// The bare clone `--repository` keeps;
-    /// `~/.cache/magentos/runner/<id>.git` by default.
-    #[arg(long, requires = "repository")]
+    /// Where the repositories are cloned, as bare `<id>.git` directories;
+    /// `~/.cache/magentos/runner` by default.
+    #[arg(long)]
     cache_dir: Option<PathBuf>,
     /// Where the agents' credentials files are; `.magentos/agents` of
     /// `--dir` by default.
@@ -75,8 +73,8 @@ pub(crate) struct Args {
     /// Check the setup and exit without claiming anything.
     #[arg(long)]
     check: bool,
-    /// The working copy, which `magentos init` and `magentos agents enroll`
-    /// prepared.
+    /// Where `magentos agents enroll` ran, holding the agents and the host's
+    /// configuration.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
 }
@@ -89,29 +87,18 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         .clone()
         .unwrap_or_else(|| args.dir.join(AGENTS_DIR));
     let enrolled = AgentCredentials::read_dir(&agents_dir).map_err(|error| context(&error))?;
-    let (root, repository_id, config) = match args.repository {
-        Some(repository) => cached(&args, RepositoryId(repository), &enrolled).await?,
-        None => {
-            let project = ProjectFile::read(&args.dir)?.ok_or_else(|| {
-                CliError::Context(
-                    "no project here: run `magentos init` first, or name the repository with \
-                     --repository"
-                        .to_owned(),
-                )
-            })?;
-            let config_path = args
-                .config
-                .clone()
-                .unwrap_or_else(|| args.dir.join(CONFIG_FILE));
-            let config = Config::load(&config_path).map_err(|error| context(&error))?;
-            (working_copy_root(&args.dir)?, project.repository_id, config)
-        }
-    };
+    let config = host_config(&args)?;
     let agents = select_agents(enrolled, &args, config.runner.agents)?;
     let host = host_report(&args, &config.runner.offer)?;
     let settings = Settings {
-        root,
-        repository_id,
+        cache_dir: cache_root(&args)?,
+        state_dir: host::default_state_dir().ok_or_else(|| {
+            CliError::Context(
+                "no home directory for the runner's state: set XDG_STATE_HOME".to_owned(),
+            )
+        })?,
+        repository_id: args.repository.map(RepositoryId),
+        git_base: None,
         agents,
         config,
         max_tasks: args.max_tasks,
@@ -166,73 +153,34 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
     }
 }
 
-/// Prepares the bare clone of `repository` and reads its configuration:
-/// `--config`, or `.magentos.toml` of the default branch, or the defaults.
-/// Its prompt template file is read from the default branch too.
-async fn cached(
-    args: &Args,
-    repository: RepositoryId,
-    enrolled: &[AgentCredentials],
-) -> Result<(PathBuf, RepositoryId, Config), CliError> {
-    let context = |error: &dyn std::fmt::Display| CliError::Context(error.to_string());
-    // Any agent may fetch: the first one asked for, or enrolled.
-    let agent = args
-        .agent
-        .first()
-        .and_then(|name| enrolled.iter().find(|agent| agent.name == *name))
-        .or_else(|| enrolled.first())
-        .ok_or_else(|| {
-            CliError::Context(
-                "no agent enrolled in the agents directory: enroll one, or point --agents-dir \
-                 at its files"
-                    .to_owned(),
-            )
-        })?;
-    let user_agent = concat!("magentos-cli/", env!("CARGO_PKG_VERSION"), " runner");
-    let api = client_for(agent, user_agent).map_err(|error| context(&error))?;
-    let credential =
-        GitCredential::agent_token(api.git_remote_url(repository).as_str(), &agent.token);
+/// The host's configuration: `--config`, or `.magentos/runner.toml` of
+/// `--dir`, or the defaults. Says what the file holds that is not used.
+fn host_config(args: &Args) -> Result<Config, CliError> {
+    let path = args
+        .config
+        .clone()
+        .unwrap_or_else(|| args.dir.join(HOST_CONFIG_FILE));
+    let config = Config::load(&path)
+        .map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        for ignored in Config::ignored_in_host_file(&text) {
+            eprintln!("warning: {}: ignored: {ignored}", path.display());
+        }
+    }
+    Ok(config)
+}
+
+/// The directory of the caches, created, as an absolute path.
+fn cache_root(args: &Args) -> Result<PathBuf, CliError> {
     let dir = match &args.cache_dir {
         Some(dir) => dir.clone(),
-        None => cache::default_dir(repository).ok_or_else(|| {
+        None => cache::default_dir().ok_or_else(|| {
             CliError::Context("no home directory for the cache: give --cache-dir".to_owned())
         })?,
     };
-    let head = cache::prepare(&dir, &credential).await.map_err(|error| {
-        CliError::Context(format!(
-            "cannot fetch the repository through the Git proxy as {}: {error}",
-            agent.name
-        ))
-    })?;
-    let mut config = match &args.config {
-        Some(path) => Config::load(path).map_err(|error| context(&error))?,
-        None => match cache::read_at(&dir, &head, CONFIG_FILE)
-            .await
-            .map_err(|error| context(&error))?
-        {
-            Some(text) => Config::parse(&text)
-                .map_err(|error| CliError::Context(format!("{CONFIG_FILE}: {error}")))?,
-            None => Config::default(),
-        },
-    };
-    // The cache has no other remote, and holds no Git host credential.
-    config.runner.git = GitTransport::Proxy;
-    if config.prompt.template.is_none()
-        && let Some(file) = config.prompt.template_file.clone()
-    {
-        let path = file.to_string_lossy().replace('\\', "/");
-        let text = cache::read_at(&dir, &head, &path)
-            .await
-            .map_err(|error| context(&error))?
-            .ok_or_else(|| {
-                CliError::Context(format!("the default branch has no prompt template {path}"))
-            })?;
-        magentos_runner::prompt::validate(&text)
-            .map_err(|error| CliError::Context(format!("{path}: {error}")))?;
-        config.prompt.template = Some(text);
-        config.prompt.template_file = None;
-    }
-    Ok((working_copy_root(&dir)?, repository, config))
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| absolute(&dir))
+        .map_err(|error| CliError::Context(format!("{}: {error}", dir.display())))
 }
 
 /// The runner host the sessions register: what was detected, with the
@@ -376,12 +324,12 @@ impl EventSink for Lines {
     }
 }
 
-/// The absolute path of the working copy, as Git can use it.
+/// The absolute path of an existing directory, as Git can use it.
 ///
 /// On Windows `canonicalize` answers a verbatim path (`\\?\C:\...`), which Git
 /// refuses as the target of `git worktree add`, so the prefix is dropped when
 /// the path is an ordinary drive path.
-fn working_copy_root(dir: &Path) -> std::io::Result<PathBuf> {
+fn absolute(dir: &Path) -> std::io::Result<PathBuf> {
     dir.canonicalize()
         .map(|path| without_verbatim_prefix(&path))
 }
@@ -410,8 +358,8 @@ mod tests {
     }
 
     #[test]
-    fn the_working_copy_root_is_a_path_git_accepts() {
-        let root = working_copy_root(Path::new(".")).unwrap();
+    fn an_absolute_path_is_one_git_accepts() {
+        let root = absolute(Path::new(".")).unwrap();
         assert!(root.is_absolute());
         assert!(!root.to_string_lossy().starts_with(r"\\?\"));
     }

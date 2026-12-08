@@ -404,6 +404,14 @@ mod tests {
                 "--dir",
                 "/repo",
             ],
+            vec![
+                "magentos",
+                "run",
+                "--repository",
+                "00000000-0000-0000-0000-000000000000",
+            ],
+            // The cache holds every repository, filter or not.
+            vec!["magentos", "run", "--cache-dir", "/cache"],
         ] {
             assert!(Cli::try_parse_from(&args).is_ok(), "{args:?}");
         }

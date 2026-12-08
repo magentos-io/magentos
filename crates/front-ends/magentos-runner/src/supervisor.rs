@@ -20,6 +20,7 @@ use tokio::{
 
 use crate::{
     agents::AgentCredentials,
+    cache::Repositories,
     config::{Config, ConfigError, ExecutorKind},
     events::{EventSink, SessionEvent},
     git::{GitCredential, GitRepo, Worktree},
@@ -30,18 +31,25 @@ use crate::{
 
 /// Time between two sessions' starts, so they do not all claim at once.
 const STAGGER: Duration = Duration::from_secs(2);
+/// The most cached repositories a host reports as warm.
+const MAX_WARM_REPOSITORIES: usize = 64;
 /// Tasks asked per page when looking for leases left by an earlier run.
 const PAGE: u32 = 100;
 
 /// Everything a run needs.
 pub struct Settings {
-    /// The working copy.
-    pub root: PathBuf,
-    /// The repository it is, whose tasks the sessions claim.
-    pub repository_id: RepositoryId,
+    /// Where the repositories are cached, an absolute path.
+    pub cache_dir: PathBuf,
+    /// Where the sessions' records and logs go.
+    pub state_dir: PathBuf,
+    /// The only repository whose tasks the sessions claim; any when `None`.
+    pub repository_id: Option<RepositoryId>,
+    /// Where `<id>.git` repositories are fetched from instead of the Git
+    /// proxy of the agent's API.
+    pub git_base: Option<String>,
     /// The agents to start, one session each.
     pub agents: Vec<AgentCredentials>,
-    /// `.magentos.toml`.
+    /// The host's configuration.
     pub config: Config,
     /// Tasks each session handles before it stops; unlimited when `None`.
     pub max_tasks: Option<u32>,
@@ -66,9 +74,6 @@ pub fn preflight(settings: &Settings) -> Vec<String> {
     let mut problems = Vec::new();
     if !is_installed("git") {
         problems.push("git is not installed".to_owned());
-    }
-    if let Err(error) = settings.config.template(&settings.root) {
-        problems.push(error.to_string());
     }
     if settings.agents.is_empty() {
         problems.push("no agent to start".to_owned());
@@ -116,13 +121,12 @@ pub async fn run(
     sink: Arc<dyn EventSink>,
     shutdown: watch::Receiver<Shutdown>,
 ) -> Result<Vec<(String, Retired)>, ConfigError> {
-    let template = settings.config.template(&settings.root)?;
-    let repo = GitRepo::new(settings.root.clone(), settings.config.runner.remote.clone());
     let permits = usize::try_from(settings.config.runner.max_parallel_checks).unwrap_or(1);
     let shared = Arc::new(Shared {
-        repo,
-        template,
+        repositories: Repositories::new(settings.cache_dir),
+        state_dir: settings.state_dir,
         repository_id: settings.repository_id,
+        git_base: settings.git_base,
         checks_gate: Semaphore::new(permits.max(1)),
         sink,
         user_agent: settings.user_agent,
@@ -265,7 +269,12 @@ pub fn availability(
             })
             .collect(),
         free_capacity,
-        warm_repositories: vec![shared.repository_id],
+        warm_repositories: shared
+            .repositories
+            .cached()
+            .into_iter()
+            .take(MAX_WARM_REPOSITORIES)
+            .collect(),
     }
 }
 
@@ -299,7 +308,7 @@ pub async fn register_host(shared: &Shared, agent: &AgentCredentials, host: &Hos
     }
 }
 
-/// Gives back the leases `agent` still holds on the repository's tasks, which
+/// Gives back the leases `agent` still holds on tasks, which
 /// only an earlier run that stopped without cleaning up can have left: each
 /// agent runs in one session at a time. What its worktree holds is pushed
 /// first, so the work is not lost.
@@ -325,6 +334,7 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
 
     let api = client_for(agent, &shared.user_agent).ok();
     if let Some(record) = &record {
+        let repo = shared.repositories.get(record.repository_id);
         let worktree = Worktree {
             path: record.worktree.clone(),
             branch: record.branch.clone(),
@@ -332,11 +342,16 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
         if worktree.path.exists() {
             let credential = api
                 .as_ref()
-                .and_then(|api| shared.git_credential(api, &agent.token));
-            let pushed = save(shared, &worktree, &record.base_sha, credential.as_ref()).await;
+                .map(|api| shared.git_credential(api, &agent.token, record.repository_id));
+            let pushed = match &credential {
+                Some(credential) => {
+                    save(shared, &repo, &worktree, &record.base_sha, credential).await
+                }
+                None => None,
+            };
             let head = worktree.head().await.ok();
             let delete_branch = pushed.is_some() && pushed == head;
-            let _ = shared.repo.remove_worktree(&worktree, delete_branch).await;
+            let _ = repo.remove_worktree(&worktree, delete_branch).await;
         }
     }
     let Some(api) = api else {
@@ -365,7 +380,7 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
     let _ = tokio::fs::remove_file(record_path).await;
 }
 
-/// The live leases `agent` holds on the repository's tasks.
+/// The live leases `agent` holds, on any repository's tasks.
 async fn held_leases(
     shared: &Shared,
     agent: &AgentCredentials,
@@ -377,7 +392,6 @@ async fn held_leases(
         let mut after = None;
         loop {
             let filter = TaskFilter {
-                repository_id: Some(shared.repository_id),
                 status: Some(status.to_owned()),
                 after: after.clone(),
                 limit: Some(PAGE),
@@ -400,14 +414,14 @@ async fn held_leases(
     Ok(held)
 }
 
-/// Commits what is left in `worktree` and pushes it, presenting `credential`
-/// when there is one; returns the commit pushed, or `None` when there was
-/// nothing to push or the push failed.
+/// Commits what is left in `worktree` and pushes it; returns the commit
+/// pushed, or `None` when there was nothing to push or the push failed.
 async fn save(
     shared: &Shared,
+    repo: &GitRepo,
     worktree: &Worktree,
     base_sha: &str,
-    credential: Option<&GitCredential>,
+    credential: &GitCredential,
 ) -> Option<String> {
     if shared.config.runner.commit_leftovers && worktree.is_dirty().await.ok()? {
         let message = "Work in progress\n\nCommitted by magentos run after a run stopped.";
@@ -419,7 +433,7 @@ async fn save(
     if worktree.commits_since(base_sha).await.ok()? == 0 {
         return None;
     }
-    shared.repo.push(worktree, credential).await.ok()
+    repo.push(worktree, credential).await.ok()
 }
 
 #[cfg(test)]
@@ -438,11 +452,16 @@ mod tests {
 
     #[test]
     fn availability_reports_every_slot_and_the_capacity_left() {
+        let cache = std::env::temp_dir().join(format!("magentos-warm-{}", Uuid::new_v4()));
+        let warm = RepositoryId(Uuid::new_v4());
+        std::fs::create_dir_all(cache.join(format!("{}.git", warm.0))).unwrap();
+        std::fs::write(cache.join(format!("{}.git/HEAD", warm.0)), "ref").unwrap();
         let shared = Shared {
-            repo: GitRepo::new(std::env::temp_dir(), "origin".to_owned()),
+            repositories: Repositories::new(cache.clone()),
             config: Config::default(),
-            template: String::new(),
-            repository_id: RepositoryId(Uuid::nil()),
+            state_dir: cache.clone(),
+            repository_id: None,
+            git_base: None,
             checks_gate: Semaphore::new(1),
             sink: Arc::new(Silent),
             user_agent: String::new(),
@@ -482,7 +501,8 @@ mod tests {
             Quantity::parse("10gib")
         );
         assert_eq!(report.free_capacity["cpu"], "8");
-        assert_eq!(report.warm_repositories, [RepositoryId(Uuid::nil())]);
+        assert_eq!(report.warm_repositories, [warm]);
+        std::fs::remove_dir_all(cache).unwrap();
         assert_eq!(
             magentos_contracts::validate_report_availability(&report),
             Ok(())

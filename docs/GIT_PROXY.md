@@ -54,17 +54,11 @@ makes Git ask `magentos git-credential` for the token, which reads
 globally for the API's origin, so a desktop credential manager does not prompt
 for it.
 
-With `[runner] git = "proxy"` in `.magentos.toml`, `magentos run` fetches and
-pushes through the proxy. Each session uses its own agent's token, passed to
-Git through the environment.
-
-Without a working copy (`magentos run --repository <id>`), the runner uses the
-proxy only: it clones a bare cache of the repository through it, at
-`~/.cache/magentos/runner/<repository_id>.git`, fetches into it with the first
-agent's token, and reads `.magentos.toml` from the default ref, never from a
-task branch. Each task's worktree comes from that cache and pushes through the
-proxy under its own agent's token, so the machine needs no other Git
-credential. See [RUNNER.md](RUNNER.md#without-a-working-copy).
+`magentos run` always uses the proxy, and needs no other Git credential: it
+clones each repository it works on into a bare cache,
+`~/.cache/magentos/runner/<repository_id>.git`, each session with its own
+agent's token, passed to Git through the environment. See
+[RUNNER.md](RUNNER.md#repositories).
 
 ## What a push must satisfy
 

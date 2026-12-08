@@ -1,5 +1,5 @@
-//! The Git commands of the runner: the working copy's repository, shared by
-//! every session, and one worktree per task.
+//! The Git commands of the runner: one bare repository per cached repository,
+//! shared by every session, and one worktree per task.
 //!
 //! Operations that write the repository's shared state (fetch, worktree add
 //! and remove, branch deletion, push) take one lock, so parallel sessions never
@@ -122,47 +122,42 @@ pub async fn git_as(
     })
 }
 
-/// The repository of the working copy the runner was started in.
+/// A bare repository of the cache. It has no remote of its own: every fetch
+/// and push goes to the URL of the credential it presents.
 pub struct GitRepo {
     root: PathBuf,
-    remote: String,
     lock: Mutex<()>,
 }
 
 impl GitRepo {
-    /// The repository at `root`, pushing to and fetching from `remote`, the
-    /// name of a remote or a URL.
-    pub fn new(root: PathBuf, remote: String) -> Self {
+    /// The repository at `root`, which [`GitRepo::sync`] creates.
+    pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            remote,
             lock: Mutex::new(()),
         }
     }
 
-    /// The working copy's root.
+    /// Where the repository is.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The remote's name.
-    pub fn remote(&self) -> &str {
-        &self.remote
-    }
-
-    /// Where a command presenting `credential` goes: the proxy remote the
-    /// credential is for, so its token never reaches another host, or else
-    /// the repository's own remote.
-    fn remote_for<'a>(&'a self, credential: Option<&'a GitCredential>) -> &'a str {
-        credential.map_or(self.remote.as_str(), GitCredential::proxy_url)
-    }
-
-    /// The remote's URL.
-    pub async fn remote_url(&self) -> Result<String, GitError> {
-        if self.remote.contains("://") {
-            return Ok(self.remote.clone());
+    /// Makes the directory a bare repository when it is not one, then fetches
+    /// the remote's default branch and returns the commit it points at.
+    pub async fn sync(&self, credential: &GitCredential) -> Result<String, GitError> {
+        let _guard = self.lock.lock().await;
+        if !self.root.join("HEAD").is_file() {
+            tokio::fs::create_dir_all(&self.root).await?;
+            git(&self.root, &["init", "--quiet", "--bare"]).await?;
         }
-        Ok(git(&self.root, &["remote", "get-url", &self.remote])
+        git_as(
+            &self.root,
+            &["fetch", "--quiet", credential.proxy_url(), "HEAD"],
+            Some(credential),
+        )
+        .await?;
+        Ok(git(&self.root, &["rev-parse", "FETCH_HEAD^{commit}"])
             .await?
             .trim()
             .to_owned())
@@ -178,24 +173,37 @@ impl GitRepo {
         .is_ok()
     }
 
-    /// Fetches commit `sha`, or, when the host refuses to serve a commit by
-    /// its ID, every branch of the remote. With `credential`, the session's
-    /// agent token, it fetches from the Magentos Git proxy instead.
+    /// Fetches commit `sha`, or, when the remote refuses to serve a commit by
+    /// its ID, every branch of the remote.
     pub async fn fetch_commit(
         &self,
         sha: &str,
-        credential: Option<&GitCredential>,
+        credential: &GitCredential,
     ) -> Result<(), GitError> {
         if self.has_commit(sha).await {
             return Ok(());
         }
-        let remote = self.remote_for(credential);
+        let remote = credential.proxy_url();
         let _guard = self.lock.lock().await;
-        if git_as(&self.root, &["fetch", "--quiet", remote, sha], credential)
-            .await
-            .is_err()
+        if git_as(
+            &self.root,
+            &["fetch", "--quiet", remote, sha],
+            Some(credential),
+        )
+        .await
+        .is_err()
         {
-            git_as(&self.root, &["fetch", "--quiet", remote], credential).await?;
+            git_as(
+                &self.root,
+                &[
+                    "fetch",
+                    "--quiet",
+                    remote,
+                    "+refs/heads/*:refs/remotes/magentos/*",
+                ],
+                Some(credential),
+            )
+            .await?;
         }
         if self.has_commit(sha).await {
             Ok(())
@@ -205,36 +213,6 @@ impl GitRepo {
                 message: "the remote does not have this commit".to_owned(),
             })
         }
-    }
-
-    /// Fetches branch `branch` of the remote and returns the commit it points at.
-    pub async fn fetch_branch(
-        &self,
-        branch: &str,
-        credential: Option<&GitCredential>,
-    ) -> Result<String, GitError> {
-        let remote = self.remote_for(credential);
-        let _guard = self.lock.lock().await;
-        git_as(
-            &self.root,
-            &["fetch", "--quiet", remote, branch],
-            credential,
-        )
-        .await?;
-        Ok(git(&self.root, &["rev-parse", "FETCH_HEAD"])
-            .await?
-            .trim()
-            .to_owned())
-    }
-
-    /// Whether `ancestor` is an ancestor of, or the same as, `commit`.
-    pub async fn is_ancestor(&self, ancestor: &str, commit: &str) -> bool {
-        git(
-            &self.root,
-            &["merge-base", "--is-ancestor", ancestor, commit],
-        )
-        .await
-        .is_ok()
     }
 
     /// Creates a worktree at `path` on a new branch `branch` at `start`,
@@ -289,16 +267,13 @@ impl GitRepo {
 
     /// Pushes the worktree's head to its branch on the remote. The branch
     /// belongs to one lease, so the push replaces what an earlier run of the
-    /// same lease pushed. With `credential`, the token of the agent holding
-    /// that lease, the only one allowed to push it, it pushes to the Magentos
-    /// Git proxy instead.
+    /// same lease pushed; only the agent holding that lease may push it.
     pub async fn push(
         &self,
         worktree: &Worktree,
-        credential: Option<&GitCredential>,
+        credential: &GitCredential,
     ) -> Result<String, GitError> {
         let head = worktree.head().await?;
-        let remote = self.remote_for(credential);
         let _guard = self.lock.lock().await;
         git_as(
             &worktree.path,
@@ -306,10 +281,10 @@ impl GitRepo {
                 "push",
                 "--quiet",
                 "--force",
-                remote,
+                credential.proxy_url(),
                 &format!("HEAD:refs/heads/{}", worktree.branch),
             ],
-            credential,
+            Some(credential),
         )
         .await?;
         Ok(head)
@@ -383,28 +358,6 @@ impl Worktree {
     }
 }
 
-/// Whether two remote URLs name the same repository: `https://host/a/b.git`,
-/// `ssh://git@host/a/b`, and `git@host:a/b.git` all do.
-pub fn same_repository(left: &str, right: &str) -> bool {
-    normalize_remote(left) == normalize_remote(right)
-}
-
-fn normalize_remote(url: &str) -> String {
-    let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    let rest = match url.split_once("://") {
-        Some((_, rest)) => rest.to_owned(),
-        // `git@host:path`, scp-like syntax.
-        None => url.replacen(':', "/", 1),
-    };
-    let rest = rest
-        .rsplit_once('@')
-        .map_or(rest.as_str(), |(_, host)| host);
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = host.split(':').next().unwrap_or(host);
-    format!("{}/{path}", host.to_ascii_lowercase())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,40 +405,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_credential_sends_the_command_to_its_proxy_not_the_remote() {
+    async fn a_base_commit_off_the_default_branch_is_fetched() {
         let root = std::env::temp_dir().join(format!("magentos-git-{}", uuid::Uuid::new_v4()));
-        let origin = root.join("origin.git");
-        let proxy = root.join("proxy.git");
-        let work = root.join("work");
-        for bare in [&origin, &proxy] {
-            std::fs::create_dir_all(bare).unwrap();
-            run(bare, &["init", "--quiet", "--bare"]);
-        }
-        std::fs::create_dir_all(&work).unwrap();
-        run(&work, &["init", "--quiet"]);
-        run(&work, &["config", "user.name", "Runner Test"]);
-        run(&work, &["config", "user.email", "runner@example.com"]);
+        let origin = root.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        run(&origin, &["init", "--quiet", "-b", "main"]);
+        run(&origin, &["config", "user.name", "Runner Test"]);
+        run(&origin, &["config", "user.email", "runner@example.com"]);
         run(
-            &work,
-            &["remote", "add", "origin", &origin.to_string_lossy()],
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "one"],
         );
+        run(&origin, &["switch", "--quiet", "-c", "release"]);
         run(
-            &work,
-            &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "two"],
         );
-        let worktree = Worktree {
-            path: work.clone(),
-            branch: "magentos/task-e1".to_owned(),
-        };
-        let repo = GitRepo::new(work.clone(), "origin".to_owned());
-        let credential = GitCredential::agent_token(&proxy.to_string_lossy(), "mag_secret");
+        let base = run(&origin, &["rev-parse", "HEAD"]);
+        run(&origin, &["switch", "--quiet", "main"]);
+        // As the proxy: it serves no commit by its ID.
+        run(
+            &origin,
+            &["config", "uploadpack.allowAnySHA1InWant", "false"],
+        );
+        let credential =
+            GitCredential::agent_token(&format!("file://{}", origin.display()), "mag_secret");
+        let repo = GitRepo::new(root.join("cache.git"));
+        repo.sync(&credential).await.unwrap();
+        assert!(!repo.has_commit(&base).await);
 
-        let pushed = repo.push(&worktree, Some(&credential)).await.unwrap();
+        repo.fetch_commit(&base, &credential).await.unwrap();
 
-        assert_eq!(run(&proxy, &["rev-parse", "magentos/task-e1"]), pushed);
-        assert!(run(&origin, &["branch", "--list"]).is_empty());
-        repo.push(&worktree, None).await.unwrap();
-        assert_eq!(run(&origin, &["rev-parse", "magentos/task-e1"]), pushed);
+        assert!(repo.has_commit(&base).await);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -513,30 +464,5 @@ mod tests {
         worktree.commit_all("without hooks", false).await.unwrap();
         assert_eq!(run(&work, &["log", "-1", "--format=%s"]), "without hooks");
         let _ = std::fs::remove_dir_all(work);
-    }
-
-    #[test]
-    fn remote_urls_of_one_repository_match() {
-        for other in [
-            "https://github.com/acme/app",
-            "https://github.com/acme/app.git/",
-            "git@github.com:acme/app.git",
-            "ssh://git@GitHub.com/acme/app.git",
-            "https://user:token@github.com/acme/app.git",
-            "ssh://git@github.com:22/acme/app.git",
-        ] {
-            assert!(
-                same_repository("https://github.com/acme/app.git", other),
-                "{other}"
-            );
-        }
-        assert!(!same_repository(
-            "https://github.com/acme/app.git",
-            "https://github.com/acme/web.git"
-        ));
-        assert!(!same_repository(
-            "https://github.com/acme/app.git",
-            "https://gitlab.com/acme/app.git"
-        ));
     }
 }

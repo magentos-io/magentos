@@ -336,8 +336,12 @@ magentos run --check
 magentos run --agents 3
 ```
 
+The runner clones the repositories through the [Git proxy](#git-proxy), so it
+must be enabled and the repository connected, which `init` does. It claims the
+tasks of every repository of the project; `--repository <id>` keeps it to one.
+
 [The agent runner](RUNNER.md) describes the sessions, the leases they keep, and
-`.magentos.toml`.
+their configuration.
 
 ## End-to-end run
 

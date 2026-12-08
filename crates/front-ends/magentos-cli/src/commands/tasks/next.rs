@@ -32,6 +32,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             &NextTaskRequest {
                 requested_lease_seconds: args.lease_seconds,
                 repository_id: args.repository_id.map(RepositoryId),
+                proxied_repositories_only: false,
             },
             &key,
         )

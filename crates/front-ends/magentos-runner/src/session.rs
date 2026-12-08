@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -41,7 +41,7 @@ use crate::{
     config::{CONFIG_FILE, Config, ConfigError, ExecutorKind, HarnessConfig, KeepWorktree},
     events::{Event, EventSink, SessionEvent},
     executor::{Container, Mounts},
-    git::{GitCredential, GitError, GitRepo, Worktree, git},
+    git::{GitCredential, GitError, GitRepo, Identity, Worktree, git},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     process::Process,
@@ -172,6 +172,12 @@ pub fn client_for(agent: &AgentCredentials, user_agent: &str) -> Result<ApiClien
         .user_agent(user_agent)
         .timeout(REQUEST_TIMEOUT)
         .build()
+}
+
+/// Who `agent`'s commits in the repository at `dir` are by.
+pub(crate) async fn identity(dir: &Path, agent: &AgentCredentials) -> Identity {
+    let email = format!("{}@agents.magentos.invalid", agent.agent_id.0);
+    Identity::resolve(dir, &agent.name, &email).await
 }
 
 /// The task a session works on, as its record in the run directory: enough
@@ -586,6 +592,7 @@ impl Session {
             .await
             .map_err(|error| failed("cannot create the worktree", &error))?;
         Ok(Checkout {
+            identity: identity(repo.root(), &self.credentials).await,
             repo,
             worktree,
             config: project.config,
@@ -699,7 +706,7 @@ impl Session {
             if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
                 return Finish::release(format!("cannot write the prompt: {error}"));
             }
-            let spec = harness::spec(
+            let mut spec = harness::spec(
                 &self.harness,
                 &Launch {
                     prompt: &text,
@@ -713,6 +720,12 @@ impl Session {
                     log: task.run_dir.join("harness.log"),
                 },
             );
+            // What the harness profile sets stands.
+            for (variable, value) in checkout.identity.variables() {
+                if !spec.env.iter().any(|(name, _)| name == variable) {
+                    spec.env.push((variable.to_owned(), value.to_owned()));
+                }
+            }
             let spec = match container {
                 Some(container) => container.wrap(spec),
                 None => spec,
@@ -868,7 +881,10 @@ impl Session {
             .guard(
                 async {
                     if commit_leftovers && worktree.is_dirty().await? {
-                        worktree.commit_all(&message, commit_hooks).await?;
+                        let identity = &checkout.identity;
+                        worktree
+                            .commit_all(&message, commit_hooks, identity)
+                            .await?;
                     }
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
@@ -1020,7 +1036,11 @@ impl Session {
                     task.detail.task.title
                 );
                 worktree
-                    .commit_all(&message, self.shared.config.runner.commit_hooks)
+                    .commit_all(
+                        &message,
+                        self.shared.config.runner.commit_hooks,
+                        &checkout.identity,
+                    )
                     .await?;
             }
             if worktree.commits_since(&task.base_sha).await? == 0 {
@@ -1129,6 +1149,8 @@ struct Checkout {
     config: Config,
     /// The prompt template.
     template: String,
+    /// Who the task's commits are by.
+    identity: Identity,
 }
 
 /// What to do once the work stopped.

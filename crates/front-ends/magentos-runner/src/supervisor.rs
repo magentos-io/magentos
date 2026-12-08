@@ -21,12 +21,12 @@ use tokio::{
 use crate::{
     agents::AgentCredentials,
     cache::Repositories,
-    config::{Config, ConfigError, ExecutorKind},
+    config::{Config, ConfigError, ExecutorKind, Retention},
     events::{EventSink, SessionEvent},
-    git::{GitCredential, GitRepo, Worktree},
+    git::{GitCredential, GitRepo, Identity, Worktree},
     harness::is_installed,
     retry::retry,
-    session::{RECORD_FILE, Record, Retired, Session, Shared, Shutdown, client_for},
+    session::{RECORD_FILE, Record, Retired, Session, Shared, Shutdown, client_for, identity},
 };
 
 /// Time between two sessions' starts, so they do not all claim at once.
@@ -134,6 +134,8 @@ pub async fn run(
         config: settings.config,
         slots: std::sync::Mutex::default(),
     });
+    // Before any session works in a clone.
+    prune(&shared, &settings.agents).await;
     let host = settings.host;
     let agents_for_heartbeat = settings.agents.clone();
     let mut sessions = Vec::new();
@@ -183,6 +185,56 @@ pub async fn run(
     }
     retired.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(retired)
+}
+
+/// Deletes the clones unused for longer than `runner.cache_retention`,
+/// unless they hold work that was not pushed. A clone no agent can fetch,
+/// whose work cannot be checked, is kept.
+pub async fn prune(shared: &Shared, agents: &[AgentCredentials]) {
+    let Retention::For(retention) = shared.config.runner.cache_retention else {
+        return;
+    };
+    let Some(first) = agents.first() else {
+        return;
+    };
+    for repository_id in shared.repositories.cached() {
+        let repo = shared.repositories.get(repository_id);
+        if !repo.idle_for().await.is_ok_and(|idle| idle > retention.0) {
+            continue;
+        }
+        // The agents may belong to different projects: any that reads it will do.
+        let mut checked = Err("no agent can reach it".to_owned());
+        for agent in agents {
+            let Ok(api) = client_for(agent, &shared.user_agent) else {
+                continue;
+            };
+            let credential = shared.git_credential(&api, &agent.token, repository_id);
+            checked = repo
+                .holds_unpushed_work(&credential)
+                .await
+                .map_err(|error| error.to_string());
+            if checked.is_ok() {
+                break;
+            }
+        }
+        let kept = match checked {
+            Ok(false) => match tokio::fs::remove_dir_all(repo.root()).await {
+                Ok(()) => {
+                    shared.emit(&first.name, SessionEvent::Pruned { repository_id });
+                    continue;
+                }
+                Err(error) => error.to_string(),
+            },
+            Ok(true) => "it holds work that was not pushed".to_owned(),
+            Err(error) => error,
+        };
+        shared.emit(
+            &first.name,
+            SessionEvent::Warning {
+                message: format!("kept the unused clone {}: {kept}", repo.root().display()),
+            },
+        );
+    }
 }
 
 /// Reports the host's availability every
@@ -343,9 +395,11 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
             let credential = api
                 .as_ref()
                 .map(|api| shared.git_credential(api, &agent.token, record.repository_id));
+            let identity = identity(repo.root(), agent).await;
             let pushed = match &credential {
                 Some(credential) => {
-                    save(shared, &repo, &worktree, &record.base_sha, credential).await
+                    let base_sha = &record.base_sha;
+                    save(shared, &repo, &worktree, base_sha, &identity, credential).await
                 }
                 None => None,
             };
@@ -421,12 +475,13 @@ async fn save(
     repo: &GitRepo,
     worktree: &Worktree,
     base_sha: &str,
+    identity: &Identity,
     credential: &GitCredential,
 ) -> Option<String> {
     if shared.config.runner.commit_leftovers && worktree.is_dirty().await.ok()? {
         let message = "Work in progress\n\nCommitted by magentos run after a run stopped.";
         worktree
-            .commit_all(message, shared.config.runner.commit_hooks)
+            .commit_all(message, shared.config.runner.commit_hooks, identity)
             .await
             .ok()?;
     }

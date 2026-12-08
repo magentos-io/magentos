@@ -43,6 +43,11 @@ impl ChangeFeed {
         }
     }
 
+    /// Changes whenever something committed.
+    pub(crate) fn commits(&self) -> watch::Receiver<ChangeLogPosition> {
+        self.commits.clone()
+    }
+
     /// Streams the commits after `after` that match `query`, one event each,
     /// then every later commit as it happens.
     pub(crate) fn follow(

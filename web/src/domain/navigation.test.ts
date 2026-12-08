@@ -15,6 +15,7 @@ const operator: NavAccess = {
   managesCatalog: true,
   managesAgents: true,
   setsSecrets: true,
+  watchesAttempts: true,
   readsLog: true,
   retriesDeliveries: true,
   usesShell: true,
@@ -26,6 +27,7 @@ const agent: NavAccess = {
   managesCatalog: false,
   managesAgents: false,
   setsSecrets: false,
+  watchesAttempts: false,
   readsLog: false,
   retriesDeliveries: false,
   usesShell: false,
@@ -37,7 +39,7 @@ const ids = (access: NavAccess) =>
 describe("navigation", () => {
   it("groups an operator's pages by scope", () => {
     expect(ids(operator)).toEqual([
-      ["project", ["overview", "tasks", "changes", "code", "project-settings"]],
+      ["project", ["overview", "tasks", "changes", "runners", "code", "project-settings"]],
       ["organization", ["organization-overview", "members", "agents", "connections", "secrets"]],
       ["operations", ["log", "dead-letters", "shell"]],
     ]);

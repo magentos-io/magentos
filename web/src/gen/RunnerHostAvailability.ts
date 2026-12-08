@@ -21,4 +21,9 @@ free_capacity: { [key in string]: string },
 /**
  * Repositories the host has a copy of, so a task of theirs starts warm.
  */
-warm_repositories: Array<RepositoryId>, };
+warm_repositories: Array<RepositoryId>, 
+/**
+ * How busy the host is, as percentages such as `cpu_percent`. For
+ * display only. Left out when empty, since an older server refuses it.
+ */
+load?: { [key in string]: number }, };

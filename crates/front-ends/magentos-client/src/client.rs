@@ -3,35 +3,39 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    AccountResponse, AgentId, AgentResponse, AgentTokenId, AgentTokenResponse, AlertList,
-    AlertRule, AlertRuleSpec, AnalyticsName, ChangeDiffResponse, ChangeId,
-    ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse, DefineMetricRequest,
-    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
-    GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
-    IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
-    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
-    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
-    ListProjectsResponse, ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse,
-    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog,
-    MetricQuery, MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport,
-    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan,
-    PlacementPolicy, PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price,
-    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
-    ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse,
-    RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
-    SecretName, SecretResponse, SecretScope, SetSecretRequest, SetTagRequest,
-    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
-    TaskResponse, TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse,
+    AgentCommandRequest, AgentDrain, AgentDrainList, AgentId, AgentResponse, AgentTokenId,
+    AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptMessage,
+    AttemptMessageList, AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT,
+    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
+    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
+    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
+    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
+    EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
+    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
+    MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
+    NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
+    PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
+    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, RegisterRunnerHostRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
+    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, RunnerHostAvailability, RunnerHostId,
+    RunnerHostList, RunnerHostResponse, SecretName, SecretResponse, SecretScope,
+    SendMessageRequest, SetSecretRequest, SetTagRequest, SimulatePlacementRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
+    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -432,6 +436,17 @@ impl ApiClient {
             .await
     }
 
+    /// `POST /v1/tasks/{task_id}/reports`: what the attempt is doing. It
+    /// takes no idempotency key: the API stores each line number once.
+    pub async fn report_attempt(
+        &self,
+        task_id: TaskId,
+        request: &ReportAttemptRequest,
+    ) -> Result<ReportAttemptResponse, ApiError> {
+        let url = self.route(&format!("tasks/{}/reports", task_id.0));
+        self.send(self.http.post(url).json(request)).await
+    }
+
     /// `POST /v1/tasks/{task_id}/changes`.
     pub async fn propose_change(
         &self,
@@ -747,7 +762,49 @@ impl ApiClient {
     /// `GET /v1/logs/stream`: follows the change log from the point `query`
     /// names. Nothing is sent until the first [`ChangeLogStream::next`].
     pub fn change_log_stream(&self, query: ChangeLogStreamQuery) -> ChangeLogStream {
-        ChangeLogStream::new(self.clone(), self.route("logs/stream"), query)
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("logs/stream"),
+            query,
+            CHANGE_LOG_COMMITTED_EVENT,
+        )
+    }
+
+    /// `GET /v1/tasks/{task_id}/output/stream`: follows an attempt's output.
+    /// Each [`Commit`](crate::Commit) holds an `AttemptOutputPage`.
+    pub fn attempt_output_stream(
+        &self,
+        task_id: TaskId,
+        query: AttemptOutputQuery,
+    ) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route(&format!("tasks/{}/output/stream", task_id.0)),
+            query,
+            ATTEMPT_OUTPUT_EVENT,
+        )
+    }
+
+    /// `GET /v1/attempts/stream`: follows what live attempts are doing. Each
+    /// [`Commit`](crate::Commit) holds an `AttemptActivityList`.
+    pub fn attempt_activity_stream(&self) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("attempts/stream"),
+            AttemptOutputQuery::default(),
+            ATTEMPT_ACTIVITY_EVENT,
+        )
+    }
+
+    /// `GET /v1/agents/me/signals`: follows what concerns the calling agent.
+    /// Each [`Commit`](crate::Commit) holds an `AgentSignals`.
+    pub fn agent_signals_stream(&self) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.route("agents/me/signals"),
+            AttemptOutputQuery::default(),
+            AGENT_SIGNALS_EVENT,
+        )
     }
 
     /// `GET /v1/changes`, filtered across tasks.
@@ -963,6 +1020,50 @@ impl ApiClient {
             .http
             .post(self.route(&format!("agents/{}/disable", agent_id.0)));
         self.keyed(request, key).await
+    }
+
+    /// `POST /v1/tasks/{task_id}/messages`.
+    pub async fn send_message(
+        &self,
+        task_id: TaskId,
+        request: &SendMessageRequest,
+        key: &str,
+    ) -> Result<AttemptMessage, ApiError> {
+        self.mutate(&format!("tasks/{}/messages", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/tasks/{task_id}/messages`.
+    pub async fn attempt_messages(&self, task_id: TaskId) -> Result<AttemptMessageList, ApiError> {
+        let url = self.route(&format!("tasks/{}/messages", task_id.0));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/agent-drains`.
+    pub async fn agent_drains(&self) -> Result<AgentDrainList, ApiError> {
+        let url = self.route("agent-drains");
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/output`.
+    pub async fn attempt_output(
+        &self,
+        task_id: TaskId,
+        query: &AttemptOutputQuery,
+    ) -> Result<AttemptOutputPage, ApiError> {
+        let url = self.route(&format!("tasks/{}/output", task_id.0));
+        self.send(self.http.get(url).query(query)).await
+    }
+
+    /// `POST /v1/agents/{agent_id}/commands`: drains or resumes an agent.
+    pub async fn command_agent(
+        &self,
+        agent_id: AgentId,
+        request: &AgentCommandRequest,
+        key: &str,
+    ) -> Result<AgentDrain, ApiError> {
+        self.mutate(&format!("agents/{}/commands", agent_id.0), request, key)
+            .await
     }
 
     /// `GET /identity/v1/agents/{agent_id}/tokens`: an agent's keys, oldest

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    config::{Check, HarnessConfig, PromptVia},
+    config::{Check, HarnessConfig, InputMode, PromptVia},
+    messages::user_line,
     process::Spec,
     secrets::TaskSecrets,
 };
@@ -92,9 +93,16 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
             .iter()
             .map(|name| (*name).to_owned())
             .collect(),
-        stdin: (harness.prompt_via == PromptVia::Stdin).then(|| launch.prompt.to_owned()),
+        stdin: match harness.input {
+            InputMode::StreamJson => Some(user_line(launch.prompt)),
+            InputMode::NextRound => {
+                (harness.prompt_via == PromptVia::Stdin).then(|| launch.prompt.to_owned())
+            }
+        },
+        keep_stdin: harness.input == InputMode::StreamJson,
         redactor: launch.secrets.redactor(),
         log: launch.log.clone(),
+        live: None,
     }
 }
 
@@ -154,7 +162,7 @@ mod tests {
         );
 
         assert_eq!(spec.program, "claude");
-        assert_eq!(spec.args[..2], ["-p", "Do it"]);
+        assert_eq!(spec.args[..3], ["-p", "--input-format", "stream-json"]);
         let joined = spec.args.join(" ");
         assert!(joined.contains("--model opus"));
         assert!(joined.contains("--allowedTools Bash(git commit:*)"));
@@ -163,7 +171,8 @@ mod tests {
         assert_eq!(spec.cwd, Path::new("/wt"));
         assert!(spec.env_remove.contains(&"MAGENTOS_TOKEN".to_owned()));
         assert!(spec.env.contains(&("MAGENTOS_TASK_ID".into(), "t1".into())));
-        assert_eq!(spec.stdin, None);
+        assert_eq!(spec.stdin, Some(user_line("Do it")));
+        assert!(spec.keep_stdin);
     }
 
     #[test]
@@ -181,6 +190,7 @@ mod tests {
             allow_args: Vec::new(),
             prompt_via: PromptVia::Stdin,
             env: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
+            input: InputMode::NextRound,
         };
 
         let spec = spec(&harness, &launch(None, &[]));

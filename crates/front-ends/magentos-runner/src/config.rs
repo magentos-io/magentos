@@ -147,6 +147,10 @@ pub struct RunnerConfig {
     /// tokens used, under the agent's token. On by default; a deployment
     /// without analytics just ignores it.
     pub telemetry: bool,
+    /// Send the redacted output of the harness and the checks to Magentos
+    /// while a task runs, so people can watch it. On by default; off, only
+    /// what the attempt is doing is sent.
+    pub live_output: bool,
     /// Where the harness and the checks run.
     pub executor: ExecutorConfig,
     /// What the host accepts: the repositories, the lowest priority, warm
@@ -211,6 +215,7 @@ impl Default for RunnerConfig {
             commit_leftovers: true,
             commit_hooks: false,
             telemetry: true,
+            live_output: true,
             executor: ExecutorConfig::default(),
             offer: RunnerOffer::default(),
         }
@@ -299,6 +304,23 @@ pub struct HarnessConfig {
     /// Variables added to the harness's environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// How messages sent during the attempt reach it.
+    #[serde(default)]
+    pub input: InputMode,
+}
+
+/// How messages reach a harness.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputMode {
+    /// The harness reads Claude Code's `stream-json` on standard input: the
+    /// prompt goes there too, whatever `prompt_via` says, and messages follow
+    /// while it works.
+    StreamJson,
+    /// One more round once the current one ends, with the messages in its
+    /// prompt. Works with any harness.
+    #[default]
+    NextRound,
 }
 
 /// How the prompt reaches the harness.

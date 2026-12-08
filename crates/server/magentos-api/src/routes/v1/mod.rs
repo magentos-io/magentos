@@ -1,6 +1,7 @@
 //! Version 1 of the public HTTP API.
 
 mod agents;
+mod attempts;
 mod catalog;
 mod changes;
 mod connections;
@@ -15,6 +16,7 @@ mod projects;
 mod repositories;
 mod runner_hosts;
 mod secrets;
+mod signals;
 mod tags;
 mod tasks;
 mod users;
@@ -192,6 +194,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             put(secrets::set).delete(secrets::delete),
         )
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
+        .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route(
             "/tasks/{task_id}/dependencies/{depends_on_task_id}",
@@ -224,6 +227,20 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(agents::create).get(agents::list),
         )
         .route("/agents/{agent_id}", patch(agents::update))
+        .route("/agents/me/signals", get(signals::stream))
+        .route("/agents/{agent_id}/commands", post(signals::command))
+        .route("/agent-drains", get(signals::drains))
+        .route("/attempts", get(attempts::list))
+        .route("/attempts/stream", get(attempts::stream))
+        .route(
+            "/tasks/{task_id}/messages",
+            get(attempts::messages).post(attempts::send_message),
+        )
+        .route("/tasks/{task_id}/output", get(attempts::output))
+        .route(
+            "/tasks/{task_id}/output/stream",
+            get(attempts::output_stream),
+        )
         .route("/runner-hosts", get(runner_hosts::list))
         .route(
             "/runner-hosts/{host_id}",

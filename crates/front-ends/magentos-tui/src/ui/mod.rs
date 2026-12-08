@@ -12,6 +12,7 @@ mod home;
 mod import;
 pub mod keymap;
 mod lease;
+mod live;
 mod queues;
 mod report;
 mod task;
@@ -48,6 +49,7 @@ pub fn draw(frame: &mut Frame, app: &App, chrome: &Chrome, theme: &Theme) {
         Screen::Task(view) => task::render(frame, body, app, view, theme),
         Screen::Change(view) => change::render(frame, body, app, view, theme),
         Screen::Lease(view) => lease::render(frame, body, app, view, theme),
+        Screen::Attempt(view) => live::attempt(frame, body, app, view, theme),
         Screen::Import(view) => import::render(frame, body, app, view, theme),
         Screen::Help => help::render(frame, body, app, theme),
     }

@@ -22,9 +22,10 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AgentId, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest,
-    NextTaskResponse, ProposeChangeRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
+    NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
+    Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId,
+    task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -44,10 +45,14 @@ use crate::{
     git::{GitCredential, GitError, GitRepo, Identity, Worktree, git},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
+    live::Live,
+    messages::{Mailbox, with_messages},
     process::Process,
     prompt,
     retry::retry,
+    secrets::Redactor,
     secrets::TaskSecrets,
+    signals::{LeaseWatch, Signals},
     telemetry::Reporter,
     usage,
 };
@@ -78,6 +83,12 @@ pub enum Shutdown {
     Abort,
 }
 
+/// Most rounds started only to deliver messages.
+const MAX_REPLY_ROUNDS: u32 = 5;
+/// Shortest configured value taken for a credential in live output: shorter
+/// ones are flags and levels, whose replacement would mangle the output.
+const MIN_CREDENTIAL_LENGTH: usize = 12;
+
 /// What every session shares.
 pub struct Shared {
     /// The clones of the repositories worked on.
@@ -101,6 +112,8 @@ pub struct Shared {
     pub max_tasks: Option<u32>,
     /// What each agent's session works on, for the host's availability.
     pub slots: std::sync::Mutex<std::collections::HashMap<AgentId, Slot>>,
+    /// The live feed of each agent's attempt, by agent name.
+    pub live: std::sync::Mutex<std::collections::HashMap<String, Live>>,
 }
 
 /// What a session works on.
@@ -156,7 +169,30 @@ impl Shared {
         GitCredential::agent_token(&url, token)
     }
 
+    /// The live feed of the attempt agent `agent` works on.
+    pub(crate) fn live_of(&self, agent: &str) -> Option<Live> {
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(agent)
+            .cloned()
+    }
+
+    fn watch_attempt(&self, agent: &str, live: Option<Live>) {
+        let mut feeds = self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match live {
+            Some(live) => feeds.insert(agent.to_owned(), live),
+            None => feeds.remove(agent),
+        };
+    }
+
     pub(crate) fn emit(&self, agent: &str, event: SessionEvent) {
+        if let Some(live) = self.live_of(agent) {
+            live.event(&event);
+        }
         self.sink.emit(Event {
             agent: agent.to_owned(),
             at: Utc::now(),
@@ -295,6 +331,8 @@ impl Session {
         });
         let poll = self.shared.config.runner.poll_interval.0;
         let mut waiting = false;
+        let signals = Signals::follow(self.api.clone());
+        let mut news = signals.subscribe();
         loop {
             if *self.shutdown.borrow() != Shutdown::Run {
                 return Retired::Stopped;
@@ -304,6 +342,13 @@ impl Session {
             }
             if let Err(retired) = self.refresh() {
                 return retired;
+            }
+            // Seen before asking, so work that appears meanwhile wakes the wait.
+            let seen = news.borrow_and_update().clone();
+            if seen.draining {
+                waiting = false;
+                self.pause_for_news(poll, &mut news, &seen).await;
+                continue;
             }
             let key = idempotency_key(None, "runner-next");
             let request = NextTaskRequest {
@@ -328,13 +373,13 @@ impl Session {
                         self.emit(SessionEvent::Waiting { wait });
                         waiting = true;
                     }
-                    self.pause(wait).await;
+                    self.pause_for_news(wait, &mut news, &seen).await;
                 }
                 Ok(NextTaskResponse {
                     claimed: Some(claimed),
                 }) => {
                     waiting = false;
-                    let outcome = self.work(claimed, sent, sent_at).await;
+                    let outcome = self.work(claimed, sent, sent_at, signals.subscribe()).await;
                     self.done += 1;
                     if let Some(message) = outcome.unprepared {
                         self.unprepared += 1;
@@ -395,15 +440,48 @@ impl Session {
         }
     }
 
+    /// Waits `wait`, or less when the runner shuts down or the signals say
+    /// the work or the drain changed since `seen`.
+    async fn pause_for_news(
+        &mut self,
+        wait: Duration,
+        news: &mut watch::Receiver<AgentSignals>,
+        seen: &AgentSignals,
+    ) {
+        let relevant = news.wait_for(|now| {
+            now.draining != seen.draining
+                || (!now.draining && now.ready_revision != seen.ready_revision)
+        });
+        let woken = tokio::select! {
+            () = sleep(wait) => false,
+            _ = self.shutdown.changed() => false,
+            Ok(_) = relevant => true,
+        };
+        if woken {
+            // Sessions told of the same work do not all ask at once.
+            sleep(jitter(Duration::from_millis(500))).await;
+        }
+    }
+
     async fn work(
         &mut self,
         claimed: ClaimedTask,
         sent: Instant,
         sent_at: DateTime<Utc>,
+        signals: watch::Receiver<AgentSignals>,
     ) -> Outcome {
         let detail = claimed.task;
         let lease = Lease::granted(&claimed.lease, sent, sent_at);
         let task_id = detail.task.id;
+        let (live, feed) = Live::spawn(
+            self.api.clone(),
+            task_id,
+            lease.epoch,
+            self.shared.config.runner.live_output,
+            self.redactor(&TaskSecrets::default(), None),
+        );
+        self.shared
+            .watch_attempt(&self.credentials.name, Some(live));
         self.emit(SessionEvent::Claimed {
             task_id,
             title: detail.task.title.clone(),
@@ -447,6 +525,9 @@ impl Session {
             last_activity: sent,
             probe: ActivityProbe::default(),
             shutdown: self.shutdown.clone(),
+            signals,
+            lease_watch: LeaseWatch::default(),
+            listening: true,
         };
 
         let mut unprepared = None;
@@ -478,6 +559,9 @@ impl Session {
                     Err(interrupt) => Finish::from(interrupt),
                     Ok(Err(message)) => Finish::release(message),
                     Ok(Ok(secrets)) => {
+                        if let Some(live) = self.shared.live_of(&self.credentials.name) {
+                            live.redact_with(self.redactor(&secrets, Some(&checkout.config)));
+                        }
                         self.warn_overridden(&checkout.config, &secrets);
                         let started = keeper
                             .guard(self.container(&task, &checkout), Watch::busy())
@@ -517,6 +601,8 @@ impl Session {
         self.finish(&mut keeper, &task, checkout.as_ref(), finish)
             .await;
         self.shared.occupy(self.credentials.agent_id, None);
+        self.shared.watch_attempt(&self.credentials.name, None);
+        feed.finish().await;
         let dropped = task.reporter.dropped();
         drop(task);
         delivery.drain().await;
@@ -614,6 +700,26 @@ impl Session {
         }
     }
 
+    /// What is kept out of the output that leaves the host: the task's
+    /// secrets, the agent's token, and configured variables long enough to
+    /// be credentials.
+    fn redactor(&self, secrets: &TaskSecrets, config: Option<&Config>) -> Redactor {
+        let configured = self
+            .harness
+            .env
+            .iter()
+            .chain(
+                config
+                    .into_iter()
+                    .flat_map(|config| config.checks.iter().flat_map(|check| &check.env)),
+            )
+            .filter(|(_, value)| value.len() >= MIN_CREDENTIAL_LENGTH)
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        secrets
+            .redactor()
+            .with_values(configured.chain([("MAGENTOS_TOKEN", self.credentials.token.as_str())]))
+    }
+
     /// Says which variables of the configuration a secret replaces, by name.
     fn warn_overridden(&self, config: &Config, secrets: &TaskSecrets) {
         let configured = |name: &str| {
@@ -693,7 +799,24 @@ impl Session {
         let task_id = task.id.0.to_string();
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
-        for round in 0..=config.prompt.fix_rounds {
+        let mut mailbox = Mailbox::new(
+            keeper.signals.clone(),
+            HeldLease {
+                task_id: task.id,
+                lease_epoch: task.epoch,
+            },
+        );
+        let live = self.shared.live_of(&self.credentials.name);
+        let delivered = |message: &PendingMessage| {
+            self.emit(SessionEvent::Message {
+                body: message.body.clone(),
+            });
+            if let Some(live) = &live {
+                live.delivered(message.id);
+            }
+        };
+        let (mut round, mut fixes, mut replies) = (0, 0, 0);
+        loop {
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
             let rendered = match prompt::render(&checkout.template, &values) {
@@ -702,6 +825,8 @@ impl Session {
             };
             let failure_block = values.get("check_failure").map_or("", String::as_str);
             let text = prompt::with_failure(rendered, &checkout.template, failure_block);
+            let mail = mailbox.take();
+            let text = with_messages(text, &mail);
             let prompt_file = task.run_dir.join("prompt.md");
             if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
                 return Finish::release(format!("cannot write the prompt: {error}"));
@@ -726,6 +851,10 @@ impl Session {
                     spec.env.push((variable.to_owned(), value.to_owned()));
                 }
             }
+            spec.live = self
+                .shared
+                .live_of(&self.credentials.name)
+                .map(|live| (live, OutputSource::Harness));
             let spec = match container {
                 Some(container) => container.wrap(spec),
                 None => spec,
@@ -745,13 +874,25 @@ impl Session {
                     };
                 }
             };
+            mail.iter().for_each(delivered);
+            round += 1;
             let output = process.lines();
             let watch = Watch {
                 worktree: Some(worktree),
                 output: Some(output),
                 busy: false,
             };
-            let waited = keeper.guard(process.wait(), watch).await;
+            let conversation = process.take_input();
+            let waiting = async {
+                match conversation {
+                    Some((input, turns)) => tokio::select! {
+                        status = process.wait() => status,
+                        () = mailbox.converse(input, turns, delivered) => unreachable!(),
+                    },
+                    None => process.wait().await,
+                }
+            };
+            let waited = keeper.guard(waiting, watch).await;
             if waited.is_err() {
                 process.terminate(GRACE).await;
             }
@@ -776,7 +917,13 @@ impl Session {
                     fast_crash: started.elapsed() < FAST_CRASH,
                 };
             }
+            // A message the harness did not read gets a round of its own.
+            let reply = mailbox.has_mail() && replies < MAX_REPLY_ROUNDS;
             if checks.is_empty() {
+                if reply {
+                    replies += 1;
+                    continue;
+                }
                 return Finish::Propose;
             }
             let log = task.run_dir.join("checks.log");
@@ -787,7 +934,8 @@ impl Session {
                     async {
                         let _permit = gate.acquire().await;
                         checks_started = Some(Utc::now());
-                        run_checks(checks, &worktree.path, &log, secrets, container).await
+                        let live = live.as_ref();
+                        run_checks(checks, &worktree.path, &log, secrets, container, live).await
                     },
                     Watch::busy(),
                 )
@@ -819,6 +967,11 @@ impl Session {
                 self.emit(SessionEvent::ChecksPassed {
                     count: outcomes.len(),
                 });
+                if mailbox.has_mail() && replies < MAX_REPLY_ROUNDS {
+                    replies += 1;
+                    failure = None;
+                    continue;
+                }
                 return Finish::Propose;
             };
             self.emit(SessionEvent::CheckFailed {
@@ -826,6 +979,10 @@ impl Session {
             });
             failed_check.clone_from(&failed.name);
             failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
+            if fixes == config.prompt.fix_rounds {
+                break;
+            }
+            fixes += 1;
         }
         Finish::release(format!("the check {failed_check} still fails"))
     }
@@ -875,6 +1032,7 @@ impl Session {
             "{}\n\nCommitted by magentos run for task {}.",
             task.detail.task.title, task.id.0
         );
+        keeper.listening = false;
         let credential = self.git_credential(task.detail.repository.id);
         let pushing_at = Utc::now();
         let pushing = keeper
@@ -1232,6 +1390,11 @@ struct Keeper {
     last_activity: Instant,
     probe: ActivityProbe,
     shutdown: watch::Receiver<Shutdown>,
+    signals: watch::Receiver<AgentSignals>,
+    lease_watch: LeaseWatch,
+    /// Whether a signalled loss is acted on: not while publishing, which
+    /// ends the lease itself.
+    listening: bool,
 }
 
 impl Keeper {
@@ -1255,7 +1418,7 @@ impl Keeper {
                 {
                     Decision::Stop(reason) => return Err(Interrupt::Stopped(reason)),
                     Decision::Renew => {
-                        self.renew().await?;
+                        self.renew_unless_aborted().await?;
                         continue;
                     }
                     Decision::Wait(at) => at,
@@ -1263,11 +1426,33 @@ impl Keeper {
             tokio::select! {
                 output = &mut step => return Ok(output),
                 () = sleep_until(wake) => self.sample(&watch).await,
+                Ok(()) = self.signals.changed(), if self.listening => {
+                    let held = HeldLease {
+                        task_id: self.task_id,
+                        lease_epoch: self.lease.epoch,
+                    };
+                    let signals = self.signals.borrow_and_update().clone();
+                    // The renewal says whether the signal is right.
+                    if self.lease_watch.gone(&signals, held) {
+                        self.renew_unless_aborted().await?;
+                    }
+                }
                 changed = self.shutdown.changed() => {
                     if changed.is_err() {
                         return Err(Interrupt::Abort);
                     }
                 }
+            }
+        }
+    }
+
+    /// Renews, giving up at once when the runner aborts.
+    async fn renew_unless_aborted(&mut self) -> Result<(), Interrupt> {
+        let mut shutdown = self.shutdown.clone();
+        tokio::select! {
+            renewed = self.renew() => renewed,
+            _ = shutdown.wait_for(|shutdown| *shutdown == Shutdown::Abort) => {
+                Err(Interrupt::Abort)
             }
         }
     }

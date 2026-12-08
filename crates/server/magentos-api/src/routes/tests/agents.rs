@@ -91,6 +91,16 @@ fn every_v1_route() -> Vec<(Method, String)> {
         (Method::PUT, format!("/v1/tags/task/{id}/team")),
         (Method::GET, "/v1/logs".to_owned()),
         (Method::GET, "/v1/logs/stream".to_owned()),
+        (Method::POST, format!("/v1/tasks/{id}/reports")),
+        (Method::GET, format!("/v1/tasks/{id}/output")),
+        (Method::GET, format!("/v1/tasks/{id}/output/stream")),
+        (Method::GET, "/v1/attempts".to_owned()),
+        (Method::GET, "/v1/attempts/stream".to_owned()),
+        (Method::GET, "/v1/agents/me/signals".to_owned()),
+        (Method::POST, format!("/v1/agents/{id}/commands")),
+        (Method::GET, "/v1/agent-drains".to_owned()),
+        (Method::GET, format!("/v1/tasks/{id}/messages")),
+        (Method::POST, format!("/v1/tasks/{id}/messages")),
         (Method::GET, format!("/v1/logs/task/{id}")),
     ]
     .into()
@@ -155,16 +165,16 @@ async fn every_v1_route_requires_a_bearer_token() {
 }
 
 /// A project with a repository and one ready task, plus an agent of it.
-struct World {
-    app: Router,
-    pool: PgPool,
-    project_id: String,
-    repository_id: String,
-    task_id: String,
-    token: String,
+pub(super) struct World {
+    pub(super) app: Router,
+    pub(super) pool: PgPool,
+    pub(super) project_id: String,
+    pub(super) repository_id: String,
+    pub(super) task_id: String,
+    pub(super) token: String,
 }
 
-async fn world(pool: PgPool) -> World {
+pub(super) async fn world(pool: PgPool) -> World {
     seed_owner(&pool).await;
     let app = app(pool.clone());
     let (project_id, _, repository_id) = seed_repository(&app).await;
@@ -1174,7 +1184,9 @@ async fn a_member_only_reads(pool: PgPool) {
         [
             "io.magentos.task.read",
             "io.magentos.change.read",
-            "io.magentos.code.read"
+            "io.magentos.code.read",
+            "io.magentos.attempt.watch",
+            "io.magentos.attempt.steer"
         ]
     );
 }

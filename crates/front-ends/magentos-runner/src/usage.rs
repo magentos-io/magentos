@@ -78,6 +78,72 @@ pub fn parse(log: &str) -> Vec<ModelUsage> {
     }
 }
 
+/// Tokens so far, counted as the harness's lines arrive.
+#[derive(Debug, Default)]
+pub struct Tally {
+    /// Rounds that ended.
+    done: (u64, u64),
+    /// The round running.
+    round: (u64, u64),
+    /// The message already counted: a harness may repeat it.
+    message: Option<String>,
+}
+
+impl Tally {
+    /// Counts what `line` says, and whether it changed the totals.
+    pub fn observe(&mut self, line: &str) -> bool {
+        if !line.contains("\"usage\"") {
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            return false;
+        };
+        let count = |usage: &Value| {
+            (
+                usage["input_tokens"].as_u64().unwrap_or_default(),
+                usage["output_tokens"].as_u64().unwrap_or_default(),
+            )
+        };
+        match value["type"].as_str() {
+            Some("assistant") => {
+                let message = value["message"]["id"].as_str().map(str::to_owned);
+                if message.is_some() && message == self.message {
+                    return false;
+                }
+                self.message = message;
+                let (input, output) = count(&value["message"]["usage"]);
+                self.round.0 = self.round.0.saturating_add(input);
+                self.round.1 = self.round.1.saturating_add(output);
+                true
+            }
+            // The turn's own total replaces what was counted along it.
+            Some("result") => {
+                let (input, output) = count(&value["usage"]);
+                self.done.0 = self.done.0.saturating_add(input);
+                self.done.1 = self.done.1.saturating_add(output);
+                self.round = (0, 0);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Keeps the totals of the round that ended.
+    pub fn next_round(&mut self) {
+        let (input, output) = self.totals();
+        self.done = (input, output);
+        self.round = (0, 0);
+    }
+
+    /// Input and output tokens so far.
+    pub fn totals(&self) -> (u64, u64) {
+        (
+            self.done.0.saturating_add(self.round.0),
+            self.done.1.saturating_add(self.round.1),
+        )
+    }
+}
+
 impl ModelUsage {
     /// Every token, cache reads and writes included.
     pub fn total(&self) -> u64 {

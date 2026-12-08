@@ -11,6 +11,7 @@ export type NavPath =
   | "/changes"
   | "/graph"
   | "/agents"
+  | "/runners"
   | "/code"
   | "/connections"
   | "/organization"
@@ -49,6 +50,7 @@ export type NavAccess = {
   managesCatalog: boolean;
   managesAgents: boolean;
   setsSecrets: boolean;
+  watchesAttempts: boolean;
   readsLog: boolean;
   retriesDeliveries: boolean;
   usesShell: boolean;
@@ -80,6 +82,11 @@ export function navigation(access: NavAccess): NavSection[] {
           children: [{ id: "graph", to: "/graph", label: "Graph", keys: "G G" }],
         },
         { id: "changes", to: "/changes", label: "Changes", keys: "G C" },
+        ...when(access.watchesAttempts, {
+          id: "runners",
+          to: "/runners",
+          label: "Runners",
+        } satisfies NavItem),
         ...when(access.readsCode, {
           id: "code",
           to: "/code",

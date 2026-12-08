@@ -35,6 +35,12 @@ pub mod capability {
     pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
     /// Read the change log and follow its stream, and the reports made from it.
     pub const LOG_READ: &str = "io.magentos.log.read";
+    /// Watch attempts: their output and activity. A user who does not
+    /// administer the deployment sees only the projects they own.
+    pub const ATTEMPT_WATCH: &str = "io.magentos.attempt.watch";
+    /// Act on attempts and agents: drain, resume, and send messages. A user
+    /// who does not administer the deployment only in the projects they own.
+    pub const ATTEMPT_STEER: &str = "io.magentos.attempt.steer";
     /// Read the whole event history, to rebuild what the bus no longer retains.
     pub const EVENTS_EXPORT: &str = "io.magentos.events.export";
     /// Query the analytics service's metrics and estimates.

@@ -19,19 +19,24 @@ use std::{
 
 use tokio::{
     fs::{File, OpenOptions},
-    io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
+    sync::{mpsc, watch},
     task::JoinHandle,
     time::timeout,
 };
 
-use crate::secrets::Redactor;
+use magentos_contracts::OutputSource;
+
+use crate::{live::Live, secrets::Redactor};
 
 /// Lines of output kept to quote a failure.
 pub const TAIL_LINES: usize = 80;
 /// How long output may still arrive after the process exited, from tools it
 /// left behind holding the pipe open.
 const DRAIN: Duration = Duration::from_secs(2);
+/// Longest piece of a line held in memory; a longer line is read in pieces.
+const MAX_LINE: u64 = 1024 * 1024;
 
 /// What to start.
 #[derive(Clone, Default)]
@@ -48,11 +53,15 @@ pub struct Spec {
     pub env_remove: Vec<String>,
     /// Text written to its standard input, which is then closed.
     pub stdin: Option<String>,
+    /// Leave standard input open after `stdin`, for [`Process::take_input`].
+    pub keep_stdin: bool,
     /// Replaces secret values in its output before the log and the tail
     /// see it.
     pub redactor: Redactor,
     /// File its standard output and error are appended to.
     pub log: PathBuf,
+    /// Where its output is also shown while it runs.
+    pub live: Option<(Live, OutputSource)>,
 }
 
 /// Shows variable names only: values can be secrets.
@@ -76,6 +85,8 @@ impl fmt::Debug for Spec {
 /// A started process.
 pub struct Process {
     child: Child,
+    input: Option<mpsc::UnboundedSender<String>>,
+    turns: watch::Receiver<u64>,
     lines: Arc<AtomicU64>,
     tail: Arc<Mutex<VecDeque<String>>>,
     copiers: Vec<JoinHandle<()>>,
@@ -99,7 +110,7 @@ impl Process {
             .args(&spec.args)
             .current_dir(&spec.cwd)
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
-            .stdin(if spec.stdin.is_some() {
+            .stdin(if spec.stdin.is_some() || spec.keep_stdin {
                 Stdio::piped()
             } else {
                 Stdio::null()
@@ -119,13 +130,26 @@ impl Process {
             )
         })?;
 
-        if let (Some(input), Some(mut stdin)) = (spec.stdin.clone(), child.stdin.take()) {
+        let mut input = None;
+        if let Some(mut stdin) = child.stdin.take() {
+            let (sender, mut more) = mpsc::unbounded_channel::<String>();
+            if let Some(first) = spec.stdin.clone() {
+                let _ = sender.send(first);
+            }
+            // Otherwise dropping the sender closes it after the first text.
+            input = spec.keep_stdin.then_some(sender);
             tokio::spawn(async move {
-                // A harness that exits without reading its input is not an
-                // error of the runner's.
-                let _ = stdin.write_all(input.as_bytes()).await;
+                while let Some(text) = more.recv().await {
+                    // A harness that exits without reading its input is not
+                    // an error of the runner's.
+                    if stdin.write_all(text.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
             });
         }
+        let (turned, turns) = watch::channel(0);
+        let turned = Arc::new(turned);
         let lines = Arc::new(AtomicU64::new(0));
         let tail = Arc::new(Mutex::new(VecDeque::new()));
         let mut copiers = Vec::new();
@@ -136,6 +160,8 @@ impl Process {
                 lines.clone(),
                 tail.clone(),
                 spec.redactor.clone(),
+                spec.live.clone(),
+                turned.clone(),
             )));
         }
         if let Some(stderr) = child.stderr.take() {
@@ -145,14 +171,25 @@ impl Process {
                 lines.clone(),
                 tail.clone(),
                 spec.redactor.clone(),
+                spec.live.clone(),
+                turned.clone(),
             )));
         }
         Ok(Self {
             child,
+            input,
+            turns,
             lines,
             tail,
             copiers,
         })
+    }
+
+    /// The standard input kept open by [`Spec::keep_stdin`], and the count
+    /// of turns the harness ended. Dropping the sender closes the input; the
+    /// caller must, or the harness waits for more.
+    pub fn take_input(&mut self) -> Option<(mpsc::UnboundedSender<String>, watch::Receiver<u64>)> {
+        self.input.take().map(|input| (input, self.turns.clone()))
     }
 
     /// The count of non-blank output lines so far, shared with the process.
@@ -232,18 +269,31 @@ async fn signal_group(pid: Option<u32>, _kill: bool) {
     }
 }
 
+/// Whether `line` is the `result` that ends a turn of `stream-json` output.
+fn ends_a_turn(line: &str) -> bool {
+    line.contains("\"result\"")
+        && serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|value| value["type"] == "result")
+}
+
 async fn copy(
     reader: impl AsyncRead + Unpin,
     log: Arc<tokio::sync::Mutex<File>>,
     lines: Arc<AtomicU64>,
     tail: Arc<Mutex<VecDeque<String>>>,
     redactor: Redactor,
+    live: Option<(Live, OutputSource)>,
+    turned: Arc<watch::Sender<u64>>,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_until(b'\n', &mut line).await {
+        match (&mut reader)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut line)
+            .await
+        {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
@@ -261,6 +311,12 @@ async fn copy(
             continue;
         }
         lines.fetch_add(1, Ordering::Relaxed);
+        if ends_a_turn(text) {
+            turned.send_modify(|turns| *turns += 1);
+        }
+        if let Some((live, source)) = &live {
+            live.line(*source, text);
+        }
         let mut tail = tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if tail.len() == TAIL_LINES {
             tail.pop_front();

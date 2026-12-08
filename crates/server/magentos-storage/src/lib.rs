@@ -6,6 +6,7 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod agents;
+mod attempts;
 mod catalog;
 mod change_log;
 mod changes;
@@ -16,13 +17,16 @@ mod history;
 mod integration;
 mod interventions;
 mod leases;
+mod messages;
 mod next;
 mod outbox;
 mod placement;
 mod runner_hosts;
 mod secrets;
+mod signals;
 mod tags;
 mod tasks;
+pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
@@ -2849,6 +2853,9 @@ pub enum StorageError {
     /// A persisted secret violates the secret contract.
     #[error("stored secret is invalid")]
     InvalidSecret,
+    /// A persisted attempt row violates the attempt contract.
+    #[error("stored attempt is invalid")]
+    InvalidAttempt,
     /// The requested change log entry is absent.
     #[error("change log entry does not exist")]
     ChangeLogEntryNotFound,

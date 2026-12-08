@@ -169,7 +169,7 @@ fn exec_spec(
     mut spec: Spec,
 ) -> Spec {
     let mut args = vec!["exec".to_owned()];
-    if spec.stdin.is_some() {
+    if spec.stdin.is_some() || spec.keep_stdin {
         args.push("--interactive".to_owned());
     }
     args.extend([

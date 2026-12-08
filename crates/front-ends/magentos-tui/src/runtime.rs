@@ -14,9 +14,9 @@ use magentos_client::{
     oauth::{DEFAULT_CALLBACK_PORT, Loopback, open_browser},
 };
 use magentos_contracts::{
-    ChangeLogStreamQuery, CompleteOAuthConnectionRequest, ConnectionOwner, ConnectionProvider,
-    ConnectionResponse, OAuthClient, PollDeviceAuthorizationRequest,
-    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    AttemptActivityList, AttemptOutputQuery, ChangeLogStreamQuery, CompleteOAuthConnectionRequest,
+    ConnectionOwner, ConnectionProvider, ConnectionResponse, OAuthClient,
+    PollDeviceAuthorizationRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
 };
 use ratatui::DefaultTerminal;
 use thiserror::Error;
@@ -26,6 +26,7 @@ use tokio::{
     time::MissedTickBehavior,
 };
 
+use crate::core::live::{LiveEvent, Watch};
 use crate::{
     core::{
         app::{App, Effect, Msg, StreamEvent},
@@ -81,6 +82,7 @@ async fn event_loop(
         api,
         sender,
         follower: None,
+        watcher: None,
         browser: None,
     };
     let mut app = App::new(Utc::now());
@@ -120,6 +122,8 @@ struct Runtime {
     api: ApiClient,
     sender: UnboundedSender<Msg>,
     follower: Option<JoinHandle<()>>,
+    /// The attempt stream of the screen shown.
+    watcher: Option<JoinHandle<()>>,
     /// The browser flow waiting for its redirect, holding the port.
     browser: Option<JoinHandle<()>>,
 }
@@ -146,8 +150,12 @@ impl Runtime {
                         });
                     });
                 }
+                Effect::Watch(watch) => {
+                    self.cancel_watch();
+                    self.watcher = watch.map(|watch| tokio::spawn(live(api, sender, watch)));
+                }
                 Effect::Follow => {
-                    self.stop();
+                    self.cancel_follow();
                     self.follower = Some(tokio::spawn(follow(api, sender)));
                 }
                 Effect::Copy(text) => {
@@ -210,10 +218,21 @@ impl Runtime {
         }
     }
 
-    fn stop(&mut self) {
+    fn cancel_watch(&mut self) {
+        if let Some(watcher) = self.watcher.take() {
+            watcher.abort();
+        }
+    }
+
+    fn cancel_follow(&mut self) {
         if let Some(follower) = self.follower.take() {
             follower.abort();
         }
+    }
+
+    fn stop(&mut self) {
+        self.cancel_follow();
+        self.cancel_watch();
         self.cancel_browser();
     }
 }
@@ -260,6 +279,70 @@ async fn browse(
     api.complete_oauth(&request)
         .await
         .map_err(|error| error.message)
+}
+
+/// How often what the streams do not carry is read again.
+const LIVE_POLL: Duration = Duration::from_secs(5);
+
+/// Reads the attempt stream of `watch` until the screen changes or the API
+/// refuses.
+async fn live(api: ApiClient, sender: UnboundedSender<Msg>, watch: Watch) {
+    // The stream is read apart from the poll: dropping `next` half way would
+    // lose what it had read.
+    tokio::join!(
+        read_stream(&api, &sender, watch),
+        poll_beside(&api, &sender, watch)
+    );
+}
+
+async fn read_stream(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watch) {
+    let mut stream = match watch {
+        Watch::Fleet => api.attempt_activity_stream(),
+        Watch::Attempt(task) => api.attempt_output_stream(task, AttemptOutputQuery::default()),
+    };
+    loop {
+        let (event, last) = match stream.next().await {
+            Ok(StreamItem::Commit(data)) => {
+                let event = match watch {
+                    Watch::Fleet => serde_json::from_str::<AttemptActivityList>(&data.data)
+                        .map(|list| LiveEvent::Fleet(list.attempts)),
+                    Watch::Attempt(_) => serde_json::from_str(&data.data).map(LiveEvent::Output),
+                };
+                let event = event.unwrap_or_else(|error| LiveEvent::Failed(error.to_string()));
+                (event, false)
+            }
+            Ok(StreamItem::Retrying { error, .. }) => (LiveEvent::Failed(error.message), false),
+            Ok(StreamItem::Connected | StreamItem::Lost { .. }) => continue,
+            Err(error) => (LiveEvent::Failed(error.message), true),
+        };
+        if sender.send(Msg::Live(event)).is_err() || last {
+            return;
+        }
+    }
+}
+
+/// The drains and messages, which no stream carries. A failed read is tried
+/// again next time.
+async fn poll_beside(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watch) {
+    let mut every = tokio::time::interval(LIVE_POLL);
+    loop {
+        every.tick().await;
+        let event = match watch {
+            Watch::Fleet => api
+                .agent_drains()
+                .await
+                .map(|list| LiveEvent::Draining(list.agents)),
+            Watch::Attempt(task) => api
+                .attempt_messages(task)
+                .await
+                .map(|list| LiveEvent::Messages(list.messages)),
+        };
+        if let Ok(event) = event
+            && sender.send(Msg::Live(event)).is_err()
+        {
+            return;
+        }
+    }
 }
 
 /// Follows the change log from the next commit, reporting it as messages

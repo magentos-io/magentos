@@ -101,6 +101,10 @@ with the first agent's token: what each session works on and until when at
 the latest (its claim plus `max_duration`), the capacity its tasks leave, and
 the repositories it has cached (at most 64). A failure earns one warning per outage.
 
+The report carries the host's load, `cpu_percent` (one-minute load average over
+the CPUs) and, on Linux, `memory_percent`, for display only. The runner reads
+its agent file again before each report, so a new token is used at once.
+
 The host also sends its `[runner.offer]`: the repositories, priorities, and
 waits it accepts. The planner never reserves a task for the host outside it
 (see [PLACEMENT.md](PLACEMENT.md)); `repositories` also limits what its
@@ -220,6 +224,7 @@ cache_retention = "30d"             # delete clones unused this long, or "never"
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
 telemetry = true                    # report phases, checks, and tokens to analytics
+live_output = true                  # send redacted output so people can watch
 
 [runner.executor]
 kind = "host"                       # host | docker
@@ -247,6 +252,7 @@ command = ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verb
 model_args = ["--model", "{model}"]       # added when the agent declares a model
 allow_args = ["--allowedTools", "Bash({command}:*)"]  # once per allowed command
 prompt_via = "arg"                        # arg | stdin | file
+input = "next-round"                      # next-round | stream-json, see Messages
 env = { }
 ```
 
@@ -299,7 +305,7 @@ Presets, used when no `[harness.<name>]` has the agent's harness name:
 
 | Name | Command |
 | --- | --- |
-| `claude-code`, `claude` | `claude -p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --strict-mcp-config`, with `--model` and `--allowedTools` |
+| `claude-code`, `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode acceptEdits --strict-mcp-config`, with `--model` and `--allowedTools`; the prompt and [messages](#messages) go to its standard input |
 | `codex`, `codex-cli` | `codex exec --sandbox workspace-write {prompt}`, with `--model` |
 | `opencode` | `opencode run {prompt}`, with `--model` |
 
@@ -396,6 +402,69 @@ waits at most five seconds for its last reports to leave.
 
 Analytics records these as `reported`, not observed, and uses them for
 display and cost only: what a runner says never decides where a task goes.
+
+## Watching attempts
+
+While a task runs, its session tells Magentos what the attempt is doing: the
+phase (`preparing`, `harness`, `checks`, `publishing`, `finished`), the
+harness round, and the model tokens so far. With `runner.live_output = true`
+(the default) it also sends the output of the harness and the checks and the
+session's own events, through `POST /v1/tasks/{task_id}/reports`. Set it to
+`false` when the repository's source must not reach the control plane: only
+the activity is sent then.
+
+Before a line leaves the host, the task's secrets, the agent's token, and
+configured variables of twelve characters or more are replaced by
+`[secret NAME]`. This catches a value printed as is, not an encoded or split
+one, and not a credential the runner does not know about.
+
+It never slows or fails a task: lines wait in a bounded queue that drops the
+oldest and says so, and an API without the route is left alone. Magentos keeps
+up to 10 MiB per attempt, in lines of at most 8 KiB, for seven days by default
+(`MAGENTOS_WORKER_ATTEMPT_RETENTION_DAYS`).
+
+Follow a task with `magentos tasks tail --task-id <id>`, and every running
+attempt with `magentos runner-hosts watch` (see [API.md](API.md#watching-attempts)).
+
+## Signals
+
+Each session follows `GET /v1/agents/me/signals`, so it does not have to wait
+to find out that:
+
+- **its lease is gone**, released by an operator for example: it renews at
+  once, and stops the task within a second or two instead of at the next
+  renewal;
+- **there may be work**: an idle session asks for a task at once instead of at
+  the next poll;
+- **it is asked to drain** (`magentos agents drain --agent-id <id>`): it
+  finishes its task and claims no other until `magentos agents resume`.
+
+A signal only wakes the session; renewals and `tasks/next` still decide.
+Without the stream (an older API, a proxy that cuts it) polling works as
+before. Drain is a request to a cooperating runner: disable the agent to stop
+one that does not cooperate.
+
+## Messages
+
+People who may watch an attempt can tell its agent something while it works:
+`magentos tasks send --task-id <id> --message '…'`. The runner learns of it
+from the signals, hands the text to the model, and reports it delivered; the
+output shows a `message` line.
+
+How it reaches the model depends on the harness's `input`:
+
+- `stream-json` (the `claude-code` preset): the prompt and each message go to
+  the harness's standard input while it works. The runner closes the input
+  once a turn ends with no message waiting.
+- `next-round` (the default, for `codex`, `opencode`, and your own): once the
+  current round ends, another starts with the messages added to the prompt, at
+  most five such rounds per attempt.
+
+A harness you defined that replaces the `claude-code` preset keeps
+`next-round` unless it sets `input = "stream-json"` and passes
+`--input-format stream-json` without `{prompt}`. A message is text for the
+model: the runner never runs it, and it grants no permission. One sent as the
+attempt ends is shown as undelivered.
 
 ## Security
 

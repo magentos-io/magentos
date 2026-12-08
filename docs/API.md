@@ -546,6 +546,10 @@ work goes, never widen what an agent may do.
 **Availability.** Every 30 seconds, the runner reports what the host's slots
 are doing, as one of the host's agents:
 
+`load` is optional: up to 8 percentages such as `cpu_percent` and
+`memory_percent`, for display only. A server that predates it refuses the
+field, and the runner then reports without it.
+
 ```bash
 curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
   -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
@@ -1087,6 +1091,82 @@ stored under the key like any other, so a retry with the same key answers
 `null` again even if a task became ready meanwhile. A replay returns the same
 lease, with the task read again. The claim emits `io.magentos.task.claimed.v1`.
 The CLI is `magentos tasks next [--lease-seconds N] [--repository-id ID]`.
+
+## Attempt reports
+
+`POST /v1/tasks/{task_id}/reports` is how the holder of a lease says what its
+attempt is doing, so people can watch it. Only agents call it, and only for
+the lease they hold, or held until less than a minute ago.
+
+```json
+{
+  "lease_epoch": 3,
+  "activity": { "phase": "harness", "round": 0, "input_tokens": 1200, "output_tokens": 300 },
+  "lines": [{ "seq": 1, "source": "harness", "text": "…", "at": "2026-12-08T10:00:00Z" }]
+}
+```
+
+It takes **no** `Idempotency-Key`: the runner numbers the lines, and a number
+is stored once per attempt, so repeating a request adds nothing. A report
+holds at most 500 lines and 256 KiB, a line at most 8 KiB, and an attempt
+10 MiB; `truncated: true` in the answer says the attempt is full. This data is
+reported, not proven, is not in the change log, and is deleted after the
+retention (see [the decision](adr/0007-live-attempt-data-over-sse-and-post.md)).
+
+## Watching attempts
+
+| Request | Answer |
+|---|---|
+| `GET /v1/tasks/{task_id}/output?epoch=&after=&limit=` | A page of an attempt's output; the latest attempt without `epoch` |
+| `GET /v1/tasks/{task_id}/output/stream?epoch=&after=` | The same as server-sent events `io.magentos.attempt.output.v1`, then every later line |
+| `GET /v1/attempts` | What the attempts reporting in the last minute are doing |
+| `GET /v1/attempts/stream` | `io.magentos.attempt.activity.v1`: that list, again whenever it changes |
+
+The operator and administrators watch everything; another user only the
+projects they own (`io.magentos.attempt.watch`); agents nothing. Output event
+IDs are `<epoch>:<line>`, so a client that reconnects with `Last-Event-ID`
+misses nothing; without `epoch` the stream moves on to later attempts. The API
+ends each stream after five minutes, so access is checked again: reconnect.
+
+```bash
+magentos tasks tail --task-id <id>
+magentos runner-hosts watch
+```
+
+## Signals and agent commands
+
+`GET /v1/agents/me/signals` (agents only) sends
+`io.magentos.agent.signals.v1` at once and whenever it changes:
+
+```json
+{ "held": [{ "task_id": "…", "lease_epoch": 3 }], "ready_revision": "9e1…", "draining": false }
+```
+
+`ready_revision` changes when the ready tasks of the agent's project, or its
+reservations, change, and is `null` when there are none. These are hints:
+claiming and renewing keep every rule. The stream ends after five minutes.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /v1/agents/{agent_id}/commands` | `{"command": "drain"}` or `"resume"` | `{"agent_id": "…", "draining": true}` |
+| `GET /v1/agent-drains` | | `{"agents": ["…"]}` |
+
+The command takes an `Idempotency-Key`. The operator and administrators may
+command any agent, a user those of projects they own
+(`io.magentos.attempt.steer`).
+
+## Messages to an attempt
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /v1/tasks/{task_id}/messages` | `{"lease_epoch": 3, "body": "…"}` | 201 with the message |
+| `GET /v1/tasks/{task_id}/messages` | | `{"messages": [...]}`, the latest 100, oldest first |
+
+Whoever may watch the attempt may send (an `Idempotency-Key` is required);
+agents may not. `lease_epoch` must name the task's live lease, so a message
+cannot reach a later agent (`STALE_LEASE`). A body holds 1 to 4000
+characters; put no credential in it, since it is stored and shown. `state` is
+`queued`, `delivered`, or `undelivered` when the attempt ended first.
 
 ## Task dependencies
 

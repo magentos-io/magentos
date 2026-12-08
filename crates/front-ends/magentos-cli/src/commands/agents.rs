@@ -1,7 +1,10 @@
 //! `magentos agents` implementations. These need the operator token.
 
 use clap::{Args as ClapArgs, Subcommand};
-use magentos_contracts::{CreateAgentRequest, IssueAgentTokenRequest, UpdateAgentRequest};
+use magentos_contracts::{
+    AgentCommand, AgentId, CreateAgentRequest, IssueAgentTokenRequest, UpdateAgentRequest,
+};
+use magentos_ops::Operation;
 use uuid::Uuid;
 
 use crate::{
@@ -20,6 +23,10 @@ pub(crate) enum Command {
     List(ProjectArgs),
     /// Disable an agent; the identity service then stops all of its tokens.
     Disable(AgentArgs),
+    /// Ask an agent's runner to finish its task and claim no other.
+    Drain(AgentArgs),
+    /// Let a drained agent claim tasks again.
+    Resume(AgentArgs),
     /// Make an agent ready to work here: find or create it, issue a token
     /// that expires, and write `.env` and `.mcp.json`.
     Enroll(crate::commands::enroll::Args),
@@ -47,6 +54,8 @@ impl Command {
             Self::Update(args) => update(client, args).await,
             Self::List(args) => list(client, args).await,
             Self::Disable(args) => disable(client, args).await,
+            Self::Drain(args) => command(client, args, AgentCommand::Drain).await,
+            Self::Resume(args) => command(client, args, AgentCommand::Resume).await,
             Self::Enroll(args) => crate::commands::enroll::run(client, args).await,
             Self::Tokens(TokenCommand::Issue(args)) => issue(client, args).await,
             Self::Tokens(TokenCommand::List(args)) => list_tokens(client, args).await,
@@ -198,6 +207,23 @@ async fn list(client: &ApiClient, args: ProjectArgs) -> Result<(), CliError> {
         .send()
         .await?;
     client.print_response(response).await
+}
+
+async fn command(
+    client: &ApiClient,
+    args: AgentArgs,
+    command: AgentCommand,
+) -> Result<(), CliError> {
+    let name = match command {
+        AgentCommand::Drain => "agent-drain",
+        AgentCommand::Resume => "agent-resume",
+    };
+    let operation = Operation::CommandAgent {
+        agent_id: AgentId(args.agent_id),
+        command,
+    };
+    let key = idempotency_key(args.idempotency_key, name);
+    client.run_operation(operation, Some(key)).await
 }
 
 async fn disable(client: &ApiClient, args: AgentArgs) -> Result<(), CliError> {

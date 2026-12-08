@@ -294,3 +294,13 @@ the redirect listener come from `magentos_client::oauth`, shared with the CLI.
 Operations come from `magentos-ops`, the catalog the CLI also runs, so a
 release from the console and from `magentos tasks release` send the same
 request.
+
+## Runners and attempts
+
+`F` shows what every agent's runner is doing now: task, phase, whether it is
+draining, tokens, and when it last printed. `⏎` opens the attempt of the
+selected agent: its output as it is written (`j`/`k` scroll), and the messages
+sent to it with their state. `m` sends a message, `p` drains the selected
+agent, `u` resumes it, and `R` releases the lease, which stops the attempt.
+The commands `send`, `drain`, and `resume` do the same.
+

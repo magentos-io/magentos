@@ -9,9 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use magentos_contracts::OutputSource;
+
 use crate::{
     config::{Check, CommandLine},
     executor::Container,
+    live::Live,
     process::{Process, Spec},
     secrets::TaskSecrets,
 };
@@ -42,10 +45,11 @@ pub async fn run_checks(
     log: &Path,
     secrets: &TaskSecrets,
     container: Option<&Container>,
+    live: Option<&Live>,
 ) -> Vec<CheckOutcome> {
     let mut outcomes = Vec::new();
     for check in checks {
-        let outcome = run_check(check, dir, log, secrets, container).await;
+        let outcome = run_check(check, dir, log, secrets, container, live).await;
         let passed = outcome.passed;
         outcomes.push(outcome);
         if !passed {
@@ -61,6 +65,7 @@ async fn run_check(
     log: &Path,
     secrets: &TaskSecrets,
     container: Option<&Container>,
+    live: Option<&Live>,
 ) -> CheckOutcome {
     let started = Instant::now();
     let (program, args) = match &check.run {
@@ -85,8 +90,10 @@ async fn run_check(
             .map(|name| (*name).to_owned())
             .collect(),
         stdin: None,
+        keep_stdin: false,
         redactor: secrets.redactor(),
         log: log.to_owned(),
+        live: live.map(|live| (live.clone(), OutputSource::Check)),
     };
     let spec = match container {
         Some(container) => container.wrap(spec),
@@ -149,6 +156,7 @@ mod tests {
             &log,
             &TaskSecrets::default(),
             None,
+            None,
         )
         .await;
 
@@ -168,6 +176,7 @@ mod tests {
             &dir,
             &dir.join(format!("magentos-slow-{}.log", uuid::Uuid::new_v4())),
             &TaskSecrets::default(),
+            None,
             None,
         )
         .await;
@@ -204,6 +213,7 @@ mod tests {
             &dir,
             &log,
             &secrets,
+            None,
             None,
         )
         .await;

@@ -23,8 +23,8 @@ use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
     AgentId, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, NextTaskRequest,
-    NextTaskResponse, ProposeChangeRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
-    RepositoryId, TaskDetailResponse, TaskId, task_branch,
+    NextTaskResponse, OutputSource, ProposeChangeRequest, Quantity, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -44,9 +44,11 @@ use crate::{
     git::{GitCredential, GitError, GitRepo, Identity, Worktree, git},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
+    live::Live,
     process::Process,
     prompt,
     retry::retry,
+    secrets::Redactor,
     secrets::TaskSecrets,
     telemetry::Reporter,
     usage,
@@ -78,6 +80,10 @@ pub enum Shutdown {
     Abort,
 }
 
+/// Shortest configured value taken for a credential in live output: shorter
+/// ones are flags and levels, whose replacement would mangle the output.
+const MIN_CREDENTIAL_LENGTH: usize = 12;
+
 /// What every session shares.
 pub struct Shared {
     /// The clones of the repositories worked on.
@@ -101,6 +107,8 @@ pub struct Shared {
     pub max_tasks: Option<u32>,
     /// What each agent's session works on, for the host's availability.
     pub slots: std::sync::Mutex<std::collections::HashMap<AgentId, Slot>>,
+    /// The live feed of each agent's attempt, by agent name.
+    pub live: std::sync::Mutex<std::collections::HashMap<String, Live>>,
 }
 
 /// What a session works on.
@@ -156,7 +164,30 @@ impl Shared {
         GitCredential::agent_token(&url, token)
     }
 
+    /// The live feed of the attempt agent `agent` works on.
+    pub(crate) fn live_of(&self, agent: &str) -> Option<Live> {
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(agent)
+            .cloned()
+    }
+
+    fn watch_attempt(&self, agent: &str, live: Option<Live>) {
+        let mut feeds = self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match live {
+            Some(live) => feeds.insert(agent.to_owned(), live),
+            None => feeds.remove(agent),
+        };
+    }
+
     pub(crate) fn emit(&self, agent: &str, event: SessionEvent) {
+        if let Some(live) = self.live_of(agent) {
+            live.event(&event);
+        }
         self.sink.emit(Event {
             agent: agent.to_owned(),
             at: Utc::now(),
@@ -404,6 +435,15 @@ impl Session {
         let detail = claimed.task;
         let lease = Lease::granted(&claimed.lease, sent, sent_at);
         let task_id = detail.task.id;
+        let (live, feed) = Live::spawn(
+            self.api.clone(),
+            task_id,
+            lease.epoch,
+            self.shared.config.runner.live_output,
+            self.redactor(&TaskSecrets::default(), None),
+        );
+        self.shared
+            .watch_attempt(&self.credentials.name, Some(live));
         self.emit(SessionEvent::Claimed {
             task_id,
             title: detail.task.title.clone(),
@@ -478,6 +518,9 @@ impl Session {
                     Err(interrupt) => Finish::from(interrupt),
                     Ok(Err(message)) => Finish::release(message),
                     Ok(Ok(secrets)) => {
+                        if let Some(live) = self.shared.live_of(&self.credentials.name) {
+                            live.redact_with(self.redactor(&secrets, Some(&checkout.config)));
+                        }
                         self.warn_overridden(&checkout.config, &secrets);
                         let started = keeper
                             .guard(self.container(&task, &checkout), Watch::busy())
@@ -517,6 +560,8 @@ impl Session {
         self.finish(&mut keeper, &task, checkout.as_ref(), finish)
             .await;
         self.shared.occupy(self.credentials.agent_id, None);
+        self.shared.watch_attempt(&self.credentials.name, None);
+        feed.finish().await;
         let dropped = task.reporter.dropped();
         drop(task);
         delivery.drain().await;
@@ -612,6 +657,26 @@ impl Session {
             }
             Err(error) => Err(format!("cannot read the task's secrets: {error}")),
         }
+    }
+
+    /// What is kept out of the output that leaves the host: the task's
+    /// secrets, the agent's token, and configured variables long enough to
+    /// be credentials.
+    fn redactor(&self, secrets: &TaskSecrets, config: Option<&Config>) -> Redactor {
+        let configured = self
+            .harness
+            .env
+            .iter()
+            .chain(
+                config
+                    .into_iter()
+                    .flat_map(|config| config.checks.iter().flat_map(|check| &check.env)),
+            )
+            .filter(|(_, value)| value.len() >= MIN_CREDENTIAL_LENGTH)
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        secrets
+            .redactor()
+            .with_values(configured.chain([("MAGENTOS_TOKEN", self.credentials.token.as_str())]))
     }
 
     /// Says which variables of the configuration a secret replaces, by name.
@@ -726,6 +791,10 @@ impl Session {
                     spec.env.push((variable.to_owned(), value.to_owned()));
                 }
             }
+            spec.live = self
+                .shared
+                .live_of(&self.credentials.name)
+                .map(|live| (live, OutputSource::Harness));
             let spec = match container {
                 Some(container) => container.wrap(spec),
                 None => spec,
@@ -782,12 +851,14 @@ impl Session {
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
+            let live = self.shared.live_of(&self.credentials.name);
             let checked = keeper
                 .guard(
                     async {
                         let _permit = gate.acquire().await;
                         checks_started = Some(Utc::now());
-                        run_checks(checks, &worktree.path, &log, secrets, container).await
+                        let live = live.as_ref();
+                        run_checks(checks, &worktree.path, &log, secrets, container, live).await
                     },
                     Watch::busy(),
                 )

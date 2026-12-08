@@ -95,6 +95,7 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
         stdin: (harness.prompt_via == PromptVia::Stdin).then(|| launch.prompt.to_owned()),
         redactor: launch.secrets.redactor(),
         log: launch.log.clone(),
+        live: None,
     }
 }
 

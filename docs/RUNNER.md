@@ -220,6 +220,7 @@ cache_retention = "30d"             # delete clones unused this long, or "never"
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
 telemetry = true                    # report phases, checks, and tokens to analytics
+live_output = true                  # send redacted output so people can watch
 
 [runner.executor]
 kind = "host"                       # host | docker
@@ -396,6 +397,26 @@ waits at most five seconds for its last reports to leave.
 
 Analytics records these as `reported`, not observed, and uses them for
 display and cost only: what a runner says never decides where a task goes.
+
+## Watching attempts
+
+While a task runs, its session tells Magentos what the attempt is doing: the
+phase (`preparing`, `harness`, `checks`, `publishing`, `finished`), the
+harness round, and the model tokens so far. With `runner.live_output = true`
+(the default) it also sends the output of the harness and the checks and the
+session's own events, through `POST /v1/tasks/{task_id}/reports`. Set it to
+`false` when the repository's source must not reach the control plane: only
+the activity is sent then.
+
+Before a line leaves the host, the task's secrets, the agent's token, and
+configured variables of twelve characters or more are replaced by
+`[secret NAME]`. This catches a value printed as is, not an encoded or split
+one, and not a credential the runner does not know about.
+
+It never slows or fails a task: lines wait in a bounded queue that drops the
+oldest and says so, and an API without the route is left alone. Magentos keeps
+up to 10 MiB per attempt, in lines of at most 8 KiB, for seven days by default
+(`MAGENTOS_WORKER_ATTEMPT_RETENTION_DAYS`).
 
 ## Security
 

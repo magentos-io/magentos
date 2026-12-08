@@ -19,19 +19,23 @@ use std::{
 
 use tokio::{
     fs::{File, OpenOptions},
-    io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
     task::JoinHandle,
     time::timeout,
 };
 
-use crate::secrets::Redactor;
+use magentos_contracts::OutputSource;
+
+use crate::{live::Live, secrets::Redactor};
 
 /// Lines of output kept to quote a failure.
 pub const TAIL_LINES: usize = 80;
 /// How long output may still arrive after the process exited, from tools it
 /// left behind holding the pipe open.
 const DRAIN: Duration = Duration::from_secs(2);
+/// Longest piece of a line held in memory; a longer line is read in pieces.
+const MAX_LINE: u64 = 1024 * 1024;
 
 /// What to start.
 #[derive(Clone, Default)]
@@ -53,6 +57,8 @@ pub struct Spec {
     pub redactor: Redactor,
     /// File its standard output and error are appended to.
     pub log: PathBuf,
+    /// Where its output is also shown while it runs.
+    pub live: Option<(Live, OutputSource)>,
 }
 
 /// Shows variable names only: values can be secrets.
@@ -136,6 +142,7 @@ impl Process {
                 lines.clone(),
                 tail.clone(),
                 spec.redactor.clone(),
+                spec.live.clone(),
             )));
         }
         if let Some(stderr) = child.stderr.take() {
@@ -145,6 +152,7 @@ impl Process {
                 lines.clone(),
                 tail.clone(),
                 spec.redactor.clone(),
+                spec.live.clone(),
             )));
         }
         Ok(Self {
@@ -238,12 +246,17 @@ async fn copy(
     lines: Arc<AtomicU64>,
     tail: Arc<Mutex<VecDeque<String>>>,
     redactor: Redactor,
+    live: Option<(Live, OutputSource)>,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
         line.clear();
-        match reader.read_until(b'\n', &mut line).await {
+        match (&mut reader)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut line)
+            .await
+        {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
@@ -261,6 +274,9 @@ async fn copy(
             continue;
         }
         lines.fetch_add(1, Ordering::Relaxed);
+        if let Some((live, source)) = &live {
+            live.line(*source, text);
+        }
         let mut tail = tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if tail.len() == TAIL_LINES {
             tail.pop_front();

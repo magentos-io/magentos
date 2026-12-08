@@ -90,6 +90,31 @@ impl Redactor {
                     .map(move |line| (line.to_owned(), replacement.clone()))
             })
             .collect();
+        Self::from_patterns(std::mem::take(&mut patterns))
+    }
+
+    /// A redactor of named values besides the task's secrets, such as the
+    /// agent's token.
+    pub fn of_values<'a>(values: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self::default().with_values(values)
+    }
+
+    /// This redactor, also replacing `values`.
+    #[must_use]
+    pub fn with_values<'a>(mut self, values: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        for (name, value) in values {
+            self.patterns.extend(
+                value
+                    .lines()
+                    .map(|line| line.trim_end_matches('\r'))
+                    .filter(|line| line.trim().chars().count() >= MIN_REDACTED_CHARS)
+                    .map(|line| (line.to_owned(), format!("[secret {name}]"))),
+            );
+        }
+        Self::from_patterns(self.patterns)
+    }
+
+    fn from_patterns(mut patterns: Vec<(String, String)>) -> Self {
         patterns.sort_by(|left, right| {
             right
                 .0

@@ -192,6 +192,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             put(secrets::set).delete(secrets::delete),
         )
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
+        .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route(
             "/tasks/{task_id}/dependencies/{depends_on_task_id}",

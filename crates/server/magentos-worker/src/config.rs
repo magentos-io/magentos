@@ -22,6 +22,8 @@ pub const RETRY_INITIAL_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_INITIAL_SECONDS"
 pub const RETRY_MAX_VARIABLE: &str = "MAGENTOS_WORKER_RETRY_MAX_SECONDS";
 /// Variable holding how often lapsed leases are looked for.
 pub const LEASE_SWEEP_VARIABLE: &str = "MAGENTOS_WORKER_LEASE_SWEEP_SECONDS";
+/// Variable holding how many days the output of attempts is kept.
+pub const ATTEMPT_RETENTION_VARIABLE: &str = "MAGENTOS_WORKER_ATTEMPT_RETENTION_DAYS";
 /// Variable holding how often the planner reserves tasks for runner slots.
 pub const PLACEMENT_VARIABLE: &str = "MAGENTOS_WORKER_PLACEMENT_SECONDS";
 /// Variable holding the analytics service's base URL, for the planner's
@@ -39,6 +41,8 @@ const DEFAULT_RETRY_INITIAL_SECONDS: u32 = 5;
 const DEFAULT_RETRY_MAX_SECONDS: u32 = 600;
 const DEFAULT_LEASE_SWEEP_SECONDS: u32 = 30;
 const DEFAULT_PLACEMENT_SECONDS: u32 = 15;
+const DEFAULT_ATTEMPT_RETENTION_DAYS: u32 = 7;
+const DAY_SECONDS: u64 = 24 * 60 * 60;
 
 /// How a worker claims, paces, and retries deliveries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +61,8 @@ pub struct WorkerSettings {
     pub lease_sweep_interval: Duration,
     /// How often the planner reserves tasks for runner slots.
     pub placement_interval: Duration,
+    /// How long the output of attempts is kept.
+    pub attempt_retention: Duration,
 }
 
 impl Default for WorkerSettings {
@@ -72,6 +78,7 @@ impl Default for WorkerSettings {
             },
             lease_sweep_interval: seconds(DEFAULT_LEASE_SWEEP_SECONDS),
             placement_interval: seconds(DEFAULT_PLACEMENT_SECONDS),
+            attempt_retention: days(DEFAULT_ATTEMPT_RETENTION_DAYS),
         }
     }
 }
@@ -130,8 +137,16 @@ impl WorkerSettings {
             },
             lease_sweep_interval: seconds(read(LEASE_SWEEP_VARIABLE, DEFAULT_LEASE_SWEEP_SECONDS)?),
             placement_interval: seconds(read(PLACEMENT_VARIABLE, DEFAULT_PLACEMENT_SECONDS)?),
+            attempt_retention: days(read(
+                ATTEMPT_RETENTION_VARIABLE,
+                DEFAULT_ATTEMPT_RETENTION_DAYS,
+            )?),
         })
     }
+}
+
+fn days(count: u32) -> Duration {
+    Duration::from_secs(u64::from(count) * DAY_SECONDS)
 }
 
 /// The analytics service the planner reads estimates from.

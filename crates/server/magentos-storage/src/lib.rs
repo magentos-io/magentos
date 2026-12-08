@@ -22,6 +22,7 @@ mod outbox;
 mod placement;
 mod runner_hosts;
 mod secrets;
+mod signals;
 mod tags;
 mod tasks;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};

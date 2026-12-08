@@ -421,6 +421,24 @@ up to 10 MiB per attempt, in lines of at most 8 KiB, for seven days by default
 Follow a task with `magentos tasks tail --task-id <id>`, and every running
 attempt with `magentos runner-hosts watch` (see [API.md](API.md#watching-attempts)).
 
+## Signals
+
+Each session follows `GET /v1/agents/me/signals`, so it does not have to wait
+to find out that:
+
+- **its lease is gone**, released by an operator for example: it renews at
+  once, and stops the task within a second or two instead of at the next
+  renewal;
+- **there may be work**: an idle session asks for a task at once instead of at
+  the next poll;
+- **it is asked to drain** (`magentos agents drain --agent-id <id>`): it
+  finishes its task and claims no other until `magentos agents resume`.
+
+A signal only wakes the session; renewals and `tasks/next` still decide.
+Without the stream (an older API, a proxy that cuts it) polling works as
+before. Drain is a request to a cooperating runner: disable the agent to stop
+one that does not cooperate.
+
 ## Security
 
 - The harness never receives a Magentos token: `MAGENTOS_TOKEN` and

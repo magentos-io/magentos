@@ -1129,6 +1129,28 @@ magentos tasks tail --task-id <id>
 magentos runner-hosts watch
 ```
 
+## Signals and agent commands
+
+`GET /v1/agents/me/signals` (agents only) sends
+`io.magentos.agent.signals.v1` at once and whenever it changes:
+
+```json
+{ "held": [{ "task_id": "…", "lease_epoch": 3 }], "ready_revision": "9e1…", "draining": false }
+```
+
+`ready_revision` changes when the ready tasks of the agent's project, or its
+reservations, change, and is `null` when there are none. These are hints:
+claiming and renewing keep every rule. The stream ends after five minutes.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /v1/agents/{agent_id}/commands` | `{"command": "drain"}` or `"resume"` | `{"agent_id": "…", "draining": true}` |
+| `GET /v1/agent-drains` | | `{"agents": ["…"]}` |
+
+The command takes an `Idempotency-Key`. The operator and administrators may
+command any agent, a user those of projects they own
+(`io.magentos.attempt.steer`).
+
 ## Task dependencies
 
 A task may wait on other tasks of its project: agents cannot claim it until

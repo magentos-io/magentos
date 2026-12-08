@@ -16,6 +16,7 @@ mod projects;
 mod repositories;
 mod runner_hosts;
 mod secrets;
+mod signals;
 mod tags;
 mod tasks;
 mod users;
@@ -226,6 +227,9 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(agents::create).get(agents::list),
         )
         .route("/agents/{agent_id}", patch(agents::update))
+        .route("/agents/me/signals", get(signals::stream))
+        .route("/agents/{agent_id}/commands", post(signals::command))
+        .route("/agent-drains", get(signals::drains))
         .route("/attempts", get(attempts::list))
         .route("/attempts/stream", get(attempts::stream))
         .route("/tasks/{task_id}/output", get(attempts::output))

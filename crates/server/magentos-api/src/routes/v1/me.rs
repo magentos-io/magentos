@@ -8,7 +8,7 @@ use crate::{auth::Caller, state::AppState};
 /// Each capability and whether the operator (or an administrator), an agent,
 /// and a member have it. It mirrors the route policy and the handlers' own
 /// checks.
-const CAPABILITIES: [(&str, bool, bool, bool); 18] = [
+const CAPABILITIES: [(&str, bool, bool, bool); 19] = [
     (capability::TASK_READ, true, true, true),
     (capability::TASK_CREATE, true, false, false),
     (capability::TASK_DELETE, true, false, false),
@@ -23,6 +23,7 @@ const CAPABILITIES: [(&str, bool, bool, bool); 18] = [
     (capability::AGENT_MANAGE, true, false, false),
     (capability::LOG_READ, true, false, false),
     (capability::ATTEMPT_WATCH, true, false, true),
+    (capability::ATTEMPT_STEER, true, false, true),
     (capability::EVENTS_EXPORT, true, false, false),
     (capability::TASK_REQUEUE, true, false, false),
     (capability::DELIVERY_MANAGE, true, false, false),

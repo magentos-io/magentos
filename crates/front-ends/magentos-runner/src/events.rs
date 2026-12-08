@@ -59,6 +59,11 @@ pub enum SessionEvent {
         /// The round.
         round: u32,
     },
+    /// A message from a person reached the harness.
+    Message {
+        /// What it says.
+        body: String,
+    },
     /// The harness exited.
     HarnessExited {
         /// Its exit code, if it exited normally.
@@ -128,6 +133,7 @@ impl SessionEvent {
             Self::ContainerStarted { .. } => "container",
             Self::HarnessStarted { .. } => "harness",
             Self::HarnessExited { .. } => "exited",
+            Self::Message { .. } => "message",
             Self::ChecksPassed { .. } => "checks",
             Self::CheckFailed { .. } => "check",
             Self::Pushed { .. } => "pushed",
@@ -177,6 +183,7 @@ impl fmt::Display for SessionEvent {
                 write!(formatter, "e{epoch}, lease {} s", lease.as_secs())
             }
             Self::ContainerStarted { name } => write!(formatter, "{name}"),
+            Self::Message { body } => formatter.write_str(body),
             Self::HarnessStarted { round: 0 } => write!(formatter, "started"),
             Self::HarnessStarted { round } => {
                 write!(formatter, "started again to fix the checks ({round})")

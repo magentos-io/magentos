@@ -90,6 +90,7 @@ async fn run_check(
             .map(|name| (*name).to_owned())
             .collect(),
         stdin: None,
+        keep_stdin: false,
         redactor: secrets.redactor(),
         log: log.to_owned(),
         live: live.map(|live| (live.clone(), OutputSource::Check)),

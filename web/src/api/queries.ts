@@ -43,10 +43,13 @@ export const scopes = {
   tags: ["tags"],
   resourceLogs: ["logs", "resource"],
   connections: ["connections"],
+  attemptMessages: ["attempt-messages"],
 } as const;
 
 export const keys = {
   me: ["me"] as const,
+  agentDrains: [...scopes.agents, "drains"] as const,
+  attemptMessages: (task: string) => [...scopes.attemptMessages, task] as const,
   projects: scopes.projects,
   repositories: (project: string) => [...scopes.repositories, project] as const,
   agents: (project: string) => [...scopes.agents, project] as const,

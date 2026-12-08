@@ -127,6 +127,10 @@ pub struct ReportAvailabilityRequest {
     /// Repositories the host has a copy of, so a task of theirs starts warm.
     #[serde(default)]
     pub warm_repositories: Vec<RepositoryId>,
+    /// How busy the host is, as percentages such as `cpu_percent`. For
+    /// display only. Left out when empty, since an older server refuses it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub load: BTreeMap<String, u32>,
 }
 
 /// What one slot, an agent session, is doing.
@@ -228,6 +232,16 @@ pub fn validate_report_availability(
             "a report holds at most 64 slots and 64 warm repositories",
         ));
     }
+    if request.load.len() > MAX_LOAD_MEASURES
+        || request
+            .load
+            .iter()
+            .any(|(name, value)| name.len() > 32 || *value > 10_000)
+    {
+        return Err(ValidationError::InvalidRunnerHost(
+            "a report holds at most 8 load measures, each at most 10000 percent",
+        ));
+    }
     let mut agents = std::collections::HashSet::new();
     for slot in &request.slots {
         if !agents.insert(slot.agent_id) {
@@ -255,6 +269,9 @@ pub struct RunnerHostList {
     /// The hosts.
     pub hosts: Vec<RunnerHostResponse>,
 }
+
+/// Most load measures in an availability report.
+pub const MAX_LOAD_MEASURES: usize = 8;
 
 /// Checks a host's registration: a printable name, and at most
 /// [`MAX_RUNNER_HOST_FACTS`] facts per kind, each named in lower case
@@ -332,9 +349,14 @@ mod tests {
             slots: vec![idle.clone()],
             free_capacity: BTreeMap::from([("memory".to_owned(), "6gib".to_owned())]),
             warm_repositories: vec![RepositoryId(Uuid::nil())],
+            load: BTreeMap::from([("cpu_percent".to_owned(), 40)]),
         };
         assert_eq!(validate_report_availability(&valid), Ok(()));
         for invalid in [
+            ReportAvailabilityRequest {
+                load: BTreeMap::from([("cpu_percent".to_owned(), 10_001)]),
+                ..valid.clone()
+            },
             ReportAvailabilityRequest {
                 slots: vec![idle.clone(), idle.clone()],
                 ..valid.clone()

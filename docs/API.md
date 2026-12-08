@@ -546,6 +546,10 @@ work goes, never widen what an agent may do.
 **Availability.** Every 30 seconds, the runner reports what the host's slots
 are doing, as one of the host's agents:
 
+`load` is optional: up to 8 percentages such as `cpu_percent` and
+`memory_percent`, for display only. A server that predates it refuses the
+field, and the runner then reports without it.
+
 ```bash
 curl -X PUT "$MAGENTOS_API_URL/v1/runner-hosts/$host_id/availability" \
   -H "Authorization: Bearer $AGENT_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
@@ -1150,6 +1154,19 @@ claiming and renewing keep every rule. The stream ends after five minutes.
 The command takes an `Idempotency-Key`. The operator and administrators may
 command any agent, a user those of projects they own
 (`io.magentos.attempt.steer`).
+
+## Messages to an attempt
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /v1/tasks/{task_id}/messages` | `{"lease_epoch": 3, "body": "…"}` | 201 with the message |
+| `GET /v1/tasks/{task_id}/messages` | | `{"messages": [...]}`, the latest 100, oldest first |
+
+Whoever may watch the attempt may send (an `Idempotency-Key` is required);
+agents may not. `lease_epoch` must name the task's live lease, so a message
+cannot reach a later agent (`STALE_LEASE`). A body holds 1 to 4000
+characters; put no credential in it, since it is stored and shown. `state` is
+`queued`, `delivered`, or `undelivered` when the attempt ended first.
 
 ## Task dependencies
 

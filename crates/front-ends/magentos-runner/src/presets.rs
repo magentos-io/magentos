@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::{HarnessConfig, PromptVia};
+use crate::config::{HarnessConfig, InputMode, PromptVia};
 
 /// The preset for `name`, if there is one.
 pub fn preset(name: &str) -> Option<HarnessConfig> {
@@ -19,7 +19,8 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             command: strings(&[
                 "claude",
                 "-p",
-                "{prompt}",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -29,8 +30,9 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             ]),
             model_args: strings(&["--model", "{model}"]),
             allow_args: strings(&["--allowedTools", "Bash({command}:*)"]),
-            prompt_via: PromptVia::Arg,
+            prompt_via: PromptVia::Stdin,
             env: BTreeMap::new(),
+            input: InputMode::StreamJson,
         },
         // The sandbox lets Codex write the worktree but not the repository's
         // shared `.git`, so the runner commits what it leaves.
@@ -40,6 +42,7 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             allow_args: Vec::new(),
             prompt_via: PromptVia::Arg,
             env: BTreeMap::new(),
+            input: InputMode::NextRound,
         },
         "opencode" => HarnessConfig {
             command: strings(&["opencode", "run", "{prompt}"]),
@@ -47,6 +50,7 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             allow_args: Vec::new(),
             prompt_via: PromptVia::Arg,
             env: BTreeMap::new(),
+            input: InputMode::NextRound,
         },
         _ => return None,
     };
@@ -65,7 +69,8 @@ mod tests {
         for name in PRESET_NAMES {
             let harness = preset(name).unwrap();
             assert!(
-                harness.command.iter().any(|arg| arg == "{prompt}"),
+                harness.input == InputMode::StreamJson
+                    || harness.command.iter().any(|arg| arg == "{prompt}"),
                 "{name}"
             );
             assert!(

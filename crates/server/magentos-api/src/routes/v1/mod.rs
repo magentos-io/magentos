@@ -232,6 +232,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/agent-drains", get(signals::drains))
         .route("/attempts", get(attempts::list))
         .route("/attempts/stream", get(attempts::stream))
+        .route(
+            "/tasks/{task_id}/messages",
+            get(attempts::messages).post(attempts::send_message),
+        )
         .route("/tasks/{task_id}/output", get(attempts::output))
         .route(
             "/tasks/{task_id}/output/stream",

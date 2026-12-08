@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Utc};
 use magentos_client::ApiError;
 use magentos_contracts::{
-    AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry, ChangeLogEntryId,
-    ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse, DeadLetterResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, DevicePollStatus, RepositoryId,
-    ResourceKind, TagKey, TagSelector, TaskId, TaskListItem, TrackerIssue, capability,
+    AgentCommand, AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry,
+    ChangeLogEntryId, ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse,
+    DeadLetterResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse,
+    DevicePollStatus, RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem,
+    TrackerIssue, capability,
 };
 use magentos_contracts::{
     ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
@@ -26,7 +27,9 @@ use super::{
     cursor::Cursor,
     diff::{self, LineKind},
     filter::Filter,
-    graph, palette,
+    graph,
+    live::{Live, LiveEvent, Watch},
+    palette,
     query::{Answer, MAX_TASK_PAGES, PlannedMove, Query, Scope, TaskList, TaskPages},
     store::{Fetch, Store},
     sync,
@@ -55,6 +58,7 @@ pub enum Msg {
         result: Result<Value, ApiError>,
     },
     Stream(StreamEvent),
+    Live(LiveEvent),
     Tick(DateTime<Utc>),
     /// The API began a device authorization, or refused to.
     DeviceStarted(Result<DeviceAuthorizationResponse, ApiError>),
@@ -96,6 +100,8 @@ pub enum Effect {
     },
     /// Start following the change log, replacing any earlier stream.
     Follow,
+    /// Stream what is named, replacing the earlier watch; `None` stops it.
+    Watch(Option<Watch>),
     /// Put text on the clipboard of the operator's terminal.
     Copy(String),
     /// Begin authorizing a connection named `name` for `owner`. The browser
@@ -130,6 +136,8 @@ pub enum Screen {
     Change(ChangeView),
     /// A lease whose holder may have stopped: release it, or wait.
     Lease(LeaseView),
+    /// A task's attempt as it runs.
+    Attempt(AttemptView),
     /// The open issues of a repository's tracker, to make tasks of.
     Import(ImportView),
     Help,
@@ -153,6 +161,8 @@ pub struct Home {
     pub graph: Cursor<TaskId>,
     /// Selection in the agent list.
     pub agents: Cursor<AgentId>,
+    /// Selection in the runners view.
+    pub runners: Cursor<AgentId>,
     /// Selection in the log.
     pub log: Cursor<ChangeLogEntryId>,
     /// Selection in the dead letters.
@@ -178,6 +188,7 @@ pub enum Pane {
     NeedsYou,
     Tasks,
     Agents,
+    Runners,
     Changes,
     Log,
     DeadLetters,
@@ -196,6 +207,7 @@ impl Pane {
             View::Tasks => &[Pane::Tasks],
             View::Changes => &[Pane::Changes],
             View::Agents => &[Pane::Agents],
+            View::Runners => &[Pane::Runners],
             View::Log => &[Pane::Log],
             View::Report => &[Pane::DeadLetters],
             View::Queues => &[Pane::Queues],
@@ -205,6 +217,14 @@ impl Pane {
             View::Analytics => &[Pane::Analytics],
         }
     }
+}
+
+/// The output of one task's attempt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttemptView {
+    pub task: TaskId,
+    /// Lines scrolled up from the end; 0 follows the output.
+    pub back: usize,
 }
 
 /// A leased task whose holder may have stopped.
@@ -353,6 +373,8 @@ pub enum Purpose {
     SetTag(TaskId),
     RemoveTag(TaskId),
     Command,
+    /// A message to an attempt, by task and lease epoch.
+    Message(TaskId, i64),
     /// The note of an approval of a change.
     Approve(ChangeId),
     /// The note of a rejection of a change.
@@ -399,6 +421,10 @@ pub struct App {
     /// Silent leases the operator chose to let lapse, by task and epoch:
     /// they leave the needs-you list until they lapse.
     pub waiting: Vec<(TaskId, i64)>,
+    /// What the attempt streams last said.
+    pub live: Live,
+    /// What the runtime was last asked to stream.
+    watched: Option<Watch>,
     pub quit: bool,
 }
 
@@ -416,6 +442,8 @@ impl App {
             running: Vec::new(),
             retry: None,
             waiting: Vec::new(),
+            live: Live::default(),
+            watched: None,
             quit: false,
         }
     }
@@ -441,6 +469,10 @@ impl App {
                 result,
             } => self.ran(operation, &key, result),
             Msg::Stream(event) => self.streamed(event),
+            Msg::Live(event) => {
+                self.live.apply(event);
+                Vec::new()
+            }
             Msg::Tick(now) => {
                 self.now = now;
                 if self.toast.as_ref().is_some_and(|toast| toast.until <= now) {
@@ -463,7 +495,26 @@ impl App {
         self.remember_shown();
         self.settle();
         effects.extend(self.refresh());
+        effects.extend(self.rewatch());
         effects
+    }
+
+    /// Streams what the screen shows, when that changed.
+    fn rewatch(&mut self) -> Option<Effect> {
+        let watch = match self.screen() {
+            Screen::Attempt(view) => Some(Watch::Attempt(view.task)),
+            Screen::Home(home) if home.view == View::Runners => Some(Watch::Fleet),
+            _ => None,
+        };
+        if watch == self.watched {
+            return None;
+        }
+        self.watched = watch;
+        if matches!(watch, Some(Watch::Attempt(_))) {
+            self.live.clear_attempt();
+        }
+        self.live.error = None;
+        Some(Effect::Watch(watch))
     }
 
     /// Which key bindings apply.
@@ -716,6 +767,10 @@ impl App {
                     let agent = self.selected_agent()?;
                     self.held_by(agent).map(|item| item.task.id)
                 }
+                Pane::Runners => {
+                    let agent = self.selected_agent()?;
+                    self.live.attempt_of(agent).map(|attempt| attempt.task_id)
+                }
                 Pane::Changes | Pane::Queues => {
                     self.selected_change(home).map(|change| change.task_id)
                 }
@@ -731,6 +786,7 @@ impl App {
             },
             Screen::Task(view) => Some(view.id),
             Screen::Lease(view) => Some(view.task),
+            Screen::Attempt(view) => Some(view.task),
             Screen::Change(_) | Screen::Import(_) | Screen::Help => None,
         }
     }
@@ -743,6 +799,12 @@ impl App {
                 let agents = self.agents();
                 agents
                     .get(home.agents.index(agents.iter().map(|agent| agent.id)))
+                    .map(|agent| agent.id)
+            }
+            Screen::Home(home) if home.pane == Pane::Runners => {
+                let agents = self.agents();
+                agents
+                    .get(home.runners.index(agents.iter().map(|agent| agent.id)))
                     .map(|agent| agent.id)
             }
             Screen::Home(home) if home.pane == Pane::NeedsYou => {
@@ -1016,7 +1078,7 @@ impl App {
                 wanted.insert(Query::Catalog);
             }
             View::Analytics => wanted.extend([Query::Analytics(self.scope), Query::Alerts]),
-            View::Home | View::Tasks | View::Changes | View::Agents => {}
+            View::Home | View::Tasks | View::Changes | View::Agents | View::Runners => {}
         }
         // The header shows the interventions trend.
         if self.is_operator() {
@@ -1057,6 +1119,9 @@ impl App {
                 }
                 Screen::Import(view) => {
                     wanted.insert(Query::Issues(view.repository));
+                }
+                Screen::Attempt(view) => {
+                    wanted.insert(Query::Task(view.task));
                 }
                 Screen::Home(_) | Screen::Help => {}
             }
@@ -1169,6 +1234,34 @@ impl App {
                 }
             }
             Action::Release => self.ask_release(),
+            Action::SendMessage => match self.screen() {
+                Screen::Attempt(view) if self.live.epoch > 0 => {
+                    let purpose = Purpose::Message(view.task, self.live.epoch);
+                    if self.offered(capability::ATTEMPT_STEER) {
+                        self.prompt = Some(Prompt::Input {
+                            purpose,
+                            text: String::new(),
+                        });
+                    }
+                }
+                _ => self.say("open an attempt that has output first", true),
+            },
+            Action::Drain => match self.selected_agent() {
+                Some(agent_id) => self.ask(Operation::CommandAgent {
+                    agent_id,
+                    command: AgentCommand::Drain,
+                }),
+                None => self.say("select an agent first", true),
+            },
+            Action::Resume => match self.selected_agent() {
+                Some(agent_id) => {
+                    return self.run_now(Operation::CommandAgent {
+                        agent_id,
+                        command: AgentCommand::Resume,
+                    });
+                }
+                None => self.say("select an agent first", true),
+            },
             Action::Wait => self.wait(),
             Action::DisableAgent => match self.selected_agent() {
                 Some(agent_id) => self.ask(Operation::DisableAgent { agent_id }),
@@ -1701,6 +1794,15 @@ impl App {
                 Err(error) => self.say(&format!("not a tag key: {error}"), true),
             },
             Purpose::Command => return self.command(text),
+            Purpose::Message(task_id, lease_epoch) => {
+                if !text.trim().is_empty() {
+                    return self.run_now(Operation::SendMessage {
+                        task_id,
+                        lease_epoch,
+                        body: text.to_owned(),
+                    });
+                }
+            }
             Purpose::NewTask(repository_id) => {
                 let title = text.trim();
                 if title.is_empty() {
@@ -1825,6 +1927,9 @@ impl App {
             "delete" => Action::Delete,
             "wait" => Action::Wait,
             "disable" => Action::DisableAgent,
+            "send" => Action::SendMessage,
+            "drain" => Action::Drain,
+            "resume" => Action::Resume,
             "approve" => Action::Approve,
             "requeue" => Action::Requeue,
             "new" => Action::NewTask,
@@ -1943,6 +2048,9 @@ impl App {
                 Pane::Agents => self
                     .selected_task()
                     .map(|id| Screen::Lease(LeaseView::new(id))),
+                Pane::Runners => self
+                    .selected_task()
+                    .map(|task| Screen::Attempt(AttemptView { task, back: 0 })),
                 Pane::Changes | Pane::Queues => {
                     let change = self.selected_change(home)?;
                     Some(Screen::Change(ChangeView::new(change.id, change.task_id)))
@@ -1982,6 +2090,7 @@ impl App {
             Screen::Task(_)
             | Screen::Change(_)
             | Screen::Lease(_)
+            | Screen::Attempt(_)
             | Screen::Import(_)
             | Screen::Help => None,
         }
@@ -1995,7 +2104,7 @@ impl App {
                 .selected_connection()
                 .filter(|_| !commit)
                 .map(|connection| connection.id.0.to_string()),
-            Screen::Home(_) | Screen::Task(_) | Screen::Lease(_) => {
+            Screen::Home(_) | Screen::Task(_) | Screen::Lease(_) | Screen::Attempt(_) => {
                 let id = self.selected_task()?;
                 if !commit {
                     return Some(id.0.to_string());
@@ -2289,9 +2398,9 @@ impl App {
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
             | Operation::DeleteSecret { .. } => None,
-            Operation::RequeueTask { task_id, .. } | Operation::EditTask { task_id, .. } => {
-                Some(*task_id)
-            }
+            Operation::RequeueTask { task_id, .. }
+            | Operation::EditTask { task_id, .. }
+            | Operation::SendMessage { task_id, .. } => Some(*task_id),
             Operation::RetryDeadLetter { .. } | Operation::CreateTask { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
@@ -2333,6 +2442,7 @@ impl App {
                         Screen::Task(view) => view.id != task_id,
                         Screen::Change(view) => view.task != task_id,
                         Screen::Lease(view) => view.task != task_id,
+                        Screen::Attempt(view) => view.task != task_id,
                         Screen::Home(_) | Screen::Import(_) | Screen::Help => true,
                     });
                 }
@@ -2413,6 +2523,7 @@ impl App {
             Some(Screen::Home(home)) => match home.pane {
                 Pane::NeedsYou => home.needs.move_by(delta, needs),
                 Pane::Agents => home.agents.move_by(delta, &keys.agents),
+                Pane::Runners => home.runners.move_by(delta, &keys.agents),
                 Pane::Changes => home.changes.move_by(delta, &keys.changes),
                 Pane::Queues => home.queues.move_by(delta, &keys.queues),
                 Pane::Graph => home.graph.move_by(delta, &keys.graph),
@@ -2450,6 +2561,13 @@ impl App {
             Some(Screen::Lease(view)) => {
                 view.history.move_by(delta, &history_keys(store, view.task))
             }
+            // Up scrolls back through the output; down returns to its end.
+            Some(Screen::Attempt(view)) => {
+                view.back = view
+                    .back
+                    .saturating_add_signed(delta.saturating_neg())
+                    .min(self.live.lines.len());
+            }
             Some(Screen::Import(view)) => view
                 .issues
                 .move_by(delta, &issue_keys(store, view.repository)),
@@ -2476,6 +2594,7 @@ impl App {
                     home.needs.settle(&keys.needs);
                     home.tasks.settle(&keys.tasks);
                     home.agents.settle(&keys.agents);
+                    home.runners.settle(&keys.agents);
                     home.changes.settle(&keys.changes);
                     home.queues.settle(&keys.queues);
                     home.graph.settle(&keys.graph);
@@ -2500,7 +2619,7 @@ impl App {
                 }
                 Screen::Lease(view) => view.history.settle(&history_keys(store, view.task)),
                 Screen::Import(view) => view.issues.settle(&issue_keys(store, view.repository)),
-                Screen::Help => {}
+                Screen::Attempt(_) | Screen::Help => {}
             }
         }
     }

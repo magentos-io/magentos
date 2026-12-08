@@ -304,6 +304,23 @@ pub struct HarnessConfig {
     /// Variables added to the harness's environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// How messages sent during the attempt reach it.
+    #[serde(default)]
+    pub input: InputMode,
+}
+
+/// How messages reach a harness.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputMode {
+    /// The harness reads Claude Code's `stream-json` on standard input: the
+    /// prompt goes there too, whatever `prompt_via` says, and messages follow
+    /// while it works.
+    StreamJson,
+    /// One more round once the current one ends, with the messages in its
+    /// prompt. Works with any harness.
+    #[default]
+    NextRound,
 }
 
 /// How the prompt reaches the harness.

@@ -2,7 +2,7 @@
 
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentDrain, AgentId, AgentPrincipal, AgentSignals,
-    HeldLease, TaskId, UserId,
+    HeldLease, PendingMessage, TaskId, UserId,
 };
 use uuid::Uuid;
 
@@ -47,7 +47,30 @@ impl Store {
                 .bind(agent.agent_id.0)
                 .fetch_one(&mut *transaction)
                 .await?;
+        let messages: Vec<(Uuid, Uuid, i64, String)> = sqlx::query_as(
+            "SELECT message.id, message.task_id, message.lease_epoch, message.body
+             FROM attempt_messages message
+             JOIN leases lease
+                 ON lease.resource_type = $1 AND lease.resource_id = message.task_id
+                AND lease.epoch = message.lease_epoch
+             WHERE lease.holder_id = $2 AND lease.ended_at IS NULL
+               AND lease.expires_at > now() AND message.delivered_at IS NULL
+             ORDER BY message.created_at LIMIT 20",
+        )
+        .bind(TASK_LEASE_RESOURCE_TYPE)
+        .bind(agent.agent_id.0)
+        .fetch_all(&mut *transaction)
+        .await?;
         Ok(AgentSignals {
+            messages: messages
+                .into_iter()
+                .map(|(id, task, lease_epoch, body)| PendingMessage {
+                    id,
+                    task_id: TaskId(task),
+                    lease_epoch,
+                    body,
+                })
+                .collect(),
             held: held
                 .into_iter()
                 .map(|(task, lease_epoch)| HeldLease {

@@ -19,6 +19,7 @@ use magentos_contracts::{
     OutputLine, OutputSource, ReportAttemptRequest, TaskId,
 };
 use tokio::{sync::Notify, task::JoinHandle, time::Instant};
+use uuid::Uuid;
 
 use crate::{events::SessionEvent, secrets::Redactor, usage::Tally};
 
@@ -53,6 +54,8 @@ struct State {
     round: u32,
     tally: Tally,
     redactor: Redactor,
+    /// Messages passed to the model, not yet reported.
+    delivered: Vec<Uuid>,
     changed: bool,
     closed: bool,
 }
@@ -111,6 +114,7 @@ impl Live {
                     round: 0,
                     tally: Tally::default(),
                     redactor,
+                    delivered: Vec::new(),
                     changed: true,
                     closed: false,
                 }),
@@ -130,6 +134,15 @@ impl Live {
     /// Replaces what is redacted, once the task's secrets are known.
     pub fn redact_with(&self, redactor: Redactor) {
         self.state().redactor = redactor;
+    }
+
+    /// Says in the next report that the model got message `id`.
+    pub fn delivered(&self, id: Uuid) {
+        let mut state = self.state();
+        state.delivered.push(id);
+        state.changed = true;
+        drop(state);
+        self.inner.wake.notify_one();
     }
 
     /// Queues a line of output.
@@ -220,12 +233,14 @@ impl Live {
                 output_tokens,
             },
             lines,
+            delivered: std::mem::take(&mut state.delivered),
         }
     }
 
     /// Puts back the lines of a batch that did not arrive.
-    fn put_back(&self, lines: Vec<OutputLine>) {
+    fn put_back(&self, lines: Vec<OutputLine>, delivered: Vec<Uuid>) {
         let mut state = self.state();
+        state.delivered.extend(delivered);
         for line in lines.into_iter().rev() {
             if state.queue.len() == CAPACITY {
                 state.dropped = (state.dropped.0 + 1, state.dropped.1.max(line.seq));
@@ -267,7 +282,7 @@ async fn deliver(api: ApiClient, task: TaskId, epoch: i64, live: Live) {
             }
             Err(error) if error.retryable => {
                 failures += 1;
-                live.put_back(request.lines);
+                live.put_back(request.lines, request.delivered);
                 if closed && failures > 2 {
                     return;
                 }

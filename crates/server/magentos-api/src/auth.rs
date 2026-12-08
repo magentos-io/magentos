@@ -99,7 +99,10 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
     let route = route.strip_prefix("/v1").unwrap_or(route);
     // What a user may steer in projects they own; the handler checks it.
     if method == Method::POST {
-        return route == "/agents/{agent_id}/commands";
+        return matches!(
+            route,
+            "/agents/{agent_id}/commands" | "/tasks/{task_id}/messages"
+        );
     }
     method == Method::GET
         && matches!(
@@ -108,6 +111,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/agent-drains"
                 | "/attempts"
                 | "/attempts/stream"
+                | "/tasks/{task_id}/messages"
                 | "/tasks/{task_id}/output"
                 | "/tasks/{task_id}/output/stream"
                 | "/tasks"

@@ -263,3 +263,14 @@ direction dependencies take between them, and where a new file goes.
 | `web/src/domain/` | Pure helpers reading API data (status, formats, buckets, lease spans, descriptions), each with tests |
 | `web/src/gen/` | Generated from Rust; never edited |
 | `crates/server/magentos-api/src/console.rs` | Serves `web/dist` with the `console` feature |
+
+## Runners
+
+The **Runners** screen (`/runners`, for whoever has
+`io.magentos.attempt.watch`) shows what each agent is doing as its runner
+reports it: task, phase, round, tokens, and when it last printed something.
+Idle and draining agents are listed too, and hosts with their load for
+administrators. Selecting a task shows its output as it is written, the
+messages sent to it and whether each was delivered, a box to send one, and
+**Stop**, which releases the lease. These come from the attempt streams, not
+the change log.

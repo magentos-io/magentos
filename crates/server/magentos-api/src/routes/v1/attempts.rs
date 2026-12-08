@@ -8,18 +8,25 @@ use std::time::Duration;
 use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::{
         IntoResponse,
         sse::{KeepAlive, Sse},
     },
 };
 use magentos_contracts::{
-    AttemptActivityList, AttemptOutputQuery, LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, Principal,
-    TaskId, UserId, validate_attempt_output_query,
+    AttemptActivityList, AttemptMessageList, AttemptOutputQuery, LIVE_ATTEMPT_SECONDS,
+    MAX_OUTPUT_PAGE, Principal, SendMessageRequest, TaskId, UserId, validate_attempt_output_query,
+    validate_send_message,
 };
 
-use crate::{auth::Caller, error::ApiError, state::AppState};
+use crate::{
+    auth::{ActingUser, Caller},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
+    state::AppState,
+};
 
 const LAST_EVENT_ID: &str = "last-event-id";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
@@ -139,4 +146,35 @@ pub(crate) async fn stream(
         [("x-accel-buffering", "no")],
         Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE_INTERVAL)),
     ))
+}
+
+/// `GET /v1/tasks/{task_id}/messages`: what was sent to its attempts.
+pub(crate) async fn messages(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+    Caller(principal): Caller,
+) -> Result<impl IntoResponse, ApiError> {
+    may_watch(&state, principal, task_id).await?;
+    Ok(Json(AttemptMessageList {
+        messages: state.store.list_attempt_messages(task_id).await?,
+    }))
+}
+
+/// `POST /v1/tasks/{task_id}/messages`: tells the agent working on it
+/// something. Whoever may watch it may.
+pub(crate) async fn send_message(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+    Caller(principal): Caller,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<SendMessageRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    validate_send_message(&request).map_err(ApiError::validation)?;
+    may_watch(&state, principal, task_id).await?;
+    let message = state
+        .store
+        .send_attempt_message(task_id, request, actor, &idempotency_key)
+        .await?;
+    Ok((StatusCode::CREATED, Json(message)))
 }

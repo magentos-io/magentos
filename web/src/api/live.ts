@@ -73,7 +73,16 @@ export function invalidationsFor(commit: ChangeLogCommit): QueryKey[] {
         break;
       case "agents":
       case "agent_tokens":
+      case "agent_drains":
+      case "runner_hosts":
+      case "runner_host_availability":
         add(scopes.agents);
+        break;
+      case "task_reservations":
+        add(scopes.tasks);
+        break;
+      case "attempt_messages":
+        add(scopes.attemptMessages);
         break;
       case "projects":
         add(scopes.projects);

@@ -141,7 +141,7 @@ pub fn limits(reserved: &BTreeMap<String, Quantity>) -> Vec<String> {
 
 fn exec_spec(container: &str, spec: Spec) -> Spec {
     let mut args = vec!["exec".to_owned()];
-    if spec.stdin.is_some() {
+    if spec.stdin.is_some() || spec.keep_stdin {
         args.push("--interactive".to_owned());
     }
     args.extend([

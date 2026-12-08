@@ -17,6 +17,7 @@ mod history;
 mod integration;
 mod interventions;
 mod leases;
+mod messages;
 mod next;
 mod outbox;
 mod placement;

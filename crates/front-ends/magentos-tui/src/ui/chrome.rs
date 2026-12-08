@@ -148,6 +148,7 @@ fn crumb(app: &App, screen: &Screen, theme: &Theme) -> Vec<Span<'static>> {
             app.repository_name(view.repository)
         ))],
         Screen::Task(view) => task(view.id),
+        Screen::Attempt(view) => task(view.task),
         Screen::Lease(view) => {
             let mut spans = task(view.task);
             if let Some(lease) = app.lease_of(view.task) {
@@ -307,6 +308,12 @@ fn hints(app: &App, theme: &Theme) -> Line<'static> {
             ],
         ),
         Screen::Help => return Line::styled(" esc back   q quit", theme.dim),
+        Screen::Attempt(_) => {
+            return Line::styled(
+                " m message the agent   R release the lease   j k scroll   esc back",
+                theme.dim,
+            );
+        }
         Screen::Import(_) => {
             return Line::styled(
                 " ⏎ make a task of the issue   j k move   y copy its id   esc back",
@@ -446,9 +453,13 @@ pub fn prompt(frame: &mut Frame, prompt: &Prompt, app: &App, theme: &Theme) {
                     "New task",
                     "a concise title for the work; enter to continue, where it starts is shown next",
                 ),
+                Purpose::Message(..) => (
+                    "Message the agent",
+                    "text for the model, delivered as soon as its harness takes it",
+                ),
                 Purpose::Command => (
                     "Command",
-                    "home, tasks, changes, agents, log, report, queues, graph, catalog, connections, connect [<name> [in <owner>]], connect-browser, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, delete, refresh, retry, reconnect, help, quit; tab completes",
+                    "home, tasks, changes, agents, log, report, queues, graph, catalog, connections, connect [<name> [in <owner>]], connect-browser, task <id>, project <name>, repo <name>, all, filter <text>, tag <k=v>, untag <k>, depend <id>, undepend <id>, new, import, release, wait, disable, approve, reject, requeue, send, drain, resume, delete, refresh, retry, reconnect, help, quit; tab completes",
                 ),
             };
             let lines = vec![
@@ -666,6 +677,9 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agent"),
             Span::raw(app.agent_name(*agent_id)),
         ])],
+        Operation::SendMessage { body, .. } => {
+            vec![Line::from(vec![label("message"), Span::raw(body.clone())])]
+        }
         Operation::RequeueTask {
             task_id,
             extra_attempts,

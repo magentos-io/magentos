@@ -187,6 +187,18 @@ impl Store {
         .bind(stored)
         .execute(&mut *transaction)
         .await?;
+        if !request.delivered.is_empty() {
+            sqlx::query(
+                "UPDATE attempt_messages SET delivered_at = now()
+                 WHERE id = ANY($1) AND task_id = $2 AND lease_epoch = $3
+                   AND delivered_at IS NULL",
+            )
+            .bind(&request.delivered)
+            .bind(task_id.0)
+            .bind(lease.epoch)
+            .execute(&mut *transaction)
+            .await?;
+        }
         sqlx::query("SELECT pg_notify($1, $2)")
             .bind(ATTEMPTS_CHANNEL)
             .bind(task_id.0.to_string())

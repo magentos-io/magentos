@@ -55,6 +55,40 @@ async fn output_an_agent_reports_is_read_by_the_operator_only(pool: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
 
+    let path = format!("/v1/tasks/{task}/messages");
+    let message = json!({ "lease_epoch": lease["lease_epoch"], "body": "try again" });
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        Some(&token),
+        Some("m"),
+        Some(message.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "agents send nothing");
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        None,
+        None,
+        Some(message.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a key is required");
+    let (status, sent) = send(
+        &world.app,
+        Method::POST,
+        &path,
+        None,
+        Some("m"),
+        Some(message),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    assert_eq!(sent["state"], "queued");
+
     // A member who does not own the project sees nothing of it.
     let member = test_identity().user_token(Uuid::new_v4());
     let path = format!("/v1/tasks/{task}/output");

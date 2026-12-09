@@ -1,3 +1,48 @@
+# [3.0.0](https://github.com/magentos-io/magentos/compare/v2.1.0...v3.0.0) (2026-12-08)
+
+
+* feat(runner)!: clone repositories on demand through the git proxy ([47fd5e4](https://github.com/magentos-io/magentos/commit/47fd5e4a25959f71e61cc10e0bb3df8cc613ca81))
+
+
+### Bug Fixes
+
+* **tui:** read attempt activity and regenerate web types ([7fc3c2d](https://github.com/magentos-io/magentos/commit/7fc3c2d005c30f08a8dff1fc919216122096316a))
+
+
+### Features
+
+* **analytics:** evaluate alert rules and publish events to nats ([17704c4](https://github.com/magentos-io/magentos/commit/17704c400ee4a4b9bc43fed991577d1881bd204c))
+* **analytics:** export daily parquet partitions with a manifest ([568689e](https://github.com/magentos-io/magentos/commit/568689ee48d04d3f4c9cd51ead278b7026609376))
+* **analytics:** give bi tools row-level secured read access ([f3c539a](https://github.com/magentos-io/magentos/commit/f3c539afedf89ab08fd9af98b6b8bdc84596b665))
+* **analytics:** receive otlp metrics as reported points ([6e9f319](https://github.com/magentos-io/magentos/commit/6e9f3199da7a5d95c5be8968b31653a2dd924a04))
+* **api:** add versioned placement policies and runner host offers ([79567b4](https://github.com/magentos-io/magentos/commit/79567b435fa38fc841d3eba15846bfa60e206ab1))
+* **api:** register runner hosts that share capacity across projects ([5773f34](https://github.com/magentos-io/magentos/commit/5773f349a2dc0def03c3dd51267015531f859fb5))
+* **api:** report runner host availability as reported facts ([bdd1696](https://github.com/magentos-io/magentos/commit/bdd1696816bb617a14e7d353f6cb9f9274b368c2))
+* **api:** stream attempt output and activity to viewers ([ae6f64a](https://github.com/magentos-io/magentos/commit/ae6f64a72577e22e849ca0494bf12b46f9713021))
+* **contracts:** describe alert rules and the events analytics publishes ([264ab5e](https://github.com/magentos-io/magentos/commit/264ab5e98f1f1e071e25aeb38384516bec7241f4))
+* **contracts:** describe opentelemetry points agents send ([3dce7cd](https://github.com/magentos-io/magentos/commit/3dce7cd8d28a882bce8accb9912ac066a656a4fc))
+* **domain:** match tasks to typed capabilities and host capacity ([c677805](https://github.com/magentos-io/magentos/commit/c677805c152fd3d924274ec7d8c9945321af5ef1))
+* **identity:** issue service keys that may only read analytics ([61d04c6](https://github.com/magentos-io/magentos/commit/61d04c6fe12d1e71e06ddaa8df74f47126355711))
+* **runner:** default the git identity and delete unused clones ([6f75378](https://github.com/magentos-io/magentos/commit/6f75378fbaa9c1ff3a7e28f6e43b11126173b223))
+* **runner:** deliver messages to running attempts ([75d8bb3](https://github.com/magentos-io/magentos/commit/75d8bb36d424a2551257ced11d14b29e2c640e12))
+* **runner:** push lost leases, new work, and drains to sessions ([08e7f28](https://github.com/magentos-io/magentos/commit/08e7f28c78d36e68ebe0f8ea2092fc48a0f4f0f4))
+* **runner:** report host load and follow re-enrolled tokens ([b6569ce](https://github.com/magentos-io/magentos/commit/b6569cef8d9a03471416b09200616d6a8c3642e6))
+* **runner:** report live attempt activity and output ([1daedf6](https://github.com/magentos-io/magentos/commit/1daedf612bb3656b81e12603904e482b8414e48f))
+* **runner:** run a repository's tasks without a working copy ([a710ead](https://github.com/magentos-io/magentos/commit/a710ead0f5cb761e0c4fe2bf8d8a3bdc7e05ec6a))
+* **runner:** run each task in a docker container limited to its reservation ([d3640ff](https://github.com/magentos-io/magentos/commit/d3640ff4546cd0014b9c09d007bdd4692948adfc))
+* **storage:** only offer tasks a runner can clone through the proxy ([e6e2e93](https://github.com/magentos-io/magentos/commit/e6e2e93c208f4675e7d7f500df704ca29d5cc62d))
+* **storage:** store what live attempts report ([085efd1](https://github.com/magentos-io/magentos/commit/085efd1fd4dcb94e4a966988eb058c247aa62b47))
+* **tui:** show recent metrics and alert rules in an analytics view ([39d12c7](https://github.com/magentos-io/magentos/commit/39d12c70ed1dfd53c5ca43a2e14e65c980d88aba))
+* **tui:** watch runners and talk to their attempts ([bf470e1](https://github.com/magentos-io/magentos/commit/bf470e15ec461169b89dc9586722bf904f1d4cd4))
+* **web:** show runner hosts, requirements, and reservations ([2ba8477](https://github.com/magentos-io/magentos/commit/2ba847721dbc754e156828ceceec8a15e912c5d8))
+* **web:** watch runners and talk to their attempts ([253f9cd](https://github.com/magentos-io/magentos/commit/253f9cdfc4f2a4122c7303f1b42595f0000338ec))
+* **worker:** reserve ready tasks for runner slots by least cost ([44a42ee](https://github.com/magentos-io/magentos/commit/44a42ee203585d21d008c78711975a7c37cba3a7))
+
+
+### BREAKING CHANGES
+
+* move [runner] and [harness] to .magentos/runner.toml; repositories need a connection and the Git proxy.
+
 # [2.1.0](https://github.com/magentos-io/magentos/compare/v2.0.0...v2.1.0) (2026-12-01)
 
 

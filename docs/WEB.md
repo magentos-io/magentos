@@ -88,28 +88,63 @@ connection from another origin. Who acts is the token's holder (see
 
 ## Screens
 
+The console is the **Atelier**: a light theme, magenta accent, where each
+agent is a character whose pose follows what it does. The sidebar holds six
+screens where the work happens; everything set once is under **Settings**.
+
 | Screen | Keys | What it shows |
 | --- | --- | --- |
-| Overview | `g o` | What needs you (stuck and silent leases, changes to approve, failed and blocked tasks, each with its action); active and stuck leases, the review queue, stale changes; claims and proposals per day or hour; open tasks by state; the live events of the stream |
-| Tasks | `g t` | Every task of the project, filtered by state and searched by title or ID |
-| Task | `↵` on a task | Its description and priority, with *Edit* to change them and the title; properties, the lease timeline read back from the change log (one bar per epoch, renewals as gaps, the TTL left dashed), tags, its placement (what it requires, and the agent the [planner](PLACEMENT.md) reserved it for, with the cost term by term), changes with why each one that did not land stopped (the rejection note, the failed checks, or the worker's outcome), history, the diff of the latest change, and its evidence (checks, approvals, pull request) |
-| Changes | `g c` | The review queue, oldest first, by Open, Stale, Integrated, Rejected; the selected change with its pull request, checks, approvals, and history, its diff below, and `a` to approve or `x` to reject it |
-| Change log | `g l` | Every write with its actor, transaction, and request; filters by actor kind, table, and resource; new commits arrive at the top, `Space` pauses; the selected entry shows its row before and after; export as JSONL |
+| Atelier | `g o` | A live line (how many agents work, how many need you, how many changes wait for review) with *Help* and *Review*; the team's week (changes integrated, share of decided changes integrated, first-try and no-stale badges); one card per agent with its character, phase, the four steps of its attempt (Prepare, Code, Check, Publish), host, model, round, tokens, and level, with *Talk* and *Pause*; *Your move* (stuck and silent leases, changes to review, failed and blocked tasks, firing alerts); and what just happened, from the change log. A card opens the agent's panel: its live output, the messages sent to it, a box to send one, *Pause*, and *Release the task* |
+| Discussions | `g u` | One conversation per agent, with its output in blocks, the messages you sent (queued, delivered, or not delivered), quick replies, and the box that sends one; beside it the task, its steps, *Pause after this task*, and *Release*. Whoever has `io.magentos.attempt.watch` |
+| Tasks | `g t` | A board: To do, In progress, To review, Done, filtered by All, Running, or Needs attention, and searched by title or ID. *New task* (also in the header and the palette) opens a panel that creates a ready task from an open issue of the repository's tracker, linked to it, or from a description typed there: base at the default branch's head or a given commit, an optional task to wait on, `requires.*` tags with the agents that match them, and a priority |
+| Task | `↵` on a task | Its description and priority, with *Edit*; properties, the lease timeline read back from the change log, tags, its placement (what it requires, and the agent the [planner](PLACEMENT.md) reserved it for, with the cost term by term), changes with why each one that did not land stopped, history, the diff of the latest change, and its evidence |
+| Reviews | `g v` | The changes waiting on a decision, oldest first, one card each: the task, the agent, the branch, lines added and removed, its checks; *See the diff*, *Send back* (reject), and *Integrate* (approve) |
+| Capacity | `g y` | The model accounts the agents use, grouped by harness and model, with the month's tokens and spend when analytics runs; the placement strategy (Fastest start, Affinity, Pack, Spread, Balanced), what the planner would do now under each, and *Apply*; the machines with their CPU and memory load, their slots, free capacity, and repositories already cloned. Operator token or an administrator |
+| Insights | `g i` | The last seven days against the seven before: attempt success, typical and long attempt durations, wait before pickup, changes shipped, tokens per change; and the alert rules with where each stands. Without the [analytics service](ANALYTICS.md) it says so and shows nothing else |
+| Settings | sidebar | The hub of the pages below, by theme: Project, Access, Integrations, Advanced |
+
+The Settings hub leads to:
+
+| Page | Keys | What it shows |
+| --- | --- | --- |
+| Project settings | `g p` | The project's name and lease cap; its repositories' approvals, merge method, and connection; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its tags; and, in the danger zone, moving it to another organization and deleting it. Each write asks first and names its CLI command; operator token only |
+| Code | `g r` | A repository's directories and files, read from its Git host at one commit; operator token only |
+| Members & groups | `g m` | The organization's group tree and its people; *Invite people*, groups, memberships, and *Disable account*. Reading needs a person's or the operator's token, writing an administrator's |
+| Agents | `g a` | One card per agent with what it is doing, its harness and model, its tags, and how many of its tokens still work; *New token* and *Disable* on each; *Enroll agent* issues a token and shows the files to paste; the runner hosts below; operator token only |
+| Account & token | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
+| Organization | `g h` | The organization's home: what needs someone across its projects, its projects, how far its setup went, and the side panels that connect GitHub, create a project, register repositories, enroll an agent, or add secrets |
+| Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub*; operator token only |
+| Secrets | `g k` | The organization's, the user's, and each project's secrets, never showing a value; an administrator's (`io.magentos.secret.manage`) |
+| Changes | `g c` | Every change by Open, Stale, Integrated, Rejected, with its pull request, checks, approvals, history, and diff; `a` approves and `x` rejects |
 | Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
-| Agents | `g a` | The project's agents with what each is doing (working, silent, lease expired, awaiting review, idle, disabled), the task it holds, and a button to disable it; *Enroll agent* reuses or registers an agent, issues a token that expires, and shows the `.env` and `.mcp.json` to paste, the token once; below, the runner hosts its agents run on, with their capacity, busy slots, what they accept, and the project's placement strategy; operator token only |
-| Code | `g r` | A repository's directories and files, read from its Git host at one commit: pick a repository, name a branch or a commit, click through the tree, read a file with numbered lines. A change's detail links to the code at its result; operator token only |
-| Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub* authorizes at GitHub and returns to the console; each GitHub connection lists the repositories it reaches and registers one in a click; operator token only |
-| Shell | `g x` | A terminal running `bash` with the `magentos` command line, signed in with your token, in a container; only where the deployment builds and turns it on ([SHELL.md](SHELL.md)); operator token only |
-| Settings | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
+| Change log | `g l` | Every write with its actor, transaction, and request, filtered, live, and exported as JSONL |
+| Dead letters | `g d` | The deliveries the worker gave up on, with *Retry*; an administrator's (`io.magentos.delivery.manage`) |
+| Shell | `g x` | A terminal with the `magentos` command line, where the deployment turns it on ([SHELL.md](SHELL.md)) |
+| Setup | palette | The wizard from nothing to a working agent |
 
-`Ctrl K` opens the command palette (pages, tasks, changes, sign out), `Ctrl B`
-folds the sidebar, `j` and `k` move in lists, `↵` opens, `r` releases the
-selected lease, and on Changes `a` approves and `x` rejects the selected
-change. Filters, tabs, periods, and selections are in the URL, so a
-link shows what its sender saw.
+The organization and project switcher, at the top of the sidebar, lists the
+organizations and their projects, filters them as you type, and offers
+*New project* (a name, its repositories, then the commands that start its
+first agents) and *New organization*. The sidebar shows what waits in each
+screen: agents that need you on Discussions, open tasks, changes to review,
+and firing alerts; and, at its foot, the week's deliveries.
 
-The project comes from the header. An operator with several projects picks
-one; the choice is remembered in the browser.
+`Ctrl K` opens the command palette (every screen and Settings page, *New
+task*, *Enroll agent*, tasks, changes, sign out). Filters and selections are
+in the URL, so a link shows what its sender saw. A caller sees only what its
+token may open.
+
+### Derived, not invented
+
+The design shows figures the API does not keep. The console derives them, or
+leaves them out:
+
+- an agent's **level** is one per three of its changes integrated, and its
+  rank (Apprentice, Journeyman, Artisan, Master) follows the level;
+- the **week** counts the changes proposed in the last seven days;
+- **spend** and **tokens** per model account come from analytics'
+  `usage.cost` and `usage.tokens`, and are left out without analytics;
+- model-account quota windows and limits are not shown: nothing reports them.
 
 ## Connecting GitHub and reading code
 
@@ -117,8 +152,12 @@ one; the choice is remembered in the browser.
 client, then sends the browser to GitHub. GitHub returns to
 `<console origin>/oauth/callback`, a page that hands the one-time `state` and
 `code` to the API; the API exchanges them for a token and keeps it encrypted.
-No token reaches the page. The connection is owned by the project, the
-narrowest owner its repositories may use.
+No token reaches the page. Connections, the
+setup wizard, and the side panels of the organization's home and of Project
+settings have the organization own the connection, so each of its projects can
+use it. The callback returns to the wizard when it started there,
+else to the screen that started (Organization, Project settings, or
+Connections), which the tab remembers in `sessionStorage`.
 
 This needs the web OAuth App described in
 [Connections](CONNECTIONS.md#web-console): its callback must be exactly
@@ -155,6 +194,11 @@ level decides how the console asks:
   the same request. The answer is the change's new integration, which replaces
   the one on screen; the worker merges once its checks pass and the policy has
   its approvals.
+- **Confirm** (create a task) sends `POST /v1/tasks`, then a tag per
+  requirement and the dependency, each under a key derived from the click's,
+  so *Retry* after a failure partway replays what landed and sends the rest.
+  The form stays frozen until it succeeds or is discarded. An issue that
+  already feeds a task is refused by the API, and the panel says so.
 - **Confirm** (requeue a failed or blocked task, `e` on the task) takes the
   attempts to add, 1 to 10, shows the budget it leaves (`1/3 → 1/4`), and is
   also an intervention.
@@ -176,7 +220,7 @@ The console follows `GET /v1/logs/stream` once for all screens. A browser's
 the API replays every commit after it, and the change log screen says how long
 the stream was down and how many commits were replayed. Each commit marks the
 queries it touched as stale (tasks and leases, changes and their checks and
-verdicts, tags, agents), and those refetch; nothing polls. A change's diff is
+verdicts, tags, agents, projects, repositories, organizations, secrets), and those refetch; nothing polls. A change's diff is
 the exception: its base and result never move, so it is read once. The stream
 needs the operator token.
 
@@ -187,12 +231,11 @@ need data the API does not serve. The console marks them *Planned* rather
 than inventing it:
 
 - a run's agent log;
-- a pilot report with lead times against a baseline, so the overview charts
-  claims and proposals from the change log, and changes by outcome.
+- model-account quota windows and their limits.
 
 ## Needs you, and Wait
 
-The Overview lists what waits on the operator, most urgent first and oldest
+The Atelier's *Your move* and the organization's home list what waits on the operator, most urgent first and oldest
 first within a kind, worked out from the tasks and changes it already read
 (the same list as the TUI's):
 
@@ -216,10 +259,12 @@ The API serves these and [the TUI](TUI.md) offers them; the console does not
 yet:
 
 - task dependencies (`GET /v1/dependencies`), so the graph shows ownership
-  only and still marks them *Planned*, and adding or removing one;
+  only and still marks them *Planned*, and adding or removing one on an
+  existing task (a new task may wait on one);
 - the intervention report and the dead letters;
-- creating tasks, importing tracker issues, and the catalog of organisations,
-  users, groups, projects, and repositories.
+- importing several tracker issues at once, and the catalog of organisations,
+  users, groups, and creating projects and repositories (a project's settings
+  are on Project settings).
 
 ## Types shared with Rust
 
@@ -255,22 +300,23 @@ direction dependencies take between them, and where a new file goes.
 
 | Path | Holds |
 | --- | --- |
-| `web/src/app/` | Router, global styles, and the shell (sidebar, command palette) |
+| `web/src/app/` | Router, global styles, and the shell (sidebar, switcher, create dialog, command palette) |
 | `web/src/features/` | One folder per screen |
 | `web/src/components/` | Parts several screens share, the operation dialogs, and the `ui/` primitives |
 | `web/src/workspace/` | The signed-in caller, their capabilities, and the current project |
 | `web/src/api/` | The API client and error envelope, queries and their keys, the change log stream, the session, idempotency keys |
-| `web/src/domain/` | Pure helpers reading API data (status, formats, buckets, lease spans, descriptions), each with tests |
+| `web/src/domain/` | Pure helpers reading API data (status, formats, lease spans, descriptions, the Atelier's phases and levels, navigation), each with tests |
 | `web/src/gen/` | Generated from Rust; never edited |
 | `crates/server/magentos-api/src/console.rs` | Serves `web/dist` with the `console` feature |
 
-## Runners
+## Discussions
 
-The **Runners** screen (`/runners`, for whoever has
-`io.magentos.attempt.watch`) shows what each agent is doing as its runner
-reports it: task, phase, round, tokens, and when it last printed something.
-Idle and draining agents are listed too, and hosts with their load for
-administrators. Selecting a task shows its output as it is written, the
-messages sent to it and whether each was delivered, a box to send one, and
-**Stop**, which releases the lease. These come from the attempt streams, not
-the change log.
+The **Discussions** screen (`/chat`, for whoever has
+`io.magentos.attempt.watch`) reads the
+same attempt streams as a chat: one conversation per agent that holds a
+lease, with its output in blocks, the messages you sent at the moment you
+sent them (queued, delivered, or not delivered), and the box that sends one.
+Agents with no attempt are listed asleep. Each agent has a character whose
+pose follows its phase (`web/src/components/agent/AgentCharacter.tsx`), the
+same on the Atelier, the board, Reviews, and Capacity. No new endpoint: it is `GET /v1/attempts/stream`,
+`GET /v1/tasks/{id}/output/stream`, and `GET`/`POST /v1/tasks/{id}/messages`.

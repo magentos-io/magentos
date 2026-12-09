@@ -327,7 +327,7 @@ fn database(error: sqlx::Error) -> OAuthError {
 /// The access token of a signed-in person, with their next session token.
 async fn user_tokens(
     state: &AppState,
-    refresh_token: String,
+    refresh_token: Option<String>,
     holder: SessionHolder,
 ) -> Result<TokenResponse, OAuthError> {
     let ttl = state.access_token_ttl.as_secs();
@@ -345,7 +345,7 @@ async fn user_tokens(
         issued_token_type: None,
         token_type: "Bearer".to_owned(),
         expires_in: ttl,
-        refresh_token: Some(refresh_token),
+        refresh_token,
     })
 }
 
@@ -371,7 +371,7 @@ async fn sign_in(
         tracing::info!(%error, "a sign-in code was refused");
         OAuthError::invalid_grant("the code is not valid")
     })?;
-    user_tokens(state, token, holder).await
+    user_tokens(state, Some(token), holder).await
 }
 
 async fn refresh(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {
@@ -410,7 +410,7 @@ async fn device_tokens(
                 PollError::Denied(reason) => OAuthError::bad_request("access_denied", reason),
                 PollError::Invalid => OAuthError::invalid_grant("the device code is not valid"),
             })?;
-    user_tokens(state, token, holder).await
+    user_tokens(state, Some(token), holder).await
 }
 
 async fn issue(state: &AppState, request: TokenRequest) -> Result<TokenResponse, OAuthError> {

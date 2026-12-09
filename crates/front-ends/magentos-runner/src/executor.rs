@@ -4,7 +4,10 @@
 //! A task container mounts the task's worktree, the repository's Git
 //! directory (the worktree's commits go there), and the task's run directory
 //! (its prompt), each at its own path, so Git finds them as it does on the
-//! host. It runs as the runner's user and is limited to the capacity the task
+//! host. A Windows host has no such path in a Linux container: `C:\Users\me\x`
+//! is mounted at `/c/Users/me/x`, the paths in the commands and variables are
+//! translated, and Git is told where the worktree is by its environment. It
+//! runs as the runner's user and is limited to the capacity the task
 //! reserves (`io.magentos.task.requires.capacity.{memory,cpu,gpu}`): the
 //! reservation the server counted becomes what the kernel enforces.
 //!
@@ -29,6 +32,8 @@ use crate::{config::ExecutorConfig, process::Spec};
 #[derive(Clone, Debug)]
 pub struct Container {
     name: String,
+    paths: PathMap,
+    git_env: Vec<(String, String)>,
 }
 
 /// What a task container mounts.
@@ -62,7 +67,13 @@ impl Container {
         docker(&args)
             .await
             .map_err(|error| format!("cannot start the task container: {error}"))?;
-        Ok(Self { name })
+        let paths = PathMap::new(&[&mounts.worktree, &mounts.git_dir, &mounts.run_dir]);
+        let git_env = git_env(mounts, &paths);
+        Ok(Self {
+            name,
+            paths,
+            git_env,
+        })
     }
 
     /// The container's name.
@@ -72,7 +83,7 @@ impl Container {
 
     /// `spec`, run in the container through `docker exec`.
     pub fn wrap(&self, spec: Spec) -> Spec {
-        exec_spec(&self.name, spec)
+        exec_spec(&self.name, &self.paths, &self.git_env, spec)
     }
 
     /// Stops the container, giving its processes `timeout` seconds, and
@@ -92,7 +103,6 @@ fn run_args(
     user: &Option<String>,
     image: &str,
 ) -> Vec<String> {
-    let path = |path: &Path| path.to_string_lossy().into_owned();
     let mut args: Vec<String> = ["run", "--detach", "--init", "--name", name]
         .map(str::to_owned)
         .to_vec();
@@ -105,8 +115,18 @@ fn run_args(
         (&mounts.git_dir, ""),
         (&mounts.run_dir, ":ro"),
     ] {
-        let source = path(source);
-        args.extend(["--volume".to_owned(), format!("{source}:{source}{mode}")]);
+        let source = source.to_string_lossy();
+        let target = container_path(&source);
+        if target == source {
+            args.extend(["--volume".to_owned(), format!("{source}:{source}{mode}")]);
+        } else {
+            // `--volume` would split at the drive letter's colon.
+            let readonly = if mode.is_empty() { "" } else { ",readonly" };
+            args.extend([
+                "--mount".to_owned(),
+                format!("type=bind,source={source},target={target}{readonly}"),
+            ]);
+        }
     }
     for mount in &config.mounts {
         args.extend(["--volume".to_owned(), mount.clone()]);
@@ -115,7 +135,10 @@ fn run_args(
         args.extend(["--network".to_owned(), network.clone()]);
     }
     args.extend(limits(reserved));
-    args.extend(["--workdir".to_owned(), path(&mounts.worktree)]);
+    args.extend([
+        "--workdir".to_owned(),
+        container_path(&mounts.worktree.to_string_lossy()),
+    ]);
     // Whatever the image's entrypoint, the container only waits for `exec`.
     args.extend(["--entrypoint".to_owned(), "sleep".to_owned()]);
     args.extend([image.to_owned(), "infinity".to_owned()]);
@@ -139,27 +162,131 @@ pub fn limits(reserved: &BTreeMap<String, Quantity>) -> Vec<String> {
     args
 }
 
-fn exec_spec(container: &str, spec: Spec) -> Spec {
+fn exec_spec(
+    container: &str,
+    paths: &PathMap,
+    git_env: &[(String, String)],
+    mut spec: Spec,
+) -> Spec {
     let mut args = vec!["exec".to_owned()];
     if spec.stdin.is_some() || spec.keep_stdin {
         args.push("--interactive".to_owned());
     }
     args.extend([
         "--workdir".to_owned(),
-        spec.cwd.to_string_lossy().into_owned(),
+        paths.apply(&spec.cwd.to_string_lossy()),
     ]);
+    for (_, value) in &mut spec.env {
+        *value = paths.apply(value);
+    }
+    spec.env.extend(git_env.iter().cloned());
     for (name, _) in &spec.env {
         args.extend(["--env".to_owned(), name.clone()]);
     }
     args.push(container.to_owned());
-    args.push(spec.program);
-    args.extend(spec.args);
+    args.push(spec.program.clone());
+    args.extend(spec.args.iter().map(|arg| paths.apply(arg)));
     Spec {
         program: "docker".to_owned(),
         args,
         // The `docker` command runs on the host; the worktree is there too.
         ..spec
     }
+}
+
+/// How a host path is named in the container: itself, except on Windows, where
+/// `C:\Users\me` is `/c/Users/me`.
+pub fn container_path(host: &str) -> String {
+    let text = host.strip_prefix(r"\\?\").unwrap_or(host);
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = text[2..].replace('\\', "/");
+        format!(
+            "/{}/{}",
+            bytes[0].to_ascii_lowercase() as char,
+            rest.trim_start_matches('/')
+        )
+    } else {
+        host.to_owned()
+    }
+}
+
+/// The mounted host paths that the container names differently, to translate
+/// the paths in a command and its variables.
+#[derive(Clone, Debug, Default)]
+pub struct PathMap(Vec<(String, String)>);
+
+impl PathMap {
+    fn new(paths: &[&Path]) -> Self {
+        let mut entries: Vec<(String, String)> = paths
+            .iter()
+            .filter_map(|path| {
+                let host = path.to_string_lossy();
+                let target = container_path(&host);
+                (target != host).then(|| {
+                    let host = host.strip_prefix(r"\\?\").unwrap_or(&host);
+                    (host.replace('\\', "/"), target)
+                })
+            })
+            .collect();
+        // The longest first: a worktree can lie inside the Git directory.
+        entries.sort_by_key(|(host, _)| std::cmp::Reverse(host.len()));
+        entries.dedup();
+        Self(entries)
+    }
+
+    /// Whether every path is the same in the container.
+    fn is_identity(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `text` with the mounted host paths it holds translated; unchanged when
+    /// it holds none.
+    pub fn apply(&self, text: &str) -> String {
+        let mut out = text.replace('\\', "/");
+        let mut changed = false;
+        for (host, target) in &self.0 {
+            if out.contains(host.as_str()) {
+                out = out.replace(host.as_str(), target);
+                changed = true;
+            }
+        }
+        if changed { out } else { text.to_owned() }
+    }
+}
+
+/// What tells Git, in a container whose paths differ from the host's, where
+/// the worktree is: its `.git` file names a host path the container lacks.
+/// Nothing when the paths are the same.
+fn git_env(mounts: &Mounts, paths: &PathMap) -> Vec<(String, String)> {
+    if paths.is_identity() {
+        return Vec::new();
+    }
+    let mut env = vec![
+        (
+            "GIT_WORK_TREE".to_owned(),
+            paths.apply(&mounts.worktree.to_string_lossy()),
+        ),
+        (
+            "GIT_COMMON_DIR".to_owned(),
+            paths.apply(&mounts.git_dir.to_string_lossy()),
+        ),
+        // The container's user does not own the mounted files.
+        ("GIT_CONFIG_COUNT".to_owned(), "1".to_owned()),
+        ("GIT_CONFIG_KEY_0".to_owned(), "safe.directory".to_owned()),
+        ("GIT_CONFIG_VALUE_0".to_owned(), "*".to_owned()),
+    ];
+    if let Some(dir) = std::fs::read_to_string(mounts.worktree.join(".git"))
+        .ok()
+        .and_then(|text| {
+            text.trim()
+                .strip_prefix("gitdir:")
+                .map(|dir| dir.trim().to_owned())
+        })
+    {
+        env.push(("GIT_DIR".to_owned(), paths.apply(&dir)));
+    }
+    env
 }
 
 /// `uid:gid` of the runner, so what the container writes stays the runner's.
@@ -267,6 +394,51 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_path_is_a_linux_path_in_the_container() {
+        assert_eq!(container_path(r"C:\Users\me\x"), "/c/Users/me/x");
+        assert_eq!(container_path(r"\\?\D:\a/b\c"), "/d/a/b/c");
+        assert_eq!(container_path("/repo/.git"), "/repo/.git");
+    }
+
+    #[test]
+    fn a_windows_task_is_mounted_and_translated() {
+        let mounts = Mounts {
+            worktree: PathBuf::from(r"C:\Users\me\x.git\.magentos/worktrees\t-e1"),
+            git_dir: PathBuf::from(r"C:\Users\me\x.git"),
+            run_dir: PathBuf::from(r"C:\Users\me\x.git\.magentos/runs\a\t-e1"),
+        };
+        let args = run_args(
+            &ExecutorConfig::default(),
+            "magentos-t-e1",
+            &mounts,
+            &BTreeMap::new(),
+            &None,
+            "dev:1",
+        )
+        .join(" ");
+        for expected in [
+            r"--mount type=bind,source=C:\Users\me\x.git,target=/c/Users/me/x.git ",
+            r"target=/c/Users/me/x.git/.magentos/runs/a/t-e1,readonly",
+            "--workdir /c/Users/me/x.git/.magentos/worktrees/t-e1 ",
+        ] {
+            assert!(args.contains(expected), "{expected} in {args}");
+        }
+
+        let paths = PathMap::new(&[&mounts.worktree, &mounts.git_dir, &mounts.run_dir]);
+        assert_eq!(
+            paths.apply(r"--prompt-file=C:\Users\me\x.git\.magentos/runs\a\t-e1\prompt.md"),
+            "--prompt-file=/c/Users/me/x.git/.magentos/runs/a/t-e1/prompt.md"
+        );
+        assert_eq!(paths.apply("--model=x"), "--model=x");
+        let env = git_env(&mounts, &paths);
+        assert!(env.contains(&(
+            "GIT_WORK_TREE".to_owned(),
+            "/c/Users/me/x.git/.magentos/worktrees/t-e1".to_owned()
+        )));
+        assert!(env.contains(&("GIT_COMMON_DIR".to_owned(), "/c/Users/me/x.git".to_owned())));
+    }
+
+    #[test]
     fn a_process_runs_through_docker_exec_with_its_variables_by_name() {
         let spec = Spec {
             program: "claude".to_owned(),
@@ -276,7 +448,7 @@ mod tests {
             stdin: Some("prompt".to_owned()),
             ..Spec::default()
         };
-        let wrapped = exec_spec("magentos-t-e1", spec);
+        let wrapped = exec_spec("magentos-t-e1", &PathMap::default(), &[], spec);
         assert_eq!(wrapped.program, "docker");
         assert_eq!(
             wrapped.args,

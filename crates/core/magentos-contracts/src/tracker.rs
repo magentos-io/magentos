@@ -19,6 +19,7 @@ pub const MAX_TRACKER_CURSOR_LENGTH: usize = 256;
 /// GitHub and GitLab only distinguish `Open` from `Done`; a request for
 /// `InProgress` against them is an unsupported operation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum TrackerState {
     /// The issue has not been started.
@@ -31,6 +32,7 @@ pub enum TrackerState {
 
 /// An issue read from an external tracker, normalized across providers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TrackerIssue {
     /// Canonical provider identifier, such as `owner/repo#42` or `PROJ-1`.
     pub external_id: String,

@@ -87,7 +87,10 @@ pub fn preflight(settings: &Settings) -> Vec<String> {
         {
             Ok(harness) => {
                 let program = harness.command.first().map_or("", String::as_str);
-                if !is_installed(program) {
+                // With the Docker executor the harness runs in the image, which
+                // the executor's own preflight checks; the host needs no copy.
+                let on_host = settings.config.runner.executor.kind == ExecutorKind::Host;
+                if on_host && !is_installed(program) {
                     problems.push(format!("{}: {program} is not installed", agent.name));
                 }
             }

@@ -1,6 +1,7 @@
 /** How the console names placement: requirements, costs, hosts, and offers. */
 
 import type { PlacementCost } from "@/gen/PlacementCost";
+import type { PlacementStrategy } from "@/gen/PlacementStrategy";
 import type { RunnerHostAvailability } from "@/gen/RunnerHostAvailability";
 import type { RunnerOffer } from "@/gen/RunnerOffer";
 
@@ -40,6 +41,30 @@ export function costTerms(cost: PlacementCost): string[] {
     .sort(([a], [b]) => Math.abs(cost[b]) - Math.abs(cost[a]))
     .map(([term, label]) => `${label} ${minutes(cost[term])}`);
 }
+
+/** The planner's presets, in the order the Capacity screen offers them. */
+export const STRATEGIES: readonly { id: PlacementStrategy; label: string; text: string }[] = [
+  {
+    id: "fastest-start",
+    label: "Fastest start",
+    text: "The machine that can start the task soonest.",
+  },
+  {
+    id: "affinity",
+    label: "Affinity",
+    text: "Where the repository is already cloned: less time lost preparing.",
+  },
+  { id: "pack", label: "Pack", text: "Fill one machine before calling on another." },
+  { id: "spread", label: "Spread", text: "Spread the load over every machine." },
+  {
+    id: "balanced",
+    label: "Balanced",
+    text: "A compromise between start delay, load, and repositories already cloned.",
+  },
+];
+
+export const strategyLabel = (id: PlacementStrategy) =>
+  STRATEGIES.find((strategy) => strategy.id === id)?.label ?? id;
 
 /** `2 of 3 busy`, or `no fresh report`. */
 export function slotSummary(availability: RunnerHostAvailability | null): string {

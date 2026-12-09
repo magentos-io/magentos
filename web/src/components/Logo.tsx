@@ -5,7 +5,7 @@ export function Logo({ size = 18 }: { size?: number }) {
       <path
         d="M8 19V9l6 6 6-6v10"
         fill="none"
-        stroke="#0A0A0B"
+        stroke="#FFFFFF"
         strokeWidth="2.6"
         strokeLinecap="round"
         strokeLinejoin="round"

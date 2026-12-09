@@ -46,14 +46,14 @@ const elk = new ELK({
 const NODE_W = 210;
 const NODE_H = 72;
 const TONE_COLORS: Record<Tone, string> = {
-  ready: "#52525b",
-  claimed: "#8b93ff",
-  proposed: "#b49cf7",
-  validating: "#e0b050",
-  validated: "#4cc38a",
-  done: "#4cc38a",
-  stale: "#ec835a",
-  failed: "#f07171",
+  ready: "#5d6371",
+  claimed: "#1d4fb8",
+  proposed: "#6941c6",
+  validating: "#8a5a00",
+  validated: "#0a5e56",
+  done: "#0a5e56",
+  stale: "#b5470f",
+  failed: "#b4232a",
 };
 
 type GraphNodeData = {
@@ -71,7 +71,7 @@ function MagentosNode({ data, selected }: NodeProps<GraphNode>) {
     <div
       className={cn(
         "box-border flex flex-col gap-[3px] rounded-lg border border-border-strong bg-surface px-2.5 py-2 text-xs",
-        selected && "border-primary shadow-[0_0_0_3px_#8b93ff33]",
+        selected && "border-primary shadow-[0_0_0_3px_#d1246e33]",
       )}
       style={{ width: NODE_W, height: NODE_H }}
     >
@@ -79,7 +79,7 @@ function MagentosNode({ data, selected }: NodeProps<GraphNode>) {
         <Handle
           type="target"
           position={Position.Left}
-          className="!size-2 !border-2 !border-background !bg-[#52525b]"
+          className="!size-2 !border-2 !border-background !bg-[#9aa0ad]"
         />
       )}
       <span className="flex items-center gap-1.5">
@@ -97,7 +97,7 @@ function MagentosNode({ data, selected }: NodeProps<GraphNode>) {
         <Handle
           type="source"
           position={Position.Right}
-          className="!size-2 !border-2 !border-background !bg-[#52525b]"
+          className="!size-2 !border-2 !border-background !bg-[#9aa0ad]"
         />
       )}
     </div>
@@ -189,7 +189,7 @@ function Graph() {
         source: change.task_id,
         target: change.id,
         animated: open,
-        style: open ? { stroke: "#8b93ff", strokeWidth: 2 } : undefined,
+        style: open ? { stroke: "#d1246e", strokeWidth: 2 } : undefined,
       });
     }
     return { nodes, edges };
@@ -299,7 +299,7 @@ function Graph() {
                 pannable
                 zoomable
                 nodeColor={(node) => TONE_COLORS[(node.data as GraphNodeData).tone]}
-                maskColor="#0a0a0bcc"
+                maskColor="#f4f5f7cc"
               />
             </ReactFlow>
           )}

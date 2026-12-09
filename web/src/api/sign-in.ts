@@ -128,10 +128,22 @@ async function complete(search: URLSearchParams): Promise<void> {
   accept((await response.json()) as TokenResponse);
 }
 
+const REFRESH_LOCK = "magentos.session-refresh";
+
+/** Runs `task` while no other tab of this browser refreshes: the tabs share
+ * one session cookie, and each refresh replaces it. Taking turns, a tab
+ * sends the cookie the previous tab just received. Without Web Locks the
+ * task runs at once, and the server's short grace for a replaced token
+ * covers the overlap. */
+function exclusively<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request(REFRESH_LOCK, task) : task();
+}
+
 /** Trades the session cookie for a new access token. `false` when there is
  * no session, or it ended; one trade runs at a time. */
 export function refreshSession(): Promise<boolean> {
-  refreshing ??= (async () => {
+  refreshing ??= exclusively(async () => {
     try {
       const response = await tokenRequest({ grant_type: "refresh_token" });
       if (!response.ok) {
@@ -145,7 +157,7 @@ export function refreshSession(): Promise<boolean> {
     } finally {
       refreshing = undefined;
     }
-  })();
+  });
   return refreshing;
 }
 

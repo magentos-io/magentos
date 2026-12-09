@@ -5,12 +5,10 @@ pub(crate) mod create;
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::UserId;
+use magentos_ops::Operation;
 use uuid::Uuid;
 
-use crate::{
-    client::{ApiClient, idempotency_key},
-    error::CliError,
-};
+use crate::{client::ApiClient, error::CliError};
 
 /// User operations.
 #[derive(Subcommand)]
@@ -38,15 +36,10 @@ impl Command {
         match self {
             Self::Create(args) => create::run(client, args).await,
             Self::Disable(args) => {
-                let account = client
-                    .api()
-                    .disable_account(
-                        UserId(args.user_id),
-                        &idempotency_key(args.idempotency_key, "user-disable"),
-                    )
-                    .await?;
-                println!("{}", serde_json::to_string_pretty(&account)?);
-                Ok(())
+                let operation = Operation::DisableAccount {
+                    user_id: UserId(args.user_id),
+                };
+                client.run_operation(operation, args.idempotency_key).await
             }
         }
     }

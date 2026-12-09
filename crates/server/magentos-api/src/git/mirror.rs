@@ -150,7 +150,14 @@ impl Mirrors {
     async fn point_head(&self, path: &Path, default_ref: &str) -> Result<(), GitError> {
         let mut command = git(&self.settings.mirror_dir);
         command.arg("-C").arg(path);
-        run(command, ["symbolic-ref", "HEAD", default_ref])
+        // A repository records its default ref as GitHub names it (`main`), but
+        // `symbolic-ref` only takes a full ref.
+        let full_ref = if default_ref.starts_with("refs/") {
+            default_ref.to_owned()
+        } else {
+            format!("refs/heads/{default_ref}")
+        };
+        run(command, ["symbolic-ref", "HEAD", full_ref.as_str()])
             .await
             .map(drop)
             .map_err(|message| {

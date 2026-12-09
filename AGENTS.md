@@ -60,6 +60,7 @@ Keep application rules out of HTTP handlers, CLI commands, and future MCP/Web UI
 - Keep model calls, Git commands, artifact uploads, and validation execution outside database transactions.
 - Open every writing transaction with `Store::begin_change` so the change log can attribute it (reads that need a transaction use `Store::begin_read`), and give every new state table a `record_change` trigger that strips secret columns.
 - Give every lint suppression a reason, and prefer `#[expect(lint, reason = "...")]` to `#[allow]`.
+- Keep everything working on Windows, macOS, and Linux: build paths with `Path`/`path.join` rather than hard-coded separators, do not depend on file-system case sensitivity, and prefer `cargo xtask` or Rust/Node tooling to scripts tied to one shell.
 - Treat runners as untrusted. Do not grant them repository-wide or protected-ref credentials.
 - Add focused tests for new validation, state-machine, idempotency, recovery, or concurrency behavior.
 
@@ -76,6 +77,15 @@ It runs fmt, clippy (also with the `tui`, `runner`, and `console` features), the
 Each step prints only its warnings, errors, failed tests, and panics, with the six lines after each (at most 100 lines a step); `--verbose` prints everything. When the excerpt is not enough, run the failing step on its own rather than the whole check with `--verbose`.
 
 Many rules above are enforced by checks, hooks, or the schema. [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md) lists which. When a check refuses your change, fix the cause rather than suppressing the check. For changes that cross crates, follow the project skills: `add-contract-field`, `add-state-table`, and `add-mutation-route`.
+
+## Definition of done
+
+"Done" means it works, not that it compiles. Typecheck and lint prove the code is well formed; only a run proves a flow.
+
+- For a change visible in the console, start the app (the `run` skill) and walk the flow end to end before saying it is done. For a flow that has no test yet, add one: `web/src/features/setup/SetupPage.test.tsx` is the model (a `// @vitest-environment jsdom` screen test against a fake API that keeps state, with a slow list so stale data shows).
+- Report every check that failed or did not run at the top of the report, before any "done". Never write "done" above a failing, skipped, or unrun check.
+- When fixing one screen, search for the others that do the same thing and fix or align them (the Connections page and the setup wizard diverged once).
+- Run `web/` tests from PowerShell, not Git Bash: from a `/c/...` path vitest loads twice and every file fails at load with `Cannot read properties of undefined (reading 'config')`.
 
 ## Commit messages
 

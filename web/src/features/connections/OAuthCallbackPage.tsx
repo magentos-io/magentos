@@ -1,17 +1,26 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { describeError, request } from "@/api/client";
 import { scopes } from "@/api/queries";
+import { getOAuthReturn, getStoredSetup, setOAuthReturn } from "@/api/session";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
+import { oauthReturn } from "@/domain/setup";
 import type { ConnectionResponse } from "@/gen/ConnectionResponse";
+
+const BACK_LABEL: Record<ReturnType<typeof oauthReturn>, string> = {
+  "/setup": "Back to the setup",
+  "/connections": "Back to Connections",
+  "/organization": "Back to the organization",
+  "/project": "Back to Project settings",
+};
 
 /**
  * Where GitHub sends the browser back. The page hands the one-time `state` and
  * `code` to the API, which exchanges them for a token it keeps encrypted, and
- * returns to Connections. The code works once and only with the PKCE verifier
+ * returns to the screen that sent the browser to GitHub. The code works once and only with the PKCE verifier
  * the API holds, so having it in the address bar is not a risk worth a hop.
  */
 export function OAuthCallbackPage() {
@@ -26,6 +35,8 @@ export function OAuthCallbackPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const started = useRef(false);
+  // Read once: the success below clears it.
+  const [back] = useState(() => oauthReturn(getStoredSetup(), getOAuthReturn()));
 
   const complete = useMutation({
     mutationFn: () =>
@@ -35,7 +46,8 @@ export function OAuthCallbackPage() {
     onSuccess: (connection) => {
       toast.success(`${connection.name} connected`);
       void queryClient.invalidateQueries({ queryKey: scopes.connections });
-      void navigate({ to: "/connections", replace: true });
+      setOAuthReturn(null);
+      void navigate({ to: back, replace: true });
     },
   });
 
@@ -66,8 +78,8 @@ export function OAuthCallbackPage() {
             <p role="alert" className="mb-2 text-destructive">
               {problem}
             </p>
-            <Link to="/connections" replace className="text-foreground underline">
-              Back to Connections
+            <Link to={back} replace className="text-foreground underline">
+              {BACK_LABEL[back]}
             </Link>
           </Empty>
         ) : (

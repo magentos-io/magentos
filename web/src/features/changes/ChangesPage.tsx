@@ -152,7 +152,7 @@ export function ChangesPage() {
                     aria-pressed={change.id === selected?.id}
                     className={cn(
                       ROW,
-                      "min-h-12 w-full cursor-pointer border-0 border-b border-row bg-transparent px-3.5 text-left font-[inherit] text-[13px] text-[#e4e4e7] hover:bg-hover",
+                      "min-h-12 w-full cursor-pointer border-0 border-b border-row bg-transparent px-3.5 text-left font-[inherit] text-[13px] text-foreground hover:bg-hover",
                       change.id === selected?.id &&
                         "bg-selected shadow-[inset_2px_0_0_var(--primary)] hover:bg-selected",
                     )}

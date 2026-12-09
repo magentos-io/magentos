@@ -312,6 +312,15 @@ async fn refresh(app: &Router, token: &str) -> (StatusCode, Value) {
     (status, body)
 }
 
+/// Makes the last refresh of every session `seconds` old.
+async fn age_refresh(pool: &PgPool, seconds: i32) {
+    sqlx::query("UPDATE sessions SET refreshed_at = now() - make_interval(secs => $1)")
+        .bind(f64::from(seconds))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 /// The claims of an access token, unverified: the service signed it.
 fn claims(access_token: &str) -> Value {
     let payload = access_token.split('.').nth(1).unwrap();
@@ -395,7 +404,9 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
         access["sid"]
     );
 
-    // The replaced token coming back means it was copied: the session ends.
+    // The replaced token coming back after the grace means it was copied:
+    // the session ends.
+    age_refresh(&pool, 60).await;
     let (status, _) = refresh(&app, &first).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, error) = refresh(&app, &second).await;
@@ -443,6 +454,46 @@ async fn an_invited_person_signs_in_and_keeps_a_rotating_session(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(hidden, 0, "the change log keeps no session token hash");
+}
+
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
+async fn a_token_replaced_a_moment_ago_still_refreshes_without_ending_the_session(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    invite(&pool, "dave@example.com").await;
+    let back = sign_in_at(
+        &app,
+        &provider,
+        "mock",
+        "dave-sub",
+        "dave@example.com",
+        true,
+    )
+    .await;
+    let (status, tokens) = redeem(&app, &query(&back, "code").unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let first = tokens["refresh_token"].as_str().unwrap().to_owned();
+
+    let (status, tokens) = refresh(&app, &first).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let second = tokens["refresh_token"].as_str().unwrap().to_owned();
+
+    // A second tab with the same token, at the same moment: it gets an access
+    // token and no new session token, so the current one stays current.
+    let (status, again) = refresh(&app, &first).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert!(again["access_token"].as_str().is_some());
+    assert!(again["refresh_token"].is_null(), "{again}");
+    let (status, tokens) = refresh(&app, &second).await;
+    assert_eq!(status, StatusCode::OK, "the session lives on: {tokens}");
+
+    // Late, the same replay is a copy and ends the session.
+    let third = tokens["refresh_token"].as_str().unwrap().to_owned();
+    age_refresh(&pool, 60).await;
+    let (status, _) = refresh(&app, &second).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = refresh(&app, &third).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrator = "magentos_identity::MIGRATOR")]

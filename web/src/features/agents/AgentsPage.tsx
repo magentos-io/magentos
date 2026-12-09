@@ -1,48 +1,106 @@
-import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { useChanges, usePlacementPolicy, useRunnerHosts, useTasks } from "@/api/queries";
+/**
+ * Agents: every agent of the organization's projects, one card each with
+ * what it is doing, the tags it matches, and its tokens, and a side panel
+ * that enrolls one or gives an existing one a new token.
+ */
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import {
+  useAgentTokensOf,
+  usePlacementPolicy,
+  useProjectsData,
+  useRunnerHosts,
+  useTagsOf,
+} from "@/api/queries";
+import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
-import { EnrollAgentDialog } from "@/components/operations/EnrollAgentDialog";
+import { EnrollAgentPanel } from "@/components/operations/EnrollAgentPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
+import { Select } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
-import { ACTIVITY_LABEL, ACTIVITY_TONE, type Activity, activityOf, heldBy } from "@/domain/agents";
-import { age, changeLabel, countdown, taskLabel } from "@/domain/format";
+import { Tag } from "@/components/ui/tag";
+import {
+  ACTIVITY_LABEL,
+  ACTIVITY_TONE,
+  type Activity,
+  activityLine,
+  activityOf,
+  heldBy,
+  tokenSummary,
+} from "@/domain/agents";
+import { phaseOf } from "@/domain/atelier";
+import { age } from "@/domain/format";
 import { offerSummary, slotSummary } from "@/domain/placement";
 import { changeIsOpen } from "@/domain/status";
 import type { AgentResponse } from "@/gen/AgentResponse";
 import { AGENT_DISABLE } from "@/gen/ops";
 import type { RunnerHostResponse } from "@/gen/RunnerHostResponse";
+import type { TagResponse } from "@/gen/TagResponse";
+import type { TaskListItem } from "@/gen/TaskListItem";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
-const ROW =
-  "grid grid-cols-[18px_minmax(120px,1fr)_minmax(120px,180px)_120px_minmax(160px,1.2fr)_72px_88px] items-center gap-2.5";
+type Row = {
+  agent: AgentResponse;
+  projectName: string;
+  activity: Activity;
+  tasks: TaskListItem[];
+};
 
 export function AgentsPage() {
-  const { agents, can, offers, project, projectId } = useWorkspace();
+  const { can, offers, organization, projects, projectId } = useWorkspace();
+  const search = useSearch({ from: "/agents" });
+  const navigate = useNavigate({ from: "/agents" });
   const now = useNow(5000);
-  const tasks = useTasks(projectId);
-  const changes = useChanges(projectId);
-  const hosts = useRunnerHosts(can(AGENT_MANAGE));
-  const policy = usePlacementPolicy(projectId, can(AGENT_MANAGE));
-  const [disabling, setDisabling] = useState<AgentResponse | null>(null);
-  const [enrolling, setEnrolling] = useState(false);
+  const canManage = can(AGENT_MANAGE);
+  const [disabling, setDisabling] = useState<Row | null>(null);
 
-  const taskList = tasks.data?.tasks ?? [];
-  const open = (changes.data?.changes ?? []).filter(changeIsOpen);
+  const filter =
+    search.project && projects.some((p) => p.id === search.project) ? search.project : "";
+  const projectIds = useMemo(() => projects.map((project) => project.id), [projects]);
+  const data = useProjectsData(projectIds, canManage);
+
+  const agentsOf = (id: string): AgentResponse[] =>
+    data.agents[projectIds.indexOf(id)]?.data?.agents ?? [];
+
+  const rows: Row[] = projects.flatMap((project, index) => {
+    if (filter && project.id !== filter) return [];
+    const tasks = data.tasks[index]?.data?.tasks ?? [];
+    const open = (data.changes[index]?.data?.changes ?? []).filter(changeIsOpen);
+    return agentsOf(project.id).map((agent) => ({
+      agent,
+      projectName: project.name,
+      activity: activityOf(agent, tasks, open, now),
+      tasks,
+    }));
+  });
   // Agents that can still work come first; disabled ones close the list.
-  const rows = agents
-    .map((agent) => ({ agent, activity: activityOf(agent, taskList, open, now) }))
-    .sort(
-      (a, b) => Number(a.activity.kind === "disabled") - Number(b.activity.kind === "disabled"),
-    );
+  rows.sort(
+    (a, b) => Number(a.activity.kind === "disabled") - Number(b.activity.kind === "disabled"),
+  );
+  const ids = rows.map((row) => row.agent.id);
+  const tags = useTagsOf("agent", ids);
+  const tokens = useAgentTokensOf(ids, canManage);
+  const hosts = useRunnerHosts(canManage);
+  const policy = usePlacementPolicy(filter || projectId || null, canManage);
+  const loading = data.agents.some((query) => query.isPending);
   const working = rows.filter((row) => row.activity.kind === "working").length;
 
-  if (!can(AGENT_MANAGE)) {
+  const enrolling = search.enroll === true && canManage && projects.length > 0;
+  const preset = search.agent
+    ? rows.find((row) => row.agent.id === search.agent)?.agent
+    : undefined;
+  const setSearch = (next: { enroll?: true; agent?: string; project?: string }) =>
+    void navigate({ search: next, replace: true });
+  const openPanel = (agent?: AgentResponse) =>
+    setSearch({ project: search.project, enroll: true, agent: agent?.id });
+  const closePanel = () => setSearch({ project: search.project });
+
+  if (!canManage) {
     return (
       <div className="px-[22px] py-6">
         <Empty>Listing the agents needs the operator token.</Empty>
@@ -51,121 +109,126 @@ export function AgentsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4 px-[22px] pt-[18px] pb-8">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Agents</h1>
-        <span className="text-xs text-muted-foreground">
-          {project?.name ?? "project"} · {agents.length} agent{agents.length === 1 ? "" : "s"} ·{" "}
-          {working} working
-        </span>
-        <span className="flex-1" />
-        {projectId && <Button onClick={() => setEnrolling(true)}>Enroll agent</Button>}
-      </div>
-
-      <Card aria-label="Agents">
-        <CardHeader>
-          <CardTitle>Agents</CardTitle>
-          <CardDescription>
-            what each is doing, read from the leases and changes of the project's tasks
-          </CardDescription>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <div className="min-w-[760px]">
-            <div
-              className={cn(
-                ROW,
-                "min-h-[30px] border-b border-row px-3.5 text-[11px] font-semibold text-faint",
-              )}
-            >
-              <span />
-              <span>AGENT</span>
-              <span>RUNS ON</span>
-              <span>STATE</span>
-              <span>HOLDS</span>
-              <span>SINCE</span>
-              <span />
+    <div className="flex min-h-full flex-col lg:flex-row">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[22px] py-4">
+          <div>
+            <div className="mb-1 text-xs text-muted-foreground">
+              {organization?.name ?? "Every project"}
             </div>
-            {agents.length === 0 ? (
-              <Empty>No agent has registered in this project yet.</Empty>
-            ) : (
-              rows.map(({ agent, activity }) => (
-                <div
-                  key={agent.id}
-                  className={cn(
-                    ROW,
-                    "min-h-12 border-b border-row px-3.5 text-[13px] last:border-b-0",
-                    activity.kind === "disabled" && "opacity-60",
-                  )}
-                >
-                  <StatusDot
-                    tone={ACTIVITY_TONE[activity.kind]}
-                    label={ACTIVITY_LABEL[activity.kind]}
-                  />
-                  <span className="truncate text-[#e4e4e7]" title={agent.id}>
-                    {agent.name}
-                  </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {[agent.harness, agent.model].filter(Boolean).join(" · ") || "not declared"}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-xs",
-                      activity.kind === "silent" || activity.kind === "lapsed"
-                        ? "text-status-stale"
-                        : "text-soft",
-                    )}
-                  >
-                    {ACTIVITY_LABEL[activity.kind]}
-                  </span>
-                  <Holds activity={activity} now={now} />
-                  <span className="font-mono text-xs text-faint">
-                    {age(agent.disabled_at ?? agent.created_at, now)}
-                  </span>
-                  <span className="flex justify-end">
-                    {activity.kind !== "disabled" && offers(AGENT_DISABLE) && (
-                      <Button variant="danger" size="sm" onClick={() => setDisabling(agent)}>
-                        Disable
-                      </Button>
-                    )}
-                  </span>
-                </div>
-              ))
+            <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Agents</h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs text-muted-foreground">
+              {rows.length} agent{rows.length === 1 ? "" : "s"} · {working} working
+            </span>
+            <label className="sr-only" htmlFor="agents-project">
+              Filter by project
+            </label>
+            <Select
+              id="agents-project"
+              value={filter}
+              onChange={(event) =>
+                setSearch({
+                  ...search,
+                  project: event.target.value || undefined,
+                })
+              }
+              className="h-8 w-44"
+            >
+              <option value="">All projects</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </Select>
+            {projects.length > 0 && (
+              <Button variant="primary" onClick={() => openPanel()}>
+                Enroll agent
+              </Button>
             )}
           </div>
-        </div>
-      </Card>
+        </header>
 
-      <Card aria-label="Runner hosts">
-        <CardHeader>
-          <CardTitle>Runner hosts</CardTitle>
-          <CardDescription>
-            the machines this project's agents run on, as they report themselves
-            {policy.data &&
-              ` · placement: ${policy.data.policy.strategy}${
-                policy.data.version > 0 ? ` (policy v${policy.data.version})` : " (defaults)"
-              }, ${policy.data.policy.rules.length} rule${
-                policy.data.policy.rules.length === 1 ? "" : "s"
-              }`}
-          </CardDescription>
-        </CardHeader>
-        <RunnerHosts
-          hosts={(hosts.data?.hosts ?? []).filter((host) =>
-            host.agents.some((id) => agents.some((agent) => agent.id === id)),
+        <main className="grid content-start gap-3.5 px-[22px] pt-5 pb-10 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+          {projects.length === 0 ? (
+            <Empty className="col-span-full">
+              No project yet: <Link to="/setup">set one up</Link>, then enroll its agents.
+            </Empty>
+          ) : loading && rows.length === 0 ? (
+            <Empty className="col-span-full">Reading the agents…</Empty>
+          ) : rows.length === 0 ? (
+            <Empty className="col-span-full">
+              No agent is enrolled {filter ? "in this project" : "yet"}.{" "}
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-link underline-offset-2 hover:underline"
+                onClick={() => openPanel()}
+              >
+                Enroll one
+              </button>
+              .
+            </Empty>
+          ) : (
+            rows.map((row, index) => (
+              <AgentCard
+                key={row.agent.id}
+                row={row}
+                showProject={!filter}
+                tags={tags[index]?.data?.tags}
+                tokens={tokenSummary(tokens[index]?.data?.tokens, now)}
+                onNewToken={() => openPanel(row.agent)}
+                onDisable={offers(AGENT_DISABLE) ? () => setDisabling(row) : null}
+              />
+            ))
           )}
-          pending={hosts.isPending}
-          now={now}
-        />
-      </Card>
+        </main>
 
-      {enrolling && projectId && (
-        <EnrollAgentDialog projectId={projectId} agents={agents} open onOpenChange={setEnrolling} />
+        <section className="px-[22px] pb-10">
+          <Card aria-label="Runner hosts">
+            <CardHeader>
+              <CardTitle>Runner hosts</CardTitle>
+              <CardDescription>
+                the machines these agents run on, as they report themselves
+                {policy.data &&
+                  ` · placement: ${policy.data.policy.strategy}${
+                    policy.data.version > 0 ? ` (policy v${policy.data.version})` : " (defaults)"
+                  }, ${policy.data.policy.rules.length} rule${
+                    policy.data.policy.rules.length === 1 ? "" : "s"
+                  }`}
+              </CardDescription>
+            </CardHeader>
+            <RunnerHosts
+              hosts={(hosts.data?.hosts ?? []).filter((host) =>
+                host.agents.some((id) => ids.includes(id)),
+              )}
+              pending={hosts.isPending}
+              now={now}
+            />
+          </Card>
+        </section>
+      </div>
+
+      {enrolling && (
+        <EnrollAgentPanel
+          // A new token for another agent, or a fresh enrolment, is a new intent.
+          key={preset?.id ?? "new"}
+          projects={projects}
+          agentsOf={agentsOf}
+          initial={{
+            projectId: preset?.project_id ?? (filter || projectId || projects[0]?.id || ""),
+            name: preset?.name,
+          }}
+          onClose={closePanel}
+        />
       )}
       {disabling &&
         (() => {
-          const held = heldBy(disabling, taskList);
+          const held = heldBy(disabling.agent, disabling.tasks);
           return (
             <DisableAgentDialog
-              agent={disabling}
+              agent={disabling.agent}
               holding={held ? { id: held.id, title: held.title } : null}
               open
               onOpenChange={(open) => !open && setDisabling(null)}
@@ -176,27 +239,110 @@ export function AgentsPage() {
   );
 }
 
-/** The task the agent holds, or the change it waits on. */
-function Holds({ activity, now }: { activity: Activity; now: number }) {
-  if (activity.kind === "working" || activity.kind === "silent" || activity.kind === "lapsed") {
-    const { task } = activity;
-    return (
-      <span className="flex min-w-0 flex-col">
-        <Link
-          to="/tasks/$taskId"
-          params={{ taskId: task.id }}
-          className="truncate text-[#e4e4e7] hover:text-[#e4e4e7]"
+function AgentCard({
+  row: { agent, projectName, activity },
+  showProject,
+  tags,
+  tokens,
+  onNewToken,
+  onDisable,
+}: {
+  row: Row;
+  showProject: boolean;
+  tags: TagResponse[] | undefined;
+  tokens: string;
+  onNewToken: () => void;
+  onDisable: (() => void) | null;
+}) {
+  const now = useNow(5000);
+  const disabled = activity.kind === "disabled";
+  const stale = activity.kind === "silent" || activity.kind === "lapsed";
+  const runsOn = [agent.harness, agent.model].filter(Boolean).join(" · ");
+  return (
+    <article
+      aria-label={agent.name}
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border border-border bg-surface p-4",
+        disabled && "opacity-60",
+      )}
+    >
+      <div
+        className="flex h-[120px] items-end justify-center rounded-lg pb-1"
+        style={{ backgroundColor: `${tintOf(agent.id)}22` }}
+      >
+        <AgentCharacter
+          phase={phaseOf(agent, activity, undefined, false)}
+          tint={tintOf(agent.id)}
+          size={104}
+        />
+      </div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="m-0 truncate font-mono text-[13.5px] font-medium" title={agent.id}>
+            {agent.name}
+          </h2>
+          <div className="mt-1 truncate text-xs text-muted-foreground">
+            {[showProject ? projectName : null, runsOn || "harness not declared"]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        </div>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 text-xs",
+            stale ? "text-status-stale" : "text-soft",
+          )}
         >
-          {task.title}
-        </Link>
-        <span className="font-mono text-[11px] text-muted-foreground">
-          {taskLabel(task.id)} · epoch {task.lease?.epoch}
-          {task.lease &&
-            (activity.kind === "lapsed"
-              ? ` · expired ${age(task.lease.expires_at, now)} ago`
-              : ` · ${countdown(task.lease.expires_at, now)} left`)}
+          <StatusDot tone={ACTIVITY_TONE[activity.kind]} label={ACTIVITY_LABEL[activity.kind]} />
+          {ACTIVITY_LABEL[activity.kind]}
         </span>
-      </span>
+      </div>
+
+      <Doing activity={activity} now={now} />
+
+      {tags && tags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {tags.map((tag) => (
+            <Tag key={tag.key} className="font-mono">
+              {tag.value ? `${tag.key}=${tag.value}` : tag.key}
+            </Tag>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-row pt-2.5 text-xs text-muted-foreground">
+        <span className="truncate">{tokens}</span>
+        {!disabled && (
+          <span className="flex shrink-0 gap-1">
+            <Button size="sm" variant="ghost" onClick={onNewToken}>
+              New token
+            </Button>
+            {onDisable && (
+              <Button size="sm" variant="ghost" onClick={onDisable}>
+                Disable
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
+    </article>
+  );
+}
+
+/** What the agent is doing, linked to the task or change it is about. */
+function Doing({ activity, now }: { activity: Activity; now: number }) {
+  const box =
+    "block min-h-10 rounded-lg border border-row bg-panel px-3 py-2.5 text-[12.5px] leading-[18px] text-soft";
+  const line = activityLine(activity, now);
+  if ("task" in activity) {
+    return (
+      <Link
+        to="/tasks/$taskId"
+        params={{ taskId: activity.task.id }}
+        className={cn(box, "hover:text-foreground")}
+      >
+        {line}
+      </Link>
     );
   }
   if (activity.kind === "waiting") {
@@ -204,13 +350,13 @@ function Holds({ activity, now }: { activity: Activity; now: number }) {
       <Link
         to="/changes"
         search={{ change: activity.change.id, status: "open" }}
-        className="truncate font-mono text-xs"
+        className={cn(box, "hover:text-foreground")}
       >
-        {changeLabel(activity.change.id)} · {activity.change.status}
+        {line}
       </Link>
     );
   }
-  return <span className="text-muted-foreground">—</span>;
+  return <p className={cn(box, "m-0")}>{line}</p>;
 }
 
 const HOST_ROW =
@@ -253,7 +399,7 @@ function RunnerHosts({
               "min-h-10 border-b border-row px-3.5 text-[13px] last:border-b-0",
             )}
           >
-            <span className="truncate text-[#e4e4e7]" title={host.id}>
+            <span className="truncate text-foreground" title={host.id}>
               {host.name}
             </span>
             <span className="truncate font-mono text-xs text-muted-foreground">

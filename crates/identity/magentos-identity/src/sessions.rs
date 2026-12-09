@@ -2,7 +2,9 @@
 //!
 //! Only the prefix and a SHA-256 of the token are stored. Each refresh
 //! replaces the secret and keeps the hash of the one it replaced: a token
-//! presented again after it was replaced was copied, so the session ends.
+//! presented again after it was replaced was copied, so the session ends,
+//! unless the replacement was only [`REUSE_GRACE`] ago: two tabs refreshing
+//! at once, or a lost answer retried, are not a theft.
 //! A session also ends when unused for its idle timeout, at its maximum
 //! lifetime, on logout, or when its account is disabled.
 
@@ -22,6 +24,10 @@ use crate::{
 
 const REFRESH_OPERATION: &str = "sessions.refresh";
 const LOGOUT_OPERATION: &str = "sessions.logout";
+
+/// How long after a refresh the replaced session token is still accepted
+/// once, without ending the session.
+pub const REUSE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long sessions last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,12 +91,19 @@ pub enum RefreshError {
 /// A new session token: the token, its prefix, and its hash.
 fn new_token() -> (String, String, String) {
     let prefix = random_base62(AGENT_TOKEN_PREFIX_LENGTH);
+    let (token, hash) = token_with_prefix(&prefix);
+    (token, prefix, hash)
+}
+
+/// A token with a new secret under the prefix a session already has: the
+/// prefix is how a refresh finds the session, so rotation keeps it.
+fn token_with_prefix(prefix: &str) -> (String, String) {
     let token = format!(
         "{SESSION_TOKEN_MARKER}{prefix}_{}",
         random_base62(AGENT_TOKEN_SECRET_LENGTH)
     );
     let hash = hash_key(&token);
-    (token, prefix, hash)
+    (token, hash)
 }
 
 /// The prefix of a well-formed session token.
@@ -144,9 +157,29 @@ struct SessionRow {
     idle_expires_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     revoked_at: Option<DateTime<Utc>>,
+    in_grace: bool,
     status: String,
     deleted_at: Option<DateTime<Utc>>,
     instance_role: String,
+}
+
+impl SessionRow {
+    fn is_ended(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_some()
+            || self.idle_expires_at <= now
+            || self.expires_at <= now
+            || self.status != "active"
+            || self.deleted_at.is_some()
+    }
+
+    fn holder(&self) -> SessionHolder {
+        SessionHolder {
+            session_id: self.id,
+            user_id: self.user_id,
+            provider_id: self.provider_id,
+            instance_role: role(&self.instance_role),
+        }
+    }
 }
 
 fn same_hash(left: &str, right: &str) -> bool {
@@ -154,12 +187,14 @@ fn same_hash(left: &str, right: &str) -> bool {
 }
 
 /// Spends a session token for the next one. Returns the new token and who
-/// it signs in.
+/// it signs in. The token is `None` when the presented one was replaced less
+/// than [`REUSE_GRACE`] ago: the caller gets an access token and keeps the
+/// session token the other answer gave it.
 pub async fn refresh(
     pool: &PgPool,
     policy: SessionPolicy,
     token: &str,
-) -> Result<Result<(String, SessionHolder), RefreshError>, sqlx::Error> {
+) -> Result<Result<(Option<String>, SessionHolder), RefreshError>, sqlx::Error> {
     let Some(prefix) = token_prefix(token) else {
         return Ok(Err(RefreshError::Unknown));
     };
@@ -168,11 +203,13 @@ pub async fn refresh(
     let Some(session) = sqlx::query_as::<_, SessionRow>(
         "SELECT s.id, s.user_id, s.provider_id, s.token_hash, s.previous_token_hash,
                 s.idle_expires_at, s.expires_at, s.revoked_at,
+                (now() - s.refreshed_at) <= make_interval(secs => $2) AS in_grace,
                 a.status, a.deleted_at, a.instance_role
          FROM sessions s JOIN accounts a ON a.user_id = s.user_id
          WHERE s.prefix = $1 FOR UPDATE OF s",
     )
     .bind(prefix)
+    .bind(REUSE_GRACE.as_secs_f64())
     .fetch_optional(&mut *transaction)
     .await?
     else {
@@ -187,6 +224,13 @@ pub async fn refresh(
         if !reused {
             return Ok(Err(RefreshError::Unknown));
         }
+        // Two tabs, or a retry after a lost answer, present the token that
+        // was replaced a moment ago. That is not a copy: answer with an
+        // access token and no new session token, so the cookie the first
+        // answer set stays the current one.
+        if session.in_grace && !session.is_ended(Utc::now()) {
+            return Ok(Ok((None, session.holder())));
+        }
         if session.revoked_at.is_none() {
             sqlx::query(
                 "UPDATE sessions SET revoked_at = now(), revoked_reason = 'reused' WHERE id = $1",
@@ -199,17 +243,11 @@ pub async fn refresh(
         }
         return Ok(Err(RefreshError::Reused));
     }
-    let now = Utc::now();
-    let ended = session.revoked_at.is_some()
-        || session.idle_expires_at <= now
-        || session.expires_at <= now
-        || session.status != "active"
-        || session.deleted_at.is_some();
-    if ended {
+    if session.is_ended(Utc::now()) {
         return Ok(Err(RefreshError::Ended));
     }
 
-    let (next, _, hash) = new_token();
+    let (next, hash) = token_with_prefix(prefix);
     sqlx::query(
         "UPDATE sessions
          SET token_hash = $2, previous_token_hash = token_hash, refreshed_at = now(),
@@ -222,15 +260,7 @@ pub async fn refresh(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok(Ok((
-        next,
-        SessionHolder {
-            session_id: session.id,
-            user_id: session.user_id,
-            provider_id: session.provider_id,
-            instance_role: role(&session.instance_role),
-        },
-    )))
+    Ok(Ok((Some(next), session.holder())))
 }
 
 /// Ends the session of `token`, if any. Ending it twice changes nothing.

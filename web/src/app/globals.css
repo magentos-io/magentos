@@ -1,55 +1,61 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/space-grotesk";
 
 /*
- * Magentos console tokens, from the Web layouts canvas. shadcn/ui components
- * read the semantic names (background, card, primary, ...); screens also use
- * the status colors, one per lifecycle state, and the chart series colors.
+ * Magentos console tokens, from the Atelier design canvas: a light ground,
+ * white cards, one magenta accent, Space Grotesk headings over Inter.
+ * shadcn/ui components read the semantic names (background, card, primary,
+ * ...); screens also use the status colors, one per lifecycle state, and the
+ * chart series colors. Every text color passes 4.5:1 on white and on the ground.
  */
 :root {
-  --background: #0a0a0b;
-  --foreground: #fafafa;
-  --panel: #0f0f11;
-  --card: #111113;
-  --card-foreground: #fafafa;
-  --popover: #141416;
-  --popover-foreground: #fafafa;
-  --surface: #141416;
-  --surface-2: #1c1c21;
-  --hover: #151518;
-  --primary: #8b93ff;
-  --primary-foreground: #0a0a0b;
-  --secondary: #1c1c21;
-  --secondary-foreground: #fafafa;
-  --muted: #18181b;
-  --muted-foreground: #a1a1aa;
-  --faint: #8b8b94;
-  --soft: #d4d4d8;
-  --accent: #1c1c21;
-  --accent-foreground: #fafafa;
-  --link: #a5abff;
-  --destructive: #f07171;
-  --destructive-border: #5b2328;
-  --border: #232327;
-  --border-strong: #2e2e33;
-  --row: #1a1a1e;
-  --input: #2e2e33;
-  --ring: #8b93ff;
-  --selected: #17182a;
+  --background: #f4f5f7;
+  --foreground: #14161b;
+  --panel: #ffffff;
+  --card: #ffffff;
+  --card-foreground: #14161b;
+  --popover: #ffffff;
+  --popover-foreground: #14161b;
+  --surface: #ffffff;
+  --surface-2: #ecedf1;
+  --hover: #f4f5f7;
+  --primary: #d1246e;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f5f7;
+  --secondary-foreground: #14161b;
+  --muted: #f4f5f7;
+  --muted-foreground: #4a4f5c;
+  --faint: #5d6371;
+  --soft: #2a2d37;
+  --accent: #fbe7ef;
+  --accent-foreground: #8a1247;
+  --link: #b0185a;
+  --destructive: #b4232a;
+  --destructive-border: #f2c4c6;
+  --border: #e3e5ea;
+  --border-strong: #d4d7de;
+  --row: #eef0f3;
+  --input: #e3e5ea;
+  --ring: #d1246e;
+  --selected: #fbe7ef;
+  /* The ink of dark blocks: the hero, terminal output, primary dark buttons. */
+  --ink: #14161b;
+  --ink-foreground: #d8dbe2;
 
-  --status-ready: #8b8b94;
-  --status-claimed: #7aa7f5;
-  --status-proposed: #b49cf7;
-  --status-validating: #e0b050;
-  --status-done: #4cc38a;
-  --status-stale: #ec835a;
-  --status-failed: #f07171;
+  --status-ready: #5d6371;
+  --status-claimed: #1d4fb8;
+  --status-proposed: #6941c6;
+  --status-validating: #8a5a00;
+  --status-done: #0a5e56;
+  --status-stale: #b5470f;
+  --status-failed: #b4232a;
 
-  --chart-1: #3987e5;
-  --chart-2: #d95926;
-  --chart-3: #199e70;
-  --chart-4: #b49cf7;
+  --chart-1: #2f6feb;
+  --chart-2: #e07a1f;
+  --chart-3: #0e8a7e;
+  --chart-4: #7a5af8;
 
   --radius: 0.625rem;
 }
@@ -57,6 +63,10 @@
 @theme inline {
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+
+  --color-ink: var(--ink);
+  --color-ink-foreground: var(--ink-foreground);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -129,7 +139,7 @@
     text-decoration: none;
   }
   a:hover {
-    color: #c9ccff;
+    color: #8a1247;
   }
   :focus-visible {
     outline: 2px solid var(--ring);
@@ -146,6 +156,160 @@
   --xy-controls-button-color: var(--soft);
   --xy-controls-button-border-color: var(--border-strong);
   --xy-minimap-background-color: var(--card);
-  --xy-edge-stroke: #52525b;
+  --xy-edge-stroke: #9aa0ad;
   --xy-attribution-background-color: transparent;
+}
+
+/* The Atelier's agent characters (components/agent/AgentCharacter.tsx). */
+@keyframes agent-type {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1.5px);
+  }
+}
+@keyframes agent-jump {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(-10px);
+  }
+}
+@keyframes agent-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.97);
+  }
+}
+@keyframes agent-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-2px);
+  }
+  40% {
+    transform: translateX(2px);
+  }
+}
+@keyframes agent-float {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -14px);
+  }
+}
+@keyframes agent-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.15);
+  }
+}
+@keyframes agent-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes agent-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes agent-sway {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes agent-glow {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+.agent-bob {
+  animation: agent-bob 2.4s ease-in-out infinite;
+}
+.agent-sway {
+  animation: agent-sway 1.6s ease-in-out infinite;
+}
+/* The step under way, the cursor of live output, a firing alert. */
+.agent-glow {
+  animation: agent-glow 1.2s ease-in-out infinite;
+}
+.agent-type {
+  animation: agent-type 0.35s ease-in-out infinite;
+}
+.agent-jump {
+  animation: agent-jump 1s ease-in-out infinite;
+}
+.agent-breathe {
+  animation: agent-breathe 3s ease-in-out infinite;
+  transform-origin: 56px 101px;
+}
+.agent-shake {
+  animation: agent-shake 0.6s ease-in-out infinite;
+}
+.agent-float {
+  animation: agent-float 1.8s ease-out infinite;
+}
+.agent-float-late {
+  animation-duration: 2.3s;
+  animation-delay: 0.6s;
+}
+.agent-pulse {
+  animation: agent-pulse 1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.agent-blink {
+  animation: agent-blink 4s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-bob,
+  .agent-sway,
+  .agent-glow,
+  .agent-type,
+  .agent-jump,
+  .agent-breathe,
+  .agent-shake,
+  .agent-float,
+  .agent-pulse,
+  .agent-blink {
+    animation: none;
+  }
 }

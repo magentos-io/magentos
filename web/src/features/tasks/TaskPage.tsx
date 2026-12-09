@@ -181,7 +181,7 @@ export function TaskPage() {
                       key={change.id}
                       to="/changes"
                       search={{ change: change.id, status: "all" }}
-                      className="grid grid-cols-[18px_84px_1fr_auto_auto] items-center gap-2.5 border-b border-row px-3.5 py-2.5 text-[13px] text-[#e4e4e7] last:border-b-0 hover:bg-hover hover:text-[#e4e4e7]"
+                      className="grid grid-cols-[18px_84px_1fr_auto_auto] items-center gap-2.5 border-b border-row px-3.5 py-2.5 text-[13px] text-foreground last:border-b-0 hover:bg-hover hover:text-foreground"
                     >
                       <StatusDot
                         tone={changeTone(change.status)}

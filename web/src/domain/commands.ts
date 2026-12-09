@@ -26,6 +26,35 @@ export const updateTaskCommand = (taskId: string, change: UpdateTaskRequest) =>
     .filter(Boolean)
     .join(" ");
 
+export const createGroupCommand = (organizationId: string, name: string, parentId: string | null) =>
+  [
+    `magentos groups create --organization-id ${organizationId}`,
+    parentId && `--parent-group-id ${parentId}`,
+    `--name ${quoted(name)}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+export const renameGroupCommand = (groupId: string, name: string) =>
+  `magentos rename group ${groupId} ${quoted(name)}`;
+
+export const moveGroupCommand = (groupId: string, parentId: string | null) =>
+  parentId
+    ? `magentos move group ${groupId} --parent-group-id ${parentId}`
+    : `magentos move group ${groupId} --top`;
+
+export const deleteGroupCommand = (groupId: string, force: boolean) =>
+  `magentos delete group ${groupId}${force ? " --force" : ""}`;
+
+export const groupMemberCommand = (verb: "add" | "remove", groupId: string, userId: string) =>
+  `magentos groups ${verb}-member --group-id ${groupId} --user-id ${userId}`;
+
+export const inviteCommand = (email: string, displayName: string) =>
+  `magentos users create --email ${quoted(email)} --name ${quoted(displayName)}`;
+
+export const disableAccountCommand = (userId: string) =>
+  `magentos users disable --user-id ${userId}`;
+
 export const enrollCommand = (
   projectId: string,
   agent: { name: string; harness?: string; model?: string; ttl: string },
@@ -38,3 +67,27 @@ export const enrollCommand = (
   ]
     .filter(Boolean)
     .join(" ");
+
+/** The CLI flag of a secret's scope, from the path segment the API names it by. */
+const SECRET_SCOPE_FLAG = {
+  organizations: "organization",
+  users: "user",
+  projects: "project",
+} as const;
+
+export const setSecretCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+  exposure: string,
+) =>
+  `magentos secrets set ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId} --exposure ${exposure} --value-file <file>`;
+
+export const deleteSecretCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+) => `magentos secrets delete ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId}`;
+
+export const retryDeadLetterCommand = (deliveryId: string) =>
+  `magentos dead-letters retry --delivery-id ${deliveryId}`;

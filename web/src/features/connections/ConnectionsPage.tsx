@@ -1,23 +1,20 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Plug } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { api, describeError, request } from "@/api/client";
+import { api, describeError } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { scopes, useConnections, useDiscoveredRepositories, useRepositories } from "@/api/queries";
+import { ConnectGithubForm } from "@/components/operations/ConnectGithub";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { Tag } from "@/components/ui/tag";
-import { isWebUrl, remoteKey, remoteOf } from "@/domain/code";
+import { remoteKey, remoteOf } from "@/domain/code";
 import { age } from "@/domain/format";
 import type { ConnectionAuthMethod } from "@/gen/ConnectionAuthMethod";
 import type { ConnectionResponse } from "@/gen/ConnectionResponse";
 import type { RepositoryResponse } from "@/gen/RepositoryResponse";
-import type { StartOAuthConnectionRequest } from "@/gen/StartOAuthConnectionRequest";
-import type { StartOAuthConnectionResponse } from "@/gen/StartOAuthConnectionResponse";
 import type { TrackerContainer } from "@/gen/TrackerContainer";
 import { CATALOG_MANAGE, CODE_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
@@ -37,7 +34,7 @@ const AUTH_LABEL: Record<ConnectionAuthMethod, string> = {
  * so no token ever reaches this page.
  */
 export function ConnectionsPage() {
-  const { can, project, projectId } = useWorkspace();
+  const { can, project, projectId, organization } = useWorkspace();
   const allowed = can(CATALOG_MANAGE);
   const connections = useConnections(allowed);
   const [browsing, setBrowsing] = useState<string | null>(null);
@@ -60,7 +57,7 @@ export function ConnectionsPage() {
         </span>
       </div>
 
-      <ConnectGithub projectId={projectId} />
+      <ConnectGithub organizationId={organization?.id ?? null} />
 
       <Card aria-label="Connections">
         <CardHeader>
@@ -95,37 +92,7 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectGithub({ projectId }: { projectId: string | null }) {
-  const [name, setName] = useState("github");
-  const start = useMutation({
-    mutationFn: () => {
-      if (projectId === null) throw new Error("Choose a project first.");
-      // Owned by the project: the narrowest owner that its repositories may use.
-      const body: StartOAuthConnectionRequest = {
-        owner: { owner_type: "project", owner_id: projectId },
-        provider: "github",
-        name: name.trim(),
-        provider_config: {},
-        client: "web",
-      };
-      return request<StartOAuthConnectionResponse>("POST", "/v1/connections/oauth/authorize", {
-        body,
-      });
-    },
-    onSuccess: ({ authorization_url }) => {
-      // The API names where to go; never follow anything but a web address.
-      if (!isWebUrl(authorization_url)) {
-        toast.error("The API returned an address the console will not open.");
-        return;
-      }
-      window.location.assign(authorization_url);
-    },
-  });
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (name.trim()) start.mutate();
-  };
-
+function ConnectGithub({ organizationId }: { organizationId: string | null }) {
   return (
     <Card aria-label="Connect GitHub">
       <CardHeader>
@@ -134,40 +101,18 @@ function ConnectGithub({ projectId }: { projectId: string | null }) {
           opens GitHub to authorize, then returns here; the token is kept by the API only
         </CardDescription>
       </CardHeader>
-      <form className="flex flex-wrap items-center gap-2 px-3.5 py-3" onSubmit={submit}>
-        <label className="sr-only" htmlFor="connection-name">
-          Connection name
-        </label>
-        <Input
-          id="connection-name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={100}
-          autoComplete="off"
-          className="w-[240px] max-w-full"
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          disabled={start.isPending || start.isSuccess || !name.trim() || projectId === null}
-        >
-          <Plug className="size-4" aria-hidden />
-          {start.isSuccess ? "Opening GitHub…" : "Connect GitHub"}
-        </Button>
-        {projectId === null && (
-          <p className="m-0 basis-full text-xs text-muted-foreground">
-            A connection belongs to a project, and there is none yet. Create an organization and a
-            project first: <span className="font-mono">magentos projects create</span> (see the
-            local development guide).
+      <div className="flex flex-col gap-2 px-3.5 py-3">
+        <ConnectGithubForm organizationId={organizationId} returnTo="/connections" />
+        {organizationId === null && (
+          <p className="m-0 text-xs text-muted-foreground">
+            A connection belongs to an organization, and there is none yet.{" "}
+            <Link to="/setup" className="text-foreground underline">
+              Set one up
+            </Link>{" "}
+            first.
           </p>
         )}
-        {start.error && (
-          <p role="alert" className="m-0 basis-full text-xs text-destructive">
-            {describeError(start.error)}
-          </p>
-        )}
-      </form>
+      </div>
     </Card>
   );
 }

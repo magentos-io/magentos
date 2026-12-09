@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export const axis = {
-  stroke: "#3f3f46",
+  stroke: "#e3e5ea",
   tick: { fill: "#8b8b94", fontSize: 11, fontFamily: "JetBrains Mono Variable, monospace" },
   tickLine: false,
 } as const;

@@ -871,7 +871,16 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
         | Operation::RemoveTag { .. }
         | Operation::Create(_)
         | Operation::Rename { .. }
-        | Operation::EditTask { .. } => Vec::new(),
+        | Operation::EditTask { .. }
+        | Operation::AddGroupMember { .. } => Vec::new(),
+        Operation::RemoveGroupMember { .. } => vec![Line::from(vec![
+            label("account"),
+            Span::raw("stays; memberships of other groups stay too"),
+        ])],
+        Operation::DisableAccount { .. } => vec![Line::from(vec![
+            label("sign-in"),
+            Span::raw("stops for good; the history they wrote stays"),
+        ])],
         Operation::EditProject {
             project_id,
             max_lease_seconds,

@@ -18,7 +18,6 @@ import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
-import { RANGES, type Range } from "@/domain/buckets";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
@@ -31,7 +30,7 @@ function useToken() {
 }
 
 /** Where an identity provider's sign-in comes back: redeems its code, then
- * goes to the overview. */
+ * goes to the Atelier. */
 function SignInCallback() {
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -99,22 +98,41 @@ const rootRoute = createRootRoute({
   notFoundComponent: () => <Empty className="py-12">No such page.</Empty>,
 });
 
-const overviewRoute = createRoute({
+const atelierRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: lazyRouteComponent(() => import("@/features/overview/OverviewPage"), "OverviewPage"),
-  validateSearch: (search: Record<string, unknown>): { range?: Range } => ({
-    range: oneOf<Range>(RANGES.map((range) => range.value))(search.range),
-  }),
+  component: lazyRouteComponent(() => import("@/features/atelier/AtelierPage"), "AtelierPage"),
+});
+
+const reviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reviews",
+  component: lazyRouteComponent(() => import("@/features/reviews/ReviewsPage"), "ReviewsPage"),
+});
+
+const capacityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/capacity",
+  component: lazyRouteComponent(() => import("@/features/capacity/CapacityPage"), "CapacityPage"),
+});
+
+const insightsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/insights",
+  component: lazyRouteComponent(() => import("@/features/insights/InsightsPage"), "InsightsPage"),
 });
 
 const tasksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/tasks",
   component: lazyRouteComponent(() => import("@/features/tasks/TasksPage"), "TasksPage"),
-  validateSearch: (search: Record<string, unknown>): { status?: string; q?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { status?: string; q?: string; new?: boolean } => ({
     status: text(search.status),
     q: text(search.q),
+    // The New task panel: open when the URL asks, so the palette can link to it.
+    new: search.new === true || search.new === "1" || search.new === "true" ? true : undefined,
   }),
 });
 
@@ -169,15 +187,26 @@ const graphRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/agents",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { project?: string; enroll?: true; agent?: string } => ({
+    project: text(search.project),
+    enroll:
+      search.enroll === true || search.enroll === "1" || search.enroll === "true"
+        ? true
+        : undefined,
+    agent: text(search.agent),
+  }),
   component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
 });
 
-const runnersRoute = createRoute({
+const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/runners",
-  component: lazyRouteComponent(() => import("@/features/runners/RunnersPage"), "RunnersPage"),
-  validateSearch: (search: Record<string, unknown>): { task?: string } => ({
+  path: "/chat",
+  component: lazyRouteComponent(() => import("@/features/chat/ChatPage"), "ChatPage"),
+  validateSearch: (search: Record<string, unknown>): { task?: string; agent?: string } => ({
     task: text(search.task),
+    agent: text(search.agent),
   }),
 });
 
@@ -221,10 +250,62 @@ const oauthCallbackRoute = createRoute({
   }),
 });
 
+const organizationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/organization",
+  component: lazyRouteComponent(
+    () => import("@/features/organization/OrganizationPage"),
+    "OrganizationPage",
+  ),
+});
+
+const membersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/members",
+  component: lazyRouteComponent(() => import("@/features/members/MembersPage"), "MembersPage"),
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/project",
+  component: lazyRouteComponent(
+    () => import("@/features/projects/ProjectSettingsPage"),
+    "ProjectSettingsPage",
+  ),
+});
+
+const secretsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/secrets",
+  component: lazyRouteComponent(() => import("@/features/secrets/SecretsPage"), "SecretsPage"),
+});
+
+const deadLettersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/dead-letters",
+  component: lazyRouteComponent(
+    () => import("@/features/dead-letters/DeadLettersPage"),
+    "DeadLettersPage",
+  ),
+});
+
+/** The setup wizard: an organization, its connection, a project, an agent. */
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: lazyRouteComponent(() => import("@/features/setup/SetupPage"), "SetupPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
   component: lazyRouteComponent(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
+});
+
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account",
+  component: lazyRouteComponent(() => import("@/features/account/AccountPage"), "AccountPage"),
 });
 
 /** The web shell; it says so when the deployment does not offer it. xterm
@@ -236,18 +317,28 @@ const shellRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  overviewRoute,
+  atelierRoute,
+  reviewsRoute,
+  capacityRoute,
+  insightsRoute,
   tasksRoute,
   taskRoute,
   changesRoute,
   logRoute,
   graphRoute,
   agentsRoute,
-  runnersRoute,
+  chatRoute,
   codeRoute,
   connectionsRoute,
   oauthCallbackRoute,
+  organizationRoute,
+  membersRoute,
+  projectSettingsRoute,
+  secretsRoute,
+  deadLettersRoute,
+  setupRoute,
   settingsRoute,
+  accountRoute,
   shellRoute,
 ]);
 

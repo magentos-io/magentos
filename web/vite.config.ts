@@ -21,6 +21,7 @@ export default defineConfig({
     proxy: {
       "/v1": { target: api, changeOrigin: true },
       "/identity": { target: api, changeOrigin: true },
+      "/analytics": { target: api, changeOrigin: true },
       "/healthz": { target: api, changeOrigin: true },
       "/readyz": { target: api, changeOrigin: true },
       // Keeps the browser's Host, which the shell matches against its Origin.

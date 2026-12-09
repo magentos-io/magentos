@@ -94,7 +94,7 @@ function DeleteTask({ task, onDone }: { task: TaskRef; onDone: () => void }) {
               <span className="text-destructive" aria-hidden>
                 −
               </span>
-              <span className="text-[#e4e4e7]">{item.what}</span>
+              <span className="text-foreground">{item.what}</span>
               <span className="font-mono text-muted-foreground">{item.n}</span>
             </li>
           ))

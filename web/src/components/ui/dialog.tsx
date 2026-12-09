@@ -3,9 +3,9 @@ import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-const overlay = "fixed inset-0 z-50 bg-black/60";
+const overlay = "fixed inset-0 z-50 bg-[rgba(20,22,27,0.4)]";
 const panel =
-  "fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-32px)] max-w-[380px] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border-strong bg-popover p-[18px] shadow-[0_18px_50px_#000000aa]";
+  "fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-32px)] max-w-[380px] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border-strong bg-popover p-[18px] shadow-[0_18px_50px_rgba(20,22,27,0.18)]";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -27,7 +27,7 @@ export function DialogContent({
 }
 
 const sheet =
-  "fixed inset-y-0 right-0 z-50 flex w-full max-w-[520px] flex-col overflow-y-auto border-l border-border-strong bg-panel shadow-[0_18px_50px_#000000aa]";
+  "fixed inset-y-0 right-0 z-50 flex w-full max-w-[520px] flex-col overflow-y-auto border-l border-border-strong bg-panel shadow-[0_18px_50px_rgba(20,22,27,0.18)]";
 
 /** A dialog that slides in from the right and keeps the page it opens on in
  * view: for a form longer than a dialog's, done without leaving the screen. */

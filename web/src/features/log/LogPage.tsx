@@ -214,7 +214,7 @@ export function LogPage() {
           size="lg"
           aria-pressed={paused === null}
           onClick={togglePause}
-          className={cn(paused === null && "border-[#1e5a3c] bg-[#0f2e1f] text-[#86efac]")}
+          className={cn(paused === null && "border-[#1e5a3c] bg-[#e1f3f0] text-[#86efac]")}
         >
           <span
             className={cn(
@@ -377,7 +377,7 @@ export function LogPage() {
                           onClick={() => update({ entry: row.original.id })}
                           className={cn(
                             ROW,
-                            "absolute inset-x-0 top-0 cursor-pointer border-0 border-b border-row bg-transparent px-3.5 text-left font-[inherit] text-xs whitespace-nowrap text-[#e4e4e7] hover:bg-hover",
+                            "absolute inset-x-0 top-0 cursor-pointer border-0 border-b border-row bg-transparent px-3.5 text-left font-[inherit] text-xs whitespace-nowrap text-foreground hover:bg-hover",
                             isNew && "bg-[#12161f]",
                             isSelected &&
                               "bg-selected shadow-[inset_2px_0_0_var(--primary)] hover:bg-selected",
@@ -539,7 +539,7 @@ function JsonDiff({ entry }: { entry: ChangeLogEntry }) {
             line(
               "−",
               `  "${name}": ${show(before[name])},`,
-              "bg-[#3b1219] text-[#e4e4e7]",
+              "bg-[#fdecec] text-foreground",
               `${name}-]`,
             ),
           );
@@ -548,7 +548,7 @@ function JsonDiff({ entry }: { entry: ChangeLogEntry }) {
             line(
               "+",
               `  "${name}": ${show(after[name])},`,
-              "bg-[#0f2e1f] text-[#e4e4e7]",
+              "bg-[#e1f3f0] text-foreground",
               `${name}+`,
             ),
           );

@@ -16,7 +16,7 @@ export function DropdownMenuContent({
       <Menu.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-[220px] rounded-[10px] border border-border-strong bg-surface p-1.5 text-[13px] text-foreground shadow-[0_16px_40px_rgba(0,0,0,.5)]",
+          "z-50 min-w-[220px] rounded-[10px] border border-border-strong bg-surface p-1.5 text-[13px] text-foreground shadow-[0_16px_40px_rgba(20,22,27,0.16)]",
           className,
         )}
         {...props}

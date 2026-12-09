@@ -451,7 +451,7 @@ function Activity() {
               >
                 <span className="font-mono text-faint">{clock(commit.committed_at)}</span>
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[#e4e4e7]">{line.text}</span>
+                  <span className="text-foreground">{line.text}</span>
                   <span
                     className="truncate font-mono text-[11px]"
                     style={{ color: ACTOR_COLORS[line.actorKind ?? ""] ?? "var(--faint)" }}

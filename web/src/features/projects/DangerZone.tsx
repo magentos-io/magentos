@@ -241,7 +241,7 @@ function DeleteProject({ project, onDone }: { project: ProjectResponse; onDone: 
               <span className="text-destructive" aria-hidden>
                 −
               </span>
-              <span className="text-[#e4e4e7] capitalize">{kind.replace("_", " ")}</span>
+              <span className="text-foreground capitalize">{kind.replace("_", " ")}</span>
               <span className="font-mono text-muted-foreground">{count}</span>
             </li>
           ))

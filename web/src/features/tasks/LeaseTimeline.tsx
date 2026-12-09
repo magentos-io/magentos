@@ -39,7 +39,7 @@ export function LeaseTimeline({
         return (
           <div key={span.epoch} className="grid grid-cols-[42px_1fr] items-center gap-2">
             <span className="font-mono text-xs text-muted-foreground">ep {span.epoch}</span>
-            <div className="relative h-[18px] rounded bg-[#18181b]">
+            <div className="relative h-[18px] rounded bg-surface-2">
               <span
                 className="absolute top-[3px] h-3 rounded-[3px]"
                 style={{

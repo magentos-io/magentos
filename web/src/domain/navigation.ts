@@ -1,17 +1,22 @@
 /**
- * The console's navigation, by scope: the project shown (its work and its
- * settings), the organization that owns it, and the operations of the
- * deployment. The sidebar draws it and the command palette lists it, so both
- * offer the same pages to the same caller.
+ * The console's navigation: the six screens of the sidebar, where the work
+ * happens, and the Settings hub, which keeps every page that is set once.
+ * The sidebar draws the screens, the Settings page draws the hub, and the
+ * command palette lists both, so all three offer the same pages to the same
+ * caller.
  */
 
 export type NavPath =
   | "/"
+  | "/chat"
   | "/tasks"
+  | "/reviews"
+  | "/capacity"
+  | "/insights"
+  | "/settings"
   | "/changes"
   | "/graph"
   | "/agents"
-  | "/runners"
   | "/code"
   | "/connections"
   | "/organization"
@@ -20,7 +25,8 @@ export type NavPath =
   | "/secrets"
   | "/log"
   | "/dead-letters"
-  | "/shell";
+  | "/shell"
+  | "/account";
 
 export type NavLeaf = {
   id: string;
@@ -28,19 +34,9 @@ export type NavLeaf = {
   /** A section of the page, without its `#`. */
   hash?: string;
   label: string;
-  /** The `g` hotkey, as the sidebar prints it. */
+  /** The `g` hotkey, as the palette prints it. */
   keys?: string;
 };
-
-export type NavItem = NavLeaf & {
-  /** The sub-menu: the page's other views, or its sections after the first,
-   * which the item itself leads to. */
-  children?: NavLeaf[];
-};
-
-export type NavSectionId = "project" | "organization" | "operations";
-
-export type NavSection = { id: NavSectionId; title: string; items: NavItem[] };
 
 /** What the caller may open, from `GET /v1/me`. */
 export type NavAccess = {
@@ -66,182 +62,156 @@ export const PROJECT_SETTINGS_SECTIONS = [
 
 const when = <T>(allowed: boolean, value: T): T[] => (allowed ? [value] : []);
 
-/** The sections the caller may open; a section with nothing to open is left out. */
-export function navigation(access: NavAccess): NavSection[] {
-  const sections: NavSection[] = [
+/** The sidebar's screens the caller may open. */
+export function screens(access: NavAccess): NavLeaf[] {
+  return [
+    { id: "atelier", to: "/", label: "Atelier", keys: "G O" },
+    ...when(access.watchesAttempts, {
+      id: "chat",
+      to: "/chat",
+      label: "Discussions",
+      keys: "G U",
+    } satisfies NavLeaf),
+    { id: "tasks", to: "/tasks", label: "Tasks", keys: "G T" },
+    { id: "reviews", to: "/reviews", label: "Reviews", keys: "G V" },
+    ...when(access.managesAgents, {
+      id: "capacity",
+      to: "/capacity",
+      label: "Capacity",
+      keys: "G Y",
+    } satisfies NavLeaf),
+    { id: "insights", to: "/insights", label: "Insights", keys: "G I" },
+  ];
+}
+
+export type SettingsGroup = { id: string; title: string; items: NavLeaf[] };
+
+/** The Settings hub: what is set once, by theme; a group with nothing to open is left out. */
+export function settingsGroups(access: NavAccess): SettingsGroup[] {
+  const groups: SettingsGroup[] = [
     {
       id: "project",
       title: "Project",
       items: [
-        { id: "overview", to: "/", label: "Overview", keys: "G O" },
-        {
-          id: "tasks",
-          to: "/tasks",
-          label: "Tasks",
-          keys: "G T",
-          children: [{ id: "graph", to: "/graph", label: "Graph", keys: "G G" }],
-        },
-        { id: "changes", to: "/changes", label: "Changes", keys: "G C" },
-        ...when(access.watchesAttempts, {
-          id: "runners",
-          to: "/runners",
-          label: "Runners",
-        } satisfies NavItem),
-        ...when(access.readsCode, {
-          id: "code",
-          to: "/code",
-          label: "Code",
-          keys: "G R",
-        } satisfies NavItem),
         ...when(access.managesCatalog, {
           id: "project-settings",
           to: "/project",
-          label: "Settings",
+          label: "Project settings",
           keys: "G P",
-          // The item leads to the first section, General.
-          children: PROJECT_SETTINGS_SECTIONS.slice(1).map((section) => ({
-            id: `project-${section.id}`,
-            to: "/project" as const,
-            hash: section.id,
-            label: section.label,
-          })),
-        } satisfies NavItem),
+        } satisfies NavLeaf),
+        ...when(access.managesCatalog, {
+          id: "project-repositories",
+          to: "/project",
+          hash: "repositories",
+          label: "Repositories and .magentos.toml",
+        } satisfies NavLeaf),
+        ...when(access.managesAgents, {
+          id: "placement",
+          to: "/capacity",
+          hash: "placement",
+          label: "Placement rules",
+        } satisfies NavLeaf),
+        ...when(access.readsCode, {
+          id: "code",
+          to: "/code",
+          label: "Source code",
+          keys: "G R",
+        } satisfies NavLeaf),
       ],
     },
     {
-      id: "organization",
-      title: "Organization",
+      id: "access",
+      title: "Access",
       items: [
-        ...when(access.readsCatalog, {
-          id: "organization-overview",
-          to: "/organization",
-          label: "Overview",
-          keys: "G H",
-        } satisfies NavItem),
         ...when(access.readsCatalog, {
           id: "members",
           to: "/members",
-          label: "Members & groups",
+          label: "Members and groups",
           keys: "G M",
-        } satisfies NavItem),
-        // The agent list is the operator's: an agent token reads none of it.
+        } satisfies NavLeaf),
         ...when(access.managesAgents, {
           id: "agents",
           to: "/agents",
-          label: "Agents",
+          label: "Agents and tokens",
           keys: "G A",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
+        { id: "account", to: "/account", label: "Your account and token", keys: "G S" },
+      ],
+    },
+    {
+      id: "integrations",
+      title: "Integrations",
+      items: [
+        ...when(access.readsCatalog, {
+          id: "organization",
+          to: "/organization",
+          label: "Organization",
+          keys: "G H",
+        } satisfies NavLeaf),
         ...when(access.managesCatalog, {
           id: "connections",
           to: "/connections",
-          label: "Git connections",
+          label: "GitHub connections",
           keys: "G N",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
         ...when(access.setsSecrets, {
           id: "secrets",
           to: "/secrets",
           label: "Secrets",
           keys: "G K",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
       ],
     },
     {
-      id: "operations",
-      title: "Operations",
+      id: "advanced",
+      title: "Advanced",
       items: [
+        { id: "changes", to: "/changes", label: "Every change", keys: "G C" },
+        { id: "graph", to: "/graph", label: "Task graph", keys: "G G" },
         ...when(access.readsLog, {
           id: "log",
           to: "/log",
           label: "Change log",
           keys: "G L",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
         ...when(access.retriesDeliveries, {
           id: "dead-letters",
           to: "/dead-letters",
           label: "Dead letters",
           keys: "G D",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
         ...when(access.usesShell, {
           id: "shell",
           to: "/shell",
-          label: "Shell",
+          label: "Web terminal",
           keys: "G X",
-        } satisfies NavItem),
+        } satisfies NavLeaf),
       ],
     },
   ];
-  return sections.filter((section) => section.items.length > 0);
+  return groups.filter((group) => group.items.length > 0);
 }
 
-/** Whether `leaf` is the page shown, by path, and by hash for a section. */
-function shows(leaf: NavLeaf, pathname: string, hash: string): boolean {
-  const onPage =
-    leaf.to === "/" ? pathname === "/" : pathname === leaf.to || pathname.startsWith(`${leaf.to}/`);
-  return onPage && (leaf.hash === undefined || leaf.hash === hash);
-}
-
-/** Which entry of `item` (itself or one of its sub-menu's) is the page
- * shown, if any: a section the hash names wins over the page it is on. */
-export function currentEntry(item: NavItem, pathname: string, hash: string): string | null {
-  const child = item.children?.find((leaf) => shows(leaf, pathname, hash));
-  if (child) return child.id;
-  return shows(item, pathname, hash) ? item.id : null;
-}
-
-/** Whether the page shown is `item` or one of its sub-menu's. */
-export function holdsCurrent(item: NavItem, pathname: string, hash: string): boolean {
-  return currentEntry(item, pathname, hash) !== null;
-}
-
-/** Every page of the navigation, flat, as the command palette lists them:
- * a sub-menu's entries carry their parent's name. */
-export function pages(sections: readonly NavSection[]): (NavLeaf & { section: string })[] {
-  return sections.flatMap((section) =>
-    section.items.flatMap((item) => [
-      {
-        ...item,
-        label: `${section.title} · ${item.label}`,
-        section: section.title,
-      },
-      ...(item.children ?? []).map((child) => ({
-        ...child,
-        label: `${section.title} · ${item.label} · ${child.label}`,
-        section: section.title,
-      })),
-    ]),
+/** The screen the path belongs to: a task's page is the board's, every page
+ * of the hub is Settings'. */
+export function currentScreen(pathname: string, access: NavAccess): string {
+  const screen = screens(access).find((leaf) =>
+    leaf.to === "/" ? pathname === "/" : pathname === leaf.to || pathname.startsWith(`${leaf.to}/`),
   );
+  return screen?.id ?? "settings";
 }
 
-/** Which sections and sub-menus the operator folded or unfolded, kept
- * between visits; what they never touched follows the defaults. */
-export type NavFolding = Record<string, boolean>;
-
-const FOLDING_KEY = "magentos.sidebar";
-
-export function readFolding(storage: Pick<Storage, "getItem"> | undefined): NavFolding {
-  try {
-    const parsed: unknown = JSON.parse(storage?.getItem(FOLDING_KEY) ?? "{}");
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
-export function writeFolding(storage: Pick<Storage, "setItem"> | undefined, folding: NavFolding) {
-  try {
-    storage?.setItem(FOLDING_KEY, JSON.stringify(folding));
-  } catch {
-    // A browser that keeps nothing still navigates: the folding lasts the visit.
-  }
-}
-
-/** A section is open unless folded; a sub-menu opens with its page, or
- * when unfolded. */
-export function isOpen(folding: NavFolding, id: string, byDefault: boolean): boolean {
-  return folding[id] ?? byDefault;
+/** Every page, flat, as the command palette lists them: a hub page carries its group's name. */
+export function pages(access: NavAccess): (NavLeaf & { section: string })[] {
+  return [
+    ...screens(access).map((leaf) => ({ ...leaf, section: "Screens" })),
+    { id: "settings", to: "/settings" as const, label: "Settings", section: "Screens" },
+    ...settingsGroups(access).flatMap((group) =>
+      group.items.map((leaf) => ({
+        ...leaf,
+        label: `Settings · ${leaf.label}`,
+        section: group.title,
+      })),
+    ),
+  ];
 }

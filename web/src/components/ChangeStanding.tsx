@@ -80,7 +80,7 @@ export function ChangeStanding({ changeId }: { changeId: string }) {
                   <span className={cn("w-3 text-center", MARK[state].tone)} aria-hidden>
                     {MARK[state].glyph}
                   </span>
-                  <span className="text-[#e4e4e7]">{check.name}</span>
+                  <span className="text-foreground">{check.name}</span>
                   <span className={MARK[state].tone}>{checkLabel(check)}</span>
                   {check.app_slug && <span className="text-faint">{check.app_slug}</span>}
                 </li>

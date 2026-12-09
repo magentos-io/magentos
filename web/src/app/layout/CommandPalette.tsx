@@ -4,22 +4,16 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { signOut } from "@/api/sign-in";
 import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
-import { navigation, pages as navPages } from "@/domain/navigation";
+import { pages as navPages } from "@/domain/navigation";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import { TASK_CREATE } from "@/gen/ops";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { AGENT_MANAGE, CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { useNavAccess } from "./use-nav-access";
+import { useNavAccess } from "@/workspace/use-nav-access";
 
-/** Pages outside the sidebar's sections. */
-const ACCOUNT_PAGE = {
-  id: "account",
-  to: "/settings",
-  label: "Account & token",
-  keys: "G S",
-} as const;
+/** The setup wizard, outside the navigation. */
 const SETUP_PAGE = {
   id: "setup",
   to: "/setup",
@@ -46,12 +40,8 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const { can, offers, projectId } = useWorkspace();
-  // The sidebar's pages, so both offer the same ones to the same caller.
-  const pages = [
-    ...navPages(navigation(useNavAccess())),
-    ACCOUNT_PAGE,
-    ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : []),
-  ];
+  // The sidebar's and the Settings hub's pages: all offer the same ones to the same caller.
+  const pages = [...navPages(useNavAccess()), ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : [])];
   const go = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -60,8 +50,8 @@ export function CommandPalette({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
-        <DialogPrimitive.Content className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-32px)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-xl border border-border-strong bg-popover shadow-[0_18px_50px_#000000aa]">
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[rgba(20,22,27,0.4)]" />
+        <DialogPrimitive.Content className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-32px)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-xl border border-border-strong bg-popover shadow-[0_18px_50px_rgba(20,22,27,0.18)]">
           <DialogPrimitive.Title className="sr-only">Command palette</DialogPrimitive.Title>
           <Command label="Command palette" loop>
             <Command.Input

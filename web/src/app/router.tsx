@@ -18,7 +18,6 @@ import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
-import { RANGES, type Range } from "@/domain/buckets";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
@@ -31,7 +30,7 @@ function useToken() {
 }
 
 /** Where an identity provider's sign-in comes back: redeems its code, then
- * goes to the overview. */
+ * goes to the Atelier. */
 function SignInCallback() {
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -99,13 +98,28 @@ const rootRoute = createRootRoute({
   notFoundComponent: () => <Empty className="py-12">No such page.</Empty>,
 });
 
-const overviewRoute = createRoute({
+const atelierRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: lazyRouteComponent(() => import("@/features/overview/OverviewPage"), "OverviewPage"),
-  validateSearch: (search: Record<string, unknown>): { range?: Range } => ({
-    range: oneOf<Range>(RANGES.map((range) => range.value))(search.range),
-  }),
+  component: lazyRouteComponent(() => import("@/features/atelier/AtelierPage"), "AtelierPage"),
+});
+
+const reviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reviews",
+  component: lazyRouteComponent(() => import("@/features/reviews/ReviewsPage"), "ReviewsPage"),
+});
+
+const capacityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/capacity",
+  component: lazyRouteComponent(() => import("@/features/capacity/CapacityPage"), "CapacityPage"),
+});
+
+const insightsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/insights",
+  component: lazyRouteComponent(() => import("@/features/insights/InsightsPage"), "InsightsPage"),
 });
 
 const tasksRoute = createRoute({
@@ -186,12 +200,13 @@ const agentsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/agents/AgentsPage"), "AgentsPage"),
 });
 
-const runnersRoute = createRoute({
+const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/runners",
-  component: lazyRouteComponent(() => import("@/features/runners/RunnersPage"), "RunnersPage"),
-  validateSearch: (search: Record<string, unknown>): { task?: string } => ({
+  path: "/chat",
+  component: lazyRouteComponent(() => import("@/features/chat/ChatPage"), "ChatPage"),
+  validateSearch: (search: Record<string, unknown>): { task?: string; agent?: string } => ({
     task: text(search.task),
+    agent: text(search.agent),
   }),
 });
 
@@ -287,6 +302,12 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
 });
 
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account",
+  component: lazyRouteComponent(() => import("@/features/account/AccountPage"), "AccountPage"),
+});
+
 /** The web shell; it says so when the deployment does not offer it. xterm
  * loads only with it. */
 const shellRoute = createRoute({
@@ -296,14 +317,17 @@ const shellRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  overviewRoute,
+  atelierRoute,
+  reviewsRoute,
+  capacityRoute,
+  insightsRoute,
   tasksRoute,
   taskRoute,
   changesRoute,
   logRoute,
   graphRoute,
   agentsRoute,
-  runnersRoute,
+  chatRoute,
   codeRoute,
   connectionsRoute,
   oauthCallbackRoute,
@@ -314,6 +338,7 @@ const routeTree = rootRoute.addChildren([
   deadLettersRoute,
   setupRoute,
   settingsRoute,
+  accountRoute,
   shellRoute,
 ]);
 

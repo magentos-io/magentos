@@ -12,6 +12,7 @@ import {
   useRunnerHosts,
   useTagsOf,
 } from "@/api/queries";
+import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { DisableAgentDialog } from "@/components/operations/DisableAgentDialog";
 import { EnrollAgentPanel } from "@/components/operations/EnrollAgentPanel";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import {
   heldBy,
   tokenSummary,
 } from "@/domain/agents";
+import { phaseOf } from "@/domain/atelier";
 import { age } from "@/domain/format";
 import { offerSummary, slotSummary } from "@/domain/placement";
 import { changeIsOpen } from "@/domain/status";
@@ -127,7 +129,10 @@ export function AgentsPage() {
               id="agents-project"
               value={filter}
               onChange={(event) =>
-                setSearch({ ...search, project: event.target.value || undefined })
+                setSearch({
+                  ...search,
+                  project: event.target.value || undefined,
+                })
               }
               className="h-8 w-44"
             >
@@ -261,6 +266,16 @@ function AgentCard({
         disabled && "opacity-60",
       )}
     >
+      <div
+        className="flex h-[120px] items-end justify-center rounded-lg pb-1"
+        style={{ backgroundColor: `${tintOf(agent.id)}22` }}
+      >
+        <AgentCharacter
+          phase={phaseOf(agent, activity, undefined, false)}
+          tint={tintOf(agent.id)}
+          size={104}
+        />
+      </div>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="m-0 truncate font-mono text-[13.5px] font-medium" title={agent.id}>
@@ -384,7 +399,7 @@ function RunnerHosts({
               "min-h-10 border-b border-row px-3.5 text-[13px] last:border-b-0",
             )}
           >
-            <span className="truncate text-[#e4e4e7]" title={host.id}>
+            <span className="truncate text-foreground" title={host.id}>
               {host.name}
             </span>
             <span className="truncate font-mono text-xs text-muted-foreground">

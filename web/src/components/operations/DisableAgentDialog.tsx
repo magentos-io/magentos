@@ -87,7 +87,7 @@ function DisableAgent({
           <span className="text-destructive" aria-hidden>
             −
           </span>
-          <span className="text-[#e4e4e7]">Tokens that stop working</span>
+          <span className="text-foreground">Tokens that stop working</span>
           <span className="font-mono text-muted-foreground">
             {tokens.isPending ? "…" : tokens.isError ? "?" : live.length}
           </span>

@@ -59,7 +59,7 @@ export function DiffView({ changeId }: { changeId: string }) {
           {commits.map((commit) => (
             <li key={commit.sha} className="grid grid-cols-[64px_1fr_auto] items-baseline gap-2.5">
               <span className="font-mono text-faint">{shortSha(commit.sha)}</span>
-              <span className="truncate text-[#e4e4e7]">{commit.summary}</span>
+              <span className="truncate text-foreground">{commit.summary}</span>
               {commit.author && <span className="text-muted-foreground">{commit.author}</span>}
             </li>
           ))}
@@ -89,7 +89,7 @@ function FileDiff({ file }: { file: ChangedFileResponse }) {
       className="border-b border-row last:border-b-0 [&[open]>summary]:border-b [&[open]>summary]:border-row"
     >
       <summary className="flex min-h-9 cursor-pointer items-center gap-2.5 px-3.5 py-1.5 text-xs hover:bg-hover">
-        <span className="min-w-0 truncate font-mono text-[#e4e4e7]">{file.path}</span>
+        <span className="min-w-0 truncate font-mono text-foreground">{file.path}</span>
         <span className="rounded-full border border-border-strong px-2 text-[11px] leading-5 text-muted-foreground">
           {file.status}
         </span>

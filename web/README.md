@@ -18,12 +18,16 @@ src/
 ├── app/                The shell: wiring only, no screen of its own
 │   ├── router.tsx      Every route and the URL state it keeps
 │   ├── globals.css     Tailwind and the console's design tokens
-│   └── layout/         AppShell, Sidebar, CommandPalette
+│   └── layout/         AppShell, Sidebar (with the switcher), CreateDialog, CommandPalette
 ├── features/           One folder per screen; a screen's own parts stay with it
 │   ├── auth/           LoginPage
-│   ├── overview/       OverviewPage, NeedsYou
+│   ├── atelier/        AtelierPage: the home, one card per agent
+│   ├── chat/           ChatPage: Discussions, one conversation per agent
+│   ├── reviews/        ReviewsPage: the changes waiting on a decision
+│   ├── capacity/       CapacityPage: model accounts, placement, machines
+│   ├── insights/       InsightsPage: analytics' figures and alerts
 │   ├── agents/         AgentsPage
-│   ├── tasks/          TasksPage, TaskPage, LeaseTimeline
+│   ├── tasks/          TasksPage (the board), TaskPage, LeaseTimeline, NewTaskPanel
 │   ├── changes/        ChangesPage
 │   ├── log/            LogPage
 │   ├── code/           CodePage: a repository's tree and files at one commit
@@ -32,16 +36,18 @@ src/
 │   ├── projects/       ProjectSettingsPage and its sections: general, repositories, secrets, danger zone
 │   ├── shell/          ShellPage: the terminal of the web shell, a service of its own
 │   ├── graph/          GraphPage
-│   └── settings/       SettingsPage
+│   ├── account/        AccountPage: the session and the operations catalog
+│   └── settings/       SettingsPage: the hub of every page set once
 ├── components/         Parts shared by several screens
 │   ├── operations/     The catalog's actions: ReleaseLeaseDialog, ReviewChangeDialog, RequeueTaskDialog, DisableAgentDialog, DeleteTaskDialog, TagEditor; OperationDialog holds what they share (frame, error line, footer with the retry rule, notices)
 │   ├── ui/             Generic primitives (shadcn/ui style), one per file, no Magentos knowledge
-│   ├── TaskTable.tsx   The task list of Overview and Tasks
+│   ├── agent/          AgentCharacter and the parts of an agent card: PhaseChip, StepBar, XpBar
+│   ├── atelier/        AtelierProvider (every agent's phase, read once) and AgentPanel
 │   ├── DiffView.tsx    A change's commits and per-file patches, for Changes and Task
 │   ├── ChangeStanding.tsx  A change's pull request, checks, approvals, and policy
 │   ├── LogEntry.tsx    Actor badge and history line of a change log entry
 │   └── Logo.tsx
-├── workspace/          Who is signed in, their capabilities, the current project
+├── workspace/          Who is signed in, their capabilities, the current project, what the navigation offers them
 ├── api/                Everything that talks to magentos-api
 │   ├── client.ts       Typed calls and the error envelope (ApiError)
 │   ├── queries.ts      Every read, under one set of query keys
@@ -49,9 +55,10 @@ src/
 │   ├── query-client.ts Cache and retry policy
 │   ├── session.ts      Token, user label, and project kept in the browser
 │   ├── shell.ts        The web shell's WebSocket (docs/SHELL.md)
+│   ├── analytics.ts    The optional analytics service: alerts and metric queries, null when away
 │   ├── waiting.ts      The silent leases the operator chose to wait for, kept in the browser
 │   └── idempotency.ts  Keys for mutations
-├── domain/             Pure functions reading API data: status, format, describe, leases, buckets, diff, integration, attention, agents, commands, shell
+├── domain/             Pure functions reading API data: status, format, describe, leases, diff, integration, attention, agents, atelier, navigation, placement, commands, shell
 ├── hooks/              Generic React hooks: use-now, use-hotkeys
 ├── lib/                Framework-free helpers: utils (cn), clipboard
 ├── testing/            Fixtures shared by tests

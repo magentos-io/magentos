@@ -240,7 +240,11 @@ A client signs a person in with the authorization code flow and PKCE:
 The answer carries an access token and a **session token**
 (`refresh_token`, `mis_…`). `grant_type=refresh_token` spends it for a new
 access token and the next session token. Presenting a session token that was
-already replaced means it was copied: the session ends. A session also ends
+already replaced means it was copied: the session ends, unless the
+replacement was less than 10 seconds ago (two tabs refreshing together, or a
+lost answer retried): that answer carries an access token and no new session
+token, so the cookie stays the one the first answer set. The console's tabs
+also take turns refreshing with the Web Locks API. A session also ends
 after `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` unused, at
 `MAGENTOS_SESSION_MAX_LIFETIME_SECONDS`, on `POST /identity/v1/logout` (form
 field `refresh_token`), or when its account is disabled. Only a hash of each

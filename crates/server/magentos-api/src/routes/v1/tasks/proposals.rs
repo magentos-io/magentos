@@ -14,7 +14,7 @@ use magentos_contracts::{
 };
 
 use crate::{
-    auth::{ActingUser, AgentCaller, Caller},
+    auth::{AgentCaller, Caller},
     error::ApiError,
     idempotency::IdempotencyKey,
     json::ApiJson,
@@ -59,11 +59,13 @@ pub(crate) async fn list(
 pub(crate) async fn accept(
     State(state): State<AppState>,
     Path((task_id, proposal_id)): Path<(TaskId, ProposalId)>,
-    ActingUser(actor): ActingUser,
+    Caller(principal): Caller,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<AcceptProposalRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_accept_proposal(&request).map_err(ApiError::validation)?;
+    may_watch(&state, principal, task_id).await?;
+    let actor = principal.acting_user();
     let task = state
         .store
         .accept_ticket_proposal(task_id, proposal_id, request, actor, &idempotency_key)

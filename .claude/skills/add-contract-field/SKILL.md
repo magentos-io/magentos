@@ -1,6 +1,7 @@
 ---
 name: add-contract-field
 description: Add, rename, or remove a field in a Magentos API request or response, end to end (contracts, storage and migration, API, client, CLI, MCP, TUI, web, docs). Use whenever a type in crates/core/magentos-contracts changes shape, even for one optional field.
+model: sonnet
 ---
 
 # Add a field to an API contract
@@ -10,6 +11,14 @@ console. One field therefore crosses up to nine places. Work from the inside
 out, so the compiler and the tests tell you what is still missing.
 
 Reference: commit `ccbcd6e` (`max_lease_seconds` on projects) shows the full path.
+Read it with `git show --stat ccbcd6e`, not the whole diff.
+
+## 0. Scope first
+
+Before editing, list which of sections 2 to 6 apply and skip the others: no
+storage if the field is not persisted, no MCP unless agents need it, no TUI or
+web unless operators see it. Open a front-end file only for a place on that
+list. Do not spawn subagents: the edits are small and the compiler guides them.
 
 ## 1. Contract: `crates/core/magentos-contracts`
 
@@ -26,18 +35,10 @@ Reference: commit `ccbcd6e` (`max_lease_seconds` on projects) shows the full pat
 - Write a doc comment that says what the field means for the caller and when
   it applies, not how it is implemented.
 
-## 2. Storage and schema, if the field is persisted
+## 2. Storage, only if the field is persisted
 
-- Write a new migration: follow `.claude/skills/add-state-table` (section
-  "Adding a column"). Never edit a migration already on `main`; the guard hook
-  refuses it.
-- Read the column in the `*Row` struct and its `TryFrom` into the response.
-- Write it inside the command's `run_command` closure. The `request_hash` must
-  include the new field, or a replay with a different value would be accepted.
-- Test in `crates/server/magentos-storage/tests/`: validation, a replay with the same
-  key, the same key with other input (`StorageError::IdempotencyKeyReused`),
-  and the `change_log` row. `an_update_is_validated_replayed_and_recorded` in
-  `tests/lease_cap.rs` is the model.
+Read `storage.md` in this folder (migration, row, `request_hash`, tests), and
+nothing else about storage.
 
 ## 3. API: `crates/server/magentos-api`
 
@@ -48,19 +49,13 @@ Reference: commit `ccbcd6e` (`max_lease_seconds` on projects) shows the full pat
 
 ## 4. Front ends
 
-- `crates/front-ends/magentos-client/src/client.rs`: the typed call, with a test in
-  `tests/calls.rs`.
-- CLI (`crates/front-ends/magentos-cli/src/commands/…`): a flag that calls the same
-  `validate_*` before sending.
-- MCP (`crates/front-ends/magentos-mcp/src/tools.rs`), only if agents need the field. The
-  test `the_tool_list_fits_the_token_budget` must still pass: shorten text, do
-  not raise the budget.
-- TUI (`crates/front-ends/magentos-tui`) and web (`web/src/features/…`), if operators see
-  the field.
+Read `front-ends.md` in this folder (client, CLI, MCP, TUI, web), and touch
+only the ones the field reaches.
 
 ## 5. Generated types: `web/src/gen`
 
-Do not edit it by hand (the guard hook refuses). Run:
+Do not edit it by hand (the guard hook refuses). Run it once, after the
+contract is final, not after each edit:
 
 ```bash
 cargo test -p magentos-contracts -p magentos-ops
@@ -77,6 +72,8 @@ screen changed.
 
 ## Done when
 
-- `cargo xtask check` passes (add `--web` if only the generated types changed web/).
+- While working, check one crate at a time (`cargo test -p <crate>`,
+  `cargo clippy -p <crate>`). Run `cargo xtask check` once, at the end, not
+  after each step. Add `--web` if only the generated types changed web/.
 - Storage tests cover validation, replay, key reuse, and the change log.
 - `git status web/src/gen` shows the regenerated types staged with the change.

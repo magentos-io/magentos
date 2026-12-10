@@ -24,8 +24,8 @@ use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
     AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
     NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
-    Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId,
-    task_branch,
+    ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    TaskDetailResponse, TaskId, TaskKind, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -40,13 +40,14 @@ use crate::{
     cache::{self, Repositories},
     checks::run_checks,
     config::{CONFIG_FILE, Config, ConfigError, ExecutorKind, HarnessConfig, KeepWorktree},
+    discussion::{self, Said},
     events::{Event, EventSink, SessionEvent},
     executor::{Container, Mounts},
     git::{GitCredential, GitError, GitRepo, Identity, Worktree, git},
     harness::{self, Launch},
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     live::Live,
-    messages::{Mailbox, with_messages},
+    messages::{Mailbox, tail_asks_for_reply, with_messages, with_questions},
     process::Process,
     prompt,
     retry::retry,
@@ -85,6 +86,13 @@ pub enum Shutdown {
 
 /// Most rounds started only to deliver messages.
 const MAX_REPLY_ROUNDS: u32 = 5;
+
+/// The least a discussion waits for the person's next message before it
+/// ends: a person thinks, reads code, or steps away between messages.
+const DISCUSSION_REPLY_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// Most rounds of one discussion with a harness that starts afresh each time.
+const MAX_DISCUSSION_ROUNDS: u32 = 100;
 /// Shortest configured value taken for a credential in live output: shorter
 /// ones are flags and levels, whose replacement would mangle the output.
 const MIN_CREDENTIAL_LENGTH: usize = 12;
@@ -570,15 +578,19 @@ impl Session {
                             Err(interrupt) => Finish::from(interrupt),
                             Ok(Err(message)) => Finish::release(message),
                             Ok(Ok(container)) => {
-                                let finish = self
-                                    .develop(
+                                let finish = if task.discussion() {
+                                    self.discuss(&mut keeper, &task, &checkout, container.as_ref())
+                                        .await
+                                } else {
+                                    self.develop(
                                         &mut keeper,
                                         &task,
                                         &checkout,
                                         &secrets,
                                         container.as_ref(),
                                     )
-                                    .await;
+                                    .await
+                                };
                                 if let Some(container) = &container {
                                     let timeout = self.shared.config.runner.executor.stop_timeout.0;
                                     container.stop(timeout.as_secs()).await;
@@ -815,6 +827,8 @@ impl Session {
                 live.delivered(message.id);
             }
         };
+        let asking = |wait| self.emit(SessionEvent::Asking { wait });
+        let reply_wait = config.lease.effective_reply_wait();
         let (mut round, mut fixes, mut replies) = (0, 0, 0);
         loop {
             let values =
@@ -825,6 +839,7 @@ impl Session {
             };
             let failure_block = values.get("check_failure").map_or("", String::as_str);
             let text = prompt::with_failure(rendered, &checkout.template, failure_block);
+            let text = with_questions(text, reply_wait);
             let mail = mailbox.take();
             let text = with_messages(text, &mail);
             let prompt_file = task.run_dir.join("prompt.md");
@@ -841,6 +856,7 @@ impl Session {
                     task_id: &task_id,
                     branch: &task.branch,
                     checks,
+                    read_only: false,
                     secrets,
                     log: task.run_dir.join("harness.log"),
                 },
@@ -883,11 +899,14 @@ impl Session {
                 busy: false,
             };
             let conversation = process.take_input();
+            let streams = conversation.is_some();
             let waiting = async {
                 match conversation {
                     Some((input, turns)) => tokio::select! {
                         status = process.wait() => status,
-                        () = mailbox.converse(input, turns, delivered) => unreachable!(),
+                        () = mailbox.converse(input, turns, reply_wait, asking, delivered) => {
+                            unreachable!()
+                        }
                     },
                     None => process.wait().await,
                 }
@@ -916,6 +935,27 @@ impl Session {
                     reason: format!("the harness exited {how}"),
                     fast_crash: started.elapsed() < FAST_CRASH,
                 };
+            }
+            // A harness that reads no messages while it works asks its
+            // question as it exits: the reply, if one comes, starts a round.
+            if !streams
+                && !reply_wait.is_zero()
+                && !mailbox.has_mail()
+                && replies < MAX_REPLY_ROUNDS
+                && tail_asks_for_reply(&process.tail())
+            {
+                asking(reply_wait);
+                match keeper
+                    .guard(mailbox.wait_for_mail(reply_wait), Watch::busy())
+                    .await
+                {
+                    Err(interrupt) => return Finish::from(interrupt),
+                    Ok(true) => {
+                        replies += 1;
+                        continue;
+                    }
+                    Ok(false) => {}
+                }
             }
             // A message the harness did not read gets a round of its own.
             let reply = mailbox.has_mail() && replies < MAX_REPLY_ROUNDS;
@@ -987,6 +1027,254 @@ impl Session {
         Finish::release(format!("the check {failed_check} still fails"))
     }
 
+    /// Talks with the person who opened a discussion: the harness answers
+    /// each message, read-only, and each ticket it proposes goes to Magentos.
+    /// The discussion ends when the person stops answering: the release
+    /// closes it, and nothing it changed is pushed.
+    async fn discuss(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        checkout: &Checkout,
+        container: Option<&Container>,
+    ) -> Finish {
+        // Fail closed: a harness with no way to cut its tools to reading would
+        // leave the prompt as the only rule, and a discussion must not write.
+        if self.harness.read_only_args.is_empty() {
+            return Finish::Release {
+                reason: "the harness has no `read_only_args`, so it cannot hold a discussion \
+                         read-only; set them in its `[harness.<name>]`"
+                    .to_owned(),
+                fast_crash: true,
+            };
+        }
+        // A discussion only reads and talks: it gets none of the task's secrets.
+        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        let secrets = &NO_SECRETS;
+        let worktree = &checkout.worktree;
+        let task_id = task.id.0.to_string();
+        let mut mailbox = Mailbox::new(
+            keeper.signals.clone(),
+            HeldLease {
+                task_id: task.id,
+                lease_epoch: task.epoch,
+            },
+        )
+        .always_waiting();
+        let live = self.shared.live_of(&self.credentials.name);
+        let transcript = std::sync::Mutex::new(Vec::<Said>::new());
+        let said_so_far = || {
+            transcript
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let proposed = std::sync::atomic::AtomicU32::new(0);
+        let delivered = |message: &PendingMessage| {
+            said_so_far().push(Said::Person(message.body.clone()));
+            self.emit(SessionEvent::Message {
+                body: message.body.clone(),
+            });
+            if let Some(live) = &live {
+                live.delivered(message.id);
+            }
+        };
+        let asking = |wait| self.emit(SessionEvent::Asking { wait });
+        let reply_wait = checkout
+            .config
+            .lease
+            .effective_reply_wait()
+            .max(DISCUSSION_REPLY_WAIT);
+        let minutes = reply_wait.as_secs().div_ceil(60);
+        for round in 0..MAX_DISCUSSION_ROUNDS {
+            let mail = mailbox.take();
+            let mut said = said_so_far().clone();
+            said.extend(
+                mail.iter()
+                    .map(|message| Said::Person(message.body.clone())),
+            );
+            let text = discussion::prompt(&task.detail, &said);
+            let prompt_file = task.run_dir.join("prompt.md");
+            if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
+                return Finish::release(format!("cannot write the prompt: {error}"));
+            }
+            // No check may run: the model gets no command beyond reading.
+            let mut spec = harness::spec(
+                &self.harness,
+                &Launch {
+                    prompt: &text,
+                    prompt_file: &prompt_file,
+                    model: self.credentials.model.as_deref(),
+                    worktree: &worktree.path,
+                    task_id: &task_id,
+                    branch: &task.branch,
+                    checks: &[],
+                    read_only: true,
+                    secrets,
+                    log: task.run_dir.join("harness.log"),
+                },
+            );
+            for (variable, value) in checkout.identity.variables() {
+                if !spec.env.iter().any(|(name, _)| name == variable) {
+                    spec.env.push((variable.to_owned(), value.to_owned()));
+                }
+            }
+            spec.live = live.clone().map(|live| (live, OutputSource::Harness));
+            let spec = match container {
+                Some(container) => container.wrap(spec),
+                None => spec,
+            };
+            self.emit(SessionEvent::HarnessStarted { round });
+            let started = Instant::now();
+            let started_at = Utc::now();
+            let log_start = tokio::fs::metadata(task.run_dir.join("harness.log"))
+                .await
+                .map_or(0, |metadata| metadata.len());
+            let mut process = match Process::spawn(&spec).await {
+                Ok(process) => process,
+                Err(error) => {
+                    return Finish::Release {
+                        reason: error.to_string(),
+                        fast_crash: true,
+                    };
+                }
+            };
+            mail.iter().for_each(delivered);
+            let conversation = process.take_input();
+            let streams = conversation.is_some();
+            let waiting = async {
+                match conversation {
+                    Some((input, turns)) => {
+                        let mut replies = turns.clone();
+                        let answering = async {
+                            while replies.changed().await.is_ok() {
+                                let reply = replies.borrow_and_update().reply.clone();
+                                said_so_far().push(Said::Agent(reply.clone()));
+                                if let Some(ticket) = discussion::ticket_in(&reply) {
+                                    self.propose_ticket(task, ticket, &proposed).await;
+                                }
+                            }
+                            std::future::pending::<()>().await;
+                        };
+                        tokio::select! {
+                            status = process.wait() => status,
+                            () = mailbox.converse(input, turns, reply_wait, asking, delivered) => {
+                                unreachable!()
+                            }
+                            () = answering => unreachable!(),
+                        }
+                    }
+                    None => process.wait().await,
+                }
+            };
+            // A discussion waits on a person: its silences are not idleness.
+            let waited = keeper.guard(waiting, Watch::busy()).await;
+            if waited.is_err() {
+                process.terminate(GRACE).await;
+            }
+            let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
+            task.phase(AttemptPhase::Harness, started_at, succeeded);
+            self.report_usage(task, log_start).await;
+            let status = match waited {
+                Err(interrupt) => return Finish::from(interrupt),
+                Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
+                Ok(Ok(status)) => status,
+            };
+            self.emit(SessionEvent::HarnessExited {
+                code: status.code(),
+            });
+            if !status.success() {
+                let how = status.code().map_or_else(
+                    || "on a signal".to_owned(),
+                    |code| format!("with code {code}"),
+                );
+                return Finish::Release {
+                    reason: format!("the harness exited {how}"),
+                    fast_crash: started.elapsed() < FAST_CRASH,
+                };
+            }
+            if !streams {
+                // A harness that starts afresh each round said its reply as it
+                // exited: in its log since the round began.
+                let output = tokio::fs::read(task.run_dir.join("harness.log"))
+                    .await
+                    .map(|log| {
+                        let start = usize::try_from(log_start)
+                            .unwrap_or(usize::MAX)
+                            .min(log.len());
+                        String::from_utf8_lossy(&log[start..]).into_owned()
+                    })
+                    .unwrap_or_default();
+                let tail = process.tail();
+                said_so_far().push(Said::Agent(tail.clone()));
+                if let Some(ticket) = discussion::ticket_in_output(&output) {
+                    self.propose_ticket(task, ticket, &proposed).await;
+                }
+                if !mailbox.has_mail() {
+                    asking(reply_wait);
+                    match keeper
+                        .guard(mailbox.wait_for_mail(reply_wait), Watch::busy())
+                        .await
+                    {
+                        Err(interrupt) => return Finish::from(interrupt),
+                        Ok(true) => {}
+                        Ok(false) => break,
+                    }
+                }
+            } else if !mailbox.has_mail() {
+                // The harness ended after its last turn went unanswered.
+                break;
+            }
+        }
+        Finish::release(format!(
+            "the discussion ended: no reply in {minutes} minutes"
+        ))
+    }
+
+    /// Proposes the ticket a discussion's model wrote, or says why it cannot.
+    async fn propose_ticket(
+        &self,
+        task: &Task,
+        ticket: Result<magentos_contracts::TicketSpec, String>,
+        proposed: &std::sync::atomic::AtomicU32,
+    ) {
+        let spec = match ticket {
+            Ok(spec) => spec,
+            Err(problem) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!("the model proposed a ticket that is not valid: {problem}"),
+                });
+                return;
+            }
+        };
+        let count = proposed.fetch_add(1, Ordering::Relaxed);
+        let key = derived_key(
+            "runner-ticket",
+            &[
+                &task.id.0.to_string(),
+                &task.epoch.to_string(),
+                &count.to_string(),
+            ],
+        );
+        let request = ProposeTicketRequest {
+            lease_epoch: task.epoch,
+            spec,
+        };
+        let api = self.api.clone();
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        match retry(Some(deadline), || {
+            api.propose_ticket(task.id, &request, &key)
+        })
+        .await
+        {
+            Ok(proposal) => self.emit(SessionEvent::TicketProposed {
+                title: proposal.spec.title,
+            }),
+            Err(error) => self.emit(SessionEvent::Warning {
+                message: format!("could not propose the ticket: {error}"),
+            }),
+        }
+    }
+
     /// Ends the task as `finish` says, then cleans up.
     async fn finish(
         &self,
@@ -997,11 +1285,12 @@ impl Session {
     ) {
         let mut pushed = None;
         let ending = match (finish, checkout) {
-            (Finish::Propose, Some(checkout)) => {
+            (Finish::Propose, Some(checkout)) if !task.discussion() => {
                 self.publish(keeper, task, checkout, &mut pushed).await
             }
             (finish, checkout) => {
-                if let Some(checkout) = checkout {
+                // A discussion is read-only: what it left is not kept.
+                if let Some(checkout) = checkout.filter(|_| !task.discussion()) {
                     pushed = self.push_work(task, checkout).await;
                 }
                 match finish {
@@ -1287,6 +1576,11 @@ struct Task {
 }
 
 impl Task {
+    /// Whether the task is a discussion, worked read-only.
+    fn discussion(&self) -> bool {
+        self.detail.task.kind == TaskKind::Discussion
+    }
+
     fn phase(&self, phase: AttemptPhase, started_at: DateTime<Utc>, succeeded: bool) {
         self.reporter
             .phase(self.id, self.epoch, phase, started_at, succeeded);

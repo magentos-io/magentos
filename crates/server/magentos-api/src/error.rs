@@ -126,6 +126,7 @@ impl IntoResponse for ApiError {
             | Self::Storage(
                 StorageError::InvalidLeaseDuration
                 | StorageError::OAuthAuthorizationInvalid
+                | StorageError::AgentNotAssignable
                 | StorageError::InvalidChange(_)
                 | StorageError::InvalidRequest(_),
             ) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
@@ -146,16 +147,19 @@ impl IntoResponse for ApiError {
                 | StorageError::AgentNotFound
                 | StorageError::AgentTokenNotFound
                 | StorageError::DeliveryNotFound
-                | StorageError::DependencyNotFound,
+                | StorageError::DependencyNotFound
+                | StorageError::ProposalNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
                 StorageError::TaskAlreadyClaimed
                 | StorageError::TaskNotClaimable
+                | StorageError::TaskAssignedElsewhere
                 | StorageError::ConnectionNotUsable
                 | StorageError::ConnectionNotActive
                 | StorageError::LeaseNotHeld
                 | StorageError::LeaseExpired
+                | StorageError::LeaseEnded
                 | StorageError::RetryBudgetExhausted
                 | StorageError::ExternalTicketAlreadyLinked
                 | StorageError::GroupNameTaken
@@ -173,7 +177,10 @@ impl IntoResponse for ApiError {
                 | StorageError::DependencyCycle
                 | StorageError::DependencyAcrossProjects
                 | StorageError::AgentNameTaken
-                | StorageError::AgentDisabled,
+                | StorageError::AgentDisabled
+                | StorageError::NotADiscussion
+                | StorageError::DiscussionTakesNoChange
+                | StorageError::ProposalNotPending,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")
@@ -402,6 +409,7 @@ mod tests {
         assert_conflicts([
             StorageError::TaskAlreadyClaimed,
             StorageError::TaskNotClaimable,
+            StorageError::TaskAssignedElsewhere,
         ])
         .await;
     }
@@ -420,6 +428,7 @@ mod tests {
         assert_conflicts([
             StorageError::LeaseNotHeld,
             StorageError::LeaseExpired,
+            StorageError::LeaseEnded,
             StorageError::RetryBudgetExhausted,
             StorageError::ExternalTicketAlreadyLinked,
             StorageError::GroupNameTaken,

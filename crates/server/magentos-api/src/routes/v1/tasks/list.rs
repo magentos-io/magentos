@@ -31,6 +31,7 @@ pub(crate) async fn handler(
         project_id: query.project_id,
         repository_id: query.repository_id,
         status,
+        kind: query.kind,
         tag: selector(query.tag.as_deref())?,
         after: query
             .after

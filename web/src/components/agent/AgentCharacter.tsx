@@ -200,6 +200,7 @@ function Props({ phase, tint }: { phase: Phase; tint: string }) {
         </>
       );
     case "stuck":
+    case "waiting":
       return (
         <>
           <LeftArm tint={tint} />
@@ -326,6 +327,20 @@ function Around({ phase, tint }: { phase: Phase; tint: string }) {
         <text x="78" y="44" className="agent-float" fontSize="12" fontWeight="600" fill="#8a8f9c">
           ~
         </text>
+      );
+    case "waiting":
+      return (
+        <g className="agent-float">
+          <path
+            d="M4 4h26a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H14l-6 6v-6H4a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z"
+            fill="#fff"
+            stroke="#d1246e"
+            strokeWidth="2"
+          />
+          <text x="17" y="21" textAnchor="middle" fontSize="15" fontWeight="800" fill="#d1246e">
+            ?
+          </text>
+        </g>
       );
     case "stuck":
       return (

@@ -148,7 +148,9 @@ impl Store {
              JOIN repositories repository ON repository.id = task.repository_id
              LEFT JOIN leases lease
                     ON lease.resource_type = 'task' AND lease.resource_id = task.id
-             WHERE task.id = $1 AND repository.project_id = $2",
+             WHERE task.id = $1 AND repository.project_id = $2
+               -- A discussion is worked read-only: nothing to push or propose.
+               AND task.kind = 'work'",
         )
         .bind(task_id.0)
         .bind(project_id.0)
@@ -231,6 +233,9 @@ impl Store {
             async |transaction| {
                 ensure_task_in_project(transaction, task_id, agent.project_id).await?;
                 let task = lock_task(transaction, task_id).await?;
+                if task.discussion {
+                    return Err(StorageError::DiscussionTakesNoChange);
+                }
                 let now = database_now(transaction).await?;
                 let lease = current_lease(transaction, task_id).await?;
                 let lease = ensure_can_propose(task.status, lease, now, agent.agent_id, &request)?;

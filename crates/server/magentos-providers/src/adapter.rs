@@ -4,13 +4,14 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use magentos_contracts::{
-    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState,
+    NewTrackerIssue, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState,
 };
 use magentos_domain::BaseUrlPolicy;
 
 use crate::{GithubAdapter, ProviderError, TrackerContext, TrackerHttp};
 
-/// Reads repositories and issues from one kind of external tracker.
+/// Reads repositories and issues from one kind of external tracker, and opens
+/// issues in those that support it.
 ///
 /// Implementations translate between the provider's API and the normalized
 /// contracts. They hold no credentials: each call receives the connection's
@@ -42,6 +43,21 @@ pub trait TrackerAdapter: Send + Sync {
         context: &TrackerContext,
         external_id: &str,
     ) -> Result<TrackerIssue, ProviderError>;
+
+    /// Opens `issue` in `target` and returns it as the tracker now shows it.
+    /// Trackers that cannot open issues refuse with
+    /// [`ProviderError::Unsupported`].
+    async fn create_issue(
+        &self,
+        _context: &TrackerContext,
+        _target: &str,
+        _issue: &NewTrackerIssue,
+    ) -> Result<TrackerIssue, ProviderError> {
+        Err(ProviderError::Unsupported(format!(
+            "provider {} cannot open issues",
+            self.kind()
+        )))
+    }
 }
 
 /// Tracker adapters indexed by provider kind.

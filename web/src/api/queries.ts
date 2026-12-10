@@ -65,6 +65,7 @@ export const keys = {
   me: ["me"] as const,
   agentDrains: [...scopes.agents, "drains"] as const,
   attemptMessages: (task: string) => [...scopes.attemptMessages, task] as const,
+  ticketProposals: (task: string) => ["ticket-proposals", task] as const,
   projects: scopes.projects,
   repositories: (project: string) => [...scopes.repositories, project] as const,
   agents: (project: string) => [...scopes.agents, project] as const,
@@ -275,10 +276,11 @@ export function useTasks(project: string | null) {
   });
 }
 
-export function useTask(id: string) {
+export function useTask(id: string, enabled = true) {
   return useQuery({
     queryKey: keys.task(id),
     queryFn: ({ signal }) => api.get<TaskDetailResponse>(`/v1/tasks/${id}`, undefined, signal),
+    enabled: enabled && id !== "",
   });
 }
 

@@ -36,6 +36,8 @@ pub enum LivePhase {
     Preparing,
     /// The harness is working.
     Harness,
+    /// The agent asked a question and waits for a person's reply.
+    Waiting,
     /// The repository's checks are running.
     Checks,
     /// Pushing and proposing.
@@ -50,6 +52,7 @@ impl LivePhase {
         match self {
             Self::Preparing => "preparing",
             Self::Harness => "harness",
+            Self::Waiting => "waiting",
             Self::Checks => "checks",
             Self::Publishing => "publishing",
             Self::Finished => "finished",
@@ -61,6 +64,7 @@ impl LivePhase {
         [
             Self::Preparing,
             Self::Harness,
+            Self::Waiting,
             Self::Checks,
             Self::Publishing,
             Self::Finished,

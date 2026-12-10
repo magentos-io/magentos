@@ -753,6 +753,32 @@ magentos issues get --connection-id "$connection_id" --external-id 'acme/app#42'
 Failures are reported with the codes in the [error envelope](#error-envelope).
 Reading through a connection needs the operator token; agent tokens cannot.
 
+### Opening an issue
+
+`POST /v1/connections/{connection_id}/issues` opens an issue in the tracker,
+for a task that will mirror it. It needs the operator token or an
+administrator, and an `Idempotency-Key`:
+
+```json
+{"target": "acme/app", "title": "Speed up the login", "description": "It takes 4 seconds."}
+```
+
+`target` is where to open it, as `discover` names it (`owner/repo` on GitHub);
+`title` holds 1 to 255 characters, `description` (optional) at most 65,536. It
+answers `201` with the issue, in the shape of `issue` above; link it to a task
+with that task's `external_link`. Magentos records the issue under the key
+before answering, so a retry with the same key and body returns the same
+issue instead of opening another; the same key with another body fails with
+`409 IDEMPOTENCY_KEY_REUSED`. Two first attempts racing on one key may both
+reach the tracker: send one at a time. The change is recorded as
+`io.magentos.connection.issue_created.v1`. A tracker that cannot open issues
+answers `422 UNSUPPORTED_OPERATION`.
+
+```bash
+magentos issues create --connection-id "$connection_id" --target acme/app \
+  --title "Speed up the login" --description "It takes 4 seconds."
+```
+
 ## Idempotent mutations
 
 Every mutation requires an `Idempotency-Key` header of at most 255 characters: creating organizations, users, connections, projects, repositories, tasks, and agents; changing a repository's connection; next, claim, renew, release, and propose; tags, group members, agents and tokens, and deletes. A missing or oversized key returns `400 VALIDATION_FAILED`. Magentos stores successful responses for 24 hours. Completing an OAuth authorization is the exception: the authorization it consumes can be used once.
@@ -944,6 +970,15 @@ direct user or organization owner; otherwise the request fails with
 one task only. Magentos stays authoritative for execution state; the link only
 identifies the ticket.
 
+`assigned_agent_id` (optional) names the only agent that may take the task, as
+when a person asks one agent for something from the console. It must be an
+enabled agent of the repository's project, or the request fails with
+`400 VALIDATION_FAILED`. That agent gets it before any other task, and its
+signals wake it at once; another agent's claim fails with `409 CONFLICT`, and
+the planner leaves the task alone. The task keeps waiting for its agent after a
+release; deleting the agent frees it for anyone. Tasks carry
+`assigned_agent_id` when one was named.
+
 `PATCH /v1/tasks/{task_id}` changes what a task asks for: any of `title`,
 `description` (an empty string removes it), and `priority`, at least one. It is
 operator-only, needs an `Idempotency-Key`, works in any state, and returns the
@@ -1060,12 +1095,14 @@ The `repositories` of the offer of the agent's runner host limit the choice too
 4. what the agent and its runner host offer meets its requirements, free
    capacity included (see [Tags](#tags));
 5. the [planner](PLACEMENT.md#the-planner) has not reserved it for another
-   agent, or that reservation lapsed.
+   agent, or that reservation lapsed;
+6. it is not [assigned](#tasks-and-the-authority-chain) to another agent.
 
 Storage reads the candidates in that order with the other rules in SQL, and
 the domain's `requirements_met` decides the fourth for each.
 
-The tasks reserved for the agent come first, highest `priority` first. Then,
+The tasks assigned to the agent come first, then those reserved for it,
+highest `priority` first. Then,
 among the other eligible tasks, it takes the highest `priority`, then the
 oldest, then the lowest ID, so old tasks of equal priority are not starved. Rows another
 transaction is claiming are skipped (`FOR UPDATE SKIP LOCKED`): concurrent

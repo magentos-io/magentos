@@ -72,6 +72,8 @@ async fn task(store: &Store, repository_id: RepositoryId, title: &str) -> TaskId
     store
         .create_task(
             CreateTaskRequest {
+                kind: None,
+                assigned_agent_id: None,
                 repository_id,
                 title: title.to_owned(),
                 base_sha: "a".repeat(40),

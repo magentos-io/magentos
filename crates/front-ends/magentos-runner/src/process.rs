@@ -28,7 +28,7 @@ use tokio::{
 
 use magentos_contracts::OutputSource;
 
-use crate::{live::Live, secrets::Redactor};
+use crate::{live::Live, messages::asks_for_reply, secrets::Redactor};
 
 /// Lines of output kept to quote a failure.
 pub const TAIL_LINES: usize = 80;
@@ -86,7 +86,7 @@ impl fmt::Debug for Spec {
 pub struct Process {
     child: Child,
     input: Option<mpsc::UnboundedSender<String>>,
-    turns: watch::Receiver<u64>,
+    turns: watch::Receiver<Turns>,
     lines: Arc<AtomicU64>,
     tail: Arc<Mutex<VecDeque<String>>>,
     copiers: Vec<JoinHandle<()>>,
@@ -148,7 +148,7 @@ impl Process {
                 }
             });
         }
-        let (turned, turns) = watch::channel(0);
+        let (turned, turns) = watch::channel(Turns::default());
         let turned = Arc::new(turned);
         let lines = Arc::new(AtomicU64::new(0));
         let tail = Arc::new(Mutex::new(VecDeque::new()));
@@ -185,10 +185,12 @@ impl Process {
         })
     }
 
-    /// The standard input kept open by [`Spec::keep_stdin`], and the count
-    /// of turns the harness ended. Dropping the sender closes the input; the
-    /// caller must, or the harness waits for more.
-    pub fn take_input(&mut self) -> Option<(mpsc::UnboundedSender<String>, watch::Receiver<u64>)> {
+    /// The standard input kept open by [`Spec::keep_stdin`], and the turns
+    /// the harness ended. Dropping the sender closes the input; the caller
+    /// must, or the harness waits for more.
+    pub fn take_input(
+        &mut self,
+    ) -> Option<(mpsc::UnboundedSender<String>, watch::Receiver<Turns>)> {
         self.input.take().map(|input| (input, self.turns.clone()))
     }
 
@@ -269,11 +271,25 @@ async fn signal_group(pid: Option<u32>, _kill: bool) {
     }
 }
 
-/// Whether `line` is the `result` that ends a turn of `stream-json` output.
-fn ends_a_turn(line: &str) -> bool {
-    line.contains("\"result\"")
-        && serde_json::from_str::<serde_json::Value>(line)
-            .is_ok_and(|value| value["type"] == "result")
+/// The turns a `stream-json` harness ended so far.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Turns {
+    /// How many.
+    pub ended: u64,
+    /// Whether the last one ended on a question for the people watching.
+    pub asks: bool,
+    /// What the model said to end the last one.
+    pub reply: String,
+}
+
+/// When `line` is the `result` that ends a turn of `stream-json` output,
+/// what the model said to end it.
+fn ends_a_turn(line: &str) -> Option<String> {
+    if !line.contains("\"result\"") {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    (value["type"] == "result").then(|| value["result"].as_str().unwrap_or_default().to_owned())
 }
 
 async fn copy(
@@ -283,7 +299,7 @@ async fn copy(
     tail: Arc<Mutex<VecDeque<String>>>,
     redactor: Redactor,
     live: Option<(Live, OutputSource)>,
-    turned: Arc<watch::Sender<u64>>,
+    turned: Arc<watch::Sender<Turns>>,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -311,8 +327,12 @@ async fn copy(
             continue;
         }
         lines.fetch_add(1, Ordering::Relaxed);
-        if ends_a_turn(text) {
-            turned.send_modify(|turns| *turns += 1);
+        if let Some(reply) = ends_a_turn(text) {
+            turned.send_modify(|turns| {
+                turns.ended += 1;
+                turns.asks = asks_for_reply(&reply);
+                turns.reply = reply;
+            });
         }
         if let Some((live, source)) = &live {
             live.line(*source, text);

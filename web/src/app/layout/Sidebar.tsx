@@ -13,7 +13,7 @@ import { Popover } from "radix-ui";
 import { type ReactNode, useState } from "react";
 import { useAlerts } from "@/api/analytics";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
-import { weekOf } from "@/domain/atelier";
+import { needsYou, weekOf } from "@/domain/atelier";
 import { currentScreen, screens } from "@/domain/navigation";
 import { initials, ownedBy } from "@/domain/organizations";
 import { cn } from "@/lib/utils";
@@ -70,7 +70,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
   const alerts = useAlerts();
   const current = currentScreen(pathname, access);
 
-  const stuck = views.filter((view) => view.phase === "stuck").length;
+  const stuck = views.filter((view) => needsYou(view.phase)).length;
   const open = tasks.filter((task) => !["completed", "cancelled"].includes(task.status)).length;
   const firing = alerts.data?.rules.filter((rule) => rule.state.firing).length ?? 0;
   const badges: Record<string, { text: string; tone: string; label: string } | null> = {

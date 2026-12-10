@@ -34,6 +34,9 @@ pub struct Launch<'a> {
     pub branch: &'a str,
     /// The checks the model must be allowed to run.
     pub checks: &'a [Check],
+    /// Whether the model may only read (a discussion): the harness's
+    /// `read_only_args` replace its `allow_args`.
+    pub read_only: bool,
     /// The task's secrets: the harness gets those it may see, and none of
     /// their values reaches its log.
     pub secrets: &'a TaskSecrets,
@@ -55,7 +58,9 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
     if launch.model.is_some() {
         argv.extend(harness.model_args.iter().map(|arg| fill(arg)));
     }
-    if !harness.allow_args.is_empty() {
+    if launch.read_only {
+        argv.extend(harness.read_only_args.iter().map(|arg| fill(arg)));
+    } else if !harness.allow_args.is_empty() {
         let allowed = GIT_COMMANDS
             .iter()
             .map(|command| (*command).to_owned())
@@ -142,6 +147,7 @@ mod tests {
             task_id: "t1",
             branch: "magentos/t1-e1",
             checks,
+            read_only: false,
             secrets: &NO_SECRETS,
             log: PathBuf::from("/runs/harness.log"),
         }
@@ -176,6 +182,30 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_run_gets_only_reading_tools_and_no_command() {
+        let checks = [Check {
+            name: "test".to_owned(),
+            run: CommandLine::Argv(vec!["cargo".into(), "test".into()]),
+            timeout: Span::seconds(60),
+            env: BTreeMap::new(),
+        }];
+
+        let spec = spec(
+            &preset("claude-code").unwrap(),
+            &Launch {
+                read_only: true,
+                ..launch(Some("opus"), &checks)
+            },
+        );
+
+        let joined = spec.args.join(" ");
+        assert!(joined.contains("--tools Read,Grep,Glob"));
+        assert!(!joined.contains("--allowedTools"));
+        assert!(!joined.contains("Bash"));
+        assert!(joined.contains("--model opus"));
+    }
+
+    #[test]
     fn without_a_model_the_model_args_are_left_out() {
         let spec = spec(&preset("opencode").unwrap(), &launch(None, &[]));
 
@@ -188,6 +218,7 @@ mod tests {
             command: vec!["agent".into(), "--prompt-file={prompt_file}".into()],
             model_args: Vec::new(),
             allow_args: Vec::new(),
+            read_only_args: Vec::new(),
             prompt_via: PromptVia::Stdin,
             env: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
             input: InputMode::NextRound,

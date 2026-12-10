@@ -3,7 +3,7 @@
 
 Python standard library only. It serves the endpoints that Magentos's GitHub
 Git host adapter calls (refs, compare, pull requests, check runs, merge) over
-an in-memory commit graph, plus a small control API under ``/_fake`` that a
+an in-memory commit graph, the issues its tracker adapter opens and reads, plus a small control API under ``/_fake`` that a
 test driver uses to create repositories, push commits, move branches, add
 check runs, and read the request log.
 
@@ -76,6 +76,7 @@ class Repository:
         self.branches: dict[str, str] = {default_branch: root_sha}
         self.pulls: list[dict] = []
         self.check_runs: list[dict] = []
+        self.issues: list[dict] = []
 
     @property
     def full_name(self) -> str:
@@ -310,6 +311,33 @@ class FakeGithub:
                 return 200, repository.pull_json(pull)
             if rest[2:] == ["merge"] and method == "PUT":
                 return self.merge(repository, pull, body or {})
+
+        if rest == ["issues"] and method == "POST":
+            body = body or {}
+            if not str(body.get("title", "")).strip():
+                raise HttpError(422, "Validation Failed: title is missing")
+            number = len(repository.pulls) + len(repository.issues) + 1
+            issue = {
+                "number": number,
+                "title": body["title"],
+                "body": body.get("body"),
+                "state": "open",
+                "html_url": f"https://github.com/{repository.full_name}/issues/{number}",
+                "labels": [],
+                "assignees": [],
+                "updated_at": now(),
+            }
+            repository.issues.append(issue)
+            return 201, issue
+
+        if rest == ["issues"] and method == "GET":
+            return 200, list(repository.issues)
+
+        if rest[0] == "issues" and len(rest) == 2 and rest[1].isdigit() and method == "GET":
+            issue = next((i for i in repository.issues if i["number"] == int(rest[1])), None)
+            if issue is None:
+                raise HttpError(404, "Not Found")
+            return 200, issue
 
         if (
             method == "GET"

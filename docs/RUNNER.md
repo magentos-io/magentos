@@ -243,6 +243,7 @@ stop_timeout = "10s"
 heartbeat = "15s"
 idle_timeout = "10m"
 max_duration = "60m"
+reply_wait = "5m"                   # how long a question waits for a reply; "0s" never asks
 
 # Adds a harness, or replaces a preset of the same name. The key is the
 # agent's `harness` profile.
@@ -295,6 +296,14 @@ Placeholders of a harness command: `{prompt}`, `{prompt_file}`, `{model}`,
 `{worktree}`, `{task_id}`, and `{branch}`. With `prompt_via = "stdin"` the
 prompt is written to the harness's standard input; with `file`, pass
 `{prompt_file}` yourself.
+
+`read_only_args` replaces `allow_args` when the runner talks in a discussion,
+which only reads: the `claude-code` preset passes `--tools Read,Grep,Glob`, so
+the model has no shell and no editor. A discussion also gets none of the
+task's secrets. `codex` and `opencode` have no `read_only_args` yet, so the
+runner refuses their discussions (it releases the task with a message that
+says why) rather than trust the prompt alone: set `read_only_args` in a
+`[harness.<name>]` if their CLI has a read-only switch.
 
 `allow_args` is for harnesses that ask permission per command: it is repeated
 for `git add`, `git commit`, `git status`, `git diff`, `git log`, and each
@@ -465,6 +474,25 @@ A harness you defined that replaces the `claude-code` preset keeps
 `--input-format stream-json` without `{prompt}`. A message is text for the
 model: the runner never runs it, and it grants no permission. One sent as the
 attempt ends is shown as undelivered.
+
+## Questions
+
+A model can ask the people watching something it cannot decide alone. The
+prompt tells it how: ask, then end the reply with a line holding only
+`[waiting for your reply]`. The runner then keeps the attempt open for
+`lease.reply_wait` (5 minutes by default), reports the phase `waiting` so the
+console shows the agent waiting for you, and hands the first reply to the
+model as a message:
+
+- `stream-json`: a turn that ends on the marker keeps the harness's input
+  open instead of closing it; a reply goes in as the next turn.
+- `next-round`: a harness whose last lines of output hold the marker gets a
+  new round with the reply, counted among the five reply rounds.
+
+Without a reply in time, the input closes and the attempt goes on as it would
+have: checks, then push and proposal, or release. The wait is cut to stay
+under `idle_timeout`, so it never reads as idleness. With `reply_wait = "0s"`
+the prompt says nothing about questions and the runner never waits.
 
 ## Security
 

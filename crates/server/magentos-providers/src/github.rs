@@ -12,10 +12,10 @@ mod host;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    TrackerContainer, TrackerContainerKind, TrackerIssue, TrackerPage, TrackerPageRequest,
-    TrackerState,
+    NewTrackerIssue, TrackerContainer, TrackerContainerKind, TrackerIssue, TrackerPage,
+    TrackerPageRequest, TrackerState,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::{ProviderError, TrackerAdapter, TrackerContext, TrackerHttp};
@@ -164,6 +164,25 @@ impl TrackerAdapter for GithubAdapter {
             return Err(ProviderError::NotFound);
         }
         issue_from_json(&format!("{owner}/{repository}"), &value)
+    }
+
+    async fn create_issue(
+        &self,
+        context: &TrackerContext,
+        target: &str,
+        issue: &NewTrackerIssue,
+    ) -> Result<TrackerIssue, ProviderError> {
+        let (owner, repository) = parse_repository(target)?;
+        let root = self.http.api_root(context, DEFAULT_API_ROOT)?;
+        let url = endpoint(&root, &["repos", owner, repository, "issues"])?;
+        let response = self
+            .http
+            .send(self.authorize(context, self.http.post(url))?.json(&json!({
+                "title": issue.title,
+                "body": issue.description,
+            })))
+            .await?;
+        issue_from_json(&format!("{owner}/{repository}"), &response.json()?)
     }
 }
 
@@ -321,13 +340,14 @@ fn issue_from_json(repository: &str, value: &Value) -> Result<TrackerIssue, Prov
 #[cfg(test)]
 mod tests {
     use magentos_contracts::{
-        ConnectionAuthMethod, TrackerContainerKind, TrackerPageRequest, TrackerState,
+        ConnectionAuthMethod, NewTrackerIssue, TrackerContainerKind, TrackerPageRequest,
+        TrackerState,
     };
     use magentos_domain::BaseUrlPolicy;
     use serde_json::{Value, json};
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header, method, path, query_param},
+        matchers::{body_json, header, method, path, query_param},
     };
 
     use super::{GithubAdapter, parse_external_id, parse_repository};
@@ -513,6 +533,57 @@ mod tests {
 
         assert_eq!(issue.external_id, "acme/app#42");
         assert_eq!(issue.state, TrackerState::Open);
+    }
+
+    #[tokio::test]
+    async fn create_issue_opens_one_in_the_repository() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/app/issues"))
+            .and(header("authorization", "Bearer tok"))
+            .and(body_json(
+                json!({"title": "Issue 9", "body": "Make it faster"}),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(issue_json(9, "open")))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let issue = adapter()
+            .create_issue(
+                &context(&server),
+                "acme/app",
+                &NewTrackerIssue {
+                    title: "Issue 9".to_owned(),
+                    description: "Make it faster".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(issue.external_id, "acme/app#9");
+        assert_eq!(issue.state, TrackerState::Open);
+    }
+
+    #[tokio::test]
+    async fn create_issue_refuses_a_target_that_is_not_a_repository() {
+        let server = MockServer::start().await;
+        let error = adapter()
+            .create_issue(
+                &context(&server),
+                "acme/app/../x",
+                &NewTrackerIssue {
+                    title: "Issue".to_owned(),
+                    description: String::new(),
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, ProviderError::InvalidRequest(_)),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

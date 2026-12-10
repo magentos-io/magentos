@@ -271,6 +271,22 @@ pub struct LeaseConfig {
     pub idle_timeout: Span,
     /// Longest a session keeps one task, active or not.
     pub max_duration: Span,
+    /// How long the harness waits for a reply when the model asked the
+    /// people watching a question; `0s` never waits, and the model is not
+    /// told it may ask. Always shorter than `idle_timeout`.
+    pub reply_wait: Span,
+}
+
+impl LeaseConfig {
+    /// How long a question waits for a reply: [`Self::reply_wait`], cut so
+    /// that the wait never reads as idleness.
+    pub fn effective_reply_wait(&self) -> Duration {
+        self.reply_wait.0.min(
+            self.idle_timeout
+                .0
+                .saturating_sub(self.heartbeat.0.saturating_mul(2)),
+        )
+    }
 }
 
 impl Default for LeaseConfig {
@@ -279,6 +295,7 @@ impl Default for LeaseConfig {
             heartbeat: Span::seconds(15),
             idle_timeout: Span::seconds(10 * 60),
             max_duration: Span::seconds(60 * 60),
+            reply_wait: Span::seconds(5 * 60),
         }
     }
 }
@@ -298,6 +315,12 @@ pub struct HarnessConfig {
     /// for a harness that needs no permission.
     #[serde(default)]
     pub allow_args: Vec<String>,
+    /// Appended instead of `allow_args` for a read-only run (a discussion),
+    /// such as `["--tools", "Read,Grep,Glob"]`: it must leave the model no
+    /// way to edit, run commands, or commit. Empty when the harness has no
+    /// such switch, which leaves the prompt as the only rule.
+    #[serde(default)]
+    pub read_only_args: Vec<String>,
     /// How the prompt reaches the harness.
     #[serde(default)]
     pub prompt_via: PromptVia,

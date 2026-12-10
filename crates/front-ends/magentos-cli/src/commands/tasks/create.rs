@@ -2,7 +2,8 @@
 
 use clap::Args as ClapArgs;
 use magentos_contracts::{
-    ConnectionId, CreateTaskRequest, RepositoryId, TaskExternalLinkRequest, validate_create_task,
+    AgentId, ConnectionId, CreateTaskRequest, RepositoryId, TaskExternalLinkRequest,
+    validate_create_task,
 };
 use url::Url;
 use uuid::Uuid;
@@ -39,6 +40,9 @@ pub(crate) struct Args {
     /// Human-facing ticket URL; requires `--external-id`.
     #[arg(long, requires = "external_id")]
     external_url: Option<Url>,
+    /// The only agent that may take the task; it is told at once.
+    #[arg(long)]
+    assigned_agent_id: Option<Uuid>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -47,6 +51,8 @@ pub(crate) struct Args {
 /// Calls the selected API version's task creation endpoint.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
     let request = CreateTaskRequest {
+        kind: None,
+        assigned_agent_id: args.assigned_agent_id.map(AgentId),
         repository_id: RepositoryId(args.repository_id),
         title: args.title,
         base_sha: args.base_sha,

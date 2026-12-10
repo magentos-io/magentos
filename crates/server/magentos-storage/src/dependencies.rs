@@ -177,7 +177,8 @@ impl Store {
         ids.dedup();
         let tasks = sqlx::query_as::<_, TaskRow>(&format!(
             "SELECT id, repository_id, title, base_sha, status, version, created_at,
-                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority
+                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority,
+                    assigned_agent_id, kind
              FROM tasks WHERE id = ANY($1) ORDER BY created_at, id",
         ))
         .bind(&ids)

@@ -703,3 +703,38 @@ async fn a_placement_policy_is_read_and_set() {
     assert_eq!(set.version, 1);
     assert_eq!(set.policy, policy);
 }
+
+#[tokio::test]
+async fn opening_an_issue_posts_it_under_a_key() {
+    let server = MockServer::start().await;
+    let connection = magentos_contracts::ConnectionId(Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/connections/{}/issues", connection.0)))
+        .and(header("idempotency-key", "issue-1"))
+        .and(body_json(json!({
+            "target": "acme/app", "title": "Faster login", "description": "4 s now",
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "external_id": "acme/app#12", "title": "Faster login", "description": "4 s now",
+            "state": "open", "url": "https://github.com/acme/app/issues/12",
+            "labels": [], "assignees": [], "updated_at": null, "version": null,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let issue = client(&server.uri())
+        .create_issue(
+            connection,
+            &magentos_contracts::CreateTrackerIssueRequest {
+                target: "acme/app".to_owned(),
+                title: "Faster login".to_owned(),
+                description: "4 s now".to_owned(),
+            },
+            "issue-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(issue.external_id, "acme/app#12");
+}

@@ -51,6 +51,8 @@ fn create(
     priority: Option<i32>,
 ) -> CreateTaskRequest {
     CreateTaskRequest {
+        kind: None,
+        assigned_agent_id: None,
         repository_id,
         title: "Fix the login".to_owned(),
         base_sha: "a".repeat(40),

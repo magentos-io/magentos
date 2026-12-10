@@ -49,7 +49,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/connections/{connection_id}/issues",
-            get(connections::list_issues::handler),
+            get(connections::list_issues::handler).post(connections::create_issue::handler),
         )
         .route(
             "/connections/{connection_id}/issue",
@@ -196,6 +196,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
+        .route(
+            "/tasks/{task_id}/proposals",
+            get(tasks::proposals::list).post(tasks::proposals::propose),
+        )
+        .route(
+            "/tasks/{task_id}/proposals/{proposal_id}/accept",
+            post(tasks::proposals::accept),
+        )
         .route(
             "/tasks/{task_id}/dependencies/{depends_on_task_id}",
             put(tasks::dependencies::add).delete(tasks::dependencies::remove),

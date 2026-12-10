@@ -962,6 +962,71 @@ async fn tracker_reads_use_the_connection_and_never_expose_its_credential(pool: 
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_issue_is_opened_once_per_key_through_the_connection(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = tracker_app(pool.clone());
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/issues"))
+        .and(header("authorization", "Bearer ghp_test_token"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "number": 12,
+            "title": "Speed up the login",
+            "body": "It takes 4 seconds",
+            "state": "open",
+            "html_url": "https://github.com/acme/app/issues/12",
+            "labels": [],
+            "assignees": [],
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let connection_id =
+        seed_tracker_connection(&app, "github", json!({"base_url": server.uri()})).await;
+    let route = format!("/v1/connections/{connection_id}/issues");
+    let body = json!({
+        "target": "acme/app",
+        "title": "Speed up the login",
+        "description": "It takes 4 seconds",
+    });
+
+    let (status, issue) = post(&app, &route, Some("issue-1"), body.clone()).await;
+    let (replayed, again) = post(&app, &route, Some("issue-1"), body.clone()).await;
+    let (reused, reuse_error) = post(
+        &app,
+        &route,
+        Some("issue-1"),
+        json!({"target": "acme/app", "title": "Something else"}),
+    )
+    .await;
+    let (missing_key, _) = post(&app, &route, None, body).await;
+    let (invalid, _) = post(
+        &app,
+        &route,
+        Some("issue-2"),
+        json!({"target": "acme/app", "title": " "}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{issue}");
+    assert_eq!(issue["external_id"], "acme/app#12");
+    assert_eq!(issue["url"], "https://github.com/acme/app/issues/12");
+    assert_eq!(replayed, StatusCode::CREATED);
+    assert_eq!(again, issue);
+    assert_eq!(reused, StatusCode::CONFLICT);
+    assert_eq!(reuse_error["code"], "IDEMPOTENCY_KEY_REUSED");
+    assert_eq!(missing_key, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid, StatusCode::BAD_REQUEST);
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM events WHERE event_type = 'io.magentos.connection.issue_created.v1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(events, 1);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn provider_rate_limits_surface_as_retryable_service_errors(pool: PgPool) {
     seed_owner(&pool).await;
     let app = tracker_app(pool);

@@ -104,7 +104,8 @@ impl Store {
                          max_attempts = attempts + $3
                      WHERE id = $1
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
-                               attempts, max_attempts, description, priority",
+                               attempts, max_attempts, description, priority,
+                               assigned_agent_id, kind",
                 )
                 .bind(task_id.0)
                 .bind(TaskStatus::Ready.as_str())

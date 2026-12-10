@@ -236,6 +236,8 @@ impl Store {
              WHERE repository.project_id = $1
                AND task.status = ANY($2)
                AND task.attempts < task.max_attempts
+               -- An assigned task goes to its agent: nothing to plan.
+               AND task.assigned_agent_id IS NULL
                AND (lease.resource_id IS NULL OR lease.expires_at <= now())
                AND NOT EXISTS ({prerequisites})
              ORDER BY task.priority DESC, task.created_at, task.id

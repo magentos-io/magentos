@@ -59,6 +59,17 @@ pub enum SessionEvent {
         /// The round.
         round: u32,
     },
+    /// The model asked the people watching a question; the harness waits
+    /// for their reply.
+    Asking {
+        /// How long at most.
+        wait: Duration,
+    },
+    /// A discussion's model proposed a ticket, which waits for a person.
+    TicketProposed {
+        /// Its title.
+        title: String,
+    },
     /// A message from a person reached the harness.
     Message {
         /// What it says.
@@ -133,7 +144,9 @@ impl SessionEvent {
             Self::ContainerStarted { .. } => "container",
             Self::HarnessStarted { .. } => "harness",
             Self::HarnessExited { .. } => "exited",
+            Self::Asking { .. } => "asking",
             Self::Message { .. } => "message",
+            Self::TicketProposed { .. } => "ticket",
             Self::ChecksPassed { .. } => "checks",
             Self::CheckFailed { .. } => "check",
             Self::Pushed { .. } => "pushed",
@@ -183,6 +196,11 @@ impl fmt::Display for SessionEvent {
                 write!(formatter, "e{epoch}, lease {} s", lease.as_secs())
             }
             Self::ContainerStarted { name } => write!(formatter, "{name}"),
+            Self::Asking { wait } => write!(
+                formatter,
+                "asked a question, waits {} s at most for a reply",
+                wait.as_secs()
+            ),
             Self::Message { body } => formatter.write_str(body),
             Self::HarnessStarted { round: 0 } => write!(formatter, "started"),
             Self::HarnessStarted { round } => {
@@ -190,6 +208,7 @@ impl fmt::Display for SessionEvent {
             }
             Self::HarnessExited { code: Some(code) } => write!(formatter, "with code {code}"),
             Self::HarnessExited { code: None } => write!(formatter, "on a signal"),
+            Self::TicketProposed { title } => write!(formatter, "proposed the ticket “{title}”"),
             Self::ChecksPassed { count } => write!(formatter, "{count} passed"),
             Self::CheckFailed { name } => write!(formatter, "{name} failed"),
             Self::Pushed { branch, sha } => {

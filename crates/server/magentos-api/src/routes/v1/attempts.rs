@@ -40,7 +40,11 @@ fn limited_to(principal: Principal) -> Result<Option<UserId>, ApiError> {
     }
 }
 
-async fn may_watch(state: &AppState, principal: Principal, task: TaskId) -> Result<(), ApiError> {
+pub(crate) async fn may_watch(
+    state: &AppState,
+    principal: Principal,
+    task: TaskId,
+) -> Result<(), ApiError> {
     match limited_to(principal)? {
         Some(user) if !state.store.owns_task_project(user, task).await? => Err(
             ApiError::Forbidden("only the project's owner or an administrator watches it".into()),

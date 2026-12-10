@@ -5,7 +5,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{ChangeId, CreateTaskRequest, ValidationError, validate_git_sha, validate_required};
+use crate::{
+    ChangeId, CreateTaskRequest, TaskKind, ValidationError, validate_git_sha, validate_required,
+};
 
 /// Longest task description, in characters: the size of a GitHub issue body.
 pub const MAX_TASK_DESCRIPTION_LENGTH: usize = 65_536;
@@ -64,6 +66,18 @@ pub fn validate_create_task(request: &CreateTaskRequest) -> Result<(), Validatio
     }
     if let Some(link) = &request.external_link {
         validate_required("external_link.external_id", &link.external_id)?;
+    }
+    if request.kind == Some(TaskKind::Discussion) {
+        if request.assigned_agent_id.is_none() {
+            return Err(ValidationError::InvalidDiscussion(
+                "a discussion needs assigned_agent_id: the agent you talk with",
+            ));
+        }
+        if request.external_link.is_some() {
+            return Err(ValidationError::InvalidDiscussion(
+                "a discussion cannot mirror an issue: its accepted ticket does",
+            ));
+        }
     }
     Ok(())
 }
@@ -180,17 +194,51 @@ mod tests {
     #[test]
     fn a_creation_checks_its_description_and_priority() {
         let request = |priority| CreateTaskRequest {
+            assigned_agent_id: None,
             repository_id: crate::RepositoryId(uuid::Uuid::nil()),
             title: "Fix".into(),
             base_sha: "a".repeat(40),
             description: Some("Body".into()),
             priority: Some(priority),
             external_link: None,
+            kind: None,
         };
         assert_eq!(validate_create_task(&request(5)), Ok(()));
         assert_eq!(
             validate_create_task(&request(101)),
             Err(ValidationError::InvalidTaskPriority)
         );
+    }
+
+    #[test]
+    fn a_discussion_names_its_agent_and_mirrors_no_issue() {
+        let request = |agent: bool, link: bool| CreateTaskRequest {
+            assigned_agent_id: agent.then(|| crate::AgentId(uuid::Uuid::nil())),
+            repository_id: crate::RepositoryId(uuid::Uuid::nil()),
+            title: "Why does the clone fail?".into(),
+            base_sha: "a".repeat(40),
+            description: None,
+            priority: None,
+            external_link: link.then(|| crate::TaskExternalLinkRequest {
+                connection_id: crate::ConnectionId(uuid::Uuid::nil()),
+                external_id: "7".into(),
+                url: None,
+            }),
+            kind: Some(TaskKind::Discussion),
+        };
+        assert_eq!(validate_create_task(&request(true, false)), Ok(()));
+        assert!(matches!(
+            validate_create_task(&request(false, false)),
+            Err(ValidationError::InvalidDiscussion(_))
+        ));
+        assert!(matches!(
+            validate_create_task(&request(true, true)),
+            Err(ValidationError::InvalidDiscussion(_))
+        ));
+        let work_for_anyone = CreateTaskRequest {
+            kind: Some(TaskKind::Work),
+            ..request(false, false)
+        };
+        assert_eq!(validate_create_task(&work_for_anyone), Ok(()));
     }
 }

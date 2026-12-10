@@ -82,6 +82,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/agents/me/signals")
             | ("GET", "/tasks/{task_id}/secrets")
             | ("POST", "/tasks/{task_id}/changes")
+            | ("POST", "/tasks/{task_id}/proposals")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
             | ("GET", "/changes")
@@ -112,6 +113,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/attempts"
                 | "/attempts/stream"
                 | "/tasks/{task_id}/messages"
+                | "/tasks/{task_id}/proposals"
                 | "/tasks/{task_id}/output"
                 | "/tasks/{task_id}/output/stream"
                 | "/tasks"
@@ -297,6 +299,7 @@ mod tests {
             (Method::GET, "/v1/agents/me/signals"),
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
+            (Method::POST, "/v1/tasks/{task_id}/proposals"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
             (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),
             (Method::GET, "/v1/changes"),
@@ -308,6 +311,12 @@ mod tests {
         }
         for (method, route) in [
             (Method::POST, "/v1/tasks"),
+            (Method::POST, "/v1/connections/{connection_id}/issues"),
+            (Method::GET, "/v1/tasks/{task_id}/proposals"),
+            (
+                Method::POST,
+                "/v1/tasks/{task_id}/proposals/{proposal_id}/accept",
+            ),
             (Method::DELETE, "/v1/tasks/{task_id}"),
             (Method::PATCH, "/v1/tasks/{task_id}"),
             (Method::GET, "/v1/connections/{connection_id}"),

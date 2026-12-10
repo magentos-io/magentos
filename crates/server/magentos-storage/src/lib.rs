@@ -12,6 +12,7 @@ mod change_log;
 mod changes;
 mod command;
 mod dependencies;
+mod discussions;
 mod groups;
 mod history;
 mod integration;
@@ -26,6 +27,7 @@ mod secrets;
 mod signals;
 mod tags;
 mod tasks;
+mod tracker_issues;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
@@ -44,7 +46,7 @@ use magentos_contracts::{
     ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
     StartOAuthConnectionRequest, StartOAuthConnectionResponse, TASK_CLAIMED, TASK_LEASE_EXPIRED,
     TASK_LEASE_RENEWED, TASK_RELEASED, TagSelector, TaskClaimed, TaskCursor, TaskDetailResponse,
-    TaskExternalLinkResponse, TaskId, TaskLeaseExpired, TaskLeaseRenewed, TaskListItem,
+    TaskExternalLinkResponse, TaskId, TaskKind, TaskLeaseExpired, TaskLeaseRenewed, TaskListItem,
     TaskReleased, TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse,
     renew_before, validate_create_task, validate_update_project,
 };
@@ -183,6 +185,23 @@ impl std::fmt::Debug for ConnectionCredential {
 pub struct SecretCipher {
     root_key: [u8; 32],
     key_version: String,
+}
+
+/// Whether `agent` is an enabled agent of `project_id`, so a task of the
+/// project may be assigned to it.
+async fn agent_assignable(
+    pool: &PgPool,
+    agent: AgentId,
+    project_id: Uuid,
+) -> Result<bool, StorageError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM agents
+                       WHERE id = $1 AND project_id = $2 AND disabled_at IS NULL)",
+    )
+    .bind(agent.0)
+    .bind(project_id)
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn connection_usable_by_project(
@@ -1516,6 +1535,31 @@ impl Store {
         idempotency_key: &str,
     ) -> Result<TaskResponse, StorageError> {
         validate_create_task(&request).map_err(StorageError::InvalidRequest)?;
+        self.check_new_task(&request).await?;
+        let hash = request_hash(TASK_CREATE_SCOPE, &request)?;
+        self.run_command(
+            TASK_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let (response, event) = insert_task(transaction, request).await?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// Checks what a new task names before its transaction: the repository
+    /// exists, the tracker link's connection is usable by its project, and the
+    /// assigned agent may take its tasks.
+    pub(crate) async fn check_new_task(
+        &self,
+        request: &CreateTaskRequest,
+    ) -> Result<(), StorageError> {
         let project_id = repository_project_id(&self.pool, request.repository_id.0)
             .await?
             .ok_or(StorageError::RepositoryNotFound)?;
@@ -1524,65 +1568,12 @@ impl Store {
         {
             return Err(StorageError::ConnectionNotUsable);
         }
-        let hash = request_hash(TASK_CREATE_SCOPE, &request)?;
-        self.run_command(
-            TASK_CREATE_SCOPE,
-            idempotency_key,
-            &hash,
-            201,
-            async |transaction| {
-                let task_id = Uuid::new_v4();
-                let row = sqlx::query_as::<_, TaskRow>(
-                    "INSERT INTO tasks
-                        (id, repository_id, title, base_sha, status, description, priority)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)
-                     RETURNING id, repository_id, title, base_sha, status, version, created_at,
-                               attempts, max_attempts, description, priority",
-                )
-                .bind(task_id)
-                .bind(request.repository_id.0)
-                .bind(request.title)
-                .bind(request.base_sha)
-                .bind(TaskStatus::Ready.as_str())
-                .bind(request.description.unwrap_or_default())
-                .bind(request.priority.unwrap_or_default())
-                .fetch_one(&mut **transaction)
-                .await?;
-
-                if let Some(link) = request.external_link {
-                    sqlx::query(
-                        "INSERT INTO task_external_links
-                            (task_id, provider, connection_id, external_id, url)
-                         SELECT $1, provider, id, $3, $4 FROM connections WHERE id = $2",
-                    )
-                    .bind(task_id)
-                    .bind(link.connection_id.0)
-                    .bind(link.external_id)
-                    .bind(link.url.map(|url| url.to_string()))
-                    .execute(&mut **transaction)
-                    .await
-                    .map_err(|error| match error {
-                        sqlx::Error::Database(database) if database.is_unique_violation() => {
-                            StorageError::ExternalTicketAlreadyLinked
-                        }
-                        other => StorageError::Database(other),
-                    })?;
-                }
-
-                let response = TaskResponse::from(row);
-                let event = NewEvent::new(
-                    "task",
-                    response.id.0,
-                    "io.magentos.task.created.v1",
-                    &response,
-                )?;
-                Ok(Executed {
-                    response,
-                    events: vec![event],
-                })
-            },
-        )
-        .await
+        if let Some(agent) = request.assigned_agent_id
+            && !agent_assignable(&self.pool, agent, project_id).await?
+        {
+            return Err(StorageError::AgentNotAssignable);
+        }
+        Ok(())
     }
 
     /// Claims a task with a bounded lease and durable idempotency record.
@@ -1779,13 +1770,20 @@ impl Store {
                 .execute(&mut **transaction)
                 .await?;
 
+                // A discussion given back closes, and nobody takes it again;
+                // a ticket it proposed may still be accepted.
                 let row = sqlx::query_as::<_, TaskRow>(
-                    "UPDATE tasks SET status = $1, version = version + 1 WHERE id = $2
+                    "UPDATE tasks
+                     SET status = CASE WHEN kind = 'discussion' THEN $3 ELSE $1 END,
+                         version = version + 1
+                     WHERE id = $2
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
-                               attempts, max_attempts, description, priority",
+                               attempts, max_attempts, description, priority,
+                               assigned_agent_id, kind",
                 )
                 .bind(TaskStatus::Ready.as_str())
                 .bind(task_id.0)
+                .bind(TaskStatus::Cancelled.as_str())
                 .fetch_one(&mut **transaction)
                 .await?;
 
@@ -1828,7 +1826,7 @@ impl Store {
         let row = sqlx::query_as::<_, TaskDetailRow>(
             "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
                     task.version, task.created_at, task.attempts, task.max_attempts,
-                    task.description, task.priority,
+                    task.description, task.priority, task.assigned_agent_id, task.kind,
                     project.id AS project_id,
                     project.organization_id, project.user_id,
                     repository.git_remote_url, repository.default_ref,
@@ -1891,7 +1889,7 @@ impl Store {
         // One row more than the page tells whether another page follows.
         let mut rows = sqlx::query_as::<_, TaskListRow>(&format!(
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
-                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority,
+                    attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority, assigned_agent_id, kind,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
@@ -1915,6 +1913,7 @@ impl Store {
                    SELECT id FROM repositories WHERE project_id = $8
                ))
                AND ($9::timestamptz IS NULL OR (created_at, tasks.id) > ($9, $10::uuid))
+               AND kind = $11
              ORDER BY created_at, tasks.id
              LIMIT $5",
         ))
@@ -1928,6 +1927,7 @@ impl Store {
         .bind(filter.project_id.map(|id| id.0))
         .bind(filter.after.map(|cursor| cursor.created_at))
         .bind(filter.after.map(|cursor| cursor.id.0))
+        .bind(filter.kind.unwrap_or_default().as_str())
         .fetch_all(&self.pool)
         .await?;
         let more = rows.len() > limit as usize;
@@ -2489,6 +2489,9 @@ struct LockedTask {
     base_sha: String,
     attempts: i32,
     max_attempts: i32,
+    assigned_agent_id: Option<Uuid>,
+    /// Whether the task is a discussion, worked read-only.
+    discussion: bool,
 }
 
 /// Claims `task_id` for `agent` inside the caller's transaction, after every
@@ -2509,6 +2512,12 @@ pub(crate) async fn claim_locked(
 
     if !task.status.can_claim() {
         return Err(StorageError::TaskNotClaimable);
+    }
+    if task
+        .assigned_agent_id
+        .is_some_and(|assigned| assigned != agent.agent_id.0)
+    {
+        return Err(StorageError::TaskAssignedElsewhere);
     }
     if dependencies::waits(transaction, task_id).await? {
         return Err(StorageError::TaskWaitsOnDependencies);
@@ -2682,8 +2691,9 @@ async fn lock_task(
     task_id: TaskId,
 ) -> Result<LockedTask, StorageError> {
     let row = sqlx::query(
-        "SELECT repository_id, status, base_sha, attempts, max_attempts FROM tasks
-         WHERE id = $1 FOR UPDATE",
+        "SELECT repository_id, status, base_sha, attempts, max_attempts, assigned_agent_id,
+                kind = 'discussion' AS discussion
+         FROM tasks WHERE id = $1 FOR UPDATE",
     )
     .bind(task_id.0)
     .fetch_optional(&mut **transaction)
@@ -2698,6 +2708,8 @@ async fn lock_task(
         base_sha: row.get("base_sha"),
         attempts: row.get("attempts"),
         max_attempts: row.get("max_attempts"),
+        assigned_agent_id: row.get("assigned_agent_id"),
+        discussion: row.get("discussion"),
     })
 }
 
@@ -2913,6 +2925,24 @@ pub enum StorageError {
     /// The task is in a terminal or otherwise non-claimable lifecycle state.
     #[error("task cannot be claimed in its current state")]
     TaskNotClaimable,
+    /// The task is assigned to another agent, the only one that may claim it.
+    #[error("task is assigned to another agent")]
+    TaskAssignedElsewhere,
+    /// The agent named for a task is not an enabled agent of its project.
+    #[error("the assigned agent must be an enabled agent of the task's project")]
+    AgentNotAssignable,
+    /// The task is not a discussion, the only kind that takes ticket proposals.
+    #[error("task is not a discussion")]
+    NotADiscussion,
+    /// A discussion changes nothing, so it takes no proposed change.
+    #[error("a discussion proposes tickets, not changes")]
+    DiscussionTakesNoChange,
+    /// The ticket proposal does not exist for that discussion.
+    #[error("ticket proposal not found")]
+    ProposalNotFound,
+    /// The ticket proposal was already accepted, superseded, or dismissed.
+    #[error("the ticket proposal is no longer pending")]
+    ProposalNotPending,
     /// The task is not in a state that accepts a proposed change.
     #[error("task cannot receive a change in its current state")]
     TaskNotProposable,
@@ -2934,6 +2964,10 @@ pub enum StorageError {
     /// The caller's lease expired before it could be renewed.
     #[error("task lease has expired")]
     LeaseExpired,
+    /// The lease was given back or closed: the agent released the task, or
+    /// the discussion ended.
+    #[error("the agent has ended this session: it released the task or the discussion closed")]
+    LeaseEnded,
     /// The task used every attempt allowed by its retry budget.
     #[error("task retry budget is exhausted")]
     RetryBudgetExhausted,
@@ -3143,6 +3177,64 @@ impl TryFrom<RepositoryRow> for RepositoryResponse {
     }
 }
 
+/// Inserts a ready task and its tracker link, checked beforehand by
+/// [`Store::check_new_task`]; returns it with its `created` event.
+pub(crate) async fn insert_task(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request: CreateTaskRequest,
+) -> Result<(TaskResponse, NewEvent), StorageError> {
+    let task_id = Uuid::new_v4();
+    let row = sqlx::query_as::<_, TaskRow>(
+        "INSERT INTO tasks
+            (id, repository_id, title, base_sha, status, description, priority,
+             assigned_agent_id, kind)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, repository_id, title, base_sha, status, version, created_at,
+                   attempts, max_attempts, description, priority,
+                   assigned_agent_id, kind",
+    )
+    .bind(task_id)
+    .bind(request.repository_id.0)
+    .bind(request.title)
+    .bind(request.base_sha)
+    .bind(TaskStatus::Ready.as_str())
+    .bind(request.description.unwrap_or_default())
+    .bind(request.priority.unwrap_or_default())
+    .bind(request.assigned_agent_id.map(|agent| agent.0))
+    .bind(request.kind.unwrap_or_default().as_str())
+    .fetch_one(&mut **transaction)
+    .await?;
+
+    if let Some(link) = request.external_link {
+        sqlx::query(
+            "INSERT INTO task_external_links
+                (task_id, provider, connection_id, external_id, url)
+             SELECT $1, provider, id, $3, $4 FROM connections WHERE id = $2",
+        )
+        .bind(task_id)
+        .bind(link.connection_id.0)
+        .bind(link.external_id)
+        .bind(link.url.map(|url| url.to_string()))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::Database(database) if database.is_unique_violation() => {
+                StorageError::ExternalTicketAlreadyLinked
+            }
+            other => StorageError::Database(other),
+        })?;
+    }
+
+    let response = TaskResponse::from(row);
+    let event = NewEvent::new(
+        "task",
+        response.id.0,
+        "io.magentos.task.created.v1",
+        &response,
+    )?;
+    Ok((response, event))
+}
+
 #[derive(FromRow)]
 struct TaskRow {
     id: Uuid,
@@ -3156,6 +3248,8 @@ struct TaskRow {
     max_attempts: i32,
     description: String,
     priority: i32,
+    assigned_agent_id: Option<Uuid>,
+    kind: String,
 }
 
 /// Filters for [`Store::list_tasks`]; the caller's project scope is separate.
@@ -3169,6 +3263,8 @@ pub struct TaskListFilter {
     pub status: Option<TaskStatus>,
     /// Restrict to tasks carrying a tag.
     pub tag: Option<TagSelector>,
+    /// Restrict to one kind; work tasks when absent.
+    pub kind: Option<TaskKind>,
     /// Start after this place in the listing.
     pub after: Option<TaskCursor>,
     /// Maximum number of tasks; defaults to 50 and is capped at 200.
@@ -3249,6 +3345,8 @@ impl From<TaskRow> for TaskResponse {
             created_at: row.created_at,
             attempts: count(row.attempts),
             max_attempts: count(row.max_attempts),
+            assigned_agent_id: row.assigned_agent_id.map(AgentId),
+            kind: TaskKind::parse(&row.kind).unwrap_or_default(),
         }
     }
 }
@@ -3271,6 +3369,8 @@ struct TaskDetailRow {
     max_attempts: i32,
     description: String,
     priority: i32,
+    assigned_agent_id: Option<Uuid>,
+    kind: String,
     project_id: Uuid,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
@@ -3336,6 +3436,8 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
                 created_at: row.created_at,
                 attempts: count(row.attempts),
                 max_attempts: count(row.max_attempts),
+                assigned_agent_id: row.assigned_agent_id.map(AgentId),
+                kind: TaskKind::parse(&row.kind).unwrap_or_default(),
             },
             project_id: ProjectId(row.project_id),
             owner,
@@ -3505,6 +3607,8 @@ mod tests {
             max_attempts: 3,
             description: String::new(),
             priority: 0,
+            assigned_agent_id: None,
+            kind: "work".to_owned(),
         });
 
         assert_eq!(task.mrn.as_str(), format!("mrn:io.magentos:task:{id}"));

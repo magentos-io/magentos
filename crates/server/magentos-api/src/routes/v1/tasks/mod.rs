@@ -6,6 +6,7 @@ pub(crate) mod dependencies;
 pub(crate) mod get;
 pub(crate) mod list;
 pub(crate) mod next;
+pub(crate) mod proposals;
 pub(crate) mod release;
 pub(crate) mod renew;
 pub(crate) mod reports;

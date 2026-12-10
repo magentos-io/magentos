@@ -79,6 +79,8 @@ pub async fn task(store: &Store, project_id: ProjectId, key: &str) -> TaskId {
     store
         .create_task(
             CreateTaskRequest {
+                kind: None,
+                assigned_agent_id: None,
                 repository_id,
                 title: format!("task {key}"),
                 base_sha: BASE_SHA.to_owned(),
@@ -128,6 +130,8 @@ pub async fn seeded(store: &Store) -> Seeded {
     let task = store
         .create_task(
             CreateTaskRequest {
+                kind: None,
+                assigned_agent_id: None,
                 repository_id: repository,
                 title: "seed task".to_owned(),
                 base_sha: BASE_SHA.to_owned(),

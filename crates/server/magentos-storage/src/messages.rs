@@ -66,7 +66,19 @@ impl Store {
                 let lease = current_lease(transaction, task_id).await?;
                 let lease = verify_lease_epoch(lease, request.lease_epoch)?;
                 if lease.expires_at <= database_now(transaction).await? {
-                    return Err(StorageError::LeaseExpired);
+                    // A lease that was given back or closed is not one that
+                    // lapsed: say so, as the person's next step differs.
+                    let ending: Option<String> = sqlx::query_scalar(
+                        "SELECT ending FROM leases WHERE resource_type = $1 AND resource_id = $2",
+                    )
+                    .bind(crate::TASK_LEASE_RESOURCE_TYPE)
+                    .bind(task_id.0)
+                    .fetch_one(&mut **transaction)
+                    .await?;
+                    return Err(match ending.as_deref() {
+                        None | Some("expired") => StorageError::LeaseExpired,
+                        Some(_) => StorageError::LeaseEnded,
+                    });
                 }
                 let row: MessageRow = sqlx::query_as(
                     "INSERT INTO attempt_messages (id, task_id, lease_epoch, author_id, body)

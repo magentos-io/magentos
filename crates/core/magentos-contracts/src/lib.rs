@@ -17,6 +17,7 @@ mod change_log;
 mod changes;
 mod code;
 mod dependencies;
+mod discussions;
 mod events;
 mod groups;
 mod oauth;
@@ -44,6 +45,7 @@ pub use change_log::*;
 pub use changes::*;
 pub use code::*;
 pub use dependencies::*;
+pub use discussions::*;
 pub use events::*;
 pub use groups::*;
 pub use oauth::*;
@@ -60,10 +62,11 @@ pub use tags::*;
 pub use task_events::*;
 pub use tasks::*;
 pub use tracker::{
-    DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery, ListTrackerIssuesQuery,
-    MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_REFERENCE_LENGTH,
-    MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue, TrackerContainer, TrackerContainerKind,
-    TrackerIssue, TrackerPage, TrackerPageRequest, TrackerState, validate_new_tracker_issue,
+    CreateTrackerIssueRequest, DEFAULT_TRACKER_PAGE_SIZE, GetTrackerIssueQuery,
+    ListTrackerIssuesQuery, MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_DESCRIPTION_LENGTH,
+    MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_REFERENCE_LENGTH, MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue,
+    TrackerContainer, TrackerContainerKind, TrackerIssue, TrackerPage, TrackerPageRequest,
+    TrackerState, validate_create_tracker_issue, validate_new_tracker_issue,
     validate_tracker_external_id, validate_tracker_page, validate_tracker_target,
 };
 
@@ -89,6 +92,7 @@ id_type!(UserId);
 id_type!(ConnectionId);
 id_type!(GroupId);
 id_type!(ChangeId);
+id_type!(ProposalId);
 
 /// Public resource kinds supported by destructive and context operations.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -769,13 +773,22 @@ pub struct CreateTaskRequest {
     /// Optional ticket in an external tracker that this task mirrors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_link: Option<TaskExternalLinkRequest>,
+    /// The agent that takes the task, when a person asks one agent for it:
+    /// only that agent may claim it, and it is told at once. An enabled agent
+    /// of the repository's project. Anyone may take it when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent_id: Option<AgentId>,
+    /// What the task asks of its agent. A discussion needs `assigned_agent_id`
+    /// and no `external_link`. `work` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TaskKind>,
 }
 
 /// Request-side link between a task and a ticket in an external tracker.
 ///
 /// The connection must be usable by the repository's project, under the same
 /// direct-ownership rule that governs repository connections.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct TaskExternalLinkRequest {
     /// Connection used to reach the tracker.
@@ -837,6 +850,15 @@ pub struct TaskResponse {
     /// Claims allowed before the task fails for good.
     #[serde(default = "default_max_attempts")]
     pub max_attempts: u32,
+    /// The only agent that may claim the task, when one was named; absent
+    /// when any agent may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub assigned_agent_id: Option<AgentId>,
+    /// What the task asks of its agent: `discussion` tasks are worked
+    /// read-only and end in a proposed ticket, not a change.
+    #[serde(default)]
+    pub kind: TaskKind,
 }
 
 /// Attempts a task allows unless created with another limit; also what an
@@ -1034,6 +1056,9 @@ pub struct ListTasksQuery {
     pub status: Option<String>,
     /// Restrict to tasks carrying a `key` or `key=value` tag.
     pub tag: Option<String>,
+    /// Restrict to one kind. Absent, work tasks only: discussions stay off
+    /// boards and lists unless asked for.
+    pub kind: Option<TaskKind>,
     /// Continue after the previous page: its `next_after`.
     pub after: Option<String>,
     /// Maximum number of tasks to return; the server applies a default and a cap.
@@ -1201,6 +1226,12 @@ pub enum ValidationError {
     /// A name was too long or held control characters.
     #[error("a name must be at most 200 printable characters")]
     InvalidName,
+    /// A ticket spec held too many entries.
+    #[error("{0}")]
+    InvalidTicketSpec(&'static str),
+    /// A discussion was created without what it needs.
+    #[error("{0}")]
+    InvalidDiscussion(&'static str),
     /// A task priority was outside the allowed range.
     #[error("priority must be between -100 and 100")]
     InvalidTaskPriority,

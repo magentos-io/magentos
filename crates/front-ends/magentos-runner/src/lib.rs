@@ -15,6 +15,7 @@ pub mod agents;
 pub mod cache;
 pub mod checks;
 pub mod config;
+pub mod discussion;
 pub mod events;
 pub mod executor;
 pub mod git;

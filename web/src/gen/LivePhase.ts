@@ -3,4 +3,4 @@
 /**
  * What an attempt is busy with.
  */
-export type LivePhase = "preparing" | "harness" | "checks" | "publishing" | "finished";
+export type LivePhase = "preparing" | "harness" | "waiting" | "checks" | "publishing" | "finished";

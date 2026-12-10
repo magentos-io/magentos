@@ -33,6 +33,8 @@ async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i
     store
         .create_task(
             CreateTaskRequest {
+                kind: None,
+                assigned_agent_id: None,
                 repository_id,
                 title: format!("task {key}"),
                 base_sha: "a".repeat(40),
@@ -927,4 +929,153 @@ async fn a_host_only_pulls_the_repositories_it_offers_to_take(pool: PgPool) {
 
     assert_eq!(next(&store, runner, "1").await, Some(app_task));
     assert_eq!(next(&store, runner, "2").await, None);
+}
+
+async fn assigned(
+    store: &Store,
+    repository_id: RepositoryId,
+    key: &str,
+    agent: AgentPrincipal,
+) -> Result<TaskId, StorageError> {
+    store
+        .create_task(
+            CreateTaskRequest {
+                kind: None,
+                repository_id,
+                title: format!("task {key}"),
+                base_sha: "a".repeat(40),
+                description: Some("Asked from the console".to_owned()),
+                priority: None,
+                external_link: None,
+                assigned_agent_id: Some(agent.agent_id),
+            },
+            &format!("task-{key}"),
+        )
+        .await
+        .map(|task| task.id)
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_assigned_task_goes_to_its_agent_first_and_to_no_other(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let (first, second) = (
+        agent(&store, project, "first").await,
+        agent(&store, project, "second").await,
+    );
+    let urgent = task(&store, repository, "urgent", 50).await;
+    let asked = assigned(&store, repository, "asked", second).await.unwrap();
+
+    let detail = store.get_task(asked, None).await.unwrap();
+    assert_eq!(detail.task.assigned_agent_id, Some(second.agent_id));
+    let error = store
+        .claim_task(asked, first, ClaimTaskRequest::default(), "claim-first")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::TaskAssignedElsewhere),
+        "{error:?}"
+    );
+
+    // Before a more urgent task for its agent; never for another.
+    assert_eq!(next(&store, second, "1").await, Some(asked));
+    assert_eq!(next(&store, first, "2").await, Some(urgent));
+    assert_eq!(next(&store, first, "3").await, None);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_assigned_task_waits_for_its_agent_after_a_release(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let (first, second) = (
+        agent(&store, project, "first").await,
+        agent(&store, project, "second").await,
+    );
+    let asked = assigned(&store, repository, "asked", second).await.unwrap();
+    let lease = store
+        .claim_task(asked, second, ClaimTaskRequest::default(), "claim")
+        .await
+        .unwrap();
+    store
+        .release_task(
+            asked,
+            second,
+            ReleaseTaskRequest {
+                lease_epoch: lease.lease_epoch,
+            },
+            "release",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(next(&store, first, "1").await, None);
+    assert_eq!(next(&store, second, "2").await, Some(asked));
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_task_is_assigned_only_to_an_enabled_agent_of_its_project(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let (other_project, _) = self::project(&store, "other").await;
+    let foreign = agent(&store, other_project, "foreign").await;
+    let disabled = agent(&store, project, "disabled").await;
+    store
+        .disable_agent(disabled.agent_id, None, "disable")
+        .await
+        .unwrap();
+
+    for (key, agent) in [("foreign", foreign), ("disabled", disabled)] {
+        let error = assigned(&store, repository, key, agent).await.unwrap_err();
+        assert!(
+            matches!(error, StorageError::AgentNotAssignable),
+            "{error:?}"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM tasks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_assignment_is_replayed_and_wakes_only_its_agent(pool: PgPool) {
+    let store = store(&pool).await;
+    let (project, repository) = project(&store, "acme").await;
+    let (first, second) = (
+        agent(&store, project, "first").await,
+        agent(&store, project, "second").await,
+    );
+    let before_first = store.agent_signals(first).await.unwrap().ready_revision;
+    let before_second = store.agent_signals(second).await.unwrap().ready_revision;
+
+    let asked = assigned(&store, repository, "asked", second).await.unwrap();
+    let replayed = assigned(&store, repository, "asked", second).await.unwrap();
+    assert_eq!(asked, replayed);
+    let error = assigned(&store, repository, "asked", first)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::IdempotencyKeyReused),
+        "{error:?}"
+    );
+
+    assert_eq!(
+        store.agent_signals(first).await.unwrap().ready_revision,
+        before_first
+    );
+    assert_ne!(
+        store.agent_signals(second).await.unwrap().ready_revision,
+        before_second
+    );
+    let changed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM change_log
+         WHERE table_name = 'tasks' AND change_kind = 'insert'
+           AND after_state->>'assigned_agent_id' = $1",
+    )
+    .bind(second.agent_id.0.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(changed, 1);
 }

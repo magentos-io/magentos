@@ -19,6 +19,22 @@ export const TASK_CREATE: OperationSpec = {
   intervention: false,
 };
 
+export const ISSUE_CREATE: OperationSpec = {
+  id: "io.magentos.issue.create",
+  title: "Open issue",
+  capability: "io.magentos.task.create",
+  danger: "safe",
+  intervention: false,
+};
+
+export const TASK_ACCEPT_TICKET: OperationSpec = {
+  id: "io.magentos.task.accept_ticket",
+  title: "Create ticket",
+  capability: "io.magentos.task.create",
+  danger: "safe",
+  intervention: false,
+};
+
 export const TASK_UPDATE: OperationSpec = {
   id: "io.magentos.task.update",
   title: "Edit task",
@@ -227,4 +243,4 @@ export const ACCOUNT_DISABLE: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE];

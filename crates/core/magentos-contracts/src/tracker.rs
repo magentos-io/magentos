@@ -11,6 +11,8 @@ pub const DEFAULT_TRACKER_PAGE_SIZE: u32 = 30;
 pub const MAX_TRACKER_PAGE_SIZE: u32 = 100;
 /// Longest accepted issue title, the strictest limit among supported trackers.
 pub const MAX_TRACKER_TITLE_LENGTH: usize = 255;
+/// Longest accepted issue body, GitHub's limit.
+pub const MAX_TRACKER_DESCRIPTION_LENGTH: usize = 65_536;
 /// Longest accepted opaque pagination cursor.
 pub const MAX_TRACKER_CURSOR_LENGTH: usize = 256;
 
@@ -178,6 +180,39 @@ pub struct NewTrackerIssue {
     pub description: String,
 }
 
+/// `POST /v1/connections/{connection_id}/issues`: an issue to open in a
+/// tracker, for a task that mirrors it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CreateTrackerIssueRequest {
+    /// Where to open it, as discovery names it: `owner/repo` on GitHub.
+    pub target: String,
+    /// Issue title or summary.
+    pub title: String,
+    /// Plain-text issue body; empty when absent.
+    #[serde(default)]
+    pub description: String,
+}
+
+impl CreateTrackerIssueRequest {
+    /// The issue's content, without where it goes.
+    pub fn issue(&self) -> NewTrackerIssue {
+        NewTrackerIssue {
+            title: self.title.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
+/// Verifies an issue to open in a tracker: its target and its content.
+pub fn validate_create_tracker_issue(
+    request: &CreateTrackerIssueRequest,
+) -> Result<(), ValidationError> {
+    validate_tracker_target(&request.target)?;
+    validate_new_tracker_issue(&request.issue())
+}
+
 /// Verifies pagination controls before they reach a tracker.
 pub fn validate_tracker_page(request: &TrackerPageRequest) -> Result<(), ValidationError> {
     validate_list_limit(request.limit)?;
@@ -203,6 +238,12 @@ pub fn validate_new_tracker_issue(issue: &NewTrackerIssue) -> Result<(), Validat
             max: MAX_TRACKER_TITLE_LENGTH,
         });
     }
+    if issue.description.chars().count() > MAX_TRACKER_DESCRIPTION_LENGTH {
+        return Err(ValidationError::TooLong {
+            field: "description",
+            max: MAX_TRACKER_DESCRIPTION_LENGTH,
+        });
+    }
 
     Ok(())
 }
@@ -210,8 +251,9 @@ pub fn validate_new_tracker_issue(issue: &NewTrackerIssue) -> Result<(), Validat
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_TITLE_LENGTH,
-        NewTrackerIssue, TrackerPageRequest, TrackerState, validate_new_tracker_issue,
+        CreateTrackerIssueRequest, MAX_TRACKER_CURSOR_LENGTH, MAX_TRACKER_DESCRIPTION_LENGTH,
+        MAX_TRACKER_PAGE_SIZE, MAX_TRACKER_TITLE_LENGTH, NewTrackerIssue, TrackerPageRequest,
+        TrackerState, validate_create_tracker_issue, validate_new_tracker_issue,
         validate_tracker_page,
     };
     use crate::ValidationError;
@@ -323,6 +365,46 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TrackerState::InProgress).unwrap(),
             "\"in_progress\""
+        );
+    }
+
+    #[test]
+    fn an_issue_to_open_needs_a_target_a_title_and_a_bounded_body() {
+        let request = |target: &str, title: &str, description: String| CreateTrackerIssueRequest {
+            target: target.to_owned(),
+            title: title.to_owned(),
+            description,
+        };
+        assert_eq!(
+            validate_create_tracker_issue(&request("acme/app", "Fix it", String::new())),
+            Ok(())
+        );
+        assert_eq!(
+            validate_create_tracker_issue(&request(" ", "Fix it", String::new())),
+            Err(ValidationError::Required("target"))
+        );
+        assert_eq!(
+            validate_create_tracker_issue(&request("acme/app", "", String::new())),
+            Err(ValidationError::Required("title"))
+        );
+        assert_eq!(
+            validate_create_tracker_issue(&request(
+                "acme/app",
+                "Fix it",
+                "x".repeat(MAX_TRACKER_DESCRIPTION_LENGTH)
+            )),
+            Ok(())
+        );
+        assert_eq!(
+            validate_create_tracker_issue(&request(
+                "acme/app",
+                "Fix it",
+                "x".repeat(MAX_TRACKER_DESCRIPTION_LENGTH + 1)
+            )),
+            Err(ValidationError::TooLong {
+                field: "description",
+                max: MAX_TRACKER_DESCRIPTION_LENGTH,
+            })
         );
     }
 }

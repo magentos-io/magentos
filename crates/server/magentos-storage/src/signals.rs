@@ -33,6 +33,7 @@ impl Store {
                  SELECT task.id::text || ':' || task.version AS entry FROM tasks task
                  JOIN repositories repository ON repository.id = task.repository_id
                  WHERE repository.project_id = $1 AND task.status = 'ready'
+                   AND (task.assigned_agent_id IS NULL OR task.assigned_agent_id = $2)
                  UNION ALL
                  SELECT 'reserved:' || task_id::text FROM task_reservations
                  WHERE agent_id = $2 AND expires_at > now()

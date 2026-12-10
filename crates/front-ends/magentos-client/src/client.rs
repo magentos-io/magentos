@@ -11,31 +11,31 @@ use magentos_contracts::{
     ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
     CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, DeadLetterResponse,
-    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
-    EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest,
+    DeadLetterResponse, DefineMetricRequest, DefinedMetric, DeleteResourceResponse,
+    DeleteSecretResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate,
+    EstimateName, EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
     MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
     NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
     PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
-    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, RegisterRunnerHostRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
-    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
-    ResourceTreeResponse, ReviewChangeRequest, RunnerHostAvailability, RunnerHostId,
-    RunnerHostList, RunnerHostResponse, SecretName, SecretResponse, SecretScope,
-    SendMessageRequest, SetSecretRequest, SetTagRequest, SimulatePlacementRequest,
-    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
-    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
-    TaskSecretsResponse, TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest,
-    UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateTaskRequest, UserId,
+    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ProposeTicketRequest,
+    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
+    ReportAttemptRequest, ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest,
+    ReportEventsResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
+    RequeueTaskRequest, ResourceKind, ResourceTreeResponse, ReviewChangeRequest,
+    RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
+    SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
+    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
+    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
+    TaskResponse, TaskSecretsResponse, TicketProposal, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -458,6 +458,18 @@ impl ApiClient {
             .await
     }
 
+    /// `POST /v1/tasks/{task_id}/proposals`: the ticket a discussion's agent
+    /// proposes.
+    pub async fn propose_ticket(
+        &self,
+        task_id: TaskId,
+        request: &ProposeTicketRequest,
+        key: &str,
+    ) -> Result<TicketProposal, ApiError> {
+        self.mutate(&format!("tasks/{}/proposals", task_id.0), request, key)
+            .await
+    }
+
     /// `GET /v1/changes/{change_id}`.
     pub async fn get_change(&self, change_id: ChangeId) -> Result<ChangeResponse, ApiError> {
         self.send(
@@ -647,6 +659,22 @@ impl ApiClient {
             self.http
                 .get(self.route(&format!("connections/{}/issues", connection_id.0)))
                 .query(query),
+        )
+        .await
+    }
+
+    /// `POST /v1/connections/{connection_id}/issues`: opens an issue in the
+    /// tracker, once per key. Administrators and the operator.
+    pub async fn create_issue(
+        &self,
+        connection_id: ConnectionId,
+        request: &CreateTrackerIssueRequest,
+        key: &str,
+    ) -> Result<TrackerIssue, ApiError> {
+        self.mutate(
+            &format!("connections/{}/issues", connection_id.0),
+            request,
+            key,
         )
         .await
     }

@@ -36,6 +36,7 @@ describe("lease state", () => {
       version: 2,
       attempts: 1,
       max_attempts: 3,
+      kind: "work",
       created_at: "2026-11-11T12:00:00Z",
       lease: lapsed,
     };

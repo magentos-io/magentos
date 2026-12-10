@@ -102,9 +102,9 @@ const PAGE: i64 = 100;
 /// repositories `request` asks for and the agent's runner host offers to take,
 /// skipping the rows another transaction holds and the tasks in `refused`.
 ///
-/// The tasks the planner reserved for `agent` come first. Then SQL reads the
-/// other candidates in order, without the tasks reserved for other agents,
-/// with every rule but the requirements,
+/// The tasks assigned to `agent` come first, then those the planner reserved
+/// for it. Then SQL reads the other candidates in order, without the tasks
+/// assigned or reserved to other agents, with every rule but the requirements,
 /// and [`requirements_met`] decides those, against what the agent and its
 /// runner host offer. Picks on one host take turns, so two agents never both
 /// count the same free capacity.
@@ -120,7 +120,43 @@ async fn pick(
         .iter()
         .map(|status| status.as_str())
         .collect();
-    // The tasks the planner reserved for this agent come first, best first.
+    // A person asked this agent for these: they come first, oldest first
+    // within a priority. The claim checks leases and prerequisites again.
+    let assigned = sqlx::query_as::<_, Candidate>(&format!(
+        "SELECT task.id, task.priority, task.created_at,
+                ARRAY(SELECT tag.key FROM resource_tags tag
+                      WHERE tag.task_id = task.id AND ({requirement})
+                      ORDER BY tag.key) AS keys,
+                ARRAY(SELECT tag.value FROM resource_tags tag
+                      WHERE tag.task_id = task.id AND ({requirement})
+                      ORDER BY tag.key) AS values
+         FROM tasks task
+         JOIN repositories repository ON repository.id = task.repository_id
+         WHERE task.assigned_agent_id = $1
+           AND task.status = ANY($2)
+           AND task.attempts < task.max_attempts
+           AND task.id <> ALL($3)
+           AND ($4::uuid IS NULL OR task.repository_id = $4)
+           AND (NOT $5 OR ({PROXIED_REPOSITORY}))
+           AND (cardinality($6::uuid[]) = 0 OR task.repository_id = ANY($6))
+         ORDER BY task.priority DESC, task.created_at, task.id
+         LIMIT {PAGE}",
+        requirement = REQUIREMENT_TAG,
+    ))
+    .bind(agent.agent_id.0)
+    .bind(&claimable)
+    .bind(refused)
+    .bind(repository_id.map(|id| id.0))
+    .bind(request.proxied_repositories_only)
+    .bind(&offered)
+    .fetch_all(&mut **transaction)
+    .await?;
+    for candidate in &assigned {
+        if let Some(task) = lock_if_eligible(transaction, candidate, &offer).await? {
+            return Ok(Some(task));
+        }
+    }
+    // The tasks the planner reserved for this agent come next, best first.
     let reserved = sqlx::query_as::<_, Candidate>(&format!(
         "SELECT task.id, task.priority, task.created_at,
                 ARRAY(SELECT tag.key FROM resource_tags tag
@@ -133,6 +169,7 @@ async fn pick(
          JOIN tasks task ON task.id = reservation.task_id
          JOIN repositories repository ON repository.id = task.repository_id
          WHERE reservation.agent_id = $1 AND reservation.expires_at > now()
+           AND (task.assigned_agent_id IS NULL OR task.assigned_agent_id = $1)
            AND task.status = ANY($2)
            AND task.attempts < task.max_attempts
            AND task.id <> ALL($3)
@@ -171,6 +208,7 @@ async fn pick(
                AND task.status = ANY($2)
                AND task.attempts < task.max_attempts
                AND task.id <> ALL($3)
+               AND (task.assigned_agent_id IS NULL OR task.assigned_agent_id = $10)
                AND ($5::uuid IS NULL OR task.repository_id = $5)
                AND (NOT $11 OR ({PROXIED_REPOSITORY}))
                AND (cardinality($12::uuid[]) = 0 OR task.repository_id = ANY($12))

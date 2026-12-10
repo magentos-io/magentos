@@ -191,6 +191,11 @@ impl Live {
                     state.round = *round;
                     state.tally.next_round();
                 }
+                SessionEvent::Asking { .. } => state.phase = LivePhase::Waiting,
+                // The reply reached the model, which works again.
+                SessionEvent::Message { .. } if state.phase == LivePhase::Waiting => {
+                    state.phase = LivePhase::Harness;
+                }
                 SessionEvent::HarnessExited { .. } => state.phase = LivePhase::Checks,
                 SessionEvent::ChecksPassed { .. } => state.phase = LivePhase::Publishing,
                 _ => {}

@@ -29,6 +29,8 @@ pub fn task(title: &str, status: &str, lease_ends_in: Option<i64>) -> TaskListIt
     let task_id = Uuid::new_v4();
     TaskListItem {
         task: TaskResponse {
+            assigned_agent_id: None,
+            kind: magentos_contracts::TaskKind::Work,
             id: TaskId(task_id),
             mrn: Mrn::new("task", task_id),
             repository_id: RepositoryId(Uuid::new_v4()),

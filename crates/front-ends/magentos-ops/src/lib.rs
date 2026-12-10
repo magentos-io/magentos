@@ -178,6 +178,23 @@ pub const CREATE_TASK: Spec = Spec {
     danger: Danger::Confirm,
     intervention: false,
 };
+/// Opens an issue in a tracker, for a task that mirrors it.
+pub const OPEN_ISSUE: Spec = Spec {
+    id: "io.magentos.issue.create",
+    title: "Open issue",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Creates the work task a discussion's agent proposed, which closes the
+/// discussion.
+pub const ACCEPT_TICKET: Spec = Spec {
+    id: "io.magentos.task.accept_ticket",
+    title: "Create ticket",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Safe,
+    intervention: false,
+};
 /// Changes a task's title, description, or priority.
 pub const EDIT_TASK: Spec = Spec {
     id: "io.magentos.task.update",
@@ -288,8 +305,10 @@ pub const DISABLE_ACCOUNT: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 27] = [
+pub const CATALOG: [&Spec; 29] = [
     &CREATE_TASK,
+    &OPEN_ISSUE,
+    &ACCEPT_TICKET,
     &EDIT_TASK,
     &ADD_DEPENDENCY,
     &REMOVE_DEPENDENCY,
@@ -907,6 +926,7 @@ impl Operation {
                 issue,
             } => {
                 let request = CreateTaskRequest {
+                    kind: None,
                     repository_id: *repository_id,
                     title: title.clone(),
                     base_sha: base_sha.clone(),
@@ -917,6 +937,7 @@ impl Operation {
                         external_id: issue.external_id.clone(),
                         url: issue.url.clone(),
                     }),
+                    assigned_agent_id: None,
                 };
                 json(api.create_task(&request, key).await)
             }

@@ -17,6 +17,7 @@ export type Phase =
   | "idle"
   | "preparing"
   | "harness"
+  | "waiting"
   | "checks"
   | "publishing"
   | "finished"
@@ -28,6 +29,7 @@ export const PHASES: readonly Phase[] = [
   "idle",
   "preparing",
   "harness",
+  "waiting",
   "checks",
   "publishing",
   "finished",
@@ -40,6 +42,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   idle: "Waiting for a task",
   preparing: "Preparing its workspace",
   harness: "Coding",
+  waiting: "Waiting for your reply",
   checks: "Running checks",
   publishing: "Publishing",
   finished: "Delivered!",
@@ -49,7 +52,16 @@ export const PHASE_LABEL: Record<Phase, string> = {
 };
 
 /** The phases where the agent holds a lease and works on it. */
-export const WORKING: readonly Phase[] = ["preparing", "harness", "checks", "publishing"];
+export const WORKING: readonly Phase[] = [
+  "preparing",
+  "harness",
+  "waiting",
+  "checks",
+  "publishing",
+];
+
+/** The phases where the agent needs a person: it lost its lease, or it asked something. */
+export const needsYou = (phase: Phase) => phase === "stuck" || phase === "waiting";
 
 export const isWorking = (phase: Phase) => WORKING.includes(phase);
 
@@ -87,10 +99,11 @@ export const STEPS = ["Prepare", "Code", "Check", "Publish"] as const;
  * step its last report named, else at Code. */
 export function stepIndex(phase: Phase, attempt: AttemptActivity | undefined): number {
   const at = (live: AttemptActivity["phase"]) =>
-    ({ preparing: 0, harness: 1, checks: 2, publishing: 3, finished: 4 })[live];
+    ({ preparing: 0, harness: 1, waiting: 1, checks: 2, publishing: 3, finished: 4 })[live];
   switch (phase) {
     case "preparing":
     case "harness":
+    case "waiting":
     case "checks":
     case "publishing":
     case "finished":
@@ -116,6 +129,8 @@ export function chipColors(phase: Phase, tint: string, soft: string): [string, s
       return ["#e1f3f0", "#0a5e56", "#0e8a7e"];
     case "stuck":
       return ["#fdecec", "#b4232a", "#d93036"];
+    case "waiting":
+      return ["#fdeef4", "#9c1a52", "#d1246e"];
     case "idle":
     case "draining":
     case "disabled":

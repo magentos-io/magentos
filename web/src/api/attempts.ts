@@ -14,6 +14,7 @@ import type { AttemptActivityList } from "@/gen/AttemptActivityList";
 import type { AttemptMessageList } from "@/gen/AttemptMessageList";
 import type { AttemptOutputPage } from "@/gen/AttemptOutputPage";
 import type { OutputLine } from "@/gen/OutputLine";
+import type { TicketProposalList } from "@/gen/TicketProposalList";
 import { api, buildHeaders, decodeError } from "./client";
 import { keys } from "./queries";
 import { getToken } from "./session";
@@ -118,6 +119,17 @@ export function useAttemptMessages(task: string) {
       api.get<AttemptMessageList>(`/v1/tasks/${task}/messages`, undefined, signal),
     // The change log, which invalidates this, is the operator's alone.
     refetchInterval: 5000,
+  });
+}
+
+/** The tickets a discussion's agent proposed, oldest first. */
+export function useTicketProposals(task: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.ticketProposals(task),
+    queryFn: ({ signal }) =>
+      api.get<TicketProposalList>(`/v1/tasks/${task}/proposals`, undefined, signal),
+    enabled,
+    refetchInterval: 4000,
   });
 }
 

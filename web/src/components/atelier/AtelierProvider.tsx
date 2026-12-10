@@ -11,6 +11,7 @@ import { softOf, tintOf } from "@/components/agent/AgentCharacter";
 import { type Activity, activityOf } from "@/domain/agents";
 import {
   isWorking,
+  needsYou,
   type Phase,
   type Progress,
   phaseLabel,
@@ -109,7 +110,7 @@ export function AtelierProvider({ children }: { children: ReactNode }) {
     });
     // Who needs a hand first, then who works, then the rest.
     const rank = (view: AgentView) =>
-      view.phase === "stuck" ? 0 : isWorking(view.phase) ? 1 : view.phase === "finished" ? 2 : 3;
+      needsYou(view.phase) ? 0 : isWorking(view.phase) ? 1 : view.phase === "finished" ? 2 : 3;
     views.sort((a, b) => rank(a) - rank(b) || a.agent.name.localeCompare(b.agent.name));
     return {
       views,

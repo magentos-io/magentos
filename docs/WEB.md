@@ -320,3 +320,18 @@ Agents with no attempt are listed asleep. Each agent has a character whose
 pose follows its phase (`web/src/components/agent/AgentCharacter.tsx`), the
 same on the Atelier, the board, Reviews, and Capacity. No new endpoint: it is `GET /v1/attempts/stream`,
 `GET /v1/tasks/{id}/output/stream`, and `GET`/`POST /v1/tasks/{id}/messages`.
+
+A harness that prints Claude Code's `stream-json` reads as a chat: what the
+model says are its replies, and its tool calls are folded between them as
+steps (`features/chat/thread.ts`). Plain output is folded the same way, line
+by line. When the model asks a question and its runner waits for the answer
+(see [Questions](RUNNER.md#questions)), the agent shows **Waiting for your
+reply**, counts in the sidebar's badge, and the box asks for your answer.
+
+An agent with no task gets a box that asks it for one, for whoever may create
+tasks (`io.magentos.task.create`): what you write becomes a task assigned to
+that agent (`assigned_agent_id`), on its repository's head, so only it takes
+it, at once. **Also open an issue** first opens one in the repository's
+tracker (`POST /v1/connections/{id}/issues`) and links the task to it. Both
+calls go under keys of one intent, so **Try again** after a failure never
+opens a second issue (`domain/ask.ts`, `features/chat/AskBox.tsx`).

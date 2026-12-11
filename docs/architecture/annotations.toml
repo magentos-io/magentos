@@ -1,0 +1,110 @@
+# What each part of Magentos is for: the prose `cargo xtask docs` cannot derive.
+#
+# The explorer draws the structure from the code (Cargo manifests, Compose,
+# the event literals, the routes) and reads this file for the explanation.
+# A part with no note, or a note for a part that is gone, shows as a warning in
+# the explorer; it does not fail a build. Keep a note to a sentence or two, and
+# link the document that explains the part in full.
+#
+# A layer is named by its folder under crates/ ("tooling" is the repository's
+# own tasks). A crate is named by its package.
+
+[layers.core]
+summary = "Pure and free of I/O: the shared identifiers, requests and responses, and the state machines. Every other crate may use it."
+
+[layers.server]
+summary = "The control plane. It owns its PostgreSQL database; nothing outside this layer touches it."
+
+[layers.identity]
+summary = "The identity service, with its own database and root key, and the token checks every service shares."
+doc = "docs/IDENTITY.md"
+
+[layers.analytics]
+summary = "The analytics service, with its own database. It learns everything from events; nothing depends on it."
+doc = "docs/ANALYTICS.md"
+
+[layers.front-ends]
+summary = "The REST API's clients. They never touch a database and hold no rule: every rule stays in the API."
+
+[layers.tooling]
+summary = "The repository's own tasks: the pre-commit check, the architecture test, and this explorer."
+doc = "docs/AGENT_HARNESS.md"
+
+# core
+
+[crates.magentos-contracts]
+summary = "Versioned shared identifiers, requests, responses, and validation. The one place a wire shape is defined."
+doc = "docs/API.md"
+
+[crates.magentos-domain]
+summary = "State machines and domain invariants: what a task, a lease, and a placement may do next."
+
+# server
+
+[crates.magentos-api]
+summary = "The Axum REST API. It holds no credential: it accepts access tokens, has the identity service exchange any other bearer, and forwards /identity/* and /analytics/* to those services."
+doc = "docs/API.md"
+
+[crates.magentos-storage]
+summary = "PostgreSQL transactions and persistence: the control plane's database, its migrations, and the outbox."
+
+[crates.magentos-providers]
+summary = "Adapters for external providers behind registries: trackers, Git hosts, and the secret store. They normalize results to the contracts and never run inside a database transaction."
+doc = "docs/CONNECTIONS.md"
+
+[crates.magentos-worker]
+summary = "The outbox worker: publishes events to NATS and runs integration handlers outside any transaction, as its own process or inside the API."
+
+# identity
+
+[crates.magentos-identity]
+summary = "The identity service. It alone holds credentials and signs access tokens, with rotating Ed25519 keys it publishes as a JWKS."
+doc = "docs/IDENTITY.md"
+
+[crates.magentos-auth-token]
+summary = "Access tokens: their claims, signing (identity only), and the verifier every other service uses against the cached JWKS, with no call to the identity service per request."
+doc = "docs/IDENTITY.md"
+
+# analytics
+
+[crates.magentos-analytics]
+summary = "The analytics service: metrics and estimates built from events, in its own database. It never reads another service's database."
+doc = "docs/ANALYTICS.md"
+
+[crates.magentos-analytics-client]
+summary = "How other services call analytics: typed queries over HTTP, answers kept for a while, and None whenever the service is away, refuses, or lags."
+doc = "docs/ANALYTICS.md"
+
+# front ends
+
+[crates.magentos-client]
+summary = "The Rust client for the REST API, shared by the CLI, the MCP adapter, and the runner: connection settings, typed calls, the error envelope, idempotency keys, and the change log stream."
+doc = "docs/API.md"
+
+[crates.magentos-ops]
+summary = "The catalog of user-facing operations (release, delete, tags): capability, how dangerous each is, idempotency keys, and the typed call, shared by the CLI and the console."
+
+[crates.magentos-cli]
+summary = "The terminal client. With features it also carries the operator console (tui) and the agent runner (runner)."
+
+[crates.magentos-tui]
+summary = "The operator console behind the CLI's tui feature: state and update with no I/O, the ratatui screens, and the runtime."
+doc = "docs/TUI.md"
+
+[crates.magentos-runner]
+summary = "The agent runner behind `magentos run`: claims a task, clones through the Git proxy, runs its harness in a worktree without a Magentos token, keeps the lease, runs the checks, then pushes and proposes or releases."
+doc = "docs/RUNNER.md"
+
+[crates.magentos-mcp]
+summary = "The MCP adapter (stdio and Streamable HTTP) that lets coding agents claim, renew, and propose tasks, with the agent's own token."
+doc = "docs/MCP.md"
+
+[crates.magentos-shell]
+summary = "The web shell's server: a bash terminal with the CLI for each console WebSocket, under the caller's token, only for callers allowed to use it."
+doc = "docs/SHELL.md"
+
+# tooling
+
+[crates.xtask]
+summary = "`cargo xtask check` before a commit, the architecture test that holds the layering, and `cargo xtask docs`, which serves this explorer."
+doc = "docs/AGENT_HARNESS.md"

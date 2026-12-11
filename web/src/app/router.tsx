@@ -21,6 +21,7 @@ import { Empty } from "@/components/ui/empty";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
+import { validateInsightsSearch } from "@/features/insights/search-params";
 import { ACTOR_FILTERS, type ActorFilter } from "@/features/log/search-params";
 import { TASK_TABS, type TaskTab } from "@/features/tasks/search-params";
 import { WorkspaceProvider } from "@/workspace/context";
@@ -119,6 +120,7 @@ const capacityRoute = createRoute({
 const insightsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/insights",
+  validateSearch: validateInsightsSearch,
   component: lazyRouteComponent(() => import("@/features/insights/InsightsPage"), "InsightsPage"),
 });
 

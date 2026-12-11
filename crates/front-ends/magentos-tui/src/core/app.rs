@@ -504,6 +504,7 @@ impl App {
         let watch = match self.screen() {
             Screen::Attempt(view) => Some(Watch::Attempt(view.task)),
             Screen::Home(home) if home.view == View::Runners => Some(Watch::Fleet),
+            Screen::Home(home) if home.view == View::Analytics => Some(Watch::Analytics),
             _ => None,
         };
         if watch == self.watched {

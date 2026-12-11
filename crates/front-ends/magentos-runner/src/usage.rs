@@ -4,6 +4,12 @@
 //! line that totals the tokens, per model under `modelUsage` or overall under
 //! `usage` (then for the model its `system` line announced). Other harnesses
 //! say nothing the runner can read, so their usage is not reported.
+//!
+//! While the run goes on, each `assistant` line carries its message's usage:
+//! [`progress`] adds them up, so usage is reported as it grows, and the
+//! [`Meter`] reports only what each reading adds, the final `result` included.
+
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
@@ -75,6 +81,115 @@ pub fn parse(log: &str) -> Vec<ModelUsage> {
         vec![usage]
     } else {
         Vec::new()
+    }
+}
+
+/// The usage `log`'s assistant messages report so far, per model: what a
+/// run used before its `result` totals it. A message logged more than once
+/// counts once, at its largest.
+pub fn progress(log: &str) -> Vec<ModelUsage> {
+    let mut messages: BTreeMap<String, ModelUsage> = BTreeMap::new();
+    let mut unnamed = Vec::new();
+    for line in log.lines() {
+        if !line.contains("\"assistant\"") {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if value["type"] != "assistant" {
+            continue;
+        }
+        let message = &value["message"];
+        let (Some(model), Some(usage)) = (message["model"].as_str(), message.get("usage")) else {
+            continue;
+        };
+        let count = |key: &str| usage[key].as_u64().unwrap_or_default();
+        let read = ModelUsage {
+            model: model.to_owned(),
+            input_tokens: count("input_tokens"),
+            output_tokens: count("output_tokens"),
+            cache_read_tokens: count("cache_read_input_tokens"),
+            cache_write_tokens: count("cache_creation_input_tokens"),
+        };
+        match message["id"].as_str() {
+            Some(id) => {
+                let kept = messages.entry(id.to_owned()).or_insert_with(|| ModelUsage {
+                    model: read.model.clone(),
+                    ..ModelUsage::default()
+                });
+                kept.input_tokens = kept.input_tokens.max(read.input_tokens);
+                kept.output_tokens = kept.output_tokens.max(read.output_tokens);
+                kept.cache_read_tokens = kept.cache_read_tokens.max(read.cache_read_tokens);
+                kept.cache_write_tokens = kept.cache_write_tokens.max(read.cache_write_tokens);
+            }
+            None => unnamed.push(read),
+        }
+    }
+    let mut totals: BTreeMap<String, ModelUsage> = BTreeMap::new();
+    for usage in messages.into_values().chain(unnamed) {
+        let total = totals
+            .entry(usage.model.clone())
+            .or_insert_with(|| ModelUsage {
+                model: usage.model.clone(),
+                ..ModelUsage::default()
+            });
+        total.input_tokens = total.input_tokens.saturating_add(usage.input_tokens);
+        total.output_tokens = total.output_tokens.saturating_add(usage.output_tokens);
+        total.cache_read_tokens = total
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        total.cache_write_tokens = total
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+    }
+    totals
+        .into_values()
+        .filter(|usage| usage.total() > 0)
+        .collect()
+}
+
+/// What a round reported so far, per model, so that each report carries
+/// only what is new: usage reports add up.
+#[derive(Debug, Default)]
+pub struct Meter {
+    reported: BTreeMap<String, ModelUsage>,
+}
+
+impl Meter {
+    /// What `totals`, the round's usage so far, adds to what was reported,
+    /// per model; it counts as reported from now on. A total below what was
+    /// reported takes nothing back.
+    pub fn delta(&mut self, totals: Vec<ModelUsage>) -> Vec<ModelUsage> {
+        let mut added = Vec::new();
+        for total in totals {
+            let reported = self
+                .reported
+                .entry(total.model.clone())
+                .or_insert_with(|| ModelUsage {
+                    model: total.model.clone(),
+                    ..ModelUsage::default()
+                });
+            let more = ModelUsage {
+                model: total.model.clone(),
+                input_tokens: total.input_tokens.saturating_sub(reported.input_tokens),
+                output_tokens: total.output_tokens.saturating_sub(reported.output_tokens),
+                cache_read_tokens: total
+                    .cache_read_tokens
+                    .saturating_sub(reported.cache_read_tokens),
+                cache_write_tokens: total
+                    .cache_write_tokens
+                    .saturating_sub(reported.cache_write_tokens),
+            };
+            reported.input_tokens = reported.input_tokens.max(total.input_tokens);
+            reported.output_tokens = reported.output_tokens.max(total.output_tokens);
+            reported.cache_read_tokens = reported.cache_read_tokens.max(total.cache_read_tokens);
+            reported.cache_write_tokens = reported.cache_write_tokens.max(total.cache_write_tokens);
+            if more.total() > 0 {
+                added.push(more);
+            }
+        }
+        added
     }
 }
 
@@ -187,6 +302,54 @@ not json: a line the harness printed
                     cache_write_tokens: 40,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn progress_counts_each_message_once_at_its_largest() {
+        let log = r#"{"type":"system","model":"claude-opus-5-5"}
+{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":1,"cache_read_input_tokens":100}}}
+{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":40,"cache_read_input_tokens":100}}}
+{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":7}}}
+{"type":"assistant","message":{"id":"m3","model":"claude-haiku-5-5","usage":{"input_tokens":2,"output_tokens":3}}}
+{"type":"assistant","message":{"id":"m4","usage":{"input_tokens":9}}}"#;
+        assert_eq!(
+            progress(log),
+            [
+                ModelUsage {
+                    model: "claude-haiku-5-5".to_owned(),
+                    input_tokens: 2,
+                    output_tokens: 3,
+                    ..ModelUsage::default()
+                },
+                ModelUsage {
+                    model: "claude-opus-5-5".to_owned(),
+                    input_tokens: 15,
+                    output_tokens: 47,
+                    cache_read_tokens: 100,
+                    cache_write_tokens: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_meter_reports_only_what_is_new_and_takes_nothing_back() {
+        let usage = |input, output| ModelUsage {
+            model: "claude-opus-5-5".to_owned(),
+            input_tokens: input,
+            output_tokens: output,
+            ..ModelUsage::default()
+        };
+        let mut meter = Meter::default();
+        assert_eq!(meter.delta(vec![usage(100, 10)]), [usage(100, 10)]);
+        assert!(meter.delta(vec![usage(100, 10)]).is_empty(), "nothing new");
+        // The result totals the round: only the rest is reported.
+        assert_eq!(meter.delta(vec![usage(120, 30)]), [usage(20, 20)]);
+        assert_eq!(
+            meter.delta(vec![usage(110, 50)]),
+            [usage(0, 20)],
+            "a smaller input total takes nothing back"
         );
     }
 

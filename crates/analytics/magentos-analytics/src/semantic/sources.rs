@@ -22,7 +22,20 @@ pub struct Source {
     pub rollup: Option<&'static str>,
 }
 
+/// The dimension no rollup keeps: one value per task would make a row per
+/// task and hour, and a question about one task reads its few facts as they are.
+pub const UNROLLED: &str = "task";
+
 impl Source {
+    /// The columns its rollup is keyed by: every dimension but [`UNROLLED`].
+    pub fn rolled_columns(&self) -> Vec<&'static str> {
+        self.dimensions
+            .iter()
+            .filter(|(name, _)| *name != UNROLLED)
+            .map(|(_, column)| *column)
+            .collect()
+    }
+
     /// The column of dimension `name`.
     pub fn dimension(&self, name: &str) -> Option<&'static str> {
         self.dimensions
@@ -54,6 +67,7 @@ pub const SOURCES: [Source; 8] = [
             COMMON[3],
             COMMON[4],
             ("outcome", "outcome"),
+            ("task", "task_id"),
             ("trust", "trust"),
         ],
         measures: &["duration_seconds", "time_to_claim_seconds"],
@@ -70,6 +84,7 @@ pub const SOURCES: [Source; 8] = [
             COMMON[3],
             COMMON[4],
             ("status", "status"),
+            ("task", "task_id"),
             ("trust", "trust"),
         ],
         measures: &["integration_seconds", "lead_seconds"],
@@ -97,6 +112,7 @@ pub const SOURCES: [Source; 8] = [
             COMMON[4],
             ("phase", "phase"),
             ("outcome", "outcome"),
+            ("task", "task_id"),
             ("trust", "trust"),
         ],
         measures: &["duration_seconds"],
@@ -114,6 +130,7 @@ pub const SOURCES: [Source; 8] = [
             COMMON[4],
             ("check", "name"),
             ("outcome", "outcome"),
+            ("task", "task_id"),
             ("trust", "trust"),
         ],
         measures: &["duration_seconds"],
@@ -130,6 +147,7 @@ pub const SOURCES: [Source; 8] = [
             COMMON[2],
             COMMON[3],
             COMMON[4],
+            ("task", "task_id"),
             ("trust", "trust"),
         ],
         measures: &[

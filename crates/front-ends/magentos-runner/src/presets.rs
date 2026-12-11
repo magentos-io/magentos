@@ -15,6 +15,9 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
     let harness = match name {
         // `--strict-mcp-config` with no `--mcp-config` drops the project's MCP
         // servers, the `magentos` one included: the runner holds the lease.
+        // `--disallowedTools PowerShell` keeps the model on Bash, the only shell
+        // `allow_args` covers: on Windows it would otherwise run `git commit`
+        // through PowerShell and be refused.
         "claude-code" | "claude" => HarnessConfig {
             command: strings(&[
                 "claude",
@@ -27,6 +30,8 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
                 "--permission-mode",
                 "acceptEdits",
                 "--strict-mcp-config",
+                "--disallowedTools",
+                "PowerShell",
             ]),
             model_args: strings(&["--model", "{model}"]),
             allow_args: strings(&["--allowedTools", "Bash({command}:*)"]),

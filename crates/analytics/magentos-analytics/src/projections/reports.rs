@@ -1,10 +1,11 @@
 //! What runners report: `fact_phase`, `fact_check_run`, and `fact_usage`,
-//! one row per report, keyed by the agent that sent it and the id it gave.
+//! one row per report, keyed by the agent that sent it and the id it gave;
+//! and `fact_phase_started`, the phase each attempt last started.
 
 use async_trait::async_trait;
 use magentos_contracts::{
-    ATTEMPT_CHECK_REPORTED, ATTEMPT_PHASE_REPORTED, ATTEMPT_USAGE_REPORTED, CheckReported,
-    EventEnvelope, PhaseReported, UsageReported,
+    ATTEMPT_CHECK_REPORTED, ATTEMPT_PHASE_REPORTED, ATTEMPT_PHASE_STARTED, ATTEMPT_USAGE_REPORTED,
+    CheckReported, EventEnvelope, PhaseReported, PhaseStarted, UsageReported,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -26,13 +27,17 @@ impl Projection for Reports {
     }
 
     fn version(&self) -> i32 {
-        1
+        // 2: records the phase each attempt started.
+        2
     }
 
     fn reads(&self, event_type: &str) -> bool {
         matches!(
             event_type,
-            ATTEMPT_PHASE_REPORTED | ATTEMPT_CHECK_REPORTED | ATTEMPT_USAGE_REPORTED
+            ATTEMPT_PHASE_REPORTED
+                | ATTEMPT_PHASE_STARTED
+                | ATTEMPT_CHECK_REPORTED
+                | ATTEMPT_USAGE_REPORTED
         )
     }
 
@@ -70,6 +75,27 @@ impl Projection for Reports {
                 .bind(phase.started_at)
                 .bind(phase.ended_at)
                 .bind(phase.succeeded)
+                .execute(&mut **transaction)
+                .await?;
+            }
+            ATTEMPT_PHASE_STARTED => {
+                let started: PhaseStarted = payload(event)?;
+                let name = serde_json::to_value(started.phase)?;
+                // Starts arrive in any order: the latest counts.
+                sqlx::query(
+                    "INSERT INTO fact_phase_started
+                         (task_id, lease_epoch, agent_id, phase, started_at)
+                     VALUES ($1, $2, $3, $4, $5)
+                     ON CONFLICT (task_id, lease_epoch) DO UPDATE
+                     SET agent_id = EXCLUDED.agent_id, phase = EXCLUDED.phase,
+                         started_at = EXCLUDED.started_at
+                     WHERE fact_phase_started.started_at < EXCLUDED.started_at",
+                )
+                .bind(started.task_id.0)
+                .bind(started.lease_epoch)
+                .bind(agent)
+                .bind(name.as_str())
+                .bind(started.started_at)
                 .execute(&mut **transaction)
                 .await?;
             }
@@ -121,7 +147,7 @@ impl Projection for Reports {
     }
 
     async fn reset(&self, transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query("TRUNCATE fact_phase, fact_check_run, fact_usage")
+        sqlx::query("TRUNCATE fact_phase, fact_check_run, fact_usage, fact_phase_started")
             .execute(&mut **transaction)
             .await
             .map(|_| ())

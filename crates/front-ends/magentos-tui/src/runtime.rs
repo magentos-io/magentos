@@ -15,7 +15,7 @@ use magentos_client::{
 };
 use magentos_contracts::{
     AttemptActivityList, AttemptOutputQuery, ChangeLogStreamQuery, CompleteOAuthConnectionRequest,
-    ConnectionOwner, ConnectionProvider, ConnectionResponse, OAuthClient,
+    ConnectionOwner, ConnectionProvider, ConnectionResponse, LiveSnapshot, OAuthClient,
     PollDeviceAuthorizationRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
 };
 use ratatui::DefaultTerminal;
@@ -299,6 +299,7 @@ async fn read_stream(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watc
     let mut stream = match watch {
         Watch::Fleet => api.attempt_activity_stream(),
         Watch::Attempt(task) => api.attempt_output_stream(task, AttemptOutputQuery::default()),
+        Watch::Analytics => api.analytics_live_stream(),
     };
     loop {
         let (event, last) = match stream.next().await {
@@ -307,6 +308,8 @@ async fn read_stream(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watc
                     Watch::Fleet => serde_json::from_str::<AttemptActivityList>(&data.data)
                         .map(|list| LiveEvent::Fleet(list.attempts)),
                     Watch::Attempt(_) => serde_json::from_str(&data.data).map(LiveEvent::Output),
+                    Watch::Analytics => serde_json::from_str::<LiveSnapshot>(&data.data)
+                        .map(|snapshot| LiveEvent::Analytics(Box::new(snapshot))),
                 };
                 let event = event.unwrap_or_else(|error| LiveEvent::Failed(error.to_string()));
                 (event, false)
@@ -324,6 +327,10 @@ async fn read_stream(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watc
 /// The drains and messages, which no stream carries. A failed read is tried
 /// again next time.
 async fn poll_beside(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watch) {
+    // The live snapshot carries all it shows.
+    if watch == Watch::Analytics {
+        return;
+    }
     let mut every = tokio::time::interval(LIVE_POLL);
     loop {
         every.tick().await;
@@ -336,6 +343,7 @@ async fn poll_beside(api: &ApiClient, sender: &UnboundedSender<Msg>, watch: Watc
                 .attempt_messages(task)
                 .await
                 .map(|list| LiveEvent::Messages(list.messages)),
+            Watch::Analytics => return,
         };
         if let Ok(event) = event
             && sender.send(Msg::Live(event)).is_err()

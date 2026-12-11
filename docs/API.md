@@ -313,7 +313,9 @@ the access token's issuer (`MAGENTOS_IDENTITY_ISSUER`, by default
 
 It forwards `/analytics/*` the same way to the analytics service
 (`MAGENTOS_ANALYTICS_URL`, see [ANALYTICS.md](ANALYTICS.md)), which checks
-tokens itself. Without that variable, those routes answer `404
+tokens itself. Answers pass as they arrive, so the stream of
+`GET /analytics/v1/live` reaches clients event by event (see
+[ANALYTICS.md](ANALYTICS.md#live)). Without that variable, those routes answer `404
 ANALYTICS_DISABLED`; while the service is away, `503 ANALYTICS_UNAVAILABLE`,
 which is retryable. Every other route works without it.
 

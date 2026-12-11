@@ -115,11 +115,7 @@ async fn refresh_batch(pool: &PgPool, source: &Source) -> Result<usize, sqlx::Er
         .execute(&mut *transaction)
         .await?;
 
-    let dimensions: Vec<&str> = source
-        .dimensions
-        .iter()
-        .map(|(_, column)| *column)
-        .collect();
+    let dimensions = source.rolled_columns();
     let mut columns = vec!["time_column", "bucket"];
     columns.extend(&dimensions);
     columns.push("facts");

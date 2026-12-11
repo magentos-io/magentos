@@ -194,6 +194,62 @@ mod tests {
         }
         // The tab bar is cut at 80 columns, before its last views.
         assert!(screen(&app, 160, 40).contains("A Analytics"));
+        assert!(
+            screen(&app, 160, 40).contains("waiting for the live stream"),
+            "before the first snapshot"
+        );
+    }
+
+    #[test]
+    fn the_analytics_view_follows_the_live_stream() {
+        use crate::core::live::{LiveEvent, Watch};
+
+        let mut app = app();
+        let effects = app.update(Msg::Action(Action::Show(View::Analytics)));
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                crate::core::app::Effect::Watch(Some(Watch::Analytics))
+            )),
+            "the view streams the live snapshot"
+        );
+        let task = uuid::Uuid::from_u128(0xabcdef12 << 96);
+        let snapshot = json!({
+            "at": app.now, "running_total": 3, "waiting_total": 4,
+            "running": [{
+                "task_id": task, "lease_epoch": 1, "project_id": null, "repository_id": null,
+                "agent_id": null, "harness": null, "model": null, "attempt": 1,
+                "claimed_at": app.now - chrono::TimeDelta::seconds(252),
+                "last_renewed_at": null, "silent": true, "phase": "harness",
+                "phase_started_at": null, "input_tokens": 1000, "output_tokens": 200,
+                "cost_usd": 0.031,
+            }],
+            "queues": [], "slots": {"hosts": 1, "busy": 1, "idle": 2, "stale": 0},
+            "recent": [{"minute": app.now, "claimed": 1, "ended": 2, "integrated": 1,
+                        "cost_usd": 0.5}],
+            "alerts": [], "freshness": {"as_of": null, "lag_seconds": null},
+        });
+        app.update(Msg::Live(LiveEvent::Analytics(Box::new(
+            serde_json::from_value(snapshot).unwrap(),
+        ))));
+
+        let shown = screen(&app, 160, 40);
+        assert!(
+            shown.contains("running 3  waiting 4  slots 1/3 busy"),
+            "{shown}"
+        );
+        assert!(shown.contains("1 claimed, 2 ended, $0.50"), "{shown}");
+        assert!(shown.contains("abcdef12 harness   4m12s"), "{shown}");
+        assert!(shown.contains("1200 tok    $0.03  silent"), "{shown}");
+
+        let effects = app.update(Msg::Action(Action::Show(View::Runners)));
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                crate::core::app::Effect::Watch(Some(Watch::Fleet))
+            )),
+            "another view, another stream"
+        );
     }
 
     #[test]

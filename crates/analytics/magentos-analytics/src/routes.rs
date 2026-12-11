@@ -1,13 +1,16 @@
 //! The HTTP API, under [`PATH_PREFIX`], which the control plane's API
 //! forwards to this service unchanged.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{
+        IntoResponse,
+        sse::{KeepAlive, Sse},
+    },
     routing::{delete, get, post},
 };
 use magentos_auth_token::Authenticator;
@@ -24,7 +27,9 @@ use crate::{
     defined,
     engine::{PostgresEngine, QueryEngine},
     error::AnalyticsError,
-    estimates, freshness, ingest, otlp,
+    estimates, freshness, ingest,
+    live::LiveFeed,
+    otlp,
     pipeline::Pipeline,
     pricing, projections,
     semantic::{Catalog, compile},
@@ -32,6 +37,9 @@ use crate::{
 
 /// Every route starts with it.
 pub const PATH_PREFIX: &str = "/analytics";
+
+/// How often a quiet live stream sends a comment, so proxies keep it open.
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// What the handlers share.
 #[derive(Clone)]
@@ -48,6 +56,8 @@ pub struct AppState {
     pub pipeline: Pipeline,
     /// Planned cost a metric defined through the API may reach.
     pub definition_budget: f64,
+    /// Wakes the live streams.
+    pub live: LiveFeed,
 }
 
 impl AppState {
@@ -57,6 +67,8 @@ impl AppState {
             engine: Arc::new(PostgresEngine::new(pool.clone())),
             pipeline: Pipeline::new(pool.clone(), projections()),
             definition_budget: defined::DEFAULT_BUDGET,
+            // Streams end only with their lifetime until `with_live`.
+            live: LiveFeed::new(pool.clone(), tokio::sync::watch::channel(false).1),
             pool,
             authenticator,
             catalog: Arc::new(Catalog::built_in()),
@@ -66,6 +78,12 @@ impl AppState {
     /// Metrics defined through the API may plan to cost `budget` at most.
     pub fn with_definition_budget(mut self, budget: f64) -> Self {
         self.definition_budget = budget;
+        self
+    }
+
+    /// Live streams are woken by `live`, and end when its shutdown comes.
+    pub fn with_live(mut self, live: LiveFeed) -> Self {
+        self.live = live;
         self
     }
 
@@ -93,6 +111,7 @@ pub fn router(state: AppState) -> Router {
             get(metrics).post(define_metric),
         )
         .route(&format!("{PATH_PREFIX}/v1/query"), post(query))
+        .route(&format!("{PATH_PREFIX}/v1/live"), get(live))
         .route(&format!("{PATH_PREFIX}/v1/events"), post(report))
         .route(
             &format!("{PATH_PREFIX}/v1/estimates/{{name}}"),
@@ -293,6 +312,16 @@ async fn define_price(
     }
     let price = pricing::define(&state.pool, &caller.claims.sub, price).await?;
     Ok((StatusCode::CREATED, Json(price)))
+}
+
+/// What is going on now, within the caller's projects, as server-sent
+/// events: a snapshot when the stream opens, then one whenever it changes.
+async fn live(State(state): State<AppState>, caller: Caller) -> impl IntoResponse {
+    let events = state.live.stream(caller.scope);
+    (
+        [("x-accel-buffering", "no")],
+        Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE_INTERVAL)),
+    )
 }
 
 /// Metrics by dimensions over time, limited to the caller's projects.

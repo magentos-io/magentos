@@ -54,8 +54,7 @@ use crate::{
     secrets::Redactor,
     secrets::TaskSecrets,
     signals::{LeaseWatch, Signals},
-    telemetry::Reporter,
-    usage,
+    telemetry::{Metering, Reporter},
 };
 
 /// Directory of the sessions' records and logs, in the state directory.
@@ -539,7 +538,7 @@ impl Session {
         };
 
         let mut unprepared = None;
-        let preparing = Utc::now();
+        let preparing = task.started(AttemptPhase::Prepare);
         let prepared = keeper.guard(self.prepare(&task), Watch::busy()).await;
         task.phase(
             AttemptPhase::Prepare,
@@ -665,7 +664,7 @@ impl Session {
         )
         .await
         .map_err(|error| failed("cannot write the session record", &error))?;
-        let fetching = Utc::now();
+        let fetching = task.started(AttemptPhase::Clone);
         let fetched = async {
             let head = repo.sync(&credential).await?;
             repo.fetch_commit(&task.base_sha, &credential).await?;
@@ -749,18 +748,6 @@ impl Session {
                     overridden.join(", ")
                 ),
             });
-        }
-    }
-
-    /// Reports the model tokens the harness logged since `from`, the length
-    /// of its log before this round.
-    async fn report_usage(&self, task: &Task, from: u64) {
-        let Ok(log) = tokio::fs::read(task.run_dir.join("harness.log")).await else {
-            return;
-        };
-        let start = usize::try_from(from).unwrap_or(usize::MAX).min(log.len());
-        for model in usage::parse(&String::from_utf8_lossy(&log[start..])) {
-            task.reporter.usage(task.id, task.epoch, model);
         }
     }
 
@@ -877,10 +864,17 @@ impl Session {
             };
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
-            let started_at = Utc::now();
+            let started_at = task.started(AttemptPhase::Harness);
             let log_start = tokio::fs::metadata(task.run_dir.join("harness.log"))
                 .await
                 .map_or(0, |metadata| metadata.len());
+            let metering = Metering::start(
+                &task.reporter,
+                task.id,
+                task.epoch,
+                task.run_dir.join("harness.log"),
+                log_start,
+            );
             let mut process = match Process::spawn(&spec).await {
                 Ok(process) => process,
                 Err(error) => {
@@ -917,7 +911,7 @@ impl Session {
             }
             let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
             task.phase(AttemptPhase::Harness, started_at, succeeded);
-            self.report_usage(task, log_start).await;
+            metering.finish().await;
             let status = match waited {
                 Err(interrupt) => return Finish::from(interrupt),
                 Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
@@ -973,7 +967,7 @@ impl Session {
                 .guard(
                     async {
                         let _permit = gate.acquire().await;
-                        checks_started = Some(Utc::now());
+                        checks_started = Some(task.started(AttemptPhase::Checks));
                         let live = live.as_ref();
                         run_checks(checks, &worktree.path, &log, secrets, container, live).await
                     },
@@ -1125,10 +1119,17 @@ impl Session {
             };
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
-            let started_at = Utc::now();
+            let started_at = task.started(AttemptPhase::Harness);
             let log_start = tokio::fs::metadata(task.run_dir.join("harness.log"))
                 .await
                 .map_or(0, |metadata| metadata.len());
+            let metering = Metering::start(
+                &task.reporter,
+                task.id,
+                task.epoch,
+                task.run_dir.join("harness.log"),
+                log_start,
+            );
             let mut process = match Process::spawn(&spec).await {
                 Ok(process) => process,
                 Err(error) => {
@@ -1173,7 +1174,7 @@ impl Session {
             }
             let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
             task.phase(AttemptPhase::Harness, started_at, succeeded);
-            self.report_usage(task, log_start).await;
+            metering.finish().await;
             let status = match waited {
                 Err(interrupt) => return Finish::from(interrupt),
                 Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
@@ -1323,7 +1324,7 @@ impl Session {
         );
         keeper.listening = false;
         let credential = self.git_credential(task.detail.repository.id);
-        let pushing_at = Utc::now();
+        let pushing_at = task.started(AttemptPhase::Push);
         let pushing = keeper
             .guard(
                 async {
@@ -1475,7 +1476,7 @@ impl Session {
     async fn push_work(&self, task: &Task, checkout: &Checkout) -> Option<String> {
         let worktree = &checkout.worktree;
         let credential = self.git_credential(task.detail.repository.id);
-        let pushing_at = Utc::now();
+        let pushing_at = task.started(AttemptPhase::Push);
         let result = async {
             if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
                 let message = format!(
@@ -1579,6 +1580,13 @@ impl Task {
     /// Whether the task is a discussion, worked read-only.
     fn discussion(&self) -> bool {
         self.detail.task.kind == TaskKind::Discussion
+    }
+
+    /// Says that `phase` starts now, and returns when.
+    fn started(&self, phase: AttemptPhase) -> DateTime<Utc> {
+        let at = Utc::now();
+        self.reporter.phase_started(self.id, self.epoch, phase, at);
+        at
     }
 
     fn phase(&self, phase: AttemptPhase, started_at: DateTime<Utc>, succeeded: bool) {

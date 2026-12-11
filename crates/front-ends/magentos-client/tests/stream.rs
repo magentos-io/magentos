@@ -198,3 +198,49 @@ async fn a_commit_decodes_into_the_contract_type() {
     assert_eq!(commit.transaction_id, 80);
     assert!(commit.entries.is_empty());
 }
+
+#[tokio::test]
+async fn the_live_analytics_stream_reconnects_and_keeps_the_snapshots() {
+    let snapshot = r#"{"at":"2026-12-10T10:00:00Z","running":[],"running_total":2,"queues":[],"waiting_total":0,"slots":{"hosts":0,"busy":0,"idle":0,"stale":0},"recent":[],"alerts":[],"freshness":{"as_of":null,"lag_seconds":null}}"#;
+    let body = format!("event: io.magentos.analytics.live.v1\ndata: {snapshot}\n\n");
+    let served = Arc::new(Mutex::new(0_u32));
+    let count = served.clone();
+    let app = Router::new().route(
+        "/analytics/v1/live",
+        get(move || {
+            let body = body.clone();
+            let count = count.clone();
+            async move {
+                *count.lock().unwrap() += 1;
+                ([(CONTENT_TYPE.as_str(), "text/event-stream")], body)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = ApiClient::builder(url)
+        .token("admin-token")
+        .build()
+        .unwrap();
+    let mut stream = client.analytics_live_stream();
+
+    let mut snapshots = 0;
+    while snapshots < 2 {
+        match stream.next().await.unwrap() {
+            StreamItem::Commit(commit) => {
+                let live: magentos_contracts::LiveSnapshot =
+                    serde_json::from_str(&commit.data).unwrap();
+                assert_eq!(live.running_total, 2);
+                snapshots += 1;
+            }
+            StreamItem::Connected | StreamItem::Lost { .. } => {}
+            item @ StreamItem::Retrying { .. } => panic!("{}", describe(&item)),
+        }
+    }
+    assert_eq!(
+        *served.lock().unwrap(),
+        2,
+        "a snapshot again on reconnecting"
+    );
+}

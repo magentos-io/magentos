@@ -15,7 +15,15 @@ pub const SCRUBBED_VARIABLES: [&str; 2] = ["MAGENTOS_TOKEN", "MAGENTOS_OPERATOR_
 
 /// Git commands the model needs to commit its work, which a harness that asks
 /// permission per command is allowed to run.
-pub const GIT_COMMANDS: [&str; 5] = ["git add", "git commit", "git status", "git diff", "git log"];
+pub const GIT_COMMANDS: [&str; 7] = [
+    "git add",
+    "git commit",
+    "git status",
+    "git diff",
+    "git log",
+    "git ls-files",
+    "git show",
+];
 
 /// What the placeholders of a harness command stand for.
 #[derive(Clone, Debug)]
@@ -172,6 +180,9 @@ mod tests {
         let joined = spec.args.join(" ");
         assert!(joined.contains("--model opus"));
         assert!(joined.contains("--allowedTools Bash(git commit:*)"));
+        assert!(joined.contains("--allowedTools Bash(git ls-files:*)"));
+        assert!(joined.contains("--allowedTools Bash(git show:*)"));
+        assert!(joined.contains("--disallowedTools PowerShell"));
         assert!(joined.contains("--allowedTools Bash(cargo test:*)"));
         assert!(!joined.contains("push"));
         assert_eq!(spec.cwd, Path::new("/wt"));

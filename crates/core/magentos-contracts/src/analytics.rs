@@ -306,6 +306,8 @@ pub const ATTEMPT_PHASE_REPORTED: &str = "io.magentos.attempt.phase_reported.v1"
 pub const ATTEMPT_CHECK_REPORTED: &str = "io.magentos.attempt.check_reported.v1";
 /// A runner reports the model tokens an attempt used.
 pub const ATTEMPT_USAGE_REPORTED: &str = "io.magentos.attempt.usage_reported.v1";
+/// A runner reports that a phase of an attempt started.
+pub const ATTEMPT_PHASE_STARTED: &str = "io.magentos.attempt.phase_started.v1";
 
 /// Most reports one request carries.
 pub const MAX_REPORTED_EVENTS: usize = 100;
@@ -348,6 +350,22 @@ pub struct PhaseReported {
     pub ended_at: DateTime<Utc>,
     /// Whether it did what it was for.
     pub succeeded: bool,
+}
+
+/// A phase of an attempt starts, so that it shows while it runs: the payload
+/// of [`ATTEMPT_PHASE_STARTED`]. Its [`PhaseReported`] follows when it ends.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PhaseStarted {
+    /// The task worked on.
+    pub task_id: TaskId,
+    /// The lease the attempt holds.
+    pub lease_epoch: i64,
+    /// Which phase.
+    pub phase: AttemptPhase,
+    /// When it started.
+    pub started_at: DateTime<Utc>,
 }
 
 /// A check run on an attempt's result: the payload of
@@ -407,6 +425,9 @@ pub struct UsageReported {
 pub enum Report {
     /// A phase of the attempt.
     Phase(PhaseReported),
+    /// A phase of the attempt started; analytics older than this report
+    /// refuse the whole request, so runners send it on its own.
+    PhaseStarted(PhaseStarted),
     /// A check run.
     Check(CheckReported),
     /// Model tokens used.
@@ -418,6 +439,7 @@ impl Report {
     pub fn event_type(&self) -> &'static str {
         match self {
             Self::Phase(_) => ATTEMPT_PHASE_REPORTED,
+            Self::PhaseStarted(_) => ATTEMPT_PHASE_STARTED,
             Self::Check(_) => ATTEMPT_CHECK_REPORTED,
             Self::Usage(_) => ATTEMPT_USAGE_REPORTED,
         }
@@ -427,6 +449,7 @@ impl Report {
     pub fn attempt(&self) -> (TaskId, i64) {
         match self {
             Self::Phase(phase) => (phase.task_id, phase.lease_epoch),
+            Self::PhaseStarted(phase) => (phase.task_id, phase.lease_epoch),
             Self::Check(check) => (check.task_id, check.lease_epoch),
             Self::Usage(usage) => (usage.task_id, usage.lease_epoch),
         }
@@ -436,6 +459,7 @@ impl Report {
     pub fn window(&self) -> (DateTime<Utc>, DateTime<Utc>) {
         match self {
             Self::Phase(phase) => (phase.started_at, phase.ended_at),
+            Self::PhaseStarted(phase) => (phase.started_at, phase.started_at),
             Self::Check(check) => (check.started_at, check.ended_at),
             Self::Usage(usage) => (usage.at, usage.at),
         }
@@ -445,6 +469,7 @@ impl Report {
     pub fn data(&self) -> serde_json::Value {
         match self {
             Self::Phase(phase) => serde_json::to_value(phase),
+            Self::PhaseStarted(phase) => serde_json::to_value(phase),
             Self::Check(check) => serde_json::to_value(check),
             Self::Usage(usage) => serde_json::to_value(usage),
         }
@@ -486,7 +511,7 @@ pub fn validate_report_events(request: &ReportEventsRequest) -> Result<(), Valid
             return Err(ValidationError::InvalidReportWindow);
         }
         let name_fits = match &event.report {
-            Report::Phase(_) => true,
+            Report::Phase(_) | Report::PhaseStarted(_) => true,
             Report::Check(check) => named(&check.name),
             Report::Usage(usage) => named(&usage.model),
         };
@@ -1141,12 +1166,167 @@ pub struct PointsReported {
     pub points: Vec<ReportedPoint>,
 }
 
+/// Server-sent event of `GET /analytics/v1/live`, carrying a [`LiveSnapshot`].
+pub const ANALYTICS_LIVE_EVENT: &str = "io.magentos.analytics.live.v1";
+/// A running attempt whose lease was neither claimed nor renewed for this
+/// long is silent: its runner may be gone.
+pub const SILENT_ATTEMPT_SECONDS: i64 = 120;
+/// Minutes of recent activity a [`LiveSnapshot`] carries.
+pub const LIVE_RECENT_MINUTES: i64 = 15;
+/// Most running attempts a [`LiveSnapshot`] lists; `running_total` counts
+/// them all.
+pub const MAX_LIVE_ATTEMPTS: usize = 200;
+/// Most repositories a [`LiveSnapshot`] lists in its queue; `waiting_total`
+/// counts every waiting task.
+pub const MAX_LIVE_QUEUES: usize = 100;
+
+/// An attempt running now: claimed and not ended.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveAttempt {
+    /// The task worked on.
+    pub task_id: TaskId,
+    /// The lease the attempt holds.
+    pub lease_epoch: i64,
+    /// The task's project, once known.
+    pub project_id: Option<ProjectId>,
+    /// The task's repository, once known.
+    pub repository_id: Option<RepositoryId>,
+    /// The agent holding it.
+    pub agent_id: Option<AgentId>,
+    /// The agent's harness when it claimed.
+    pub harness: Option<String>,
+    /// The agent's model when it claimed.
+    pub model: Option<String>,
+    /// Which attempt of the task, from 1.
+    pub attempt: Option<i32>,
+    /// When it was claimed.
+    pub claimed_at: DateTime<Utc>,
+    /// When its lease was last renewed, if ever.
+    pub last_renewed_at: Option<DateTime<Utc>>,
+    /// Neither claimed nor renewed for [`SILENT_ATTEMPT_SECONDS`]: its
+    /// runner may be gone.
+    pub silent: bool,
+    /// The phase its runner last said it started (reported).
+    pub phase: Option<AttemptPhase>,
+    /// When that phase started.
+    pub phase_started_at: Option<DateTime<Utc>>,
+    /// Model tokens reported so far, input and cache reads included.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub input_tokens: u64,
+    /// Model tokens written so far.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub output_tokens: u64,
+    /// What those tokens cost so far, in US dollars; none without a price.
+    pub cost_usd: Option<f64>,
+}
+
+/// Tasks of a repository waiting for a claim now.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveQueue {
+    /// The repository's project.
+    pub project_id: ProjectId,
+    /// The repository.
+    pub repository_id: RepositoryId,
+    /// How many wait.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub waiting: u64,
+    /// Since when the one waiting longest waits.
+    pub oldest_since: DateTime<Utc>,
+}
+
+/// Runner slots, as their hosts last reported them (reported).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveSlots {
+    /// Hosts that reported.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub hosts: u64,
+    /// Slots working on a task.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub busy: u64,
+    /// Slots free to claim.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub idle: u64,
+    /// Slots last reported busy past the end of their reservation: their
+    /// host may be gone.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub stale: u64,
+}
+
+/// What happened in one minute.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveMinute {
+    /// The minute's start.
+    pub minute: DateTime<Utc>,
+    /// Attempts claimed.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub claimed: u64,
+    /// Attempts that ended, however.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub ended: u64,
+    /// Attempts whose change was integrated.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub integrated: u64,
+    /// What the model tokens reported in it cost, in US dollars.
+    pub cost_usd: f64,
+}
+
+/// An alert rule firing now.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveAlert {
+    /// The rule.
+    pub rule: AnalyticsName,
+    /// The one project it watches, if any.
+    pub project_id: Option<ProjectId>,
+    /// The metric it reads.
+    pub metric: AnalyticsName,
+    /// The metric's value at the last evaluation.
+    pub value: Option<f64>,
+    /// Since when it fires.
+    pub since: Option<DateTime<Utc>>,
+}
+
+/// `GET /analytics/v1/live`: what is going on now, within the caller's
+/// projects. The stream sends one when it opens, then another whenever it
+/// changes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LiveSnapshot {
+    /// When it was taken.
+    pub at: DateTime<Utc>,
+    /// Attempts running, longest-running first, [`MAX_LIVE_ATTEMPTS`] at most.
+    pub running: Vec<LiveAttempt>,
+    /// Every attempt running.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub running_total: u64,
+    /// Repositories with tasks waiting, most waiting first,
+    /// [`MAX_LIVE_QUEUES`] at most.
+    pub queues: Vec<LiveQueue>,
+    /// Every task waiting.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub waiting_total: u64,
+    /// Runner slots.
+    pub slots: LiveSlots,
+    /// The last [`LIVE_RECENT_MINUTES`] minutes, oldest first, every minute
+    /// included.
+    pub recent: Vec<LiveMinute>,
+    /// Alert rules firing, by name.
+    pub alerts: Vec<LiveAlert>,
+    /// How current the facts are.
+    pub freshness: Freshness,
+}
+
 /// The JSON Schema of the `data` of each event a runner reports, by event
 /// type, as `docs/events/` publishes them.
 #[cfg(feature = "schemars")]
 pub fn reported_event_schemas() -> Vec<(&'static str, schemars::Schema)> {
     vec![
         (ATTEMPT_PHASE_REPORTED, schemars::schema_for!(PhaseReported)),
+        (ATTEMPT_PHASE_STARTED, schemars::schema_for!(PhaseStarted)),
         (ATTEMPT_CHECK_REPORTED, schemars::schema_for!(CheckReported)),
         (ATTEMPT_USAGE_REPORTED, schemars::schema_for!(UsageReported)),
         (

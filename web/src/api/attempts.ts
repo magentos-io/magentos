@@ -27,8 +27,11 @@ const TAIL = 2000;
 
 class Refused extends Error {}
 
-/** Follows one stream until `signal` aborts or the API refuses the caller. */
-function follow(
+/**
+ * Follows one stream until `signal` aborts or the API refuses the caller.
+ * `EventSource` cannot send the bearer token, so fetch-event-source does.
+ */
+export function follow(
   path: string,
   event: string,
   signal: AbortSignal,

@@ -168,6 +168,45 @@ fn hour(offset: i64) -> DateTime<Utc> {
     at(0) - Duration::hours(9) + Duration::hours(offset)
 }
 
+/// A task is a dimension of the facts but not of the rollups: asking about one
+/// reads its facts, and says the same before and after a refresh.
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn one_task_is_read_from_its_facts_not_the_rollups(pool: PgPool) {
+    let (first, second) = two_projects(&pool).await;
+    rollups::refresh(&pool).await.unwrap();
+    let engine = PostgresEngine::new(pool.clone());
+    let one = |task: Uuid, group: Vec<AnalyticsName>| MetricQuery {
+        metrics: vec![name("attempt.ended")],
+        group_by: group,
+        filters: vec![Filter {
+            dimension: name("task"),
+            op: FilterOp::Eq,
+            values: vec![task.to_string()],
+        }],
+        time: TimeRange {
+            from: at(-60),
+            to: at(2 * 24 * 60 - 60),
+            grain: None,
+        },
+        limit: None,
+    };
+    for task in [first.task, second.task] {
+        let query = one(task, Vec::new());
+        let rolled = answer(&engine, &query, Scope::Deployment, Rollups::Use).await;
+        let facts = answer(&engine, &query, Scope::Deployment, Rollups::Skip).await;
+        assert_eq!(rolled, facts);
+        assert!(!facts.rows.is_empty());
+    }
+    let grouped = one(first.task, vec![name("task")]);
+    let result = answer(&engine, &grouped, Scope::Deployment, Rollups::Use).await;
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row[0] == json!(first.task.to_string()))
+    );
+}
+
 #[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
 async fn the_queue_counts_tasks_waiting_hour_by_hour(pool: PgPool) {
     let pipeline = Pipeline::new(pool.clone(), projections());

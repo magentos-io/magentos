@@ -1,6 +1,7 @@
-//! The analytics view: the last days' metrics in scope, by day, and where
-//! each alert rule stands, from the analytics service. Without one, it says
-//! so and the other views work as before.
+//! The analytics view: what is going on now, pushed by the analytics
+//! service's live stream, the last days' metrics in scope, by day, and where
+//! each alert rule stands. Without the service, it says so and the other
+//! views work as before.
 
 use chrono::{DateTime, Utc};
 use ratatui::{
@@ -10,13 +11,16 @@ use ratatui::{
     widgets::{Cell, Paragraph, Row, Table},
 };
 
-use magentos_contracts::{AlertCondition, AlertList, MetricResult};
+use magentos_contracts::{AlertCondition, AlertList, AttemptPhase, LiveSnapshot, MetricResult};
 
 use super::{home::pane, theme::Theme};
 use crate::core::{
     app::{App, Home, Pane},
     query::Query,
 };
+
+/// Running attempts listed in the live band; the rest are counted.
+const LIVE_ROWS: usize = 4;
 
 /// Each metric's heading and how its values read.
 const COLUMNS: [(&str, Kind); 4] = [
@@ -36,13 +40,129 @@ enum Kind {
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Theme) {
     let rules = app.store.alerts().map_or(0, |alerts| alerts.rules.len()) as u16;
-    let [top, bottom] = Layout::vertical([
+    let running = app
+        .live
+        .analytics
+        .as_ref()
+        .map_or(0, |snapshot| snapshot.running.len().min(LIVE_ROWS)) as u16;
+    let [now, top, bottom] = Layout::vertical([
+        Constraint::Length(running + 3),
         Constraint::Fill(1),
         Constraint::Length((rules + 2).clamp(3, 12)),
     ])
     .areas(area);
+    live(frame, now, app, theme);
     metrics(frame, top, app, home, theme);
     alerts(frame, bottom, app, theme);
+}
+
+/// What is going on now, as the live stream last said.
+fn live(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let Some(snapshot) = &app.live.analytics else {
+        let text = match &app.live.error {
+            Some(error) => Line::styled(format!("live: {error}"), theme.danger),
+            None => Line::styled("waiting for the live stream…", theme.dim),
+        };
+        frame.render_widget(
+            Paragraph::new(text).block(pane("Now".to_owned(), false, theme)),
+            area,
+        );
+        return;
+    };
+    let mut lines = vec![live_summary(snapshot, theme)];
+    lines.extend(snapshot.running.iter().take(LIVE_ROWS).map(|attempt| {
+        let phase = attempt.phase.map_or("·", phase_name);
+        let cost = attempt
+            .cost_usd
+            .map_or_else(|| "·".to_owned(), |cost| format!("${cost:.2}"));
+        let task = attempt.task_id.0.to_string();
+        let mut spans = vec![
+            Span::styled(format!("{:<9}", &task[..8]), theme.text),
+            Span::styled(format!("{phase:<8}"), theme.text),
+            Span::styled(
+                format!("{:>7}", elapsed(app.now, attempt.claimed_at)),
+                theme.dim,
+            ),
+            Span::styled(
+                format!(
+                    "  {:>9} tok  {cost:>7}",
+                    attempt.input_tokens + attempt.output_tokens
+                ),
+                theme.dim,
+            ),
+        ];
+        if attempt.silent {
+            spans.push(Span::styled("  silent", theme.warn));
+        }
+        Line::from(spans)
+    }));
+    let title = if app.live.error.is_some() {
+        "Now  reconnecting…"
+    } else {
+        "Now"
+    };
+    frame.render_widget(
+        Paragraph::new(lines).block(pane(title.to_owned(), false, theme)),
+        area,
+    );
+}
+
+/// One line: what runs, waits, and works, and the last minutes.
+fn live_summary(snapshot: &LiveSnapshot, theme: &Theme) -> Line<'static> {
+    let silent = snapshot
+        .running
+        .iter()
+        .filter(|attempt| attempt.silent)
+        .count();
+    let claimed: u64 = snapshot.recent.iter().map(|minute| minute.claimed).sum();
+    let ended: u64 = snapshot.recent.iter().map(|minute| minute.ended).sum();
+    let cost: f64 = snapshot.recent.iter().map(|minute| minute.cost_usd).sum();
+    let slots = &snapshot.slots;
+    let mut spans = vec![
+        Span::styled(format!("running {}", snapshot.running_total), theme.text),
+        Span::styled(format!("  waiting {}", snapshot.waiting_total), theme.text),
+        Span::styled(
+            format!("  slots {}/{} busy", slots.busy, slots.busy + slots.idle),
+            theme.dim,
+        ),
+        Span::styled(
+            format!(
+                "  {} min: {claimed} claimed, {ended} ended, ${cost:.2}",
+                snapshot.recent.len()
+            ),
+            theme.dim,
+        ),
+    ];
+    if silent > 0 {
+        spans.push(Span::styled(format!("  {silent} silent"), theme.warn));
+    }
+    if !snapshot.alerts.is_empty() {
+        spans.push(Span::styled(
+            format!("  {} firing", snapshot.alerts.len()),
+            theme.danger,
+        ));
+    }
+    Line::from(spans)
+}
+
+fn phase_name(phase: AttemptPhase) -> &'static str {
+    match phase {
+        AttemptPhase::Clone => "clone",
+        AttemptPhase::Prepare => "prepare",
+        AttemptPhase::Harness => "harness",
+        AttemptPhase::Checks => "checks",
+        AttemptPhase::Push => "push",
+    }
+}
+
+/// `since` to `now`, such as `4m12s`.
+fn elapsed(now: DateTime<Utc>, since: DateTime<Utc>) -> String {
+    let seconds = (now - since).num_seconds().max(0);
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m{:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h{:02}m", seconds / 3600, seconds % 3600 / 60),
+    }
 }
 
 /// What a query that failed says: the service may simply not be deployed.

@@ -40,6 +40,7 @@ import { LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { LeaseTimeline } from "./LeaseTimeline";
 import type { TaskTab } from "./search-params";
+import { TaskInsights } from "./TaskInsights";
 
 export function TaskPage() {
   const { taskId } = useParams({ from: "/tasks/$taskId" });
@@ -66,7 +67,8 @@ export function TaskPage() {
     "1": () => setTab("changes"),
     "2": () => setTab("history"),
     "3": () => setTab("diff"),
-    "4": () => setTab("logs"),
+    "4": () => setTab("insights"),
+    "5": () => setTab("logs"),
     r: () => {
       if (canRelease) setDialog("release");
     },
@@ -141,8 +143,11 @@ export function TaskPage() {
           <TabsTrigger value="diff">
             Diff <Kbd>3</Kbd>
           </TabsTrigger>
+          <TabsTrigger value="insights">
+            Insights <Kbd>4</Kbd>
+          </TabsTrigger>
           <TabsTrigger value="logs">
-            Agent log <Kbd>4</Kbd>
+            Agent log <Kbd>5</Kbd>
           </TabsTrigger>
         </TabsList>
       </header>
@@ -251,6 +256,14 @@ export function TaskPage() {
               </CardHeader>
               {latest ? <DiffView changeId={latest.id} /> : <Empty>No change proposed yet.</Empty>}
             </Card>
+          </TabsContent>
+          <TabsContent value="insights">
+            <TaskInsights
+              taskId={detail.id}
+              projectId={detail.project_id}
+              createdAt={detail.created_at}
+              now={now}
+            />
           </TabsContent>
           <TabsContent value="logs">
             <Planned title="Agent log">

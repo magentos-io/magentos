@@ -3,21 +3,22 @@
 use std::{sync::Arc, time::Duration};
 
 use magentos_contracts::{
-    AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AccountResponse,
-    AgentCommandRequest, AgentDrain, AgentDrainList, AgentId, AgentResponse, AgentTokenId,
-    AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName, AttemptMessage,
-    AttemptMessageList, AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT,
-    ChangeDiffResponse, ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery,
-    ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse,
-    CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest,
-    DeadLetterResponse, DefineMetricRequest, DefinedMetric, DeleteResourceResponse,
-    DeleteSecretResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate,
-    EstimateName, EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse,
-    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    AGENT_SIGNALS_EVENT, ANALYTICS_LIVE_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT,
+    AccountResponse, AgentCommandRequest, AgentDrain, AgentDrainList, AgentId, AgentResponse,
+    AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
+    AttemptMessage, AttemptMessageList, AttemptOutputPage, AttemptOutputQuery,
+    CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
+    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest,
+    ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
+    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
+    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
+    CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse,
+    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
+    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
+    EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -289,6 +290,19 @@ impl ApiClient {
     ) -> Result<ReportEventsResponse, ApiError> {
         self.send(self.http.post(self.analytics_route("events")).json(request))
             .await
+    }
+
+    /// `GET /analytics/v1/live`: follows what is going on now within the
+    /// caller's projects, through the API. Each [`Commit`](crate::Commit)
+    /// holds a `LiveSnapshot`: one when the stream opens, then one whenever
+    /// it changes.
+    pub fn analytics_live_stream(&self) -> ChangeLogStream<AttemptOutputQuery> {
+        ChangeLogStream::new(
+            self.clone(),
+            self.analytics_route("live"),
+            AttemptOutputQuery::default(),
+            ANALYTICS_LIVE_EVENT,
+        )
     }
 
     /// `GET /analytics/v1/alerts`: the alert rules the caller may see, and

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PhaseStarted",
+  "description": "A phase of an attempt starts, so that it shows while it runs: the payload\nof [`ATTEMPT_PHASE_STARTED`]. Its [`PhaseReported`] follows when it ends.",
+  "type": "object",
+  "properties": {
+    "lease_epoch": {
+      "description": "The lease the attempt holds.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "phase": {
+      "description": "Which phase.",
+      "$ref": "#/$defs/AttemptPhase"
+    },
+    "started_at": {
+      "description": "When it started.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "task_id": {
+      "description": "The task worked on.",
+      "$ref": "#/$defs/TaskId"
+    }
+  },
+  "required": [
+    "task_id",
+    "lease_epoch",
+    "phase",
+    "started_at"
+  ],
+  "$defs": {
+    "AttemptPhase": {
+      "description": "A stage of an attempt, as a runner lives it.",
+      "oneOf": [
+        {
+          "description": "Getting the repository: a clone or a fetch.",
+          "type": "string",
+          "const": "clone"
+        },
+        {
+          "description": "Making the workspace ready: a worktree, a container, dependencies.",
+          "type": "string",
+          "const": "prepare"
+        },
+        {
+          "description": "The harness working on the task.",
+          "type": "string",
+          "const": "harness"
+        },
+        {
+          "description": "The local checks of `.magentos.toml`.",
+          "type": "string",
+          "const": "checks"
+        },
+        {
+          "description": "Pushing the result.",
+          "type": "string",
+          "const": "push"
+        }
+      ]
+    },
+    "TaskId": {
+      "description": "Opaque identifier for a TaskId resource.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

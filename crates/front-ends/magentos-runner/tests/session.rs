@@ -791,8 +791,19 @@ async fn a_session_reports_its_phases_checks_and_tokens() {
     run_one(&fixture, &server, &config(&harness, "")).await;
 
     let reports = reports(&server).await;
+    let started: Vec<&str> = reports
+        .iter()
+        .filter(|report| report["type"] == "phase_started")
+        .map(|report| report["phase"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        started,
+        ["prepare", "clone", "harness"],
+        "each phase says when it starts, in order"
+    );
     let mut kinds: Vec<String> = reports
         .iter()
+        .filter(|report| report["type"] != "phase_started")
         .map(|report| match report["type"].as_str().unwrap() {
             "phase" => format!(
                 "{}:{}",

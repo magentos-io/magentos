@@ -22,7 +22,8 @@ magentos-domain.workspace = true
 magentos-providers.workspace = true
 magentos-storage.workspace = true
 magentos-worker.workspace = true
-reqwest.workspace = true
+# `stream`: answers of the services behind the API are relayed as they come.
+reqwest = { workspace = true, features = ["stream"] }
 rust-embed = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -4,8 +4,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     EventEnvelope, RequeueCause, TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED, TASK_FAILED,
-    TASK_LEASE_EXPIRED, TASK_RELEASED, TASK_REQUEUED, TaskChangeEnded, TaskChangeProposed,
-    TaskClaimed, TaskLeaseExpired, TaskReleased, TaskRequeued,
+    TASK_LEASE_EXPIRED, TASK_LEASE_RENEWED, TASK_RELEASED, TASK_REQUEUED, TaskChangeEnded,
+    TaskChangeProposed, TaskClaimed, TaskLeaseExpired, TaskLeaseRenewed, TaskReleased,
+    TaskRequeued,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -50,14 +51,15 @@ impl Projection for Attempts {
     }
 
     fn version(&self) -> i32 {
-        // 2: records requeues, for the queue.
-        2
+        // 2: records requeues, for the queue. 3: records lease renewals.
+        3
     }
 
     fn reads(&self, event_type: &str) -> bool {
         matches!(
             event_type,
             TASK_CLAIMED
+                | TASK_LEASE_RENEWED
                 | TASK_RELEASED
                 | TASK_LEASE_EXPIRED
                 | TASK_CHANGE_PROPOSED
@@ -99,6 +101,23 @@ impl Projection for Attempts {
                         .and_then(|attempt| i32::try_from(attempt).ok()),
                 )
                 .bind(event.time)
+                .execute(&mut **transaction)
+                .await?;
+            }
+            TASK_LEASE_RENEWED => {
+                let renewed: TaskLeaseRenewed = payload(event)?;
+                // Renewals arrive in any order: the newest counts.
+                sqlx::query(
+                    "INSERT INTO fact_attempt_renewal (task_id, lease_epoch, renewed_at, expires_at)
+                     VALUES ($1, $2, $3, $4)
+                     ON CONFLICT (task_id, lease_epoch) DO UPDATE
+                     SET renewed_at = EXCLUDED.renewed_at, expires_at = EXCLUDED.expires_at
+                     WHERE fact_attempt_renewal.renewed_at < EXCLUDED.renewed_at",
+                )
+                .bind(renewed.task_id.0)
+                .bind(renewed.lease_epoch)
+                .bind(event.time)
+                .bind(renewed.expires_at)
                 .execute(&mut **transaction)
                 .await?;
             }
@@ -210,7 +229,7 @@ impl Projection for Attempts {
     }
 
     async fn reset(&self, transaction: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-        sqlx::query("TRUNCATE fact_attempt, fact_task_requeue")
+        sqlx::query("TRUNCATE fact_attempt, fact_task_requeue, fact_attempt_renewal")
             .execute(&mut **transaction)
             .await
             .map(|_| ())

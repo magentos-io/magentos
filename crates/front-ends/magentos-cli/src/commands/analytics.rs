@@ -1,6 +1,8 @@
 //! `magentos analytics` implementations: metrics by dimensions over time,
 //! read from the analytics service through the API.
 
+mod watch;
+
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
@@ -22,6 +24,9 @@ pub(crate) enum Command {
     Query(QueryArgs),
     /// How current the analytics are.
     Freshness,
+    /// Follow what is going on now: attempts running, tasks waiting, runner
+    /// slots, the last minutes, and alerts firing, redrawn as it changes.
+    Watch(watch::Args),
     /// Define a metric, or its next version, from a TOML file shaped like one
     /// `[[metrics]]` entry of `metrics.toml` (administrators and the
     /// operator).
@@ -134,6 +139,7 @@ impl Command {
                     println!("{}", serde_json::to_string(&result)?);
                 }
             }
+            Self::Watch(args) => watch::run(client, args).await?,
             Self::Freshness => {
                 let freshness = client.api().analytics_freshness().await?;
                 println!("{}", serde_json::to_string(&freshness)?);

@@ -97,6 +97,10 @@ resolve every dimension:
 | `attempts` | lease of a task, from its claim to its first ending | agent, harness, model, project, repository, `outcome` (`released`, `expired`, `integrated`, `not_integrated`), `duration_seconds` |
 | `changes` | proposed change | when it was proposed, validated, approved, and ended; its latest `status`; `integration_seconds` |
 
+`task` is a dimension of `attempts`, `changes`, `phases`, `checks`, and `usage`, so a query can
+filter or group by one task (the console's task Insights tab does). The hourly rollups do not
+key by it, which would make a row per task and hour: a query that names `task` reads the facts.
+
 Dimensions keep identifiers, names, and links only, never titles,
 descriptions, or URLs. An agent's profile keeps its history
 (`dim_agent_history`), so an attempt is cut by the harness and model in force
@@ -229,6 +233,8 @@ under the agent's own token (the API forwards it like any analytics route):
 {"events": [
   {"id": "<uuid>", "type": "phase", "task_id": "<uuid>", "lease_epoch": 2,
    "phase": "harness", "started_at": "…", "ended_at": "…", "succeeded": true},
+  {"id": "<uuid>", "type": "phase_started", "task_id": "<uuid>", "lease_epoch": 2,
+   "phase": "checks", "started_at": "…"},
   {"id": "<uuid>", "type": "check", "task_id": "<uuid>", "lease_epoch": 2,
    "name": "test", "started_at": "…", "ended_at": "…", "passed": false},
   {"id": "<uuid>", "type": "usage", "task_id": "<uuid>", "lease_epoch": 2,
@@ -248,10 +254,17 @@ its own and the answer gives one `outcome` per `id`, in order:
 | `retry` | Analytics has not heard of the attempt's claim yet: send it again later |
 
 Only agent tokens report. An accepted report becomes the CloudEvent
-`io.magentos.attempt.phase_reported.v1`, `check_reported.v1`, or
-`usage_reported.v1` (schemas in `docs/events/`), whose `source` is the
-agent, recorded with `trust = reported` in `fact_phase`, `fact_check_run`,
-or `fact_usage`. The same types arriving on the bus are dead-lettered, so
+`io.magentos.attempt.phase_reported.v1`, `phase_started.v1`,
+`check_reported.v1`, or `usage_reported.v1` (schemas in `docs/events/`),
+whose `source` is the agent, recorded with `trust = reported` in
+`fact_phase`, `fact_phase_started` (the latest start per attempt),
+`fact_check_run`, or `fact_usage`. A `phase_started` report says which phase
+an attempt is in while it runs; its `phase` report follows when it ends. A
+`usage` report counts the tokens since the attempt's previous one, so
+runners send them as a round goes and the cost of a running attempt grows
+with it. A service older than `phase_started` refuses a whole request that
+carries one, so runners send those in requests of their own and stop when
+they are refused. The same types arriving on the bus are dead-lettered, so
 nothing passes for observed. Reported facts feed display and cost, never a
 decision such as placement (ADR 0004). Erasing an agent pseudonymizes its
 reports too, `source` included.
@@ -447,6 +460,55 @@ magentos analytics remove-alert attempts.slo
 - Rules read whatever their metric reads: an alert on a `reported` metric
   (usage, checks) is for display, like the metric.
 
+## Live
+
+`GET /analytics/v1/live` (through the API, like every route here) is a
+stream of server-sent events: a snapshot of what is going on now when it
+opens, then another whenever it changes, as `io.magentos.analytics.live.v1`
+events carrying a `LiveSnapshot`. Agents, administrators, and the operator
+follow it, each within the projects it may read, row-level security
+included; members may not.
+
+| Field | What it holds |
+|---|---|
+| `running`, `running_total` | Attempts claimed and not ended, longest-running first (200 at most), with their last lease renewal, `silent` when neither claim nor renewal is less than two minutes old, the phase their runner last said it started, and the tokens and cost reported so far |
+| `queues`, `waiting_total` | Tasks waiting for a claim now, per repository (100 at most), with the oldest wait |
+| `slots` | Runner slots as their hosts last reported them: `busy`, `idle`, and `stale` (busy past their reservation), on `hosts` hosts |
+| `recent` | The last 15 minutes, every minute included: attempts claimed, ended, and integrated, and the cost of the tokens reported |
+| `alerts` | The rules firing now |
+| `freshness` | As for queries |
+
+How fresh: the pipeline commits an event about a second after the bus or a
+runner delivers it, and a trigger then notifies
+`magentos_analytics_live` (`pg_notify`). One listener per process wakes its
+streams, which take their snapshot themselves: a stream sends at most one
+per second, reads again every 15 seconds even when nothing is announced (a
+lost notification delays a snapshot, never loses one), and sends nothing
+when the snapshot says the same. A stream lasts five minutes, then the
+client reconnects and is authorized again. Every replica serves every
+stream.
+
+The same notifications evaluate the alert rules whose window is an hour or
+shorter, at most every five seconds, so they fire within seconds of the
+facts; the others keep the `MAGENTOS_ANALYTICS_EVALUATE_SECONDS` timer, as
+do estimates. A rule that starts or stops firing wakes the streams too.
+
+The facts behind it are derived like the others: lease renewals in
+`fact_attempt_renewal` (the `attempts` projection, version 3), phase starts
+in `fact_phase_started` (the `reports` projection, version 2), and the
+views `running`, `waiting_now`, and `slots_now`, all under the same
+row-level security as their attempts. Upgrading rebuilds both projections
+on first start.
+
+```bash
+magentos analytics watch          # a summary, redrawn on each snapshot
+magentos analytics watch --json   # one snapshot per line
+```
+
+`magentos_client::ApiClient::analytics_live_stream` follows it with
+reconnection; the console's Insights page and the TUI's Analytics view show
+it, and fall back on their usual polling when it is refused.
+
 ## Events analytics publishes
 
 The service writes its own events to an outbox in the transaction of the
@@ -537,6 +599,7 @@ magentos analytics query attempt.success_rate attempt.duration_p50 \
 magentos analytics query attempt.ended --by outcome \
   --filter harness=claude-code,codex --filter outcome!=released
 magentos analytics freshness
+magentos analytics watch                         # what is going on now, see Live
 ```
 
 The range ends on the next full hour unless `--to` says otherwise, and starts

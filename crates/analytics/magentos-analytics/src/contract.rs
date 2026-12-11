@@ -3,11 +3,12 @@
 //! to the current one.
 
 use magentos_contracts::{
-    ATTEMPT_CHECK_REPORTED, ATTEMPT_PHASE_REPORTED, ATTEMPT_USAGE_REPORTED, CheckReported,
-    EventEnvelope, PhaseReported, PointsReported, TASK_CHANGE_PROPOSED, TASK_CLAIMED,
-    TASK_COMPLETED, TASK_FAILED, TASK_LEASE_EXPIRED, TASK_LEASE_RENEWED, TASK_RELEASED,
-    TASK_REQUEUED, TELEMETRY_POINTS_REPORTED, TaskChangeEnded, TaskChangeProposed, TaskClaimed,
-    TaskLeaseExpired, TaskLeaseRenewed, TaskReleased, TaskRequeued, UsageReported,
+    ATTEMPT_CHECK_REPORTED, ATTEMPT_PHASE_REPORTED, ATTEMPT_PHASE_STARTED, ATTEMPT_USAGE_REPORTED,
+    CheckReported, EventEnvelope, PhaseReported, PhaseStarted, PointsReported,
+    TASK_CHANGE_PROPOSED, TASK_CLAIMED, TASK_COMPLETED, TASK_FAILED, TASK_LEASE_EXPIRED,
+    TASK_LEASE_RENEWED, TASK_RELEASED, TASK_REQUEUED, TELEMETRY_POINTS_REPORTED, TaskChangeEnded,
+    TaskChangeProposed, TaskClaimed, TaskLeaseExpired, TaskLeaseRenewed, TaskReleased,
+    TaskRequeued, UsageReported,
 };
 use serde::de::DeserializeOwned;
 
@@ -37,6 +38,7 @@ pub fn reported(event_type: &str) -> bool {
     matches!(
         event_type,
         ATTEMPT_PHASE_REPORTED
+            | ATTEMPT_PHASE_STARTED
             | ATTEMPT_CHECK_REPORTED
             | ATTEMPT_USAGE_REPORTED
             | TELEMETRY_POINTS_REPORTED
@@ -77,6 +79,7 @@ pub fn check(event: &EventEnvelope) -> Result<(), String> {
         TASK_COMPLETED | TASK_FAILED => parse::<TaskChangeEnded>(event),
         TASK_REQUEUED => parse::<TaskRequeued>(event),
         ATTEMPT_PHASE_REPORTED => parse::<PhaseReported>(event),
+        ATTEMPT_PHASE_STARTED => parse::<PhaseStarted>(event),
         ATTEMPT_CHECK_REPORTED => parse::<CheckReported>(event),
         ATTEMPT_USAGE_REPORTED => parse::<UsageReported>(event),
         TELEMETRY_POINTS_REPORTED => parse::<PointsReported>(event),

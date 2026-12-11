@@ -75,7 +75,12 @@ A tab bar under the header switches between eight views, `1` to `8`:
   before you confirm; see
   [Organising the catalog](API.md#organising-the-catalog). `c` and `C`
   connect GitHub for the selected row's owner (see *Connections*).
-- **Analytics** (`A`) shows the last 7 days in scope, newest first, from
+- **Analytics** (`A`) shows first what is going on now, pushed by the
+  analytics service's live stream: attempts running and waiting, busy
+  slots, the last 15 minutes' claims, endings, and cost, rules firing, and
+  the running attempts with their phase, how long they have run, their
+  tokens and cost, and `silent` when their lease went unrenewed; then the
+  last 7 days in scope, newest first, from
   the analytics service (docs/ANALYTICS.md): attempts ended, the share that
   succeeded, their median duration, and the model cost, with how far
   analytics lags the events; then each alert rule, firing or not, with the

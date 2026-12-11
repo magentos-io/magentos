@@ -1,9 +1,10 @@
-//! What runners are doing now: the fleet, and one attempt's output. The
-//! runtime reads it from the attempt streams; nothing here is cached by the
-//! store, since each snapshot replaces the last.
+//! What runners are doing now: the fleet, one attempt's output, and the
+//! analytics service's live snapshot. The runtime reads it from the attempt
+//! and analytics streams; nothing here is cached by the store, since each
+//! snapshot replaces the last.
 
 use magentos_contracts::{
-    AgentId, AttemptActivity, AttemptMessage, AttemptOutputPage, OutputLine, TaskId,
+    AgentId, AttemptActivity, AttemptMessage, AttemptOutputPage, LiveSnapshot, OutputLine, TaskId,
 };
 
 /// Output lines kept for the screen.
@@ -16,6 +17,8 @@ pub enum Watch {
     Fleet,
     /// One task's latest attempt.
     Attempt(TaskId),
+    /// What analytics sees going on now.
+    Analytics,
 }
 
 /// News from the stream being watched.
@@ -25,6 +28,7 @@ pub enum LiveEvent {
     Draining(Vec<AgentId>),
     Output(AttemptOutputPage),
     Messages(Vec<AttemptMessage>),
+    Analytics(Box<LiveSnapshot>),
     /// The stream cannot be read; it says why.
     Failed(String),
 }
@@ -38,6 +42,8 @@ pub struct Live {
     pub epoch: i64,
     pub lines: Vec<OutputLine>,
     pub messages: Vec<AttemptMessage>,
+    /// The analytics service's latest snapshot.
+    pub analytics: Option<LiveSnapshot>,
     pub error: Option<String>,
 }
 
@@ -68,6 +74,10 @@ impl Live {
                 self.error = None;
             }
             LiveEvent::Messages(messages) => self.messages = messages,
+            LiveEvent::Analytics(snapshot) => {
+                self.analytics = Some(*snapshot);
+                self.error = None;
+            }
             LiveEvent::Failed(error) => self.error = Some(error),
         }
     }

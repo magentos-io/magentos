@@ -374,7 +374,13 @@ fn rollable(metric: &Metric, query: &MetricQuery) -> bool {
     let on_the_hour = |instant: DateTime<Utc>| {
         instant.timestamp().rem_euclid(3600) == 0 && instant.timestamp_subsec_nanos() == 0
     };
+    let unrolled = |name: &AnalyticsName| name.as_str() == super::sources::UNROLLED;
     metric.source.rollup.is_some()
+        && !query.group_by.iter().any(unrolled)
+        && !query
+            .filters
+            .iter()
+            .any(|filter| unrolled(&filter.dimension))
         && matches!(
             metric.definition.measure,
             Measure::Simple { .. } | Measure::Ratio { .. }
@@ -388,11 +394,7 @@ fn rollable(metric: &Metric, query: &MetricQuery) -> bool {
 /// answer is as current as the facts.
 fn rolled_facts(source: &Source, time: &str, (from, to): (&str, &str)) -> String {
     let rollup = source.rollup.unwrap_or_else(|| unreachable!("rollable"));
-    let dimensions: Vec<&str> = source
-        .dimensions
-        .iter()
-        .map(|(_, column)| *column)
-        .collect();
+    let dimensions = source.rolled_columns();
     let dirty = format!(
         "(SELECT dirty.bucket FROM rollup_dirty dirty WHERE dirty.source = '{}')",
         source.name

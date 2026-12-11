@@ -6,10 +6,15 @@
 //! that drops what overflows, and a background task sends them in batches
 //! under the agent's token. A deployment without analytics answers that it
 //! has none, and the session stops reporting.
+//!
+//! Phase starts, which show what an attempt is doing while it runs, travel
+//! in requests of their own: an analytics service older than them refuses
+//! the whole request, and the session then stops sending them alone.
 
 use std::{
+    path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -18,13 +23,13 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::ApiClient;
 use magentos_contracts::{
-    AttemptPhase, CheckReported, MAX_REPORTED_EVENTS, PhaseReported, Report, ReportEventsRequest,
-    ReportOutcome, ReportedEvent, TaskId, UsageReported,
+    AttemptPhase, CheckReported, MAX_REPORTED_EVENTS, PhaseReported, PhaseStarted, Report,
+    ReportEventsRequest, ReportOutcome, ReportedEvent, TaskId, UsageReported,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
 use uuid::Uuid;
 
-use crate::usage::ModelUsage;
+use crate::usage::{self, Meter, ModelUsage};
 
 /// Most reports waiting to be sent; more are dropped.
 pub const CAPACITY: usize = 512;
@@ -35,6 +40,92 @@ const LINGER: Duration = Duration::from_secs(2);
 const RETRIES: u8 = 3;
 /// How long the session waits for the last reports to leave when it stops.
 const DRAIN: Duration = Duration::from_secs(5);
+/// How often the tokens of a running harness round are reported.
+pub const USAGE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Reports a harness round's model tokens while it runs, every
+/// [`USAGE_INTERVAL`], then the rest when it ends; dropping it stops the
+/// readings.
+pub struct Metering {
+    reporter: Reporter,
+    task: TaskId,
+    epoch: i64,
+    log: PathBuf,
+    from: u64,
+    meter: Arc<Mutex<Meter>>,
+    readings: JoinHandle<()>,
+}
+
+impl Metering {
+    /// Starts reading `log`, the harness's, from byte `from`, where this
+    /// round begins.
+    pub fn start(reporter: &Reporter, task: TaskId, epoch: i64, log: PathBuf, from: u64) -> Self {
+        let meter = Arc::new(Mutex::new(Meter::default()));
+        let readings = tokio::spawn({
+            let (reporter, log, meter) = (reporter.clone(), log.clone(), meter.clone());
+            async move {
+                loop {
+                    tokio::time::sleep(USAGE_INTERVAL).await;
+                    let read = read_from(&log, from).await;
+                    report(&reporter, task, epoch, &meter, usage::progress(&read));
+                }
+            }
+        });
+        Self {
+            reporter: reporter.clone(),
+            task,
+            epoch,
+            log,
+            from,
+            meter,
+            readings,
+        }
+    }
+
+    /// The round ended: reports what its `result` adds to what was reported
+    /// along the way, or, without one, what its messages add.
+    pub async fn finish(self) {
+        self.readings.abort();
+        let read = read_from(&self.log, self.from).await;
+        let mut totals = usage::parse(&read);
+        if totals.is_empty() {
+            totals = usage::progress(&read);
+        }
+        report(&self.reporter, self.task, self.epoch, &self.meter, totals);
+    }
+}
+
+impl Drop for Metering {
+    fn drop(&mut self) {
+        self.readings.abort();
+    }
+}
+
+/// The log from byte `from` on; empty when it cannot be read.
+async fn read_from(log: &std::path::Path, from: u64) -> String {
+    let Ok(bytes) = tokio::fs::read(log).await else {
+        return String::new();
+    };
+    let start = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
+}
+
+/// Reports what `totals` adds to what `meter` already reported.
+fn report(
+    reporter: &Reporter,
+    task: TaskId,
+    epoch: i64,
+    meter: &Mutex<Meter>,
+    totals: Vec<ModelUsage>,
+) {
+    let added = meter
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .delta(totals);
+    for usage in added {
+        reporter.usage(task, epoch, usage);
+    }
+}
 
 /// Sends a session's reports.
 #[derive(Clone)]
@@ -113,6 +204,22 @@ impl Reporter {
         }));
     }
 
+    /// A phase of the attempt `task` holds at `epoch` starts at `started_at`.
+    pub fn phase_started(
+        &self,
+        task: TaskId,
+        epoch: i64,
+        phase: AttemptPhase,
+        started_at: DateTime<Utc>,
+    ) {
+        self.send(Report::PhaseStarted(PhaseStarted {
+            task_id: task,
+            lease_epoch: epoch,
+            phase,
+            started_at,
+        }));
+    }
+
     /// A check run, from `started_at` to `ended_at`.
     pub fn check(
         &self,
@@ -154,6 +261,8 @@ async fn deliver(api: ApiClient, mut receiver: mpsc::Receiver<ReportedEvent>) {
     // Reports analytics put off, with how many times each was sent.
     let mut waiting: Vec<(ReportedEvent, u8)> = Vec::new();
     let mut open = true;
+    // Until analytics refuses them: it may be older than phase starts.
+    let mut starts_known = true;
     while open || !waiting.is_empty() {
         let mut batch = std::mem::take(&mut waiting);
         if open && batch.is_empty() {
@@ -171,39 +280,72 @@ async fn deliver(api: ApiClient, mut receiver: mpsc::Receiver<ReportedEvent>) {
                 Err(_) => break,
             }
         }
-        if batch.is_empty() {
-            continue;
+        let (starts, others): (Vec<_>, Vec<_>) = batch
+            .into_iter()
+            .partition(|(event, _)| matches!(event.report, Report::PhaseStarted(_)));
+        let mut sent = send(&api, others, &mut waiting).await;
+        if starts_known && sent != Sent::Disabled {
+            sent = send(&api, starts, &mut waiting).await;
+            starts_known = sent != Sent::Refused;
         }
-        let request = ReportEventsRequest {
-            events: batch.iter().map(|(event, _)| event.clone()).collect(),
-        };
-        match api.analytics_report(&request).await {
-            Ok(response) => {
-                for ((event, sent), result) in batch.into_iter().zip(response.results) {
-                    if result.outcome == ReportOutcome::Retry && sent + 1 < RETRIES {
-                        waiting.push((event, sent + 1));
-                    }
-                }
-            }
-            // No analytics here: nothing will ever be recorded.
-            Err(error) if error.code == "ANALYTICS_DISABLED" || error.http_status == Some(404) => {
-                receiver.close();
-                while receiver.recv().await.is_some() {}
-                return;
-            }
-            // Away for now: keep them for the next request, once.
-            Err(error) if error.retryable => {
-                waiting = batch
-                    .into_iter()
-                    .filter(|(_, sent)| sent + 1 < RETRIES)
-                    .map(|(event, sent)| (event, sent + 1))
-                    .collect();
-            }
-            Err(_) => {}
+        if sent == Sent::Disabled {
+            receiver.close();
+            while receiver.recv().await.is_some() {}
+            return;
         }
         if !open && !waiting.is_empty() {
             // Stopping: one more try for what is left, without lingering.
             waiting.retain(|(_, sent)| *sent + 1 < RETRIES);
         }
+    }
+}
+
+/// What became of a request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Sent {
+    /// Answered, or put off until the next request.
+    Done,
+    /// No analytics here: nothing will ever be recorded.
+    Disabled,
+    /// Refused as a whole, and not worth sending again.
+    Refused,
+}
+
+/// Sends `batch` in one request; what analytics puts off or cannot take now
+/// joins `waiting`.
+async fn send(
+    api: &ApiClient,
+    batch: Vec<(ReportedEvent, u8)>,
+    waiting: &mut Vec<(ReportedEvent, u8)>,
+) -> Sent {
+    if batch.is_empty() {
+        return Sent::Done;
+    }
+    let request = ReportEventsRequest {
+        events: batch.iter().map(|(event, _)| event.clone()).collect(),
+    };
+    match api.analytics_report(&request).await {
+        Ok(response) => {
+            for ((event, sent), result) in batch.into_iter().zip(response.results) {
+                if result.outcome == ReportOutcome::Retry && sent + 1 < RETRIES {
+                    waiting.push((event, sent + 1));
+                }
+            }
+            Sent::Done
+        }
+        Err(error) if error.code == "ANALYTICS_DISABLED" || error.http_status == Some(404) => {
+            Sent::Disabled
+        }
+        // Away for now: keep them for the next request, once.
+        Err(error) if error.retryable => {
+            waiting.extend(
+                batch
+                    .into_iter()
+                    .filter(|(_, sent)| sent + 1 < RETRIES)
+                    .map(|(event, sent)| (event, sent + 1)),
+            );
+            Sent::Done
+        }
+        Err(_) => Sent::Refused,
     }
 }

@@ -306,7 +306,8 @@ says why) rather than trust the prompt alone: set `read_only_args` in a
 `[harness.<name>]` if their CLI has a read-only switch.
 
 `allow_args` is for harnesses that ask permission per command: it is repeated
-for `git add`, `git commit`, `git status`, `git diff`, `git log`, and each
+for `git add`, `git commit`, `git status`, `git diff`, `git log`, `git ls-files`,
+`git show`, and each
 check's command line, so the model can test and commit. It never allows
 `git push`.
 
@@ -314,7 +315,7 @@ Presets, used when no `[harness.<name>]` has the agent's harness name:
 
 | Name | Command |
 | --- | --- |
-| `claude-code`, `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode acceptEdits --strict-mcp-config`, with `--model` and `--allowedTools`; the prompt and [messages](#messages) go to its standard input |
+| `claude-code`, `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode acceptEdits --strict-mcp-config --disallowedTools PowerShell`, with `--model` and `--allowedTools`; the prompt and [messages](#messages) go to its standard input |
 | `codex`, `codex-cli` | `codex exec --sandbox workspace-write {prompt}`, with `--model` |
 | `opencode` | `opencode run {prompt}`, with `--model` |
 
@@ -396,11 +397,14 @@ With `runner.telemetry = true` (the default), each session tells the
 [analytics service](ANALYTICS.md#reports-from-runners) how its attempts go,
 under the agent's own token:
 
-- how long each phase took and whether it succeeded: `clone` (fetching the
-  base commit), `prepare` (the whole preparation, worktree included),
-  `harness` (each round), `checks` (each round's checks), and `push`;
+- when each phase starts, so the attempt's phase shows while it runs, and
+  how long it took and whether it succeeded: `clone` (fetching the base
+  commit), `prepare` (the whole preparation, worktree included), `harness`
+  (each round), `checks` (each round's checks), and `push`;
 - each check run, by its name in this file;
-- the model tokens the harness used, read from its log. Only Claude Code's
+- the model tokens the harness used, read from its log every 30 seconds
+  while a round runs, then corrected by the round's final total, so the
+  cost of a running attempt grows as it goes. Only Claude Code's
   `stream-json` output says, so other harnesses report no usage.
 
 Reporting never slows or fails a task: reports wait in a queue of 512 that

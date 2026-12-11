@@ -19,6 +19,7 @@ pub mod estimates;
 pub mod exports;
 pub mod freshness;
 pub mod ingest;
+pub mod live;
 pub mod otlp;
 pub mod outbox;
 pub mod pipeline;
@@ -143,17 +144,23 @@ pub async fn run(
         },
         None => None,
     };
+    let live = live::LiveFeed::new(pool.clone(), shutdown.clone());
     let evaluation = tokio::spawn(alerts::maintain(
         alerts::Evaluator::new(pool.clone(), catalog.clone()),
         settings.evaluate_interval,
+        Some(live.subscribe()),
         shutdown.clone(),
     ));
     let authenticator = Arc::new(Authenticator::for_identity(
         &settings.identity_url,
         &settings.identity_issuer,
     )?);
-    let app = router(AppState::new(pool, authenticator).with_catalog(catalog))
-        .layer(TraceLayer::new_for_http());
+    let app = router(
+        AppState::new(pool, authenticator)
+            .with_catalog(catalog)
+            .with_live(live),
+    )
+    .layer(TraceLayer::new_for_http());
     let listener = tokio::net::TcpListener::bind(settings.bind_address).await?;
     tracing::info!(bind_address = %settings.bind_address, "Magentos analytics service listening");
     axum::serve(listener, app)

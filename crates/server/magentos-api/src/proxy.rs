@@ -3,6 +3,10 @@
 //! through the API's origin without knowing where they run. The API adds
 //! nothing and checks nothing here: each service authenticates its own
 //! routes.
+//!
+//! Answers are relayed as they arrive, never buffered, so a stream of
+//! server-sent events such as `/analytics/v1/live` passes event by event.
+//! The forwarding client sets no overall timeout, which would cut streams.
 
 use axum::{
     body::{Body, to_bytes},
@@ -75,8 +79,7 @@ async fn forward(http: &reqwest::Client, base: &Url, request: Request) -> Option
     };
     let status = response.status();
     let headers = forwarded(response.headers());
-    let body = response.bytes().await.ok()?;
-    let mut answer = Response::new(Body::from(body));
+    let mut answer = Response::new(Body::from_stream(response.bytes_stream()));
     *answer.status_mut() = status;
     *answer.headers_mut() = headers;
     Some(answer)
@@ -101,10 +104,59 @@ fn forwarded(headers: &HeaderMap) -> HeaderMap {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use axum::{body::Body, http::Request, response::sse::Event, routing::get};
+    use futures_util::StreamExt;
+    use url::Url;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
     };
+
+    #[tokio::test]
+    async fn a_stream_passes_event_by_event() {
+        // A service that sends one event, then holds the stream open.
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let released = std::sync::Arc::new(std::sync::Mutex::new(Some(released)));
+        let service = axum::Router::new().route(
+            "/analytics/v1/live",
+            get(move || {
+                let released = released.lock().unwrap().take().unwrap();
+                async move {
+                    let first = futures_util::stream::once(async {
+                        Ok::<_, std::convert::Infallible>(Event::default().event("e").data("1"))
+                    });
+                    let second = futures_util::stream::once(async move {
+                        let _ = released.await;
+                        Ok(Event::default().event("e").data("2"))
+                    });
+                    axum::response::sse::Sse::new(first.chain(second))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+
+        let request = Request::get("/analytics/v1/live")
+            .body(Body::empty())
+            .unwrap();
+        let response = super::forward(&super::client(), &base, request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body().into_data_stream();
+        let first = tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("the first event before the stream ends")
+            .unwrap()
+            .unwrap();
+        assert_eq!(&first[..], b"event: e\ndata: 1\n\n");
+        release.send(()).unwrap();
+        let second = body.next().await.unwrap().unwrap();
+        assert_eq!(&second[..], b"event: e\ndata: 2\n\n");
+    }
 
     #[tokio::test]
     async fn a_redirect_is_handed_back_not_followed() {

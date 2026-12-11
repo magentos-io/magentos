@@ -334,3 +334,29 @@ async fn estimates_are_published_when_newer_attempts_end(pool: PgPool) {
         "only the project's own attempts"
     );
 }
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn a_change_of_the_facts_evaluates_only_short_windows(pool: PgPool) {
+    two_projects(&pool).await;
+    let issuer = TestIssuer::new();
+    let app = router(AppState::new(pool.clone(), issuer.authenticator()));
+    let operator = issuer.operator_token();
+    for (name, window) in [
+        ("attempts.failing.now", 60),
+        ("attempts.failing.today", 1440),
+    ] {
+        let rule = json!({
+            "name": name, "description": "Too few attempts succeed.",
+            "condition": {"kind": "threshold", "metric": "attempt.success_rate", "below": 0.9},
+            "window_minutes": window,
+        });
+        let (status, body) = call(&app, Method::POST, PATH, &operator, Some(rule)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+
+    let evaluator = Evaluator::new(pool.clone(), Catalog::built_in());
+    let round = evaluator.evaluate_short(at(60)).await.unwrap();
+    assert_eq!(round.evaluated, 1, "the hour-long rule only");
+    let round = evaluator.evaluate(at(60)).await.unwrap();
+    assert_eq!(round.evaluated, 2, "the timer evaluates every rule");
+}

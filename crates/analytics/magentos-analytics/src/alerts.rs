@@ -1,5 +1,6 @@
-//! Alert rules: defined through the API, versioned, evaluated on a timer,
-//! and announced as events when they start or stop firing.
+//! Alert rules: defined through the API, versioned, evaluated on a timer
+//! (and, for short windows, whenever the facts change), and announced as
+//! events when they start or stop firing.
 //!
 //! A rule reads one metric over a window ending now, as its project (or the
 //! deployment) would query it. A transition changes the rule's state and
@@ -13,7 +14,10 @@ use magentos_contracts::{
     validate_alert_rule,
 };
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
-use tokio::sync::watch;
+use tokio::{
+    sync::{broadcast, watch},
+    time::{Instant, sleep, sleep_until},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -24,6 +28,12 @@ use crate::{
     estimates, outbox,
     semantic::{Catalog, compile, definition::Measure},
 };
+
+/// Rules reading this many minutes or fewer are evaluated again whenever the
+/// facts change, not only on the timer.
+pub const SHORT_WINDOW_MINUTES: u32 = 60;
+/// Least time between two evaluations the facts trigger.
+const WAKE_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The rule a stored version holds; `None` once removed.
 #[derive(sqlx::FromRow)]
@@ -254,13 +264,28 @@ impl Evaluator {
     /// Evaluates every live rule at `now`. A rule that cannot be evaluated,
     /// such as one whose metric was redefined away, keeps its state.
     pub async fn evaluate(&self, now: DateTime<Utc>) -> Result<Round, AnalyticsError> {
+        self.evaluate_rules(now, |_| true).await
+    }
+
+    /// Evaluates the live rules whose window is [`SHORT_WINDOW_MINUTES`] or
+    /// shorter at `now`: those a change of the facts may tip soon.
+    pub async fn evaluate_short(&self, now: DateTime<Utc>) -> Result<Round, AnalyticsError> {
+        self.evaluate_rules(now, |rule| rule.spec.window_minutes <= SHORT_WINDOW_MINUTES)
+            .await
+    }
+
+    async fn evaluate_rules(
+        &self,
+        now: DateTime<Utc>,
+        chosen: impl Fn(&AlertRule) -> bool,
+    ) -> Result<Round, AnalyticsError> {
         let rows: Vec<Row> = sqlx::query_as(&format!(
             "{LATEST} WHERE rule.definition IS NOT NULL ORDER BY rule.name"
         ))
         .fetch_all(&self.pool)
         .await?;
         let mut round = Round::default();
-        for rule in rows.into_iter().filter_map(Row::rule) {
+        for rule in rows.into_iter().filter_map(Row::rule).filter(&chosen) {
             let verdict = match self.judge(&rule, now).await {
                 Ok(verdict) => verdict,
                 Err(error) => {
@@ -479,11 +504,13 @@ impl Evaluator {
     }
 }
 
-/// Evaluates every rule and publishes estimates every `interval`, until
-/// `shutdown` turns `true`.
+/// Evaluates every rule and publishes estimates every `interval`, and the
+/// rules with a short window whenever `wakes` says the facts changed (once
+/// per [`WAKE_PAUSE`] at most), until `shutdown` turns `true`.
 pub async fn maintain(
     evaluator: Evaluator,
     interval: std::time::Duration,
+    mut wakes: Option<broadcast::Receiver<()>>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     loop {
@@ -497,13 +524,46 @@ pub async fn maintain(
         if let Err(error) = estimates::publish_updates(&evaluator.pool).await {
             tracing::warn!(%error, "publishing estimates failed; retrying");
         }
-        tokio::select! {
-            () = tokio::time::sleep(interval) => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    return;
+        let deadline = Instant::now() + interval;
+        loop {
+            tokio::select! {
+                () = sleep_until(deadline) => break,
+                () = changed(&mut wakes) => {
+                    match evaluator.evaluate_short(Utc::now()).await {
+                        Ok(round) if round.fired + round.resolved > 0 => {
+                            tracing::info!(?round, "alert rules changed state");
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "evaluating alert rules failed; retrying");
+                        }
+                    }
+                    tokio::select! {
+                        () = sleep(WAKE_PAUSE) => {}
+                        stop = shutdown.wait_for(|stop| *stop) => if stop.is_ok() { return },
+                    }
+                    // What changed meanwhile is in the next evaluation.
+                    if let Some(wakes) = &mut wakes {
+                        while wakes.try_recv().is_ok() {}
+                    }
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        return;
+                    }
                 }
             }
         }
+    }
+}
+
+/// Waits until the facts change; forever without a source of wakes.
+async fn changed(wakes: &mut Option<broadcast::Receiver<()>>) {
+    let Some(receiver) = wakes else {
+        return std::future::pending().await;
+    };
+    if let Err(broadcast::error::RecvError::Closed) = receiver.recv().await {
+        *wakes = None;
+        std::future::pending::<()>().await;
     }
 }

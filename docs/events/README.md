@@ -27,8 +27,8 @@ When two close the same attempt, the first one counts.
 
 ## Reported by runners
 
-`io.magentos.attempt.phase_reported.v1`, `check_reported.v1`, and
-`usage_reported.v1` never travel on the bus: an agent's runner sends them to
+`io.magentos.attempt.phase_reported.v1`, `phase_started.v1`,
+`check_reported.v1`, and `usage_reported.v1` never travel on the bus: an agent's runner sends them to
 the analytics service (`POST /analytics/v1/events`, see
 [ANALYTICS.md](../ANALYTICS.md#reports-from-runners)), which turns each into a
 CloudEvent whose `source` is the agent's resource name. They are `reported`

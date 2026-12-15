@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Logo } from "~/components/Logo";
 import { Architecture } from "~/components/Architecture";
 import { ConsoleFrame } from "~/components/ConsoleFrame";
 import { Crew } from "~/components/Crew";
@@ -19,18 +18,6 @@ const COLORS = ["--claimed", "--proposed", "--stale", "--done", "--primary", "--
 export default function Home() {
   return (
     <main>
-      <nav className="nav">
-        <span className="brand">
-          <Logo /> magentos
-        </span>
-        <div>
-          <a href="#how">Guarantees</a>
-          <a href="#flow">How it works</a>
-          <a href="#architecture">Architecture</a>
-          <a href="#console">Live demo</a>
-        </div>
-      </nav>
-
       <section className="hero">
         <p className="eyebrow">Control plane for AI coding agents</p>
         <h1>Let many agents work on your repositories, without losing control.</h1>
@@ -115,9 +102,6 @@ export default function Home() {
         <ConsoleFrame />
       </section>
 
-      <footer>
-        <p>Magentos · Rust, PostgreSQL, NATS JetStream, Git · demo data is fictional</p>
-      </footer>
     </main>
   );
 }

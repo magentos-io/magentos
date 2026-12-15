@@ -10,6 +10,7 @@ const operator: NavAccess = {
   watchesAttempts: true,
   readsLog: true,
   retriesDeliveries: true,
+  managesSkills: true,
   usesShell: true,
 };
 
@@ -22,6 +23,7 @@ const agent: NavAccess = {
   watchesAttempts: false,
   readsLog: false,
   retriesDeliveries: false,
+  managesSkills: false,
   usesShell: false,
 };
 

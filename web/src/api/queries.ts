@@ -12,6 +12,9 @@ import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
+import type { ListSkillAssignmentsResponse } from "@/gen/ListSkillAssignmentsResponse";
+import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
+import type { SkillScanResponse } from "@/gen/SkillScanResponse";
 import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
@@ -54,6 +57,7 @@ export const scopes = {
   connections: ["connections"],
   organizations: ["organizations"],
   secrets: ["secrets"],
+  skills: ["skills"],
   groups: ["groups"],
   /** Users, and the identity service's accounts behind them. */
   users: ["users"],
@@ -85,6 +89,9 @@ export const keys = {
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
   connections: scopes.connections,
   organizations: scopes.organizations,
+  skills: (organization: string) => [...scopes.skills, organization] as const,
+  skillScan: (skill: string) => [...scopes.skills, "scan", skill] as const,
+  skillAssignments: (skill: string) => [...scopes.skills, "assignments", skill] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
   groups: (organization: string) => [...scopes.groups, organization] as const,
   /** Under `groups`, so a change to a group refreshes its members. */
@@ -534,6 +541,43 @@ export function useOrganizations(enabled: boolean) {
     queryFn: ({ signal }) =>
       api.get<ListOrganizationsResponse>("/v1/organizations", { limit: PAGE }, signal),
     enabled,
+  });
+}
+
+/** An organization's skills, by name. Operators only. */
+export function useSkills(organization: string | null) {
+  return useQuery({
+    queryKey: keys.skills(organization ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListSkillsResponse>(`/v1/organizations/${organization}/skills`, undefined, signal),
+    enabled: organization !== null,
+    retry: false,
+  });
+}
+
+/** What the scan finds in one skill as it reads now. */
+export function useSkillScan(skill: string | null) {
+  return useQuery({
+    queryKey: keys.skillScan(skill ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<SkillScanResponse>(`/v1/skills/${skill}/scan`, undefined, signal),
+    enabled: skill !== null,
+    retry: false,
+  });
+}
+
+/** What one skill is assigned to. */
+export function useSkillAssignments(skill: string | null) {
+  return useQuery({
+    queryKey: keys.skillAssignments(skill ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListSkillAssignmentsResponse>(
+        `/v1/skills/${skill}/assignments`,
+        undefined,
+        signal,
+      ),
+    enabled: skill !== null,
+    retry: false,
   });
 }
 

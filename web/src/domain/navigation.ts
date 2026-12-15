@@ -23,6 +23,7 @@ export type NavPath =
   | "/members"
   | "/project"
   | "/secrets"
+  | "/skills"
   | "/log"
   | "/dead-letters"
   | "/shell"
@@ -46,6 +47,7 @@ export type NavAccess = {
   managesCatalog: boolean;
   managesAgents: boolean;
   setsSecrets: boolean;
+  managesSkills: boolean;
   watchesAttempts: boolean;
   readsLog: boolean;
   retriesDeliveries: boolean;
@@ -134,6 +136,12 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
           to: "/agents",
           label: "Agents and tokens",
           keys: "G A",
+        } satisfies NavLeaf),
+        ...when(access.managesSkills, {
+          id: "skills",
+          to: "/skills",
+          label: "Skills",
+          keys: "G Q",
         } satisfies NavLeaf),
         { id: "account", to: "/account", label: "Your account and token", keys: "G S" },
       ],

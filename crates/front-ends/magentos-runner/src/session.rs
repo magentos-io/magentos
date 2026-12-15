@@ -711,6 +711,38 @@ impl Session {
         }
     }
 
+    /// Writes the task's approved skills into the worktree, when the host's
+    /// profile of the harness names where it looks for them. Skills help and
+    /// are not required: an API that has none, or a failure, leaves the task
+    /// to go on without them, and says so.
+    async fn deliver_skills(&self, task: &Task, worktree: &std::path::Path) {
+        let Some(dir) = self.harness.skills_dir.as_deref() else {
+            return;
+        };
+        let api = self.api.clone();
+        let received = match retry(None, || api.task_skills(task.id, task.epoch)).await {
+            Ok(received) => received,
+            // An API older than skills.
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => return,
+            Err(error) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!(
+                        "cannot read the task's skills, going on without them: {error}"
+                    ),
+                });
+                return;
+            }
+        };
+        if received.skills.is_empty() {
+            return;
+        }
+        if let Err(error) = crate::skills::install(worktree, dir, &received.skills).await {
+            self.emit(SessionEvent::Warning {
+                message: format!("cannot write the task's skills, going on without them: {error}"),
+            });
+        }
+    }
+
     /// What is kept out of the output that leaves the host: the task's
     /// secrets, the agent's token, and configured variables long enough to
     /// be credentials.
@@ -796,6 +828,7 @@ impl Session {
         let config = &checkout.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
+        self.deliver_skills(task, &worktree.path).await;
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
         let mut mailbox = Mailbox::new(

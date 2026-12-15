@@ -27,6 +27,7 @@ pub(crate) mod run;
 pub(crate) mod runner_hosts;
 pub(crate) mod secrets;
 pub(crate) mod service_keys;
+pub(crate) mod skills;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
@@ -109,6 +110,10 @@ pub(crate) enum Command {
     /// agents working on their tasks receive (operator token required).
     #[command(subcommand)]
     Secrets(secrets::Command),
+    /// Manage the skills agents receive: create or import a draft, approve
+    /// it, and assign it (operator token required).
+    #[command(subcommand)]
+    Skills(skills::Command),
     /// Manage the keys of background services, such as the worker's
     /// placement planner (operator token required).
     #[command(subcommand)]
@@ -173,6 +178,7 @@ impl Command {
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
+            Self::Skills(command) => command.run(client).await,
             Self::ServiceKeys(command) => command.run(client).await,
             Self::RunnerHosts(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,

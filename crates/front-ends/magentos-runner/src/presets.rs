@@ -39,6 +39,9 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             read_only_args: strings(&["--tools", "Read,Grep,Glob"]),
             prompt_via: PromptVia::Stdin,
             env: BTreeMap::new(),
+            // Claude Code reads skills from here; the others have no preset
+            // folder, so a host that wants them says where.
+            skills_dir: Some(".claude/skills".to_owned()),
             input: InputMode::StreamJson,
         },
         // The sandbox lets Codex write the worktree but not the repository's
@@ -50,6 +53,7 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             read_only_args: Vec::new(),
             prompt_via: PromptVia::Arg,
             env: BTreeMap::new(),
+            skills_dir: None,
             input: InputMode::NextRound,
         },
         "opencode" => HarnessConfig {
@@ -59,6 +63,7 @@ pub fn preset(name: &str) -> Option<HarnessConfig> {
             read_only_args: Vec::new(),
             prompt_via: PromptVia::Arg,
             env: BTreeMap::new(),
+            skills_dir: None,
             input: InputMode::NextRound,
         },
         _ => return None,

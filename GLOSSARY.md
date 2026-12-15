@@ -76,6 +76,10 @@ _Avoid_: Scheduling, dispatch, routing
 The rules and weights a project chooses for placement.
 _Avoid_: Strategy (a strategy is one preset of a policy)
 
+**Skill**:
+A named `SKILL.md` an organisation keeps, which agents receive when they work: instructions, never code that runs. It is a draft until an operator approves it.
+_Avoid_: Plugin, prompt (a repository's `[prompt]` is its task prompt), tool (a harness's tools are its own)
+
 **Reservation**:
 A ready task held for one agent for a short window, so others skip it until it lapses or that agent claims it.
 _Avoid_: Hold, booking, pre-claim

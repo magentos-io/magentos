@@ -6,8 +6,11 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use magentos_contracts::{ProposeChangeRequest, TaskId, validate_propose_change};
+use magentos_contracts::{
+    GuardrailVerdict, Moment, ProposeChangeRequest, TaskId, validate_propose_change,
+};
 use magentos_providers::ProviderError;
+use magentos_worker::guardrails::{self, JudgeError, Subject};
 
 use crate::{
     auth::AgentCaller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
@@ -69,6 +72,35 @@ pub(crate) async fn handler(
         )
         .await?
         .verify_result(&request.result_sha)?;
+
+    // The guardrails judge the change before it is recorded; a denial refuses it.
+    let judged = guardrails::judge(
+        &state.store,
+        host.adapter.as_ref(),
+        &host.context,
+        &repository,
+        Subject {
+            task_id,
+            moment: Moment::Propose,
+            target_ref: &target.default_ref,
+            base_sha: &target.base_sha,
+            result_sha: &request.result_sha,
+            checks: Default::default(),
+        },
+    )
+    .await
+    .map_err(|error| match error {
+        JudgeError::Storage(error) => ApiError::from(error),
+        JudgeError::Provider(error) => ApiError::from(error),
+    })?;
+    if let Some(decision) = judged
+        && let GuardrailVerdict::Deny { guardrails } = decision.verdict
+    {
+        return Err(ApiError::Forbidden(format!(
+            "refused by guardrail: {}",
+            guardrails.join(", ")
+        )));
+    }
 
     let change = state
         .store

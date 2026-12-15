@@ -10,6 +10,7 @@ const operator: NavAccess = {
   watchesAttempts: true,
   readsLog: true,
   retriesDeliveries: true,
+  managesGuardrails: true,
   usesShell: true,
 };
 
@@ -22,6 +23,7 @@ const agent: NavAccess = {
   watchesAttempts: false,
   readsLog: false,
   retriesDeliveries: false,
+  managesGuardrails: false,
   usesShell: false,
 };
 
@@ -48,7 +50,7 @@ describe("settingsGroups", () => {
   it("keeps every page set once in the hub, by theme", () => {
     expect(settingsGroups(operator).map((group) => [group.id, ids(group.items)])).toEqual([
       ["project", ["project-settings", "project-repositories", "placement", "code"]],
-      ["access", ["members", "agents", "account"]],
+      ["access", ["members", "agents", "guardrails", "account"]],
       ["integrations", ["organization", "connections", "secrets"]],
       ["advanced", ["changes", "graph", "log", "dead-letters", "shell"]],
     ]);

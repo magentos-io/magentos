@@ -8,6 +8,7 @@ mod connections;
 mod delete;
 mod events;
 mod groups;
+mod guardrails;
 mod logs;
 mod me;
 mod operations;
@@ -102,6 +103,12 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
         )
+        .route(
+            "/guardrails/{scope}/{id}",
+            get(guardrails::get).put(guardrails::set),
+        )
+        .route("/guardrails/validate", post(guardrails::validate))
+        .route("/guardrails/simulate", post(guardrails::simulate))
         .route(
             "/projects",
             post(projects::create::handler).get(projects::list::handler),

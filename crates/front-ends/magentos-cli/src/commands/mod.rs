@@ -11,6 +11,7 @@ pub(crate) mod enroll;
 pub(crate) mod get;
 pub(crate) mod git_credential;
 pub(crate) mod groups;
+pub(crate) mod guardrails;
 pub(crate) mod health;
 pub(crate) mod init;
 pub(crate) mod inspect;
@@ -109,6 +110,10 @@ pub(crate) enum Command {
     /// agents working on their tasks receive (operator token required).
     #[command(subcommand)]
     Secrets(secrets::Command),
+    /// Manage the rules enforced on what agents may do: set, validate, and
+    /// try them on a change (operator token required).
+    #[command(subcommand)]
+    Guardrails(guardrails::Command),
     /// Manage the keys of background services, such as the worker's
     /// placement planner (operator token required).
     #[command(subcommand)]
@@ -173,6 +178,7 @@ impl Command {
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
+            Self::Guardrails(command) => command.run(client).await,
             Self::ServiceKeys(command) => command.run(client).await,
             Self::RunnerHosts(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,

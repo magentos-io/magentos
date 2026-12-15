@@ -76,6 +76,10 @@ _Avoid_: Scheduling, dispatch, routing
 The rules and weights a project chooses for placement.
 _Avoid_: Strategy (a strategy is one preset of a policy)
 
+**Guardrail**:
+A rule of an organisation, project, or repository that the control plane enforces on what agents may do: a condition tree and an effect.
+_Avoid_: Policy (placement and integration have policies), restriction, permission (a capability is an access right of a caller)
+
 **Reservation**:
 A ready task held for one agent for a short window, so others skip it until it lapses or that agent claims it.
 _Avoid_: Hold, booking, pre-claim

@@ -283,6 +283,15 @@ const secretsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/secrets/SecretsPage"), "SecretsPage"),
 });
 
+const guardrailsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/guardrails",
+  component: lazyRouteComponent(
+    () => import("@/features/guardrails/GuardrailsPage"),
+    "GuardrailsPage",
+  ),
+});
+
 const deadLettersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dead-letters",
@@ -338,6 +347,7 @@ const routeTree = rootRoute.addChildren([
   membersRoute,
   projectSettingsRoute,
   secretsRoute,
+  guardrailsRoute,
   deadLettersRoute,
   setupRoute,
   settingsRoute,

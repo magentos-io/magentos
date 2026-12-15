@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{agent, project, repository, store, task};
+use common::{agent, project, store, task};
 use magentos_contracts::{
     AgentPrincipal, ClaimTaskRequest, OrganizationId, ProjectId, SkillAssignment, SkillScope,
     SkillStatus, TaskId,
@@ -142,7 +142,7 @@ async fn a_skill_is_a_draft_until_approved_and_a_change_makes_it_one_again(pool:
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(logged >= 4);
+    assert_eq!(logged, 3, "a create, an approval, and a changed body");
     assert!(
         store
             .create_skill(ORGANIZATION, "Bad Name", &body("x", "y"), None, None, "c-3")
@@ -155,7 +155,6 @@ async fn a_skill_is_a_draft_until_approved_and_a_change_makes_it_one_again(pool:
 async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
     let store = store(&pool).await;
     let project_id = project(&store, "p1").await;
-    let repo = repository(&store, project_id, "r1").await;
     let (task_id, holder, epoch) = claimed(&store, project_id, "a").await;
 
     let review = approved(&store, "review", "For the project.").await;
@@ -193,20 +192,32 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
             .await
             .unwrap();
     }
-    // The same name at a narrower scope wins.
-    let narrower = approved(&store, "review-narrow", "Narrower.").await;
-    store
-        .assign_skill(
-            narrower,
-            SkillAssignment {
-                scope: SkillScope::Repository,
-                scope_id: repo.0,
-            },
-            None,
-            "assign-narrow",
-        )
+    // One skill at several scopes is delivered once, at the most specific.
+    let repository: Uuid = sqlx::query_scalar("SELECT repository_id FROM tasks WHERE id = $1")
+        .bind(task_id.0)
+        .fetch_one(&pool)
         .await
         .unwrap();
+    for assignment in [
+        SkillAssignment {
+            scope: SkillScope::Repository,
+            scope_id: repository,
+        },
+        SkillAssignment {
+            scope: SkillScope::Agent,
+            scope_id: holder.agent_id.0,
+        },
+    ] {
+        store
+            .assign_skill(
+                review,
+                assignment,
+                None,
+                &format!("narrow-{:?}", assignment.scope),
+            )
+            .await
+            .unwrap();
+    }
 
     let received = store.task_skills(task_id, holder, epoch).await.unwrap();
     let names: Vec<_> = received
@@ -216,17 +227,13 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
         .collect();
     assert_eq!(
         names,
-        [
-            ("review", SkillScope::Project),
-            ("review-narrow", SkillScope::Repository),
-            ("style", SkillScope::Agent)
-        ]
+        [("review", SkillScope::Agent), ("style", SkillScope::Agent)]
     );
 
     // Only the current holder reads them, and the handover is an event.
     assert!(store.task_skills(task_id, holder, epoch + 1).await.is_err());
     let delivered: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox WHERE event_type = 'io.magentos.skill.delivered.v1'",
+        "SELECT count(*) FROM events WHERE event_type = 'io.magentos.skill.delivered.v1'",
     )
     .fetch_one(&pool)
     .await
@@ -234,7 +241,7 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
     assert_eq!(delivered, 1);
     store.task_skills(task_id, holder, epoch).await.unwrap();
     let again: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox WHERE event_type = 'io.magentos.skill.delivered.v1'",
+        "SELECT count(*) FROM events WHERE event_type = 'io.magentos.skill.delivered.v1'",
     )
     .fetch_one(&pool)
     .await

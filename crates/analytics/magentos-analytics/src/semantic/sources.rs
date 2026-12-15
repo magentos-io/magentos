@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 8] = [
+pub const SOURCES: [Source; 10] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -193,6 +193,46 @@ pub const SOURCES: [Source; 8] = [
             ("host", "host_id"),
             ("state", "state"),
             ("trust", "trust"),
+        ],
+        measures: &[],
+        rollup: None,
+    },
+    // What guardrails decided, one row per judgement (docs/GUARDRAILS.md).
+    Source {
+        name: "guardrail_evaluations",
+        view: "guardrail_evaluations",
+        times: &["evaluated_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("moment", "moment"),
+            ("verdict", "verdict"),
+            ("task", "task_id"),
+        ],
+        measures: &[],
+        rollup: None,
+    },
+    // What each node of each tree found, one row per node and judgement.
+    Source {
+        name: "guardrail_nodes",
+        view: "guardrail_nodes",
+        times: &["evaluated_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("guardrail", "guardrail"),
+            ("node", "node_path"),
+            ("node_kind", "node_kind"),
+            ("result", "result"),
+            ("moment", "moment"),
+            ("verdict", "verdict"),
+            ("task", "task_id"),
         ],
         measures: &[],
         rollup: None,

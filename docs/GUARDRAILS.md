@@ -89,3 +89,13 @@ the group), so the reason for a decision reads off the tree.
 `io.magentos.guardrail.set_changed.v1` and `io.magentos.guardrail.evaluated.v1`
 (see [events](events/README.md)). The second carries the per-node results that
 analytics learns from.
+
+## Insights on the tree
+
+Analytics (see [ANALYTICS.md](ANALYTICS.md)) keeps what every node found in
+each judgement, so a tree can be read against what really happened: query
+`guardrail.node_matches` and `guardrail.node_evaluations` by `guardrail` and
+`node`. A node that was looked at often and never held is a dead node; one that
+always held decides nothing. The console does not paint these on the tree yet;
+`magentos analytics query` answers them today. Without analytics, `validate`
+still reports the structural findings above.

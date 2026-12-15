@@ -97,6 +97,21 @@ resolve every dimension:
 | `attempts` | lease of a task, from its claim to its first ending | agent, harness, model, project, repository, `outcome` (`released`, `expired`, `integrated`, `not_integrated`), `duration_seconds` |
 | `changes` | proposed change | when it was proposed, validated, approved, and ended; its latest `status`; `integration_seconds` |
 
+Two more views hold what guardrails decided ([GUARDRAILS.md](GUARDRAILS.md)),
+from `io.magentos.guardrail.evaluated.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `guardrail_evaluations` | judgement of a task at a moment | `moment`, `verdict` (`allow`, `warn`, `require`, `deny`) |
+| `guardrail_nodes` | node of a guardrail's tree, per judgement | `guardrail`, `node` (its path, such as `when.of[1]`), `node_kind`, `result` (`matched`, `not_matched`, `skipped`) |
+
+They hold names and paths in trees, never a changed path or file content. The
+built-in metrics are `guardrail.evaluations`, `guardrail.denials`,
+`guardrail.node_matches` and `guardrail.node_evaluations`; cutting the last
+two by `guardrail` and `node` shows which nodes decide, and which never held
+(dead nodes) or always held. Nothing depends on them: guardrails are judged
+and enforced without analytics.
+
 `task` is a dimension of `attempts`, `changes`, `phases`, `checks`, and `usage`, so a query can
 filter or group by one task (the console's task Insights tab does). The hourly rollups do not
 key by it, which would make a row per task and hour: a query that names `task` reads the facts.

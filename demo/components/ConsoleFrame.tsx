@@ -9,6 +9,11 @@ const TOUR = [
   { label: "Reviews", route: "/reviews", hint: "Approve or reject a proposed change." },
   { label: "Graph", route: "/graph", hint: "Tasks, leases, and changes as a graph." },
   { label: "Change log", route: "/log", hint: "Every write, attributed. Watch it fill." },
+  {
+    label: "Inventory",
+    route: "/inventory",
+    hint: "Skills agents receive and guardrails they are held to: approve, assign, simulate.",
+  },
   { label: "Agents", route: "/agents", hint: "The agents enrolled in the project." },
 ];
 

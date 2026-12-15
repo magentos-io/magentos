@@ -1,6 +1,6 @@
 # Magentos demo
 
-A presentation site (Next.js, static export) with the real web console embedded on fake data. No backend: the console is built in demo mode (`web/src/demo`), where `fetch` is answered by an in-browser fake API with in-memory state. Buttons work (create, release, requeue, approve, reject, disable), a pretend agent claims and proposes tasks, and a reload resets everything.
+A presentation site (Next.js, static export) with the real web console embedded on fake data. No backend: the console is built in demo mode (`web/src/demo`), where `fetch` is answered by an in-browser fake API with in-memory state. Buttons work (create, release, requeue, approve, reject, disable, and in the inventory: approve, edit, assign and delete skills, edit guardrails and simulate a change against them), a pretend agent claims and proposes tasks, and a reload resets everything.
 
 ## Run
 

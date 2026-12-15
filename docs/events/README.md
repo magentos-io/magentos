@@ -55,6 +55,13 @@ version, and the placement's cost, term by term. A renewal emits nothing.
 project's [placement policy](../PLACEMENT.md), as the API returns it, with
 the operator who set it.
 
+`io.magentos.skill.created.v1`, `.updated.v1`, `.approved.v1`, `.deleted.v1`,
+`.assigned.v1` and `.unassigned.v1` carry a [skill](../SKILLS.md)'s name,
+version and content hash with the operator, never its text.
+`io.magentos.skill.delivered.v1` is queued when the control plane hands a task's
+skills to the agent holding its lease: the task, the lease epoch, and each
+skill's name, version and scope. It says what was handed over, not that the
+agent read it.
 `io.magentos.guardrail.set_changed.v1` carries each new version of a scope's
 [guardrails](../GUARDRAILS.md), as the API returns it, with the operator who
 set it. `io.magentos.guardrail.evaluated.v1` is queued each time guardrails

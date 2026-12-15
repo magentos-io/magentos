@@ -252,6 +252,7 @@ command = ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verb
            "--permission-mode", "acceptEdits", "--strict-mcp-config"]
 model_args = ["--model", "{model}"]       # added when the agent declares a model
 allow_args = ["--allowedTools", "Bash({command}:*)"]  # once per allowed command
+skills_dir = ".claude/skills"             # where the harness reads skills; absent: none delivered
 prompt_via = "arg"                        # arg | stdin | file
 input = "next-round"                      # next-round | stream-json, see Messages
 env = { }
@@ -516,6 +517,12 @@ the prompt says nothing about questions and the runner never waits.
   the host chose. Whoever can write a repository's default branch can run code
   there: use the Docker executor when that is not everyone you trust with the
   machine.
+- The task's approved [skills](SKILLS.md) are fetched with the lease and
+  written as `<skills_dir>/<name>/SKILL.md` in the worktree, before the harness
+  starts, when the host's profile of the harness sets `skills_dir` (the
+  `claude-code` preset does; the others do not). The folder is excluded from
+  Git in that worktree only, so the agent cannot commit it. A failure to read
+  or write them is a warning, and the task goes on without them.
 - The task's [scoped secrets](SECRETS.md) are fetched with the lease after
   the worktree is ready and held in memory only. Every check gets them all;
   the harness gets only those whose exposure is `harness`. Each process's

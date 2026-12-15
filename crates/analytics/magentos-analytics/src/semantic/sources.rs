@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 10] = [
+pub const SOURCES: [Source; 11] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -235,6 +235,27 @@ pub const SOURCES: [Source; 10] = [
             ("task", "task_id"),
         ],
         measures: &[],
+        rollup: None,
+    },
+    // The skills handed to each task's agent, with how its attempt ended
+    // (docs/SKILLS.md). Delivered, not used: the harness does not say.
+    Source {
+        name: "skill_deliveries",
+        view: "skill_deliveries",
+        times: &["delivered_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("skill", "skill"),
+            ("version", "version"),
+            ("scope", "scope"),
+            ("outcome", "outcome"),
+            ("task", "task_id"),
+        ],
+        measures: &["duration_seconds"],
         rollup: None,
     },
 ];

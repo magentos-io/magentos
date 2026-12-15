@@ -142,6 +142,7 @@ impl IntoResponse for ApiError {
                 | StorageError::GroupMemberNotFound
                 | StorageError::TagNotFound
                 | StorageError::SecretNotFound
+                | StorageError::SkillNotFound
                 | StorageError::ChangeLogEntryNotFound
                 | StorageError::ChangeNotFound
                 | StorageError::AgentNotFound

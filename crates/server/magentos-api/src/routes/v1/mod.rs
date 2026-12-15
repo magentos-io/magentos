@@ -18,6 +18,7 @@ mod repositories;
 mod runner_hosts;
 mod secrets;
 mod signals;
+mod skills;
 mod tags;
 mod tasks;
 mod users;
@@ -182,6 +183,29 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/secrets", get(tasks::secrets::handler))
+        .route("/tasks/{task_id}/skills", get(skills::task_skills))
+        .route(
+            "/organizations/{organization_id}/skills",
+            get(skills::list).post(skills::create),
+        )
+        .route(
+            "/organizations/{organization_id}/skills/import",
+            post(skills::import),
+        )
+        .route(
+            "/skills/{skill_id}",
+            get(skills::get).put(skills::update).delete(skills::delete),
+        )
+        .route("/skills/{skill_id}/scan", get(skills::scan))
+        .route("/skills/{skill_id}/approve", post(skills::approve))
+        .route(
+            "/skills/{skill_id}/assignments",
+            get(skills::assignments).post(skills::assign),
+        )
+        .route(
+            "/skills/{skill_id}/assignments/{scope}/{scope_id}",
+            axum::routing::delete(skills::unassign),
+        )
         .route(
             "/organizations/{organization_id}/secrets",
             get(secrets::list),

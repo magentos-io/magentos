@@ -31,6 +31,7 @@ mod session;
 mod shell;
 mod sign_in;
 mod signals;
+mod skills;
 mod tags;
 mod task_events;
 mod tasks;
@@ -60,6 +61,7 @@ pub use session::*;
 pub use shell::*;
 pub use sign_in::*;
 pub use signals::*;
+pub use skills::*;
 pub use tags::*;
 pub use task_events::*;
 pub use tasks::*;
@@ -1210,6 +1212,9 @@ pub enum ValidationError {
     /// A placement policy held a value out of its bounds.
     #[error("{0}")]
     InvalidPlacementPolicy(&'static str),
+    /// A skill or its document was malformed or over a limit.
+    #[error("{0}")]
+    InvalidSkill(String),
     /// A guardrail or its document was malformed or over a limit.
     #[error("{0}")]
     InvalidGuardrail(String),

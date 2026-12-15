@@ -19,6 +19,7 @@ export function useNavAccess(): NavAccess {
     managesCatalog: can(CATALOG_MANAGE),
     managesAgents: can(AGENT_MANAGE),
     setsSecrets: offers(SECRET_SET),
+    managesSkills: can(CATALOG_MANAGE),
     managesGuardrails: can(CATALOG_MANAGE),
     watchesAttempts: can(ATTEMPT_WATCH),
     readsLog: can(LOG_READ),

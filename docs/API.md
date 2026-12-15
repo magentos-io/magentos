@@ -1039,6 +1039,19 @@ issued, and the server rejects any other epoch.
   VALIDATION_FAILED`. `POST /v1/projects/{project_id}/placement/simulate`
   answers what the planner would reserve now under a policy to try, and
   writes nothing. See [PLACEMENT.md](PLACEMENT.md).
+- **Skills.** Operators keep an organisation's skills at
+  `/v1/organizations/{id}/skills` (`GET`, `POST`) and `/v1/skills/{id}` (`GET`,
+  `PUT`, `DELETE`). A skill is a `SKILL.md` with `name` and `description` front
+  matter, at most 64 KiB, and starts as a `draft`. `POST .../skills/import`
+  reads one from a repository on a Git host, at the commit a branch points to
+  now, into a draft that records where it came from. `GET /v1/skills/{id}/scan`
+  lists what the scan finds; `POST /v1/skills/{id}/approve` with the
+  `content_hash` that was read approves it unless the scan blocks it or it
+  changed since; `PUT` makes it a draft again. `POST` and `DELETE`
+  `/v1/skills/{id}/assignments` give it to, or take it off, a project,
+  repository, or agent. `GET /v1/tasks/{id}/skills?lease_epoch=` is the
+  agent's: the approved skills of its project, repository, and own, one per
+  name, the most specific winning, never cached. See [SKILLS.md](SKILLS.md).
 - **Guardrails.** `GET` and `PUT /v1/guardrails/{scope}/{id}` (`scope` is
   `organization`, `project`, or `repository`; operators, `PUT` with an
   `Idempotency-Key`) read and set the rules enforced on what agents may do.

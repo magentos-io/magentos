@@ -1488,3 +1488,106 @@ async fn an_administrator_sets_validates_and_simulates_guardrails(pool: PgPool) 
         "agents do not set guardrails"
     );
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn skills_are_drafts_until_an_operator_approves_and_assigns_them(pool: PgPool) {
+    let world = world(pool).await;
+    let organization = "00000000-0000-0000-0000-000000000000";
+    let body = "---\nname: review\ndescription: How to review.\n---\n# Review\nRun the tests.\n";
+    let (status, created) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/organizations/{organization}/skills"),
+        Some(TEST_OPERATOR_TOKEN),
+        Some("skill-1"),
+        Some(json!({"name": "review", "body": body})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["status"], "draft");
+    let id = created["id"].as_str().unwrap().to_owned();
+
+    // A skill with a secret in it cannot be approved.
+    let (_, leaky) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/organizations/{organization}/skills"),
+        Some(TEST_OPERATOR_TOKEN),
+        Some("skill-2"),
+        Some(json!({"name": "leaky", "body": "---\nname: leaky\ndescription: x\n---\nAKIAABCDEFGHIJKLMNOP\n"})),
+    )
+    .await;
+    let (status, refused) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/skills/{}/approve", leaky["id"].as_str().unwrap()),
+        Some(TEST_OPERATOR_TOKEN),
+        Some("skill-3"),
+        Some(json!({"content_hash": leaky["content_hash"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    // The agent receives nothing while it is a draft, and the skill once it
+    // is approved and assigned to the agent's project.
+    let (_, claim) = world.claim_as(&world.token, "claim-1").await;
+    let skills_path = format!(
+        "/v1/tasks/{}/skills?lease_epoch={}",
+        world.task_id, claim["lease_epoch"]
+    );
+    let (status, none) = send(
+        &world.app,
+        Method::GET,
+        &skills_path,
+        Some(&world.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{none}");
+    assert_eq!(none["skills"].as_array().unwrap().len(), 0);
+
+    let (status, approved) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/skills/{id}/approve"),
+        Some(TEST_OPERATOR_TOKEN),
+        Some("skill-4"),
+        Some(json!({"content_hash": created["content_hash"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let (status, assigned) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/skills/{id}/assignments"),
+        Some(TEST_OPERATOR_TOKEN),
+        Some("skill-5"),
+        Some(json!({"scope": "project", "scope_id": world.project_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    let (_, received) = send(
+        &world.app,
+        Method::GET,
+        &skills_path,
+        Some(&world.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(received["skills"][0]["name"], "review");
+    assert_eq!(received["skills"][0]["body"], body);
+
+    // Agents manage nothing.
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/skills/{id}/approve"),
+        Some(&world.token),
+        Some("skill-6"),
+        Some(json!({"content_hash": created["content_hash"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

@@ -60,3 +60,10 @@ export function dateTime(at: string | Date): string {
 export function shortUuid(id: string): string {
   return `${id.slice(0, 8)}…`;
 }
+
+/** A span of seconds in the unit that reads best: seconds, minutes, or hours. */
+export function duration(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}

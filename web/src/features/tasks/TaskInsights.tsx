@@ -8,7 +8,7 @@ import { describeFailure, firstValue, records, useMetrics } from "@/api/analytic
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
 import { compact } from "@/domain/atelier";
-import { duration } from "@/features/insights/kpis";
+import { duration } from "@/domain/format";
 import type { MetricQuery } from "@/gen/MetricQuery";
 import type { MetricResult } from "@/gen/MetricResult";
 

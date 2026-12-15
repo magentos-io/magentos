@@ -3,7 +3,10 @@
  * figure is computed from named metrics, so the same definition serves the
  * headline (one value) and its breakdown (one value per agent, harness…).
  */
+
+import { lastDays } from "@/domain/analytics";
 import { compact } from "@/domain/atelier";
+import { duration } from "@/domain/format";
 
 /** The keys `?kpi=` accepts. */
 export const KPI_KEYS = [
@@ -44,12 +47,6 @@ export type Kpi = {
   /** What a row of the breakdown weighs: the metric that says how many facts stand behind it. */
   volume: { metric: string; label: string; format: (value: number) => string };
 };
-
-export function duration(seconds: number): string {
-  if (seconds < 90) return `${Math.round(seconds)} s`;
-  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
-  return `${(seconds / 3600).toFixed(1)} h`;
-}
 
 const count = (value: number) => String(Math.round(value));
 const dollars = (value: number) => `$${value.toFixed(2)}`;
@@ -137,12 +134,5 @@ export const kpiOf = (key: KpiKey | undefined): Kpi | undefined =>
 /** Every metric the headline row asks for. */
 export const HEADLINE_METRICS: readonly string[] = [...new Set(KPIS.flatMap((kpi) => kpi.metrics))];
 
-const DAY = 86_400_000;
-
-/** Seven whole days ending tonight, `back` weeks ago: stable for a day, so cached. */
-export function week(now: number, back: number) {
-  const today = new Date(now);
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
-  const to = tomorrow - back * 7 * DAY;
-  return { from: new Date(to - 7 * DAY).toISOString(), to: new Date(to).toISOString() };
-}
+/** Seven whole days ending tonight, `back` weeks ago. */
+export const week = (now: number, back: number) => lastDays(now, 7, back);

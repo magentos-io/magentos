@@ -365,6 +365,10 @@ mod tests {
             (Method::GET, "/v1/projects/{project_id}/placement-policy"),
             (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
             (Method::POST, "/v1/projects/{project_id}/placement/simulate"),
+            (Method::GET, "/v1/guardrails/{scope}/{id}"),
+            (Method::PUT, "/v1/guardrails/{scope}/{id}"),
+            (Method::POST, "/v1/guardrails/validate"),
+            (Method::POST, "/v1/guardrails/simulate"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

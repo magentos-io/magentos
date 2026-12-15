@@ -1052,6 +1052,17 @@ issued, and the server rejects any other epoch.
   repository, or agent. `GET /v1/tasks/{id}/skills?lease_epoch=` is the
   agent's: the approved skills of its project, repository, and own, one per
   name, the most specific winning, never cached. See [SKILLS.md](SKILLS.md).
+- **Guardrails.** `GET` and `PUT /v1/guardrails/{scope}/{id}` (`scope` is
+  `organization`, `project`, or `repository`; operators, `PUT` with an
+  `Idempotency-Key`) read and set the rules enforced on what agents may do.
+  Each different document is a new `version`; the same one again returns the
+  latest unchanged; a scope that never set any answers an empty set as version
+  0. `POST /v1/guardrails/validate` reads a JSON or YAML document and answers
+  `valid`, the error, and structural warnings (a bad document is an answer, not
+  a `400`); `POST /v1/guardrails/simulate` judges a described change against
+  the guardrails in force, or a `draft` in place of the scope's own, and writes
+  nothing. A denial at proposal is `403 FORBIDDEN`. See
+  [GUARDRAILS.md](GUARDRAILS.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).

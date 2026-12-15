@@ -14,6 +14,7 @@ mod command;
 mod dependencies;
 mod discussions;
 mod groups;
+mod guardrails;
 mod history;
 mod integration;
 mod interventions;

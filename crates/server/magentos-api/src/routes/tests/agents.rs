@@ -1384,6 +1384,112 @@ async fn a_simulation_places_the_ready_task_and_writes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_administrator_sets_validates_and_simulates_guardrails(pool: PgPool) {
+    let world = world(pool).await;
+    let path = format!("/v1/guardrails/project/{}", world.project_id);
+    let (status, empty) = get(&world.app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["version"], 0);
+
+    let document = json!({"guardrails": [{
+        "name": "protect-infra",
+        "moments": ["propose"],
+        "when": {"type": "all", "of": [
+            {"type": "path_matches", "pattern": "infra/**"},
+            {"type": "actor_kind", "is": "agent"}
+        ]},
+        "then": {"type": "deny"}
+    }]});
+    let (status, set) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-1"),
+        Some(document.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["version"], 1);
+    let (_, again) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-2"),
+        Some(document),
+    )
+    .await;
+    assert_eq!(again["version"], 1, "the same document adds no version");
+
+    let (status, invalid) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-3"),
+        Some(json!({"guardrails": [{"name": "x", "moments": [], "when": {"type": "actor_kind", "is": "agent"}, "then": {"type": "warn"}}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+
+    // A document in YAML is read, and a bad one is an answer, not an error.
+    let (status, checked) = send(
+        &world.app,
+        Method::POST,
+        "/v1/guardrails/validate",
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-4"),
+        Some(json!({"document": "guardrails: [{name: a, moments: [propose], when: {type: path_matches, pattern: '**'}, then: {type: warn}}]"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert_eq!(checked["valid"], true);
+    assert_eq!(checked["warnings"][0]["message"], "matches everything");
+    let (_, bad) = send(
+        &world.app,
+        Method::POST,
+        "/v1/guardrails/validate",
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-5"),
+        Some(json!({"document": "guardrails: 3"})),
+    )
+    .await;
+    assert_eq!(bad["valid"], false);
+
+    let (status, decision) = send(
+        &world.app,
+        Method::POST,
+        "/v1/guardrails/simulate",
+        Some(TEST_OPERATOR_TOKEN),
+        Some("guardrails-6"),
+        Some(json!({
+            "scope": "project", "scope_id": world.project_id, "moment": "propose",
+            "target_ref": "refs/heads/main", "paths": ["infra/main.tf"], "actor": "agent"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{decision}");
+    assert_eq!(decision["verdict"]["type"], "deny");
+    assert_eq!(decision["rules"][0]["nodes"][0]["result"], "matched");
+
+    let (status, _) = send(
+        &world.app,
+        Method::PUT,
+        &path,
+        Some(&world.token),
+        Some("guardrails-7"),
+        Some(json!({"guardrails": []})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "agents do not set guardrails"
+    );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn skills_are_drafts_until_an_operator_approves_and_assigns_them(pool: PgPool) {
     let world = world(pool).await;
     let organization = "00000000-0000-0000-0000-000000000000";

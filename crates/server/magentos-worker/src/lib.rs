@@ -17,6 +17,7 @@ pub mod accounts;
 pub mod attempts;
 pub mod bus;
 pub mod config;
+pub mod guardrails;
 pub mod handler;
 pub mod integration;
 pub mod leases;

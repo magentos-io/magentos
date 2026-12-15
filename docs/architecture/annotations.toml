@@ -178,3 +178,99 @@ doc = "docs/IDENTITY.md"
 [databases.magentos_analytics]
 summary = "The analytics service's own database. Nothing else connects to it."
 doc = "docs/ANALYTICS.md"
+
+# Events: the aggregates the code names, and who publishes and reads the stream.
+# A publisher or consumer is checked against the source: if its crate stops
+# mentioning JetStream, its durable name, or a subject, the explorer warns.
+
+[[publishers]]
+service = "worker"
+crate = "magentos-worker"
+summary = "Drains the control plane's outbox and publishes each event for the event bus destination to the stream."
+doc = "docs/events/README.md"
+
+[[publishers]]
+service = "identity"
+crate = "magentos-identity"
+summary = "Publishes the account events of its own outbox, so the control plane can learn who exists."
+doc = "docs/IDENTITY.md"
+
+[[publishers]]
+service = "analytics"
+crate = "magentos-analytics"
+summary = "Publishes alerts, SLO breaches and estimate updates from its own outbox."
+doc = "docs/ANALYTICS.md"
+
+[[consumers]]
+service = "identity"
+crate = "magentos-identity"
+durable = "magentos-identity"
+subjects = ["io.magentos.agent.>", "io.magentos.resource.deleted.v1"]
+summary = "Learns which agents exist, so it can issue and revoke their credentials, and which resources were deleted."
+doc = "docs/IDENTITY.md"
+
+[[consumers]]
+service = "analytics"
+crate = "magentos-analytics"
+durable = "magentos-analytics"
+subjects = ["io.magentos.>"]
+summary = "Reads every event and builds its facts, metrics and estimates from them."
+doc = "docs/ANALYTICS.md"
+
+[[consumers]]
+service = "worker"
+crate = "magentos-worker"
+durable = "magentos-control-plane-accounts"
+subjects = ["io.magentos.account.>"]
+summary = "Applies the identity service's account events to the control plane."
+doc = "docs/IDENTITY.md"
+
+[events.account]
+summary = "A person's account in the identity service: provisioned, updated, disabled. The control plane applies them."
+[events.agent]
+summary = "Agents enrolled in the control plane: created, updated, disabled, drained, resumed, and the signals they report."
+[events."analytics.alert"]
+summary = "An alert rule firing or resolving, published by the analytics service."
+doc = "docs/ANALYTICS.md"
+[events."analytics.estimates"]
+summary = "New estimates computed by the analytics service."
+doc = "docs/ANALYTICS.md"
+[events."analytics.slo"]
+summary = "An objective the analytics service saw breached."
+doc = "docs/ANALYTICS.md"
+[events.attempt]
+summary = "What an agent's attempt at a task reports: its phase, checks, usage, activity and output."
+[events.change]
+summary = "A proposed change's path to the repository: proposed, validated, approved, then integrated, rejected or stale."
+[events.change_log]
+summary = "A committed position of the change log, which clients stream."
+doc = "docs/API.md"
+[events.connection]
+summary = "Git host and tracker connections: renamed, and issues created through them."
+doc = "docs/CONNECTIONS.md"
+[events.delivery]
+summary = "An outbox delivery retried by an operator."
+[events.group]
+summary = "Groups of users: created, renamed, moved, and their members."
+[events.organization]
+summary = "An organization renamed."
+[events.project]
+summary = "Projects: created, updated, moved, and their placement policy."
+[events.repository]
+summary = "Repositories: created, updated, moved, and which connection they use."
+[events.resource]
+summary = "A resource of the catalog deleted, so dependent services can clean up."
+[events.runner_host]
+summary = "Runner hosts registering and reporting the capacity they offer."
+doc = "docs/PLACEMENT.md"
+[events.secret]
+summary = "Scoped secrets set or deleted."
+doc = "docs/SECRETS.md"
+[events.tag]
+summary = "Tags set or removed."
+[events.task]
+summary = "A task's life: created and updated, its dependencies and messages, tickets proposed from requests, claimed, leased, reserved, released, requeued, completed or failed."
+doc = "docs/events/README.md"
+[events.telemetry]
+summary = "Telemetry points reported to the analytics service."
+doc = "docs/ANALYTICS.md"

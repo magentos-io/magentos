@@ -26,6 +26,41 @@ pub struct Annotations {
     pub services: BTreeMap<String, Note>,
     /// By database name.
     pub databases: BTreeMap<String, Note>,
+    /// By event aggregate: `task`, `attempt`, `analytics.alert`, ...
+    pub events: BTreeMap<String, Note>,
+    /// The services that publish events to the stream.
+    pub publishers: Vec<Publisher>,
+    /// The durable consumers of the stream.
+    pub consumers: Vec<Consumer>,
+}
+
+/// A service that puts events on the stream. Checked against the source: the
+/// crate must still mention JetStream.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publisher {
+    /// The Compose service that runs it.
+    pub service: String,
+    #[serde(rename = "crate")]
+    pub krate: String,
+    pub summary: String,
+    pub doc: Option<String>,
+}
+
+/// A durable consumer of the stream. The durable name and every subject are
+/// checked against the source, so a change of either shows as a warning.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Consumer {
+    /// The Compose service that runs it.
+    pub service: String,
+    #[serde(rename = "crate")]
+    pub krate: String,
+    pub durable: String,
+    /// NATS subject filters: `*` is one token, `>` the rest.
+    pub subjects: Vec<String>,
+    pub summary: String,
+    pub doc: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +119,7 @@ impl Annotations {
             ("crate", &self.crates),
             ("service", &self.services),
             ("database", &self.databases),
+            ("events", &self.events),
         ];
         sections
             .into_iter()

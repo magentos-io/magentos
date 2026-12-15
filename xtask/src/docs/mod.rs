@@ -7,6 +7,7 @@
 
 mod annotations;
 mod crates;
+mod events;
 mod model;
 mod runtime;
 
@@ -70,6 +71,13 @@ pub fn build_model(root: &Path) -> Model {
             warnings.extend(runtime::add(&mut model, &compose, &binary_crates, &notes));
         }
         Err(error) => warnings.push(Warning::new("extractor", "runtime", error)),
+    }
+    match events::read_sources(root) {
+        Ok(sources) => {
+            let schemas = events::schema_names(root);
+            warnings.extend(events::add(&mut model, &sources, &schemas, &notes));
+        }
+        Err(error) => warnings.push(Warning::new("extractor", "events", error)),
     }
     match fs::read_to_string(root.join("xtask").join("tests").join("architecture.rs")) {
         Ok(source) => model.rules.extend(crates::rules(&source)),

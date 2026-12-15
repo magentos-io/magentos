@@ -18,6 +18,12 @@ export function ConsoleFrame({ height = 640 }: { height?: number | string }) {
   const step = TOUR.find((item) => item.route === route);
   return (
     <div className="frame">
+      <div className="chrome" aria-hidden>
+        <i />
+        <i />
+        <i />
+        <span>magentos · demo · {route}</span>
+      </div>
       <div className="tour" role="tablist" aria-label="Guided tour">
         {TOUR.map((item) => (
           <button

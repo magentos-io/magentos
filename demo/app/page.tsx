@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Logo } from "@/components/Logo";
 import { Architecture } from "@/components/Architecture";
 import { ConsoleFrame } from "@/components/ConsoleFrame";
 import { Walkthrough } from "@/components/Walkthrough";
@@ -12,11 +13,15 @@ const PILLARS = [
   ["Audit", "Every write lands in a change log that names who did it and why."],
 ];
 
+const COLORS = ["--claimed", "--proposed", "--stale", "--done", "--primary", "--failed"];
+
 export default function Home() {
   return (
     <main>
       <nav className="nav">
-        <strong>Magentos</strong>
+        <span className="brand">
+          <Logo /> magentos
+        </span>
         <div>
           <a href="#how">How it works</a>
           <a href="#architecture">Architecture</a>
@@ -32,6 +37,7 @@ export default function Home() {
           Magentos coordinates tasks, leases, isolated execution, evidence, and Git integration for
           coding agents working in existing repositories.
         </p>
+        <p className="live">demo · 3 agents · fake data in your browser</p>
         <div className="cta">
           <Link className="button" href="/console/">
             Open the live console
@@ -63,9 +69,12 @@ export default function Home() {
       <section id="how">
         <h2>How it works</h2>
         <div className="grid">
-          {PILLARS.map(([title, text]) => (
+          {PILLARS.map(([title, text], i) => (
             <article key={title} className="card">
-              <h3>{title}</h3>
+              <h3>
+                <span className="pillar" style={{ background: `var(${COLORS[i % COLORS.length]})` }} />
+                {title}
+              </h3>
               <p>{text}</p>
             </article>
           ))}

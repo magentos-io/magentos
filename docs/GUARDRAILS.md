@@ -99,3 +99,12 @@ each judgement, so a tree can be read against what really happened: query
 always held decides nothing. The console does not paint these on the tree yet;
 `magentos analytics query` answers them today. Without analytics, `validate`
 still reports the structural findings above.
+
+## The console's wizard
+
+"Add a guardrail" on the Guardrails page starts from a preset (protect a
+branch, review sensitive paths, limit change size, require a check), a blank
+rule, or an imported document (JSON or YAML, pasted or uploaded, checked by
+`validate` as it is typed). The rule is built with the same tree as the page,
+can be judged against a described change with `simulate`, and joins the page's
+draft. Nothing is enforced until the draft is saved there.

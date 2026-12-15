@@ -28,6 +28,8 @@ pub struct Annotations {
     pub databases: BTreeMap<String, Note>,
     /// By event aggregate: `task`, `attempt`, `analytics.alert`, ...
     pub events: BTreeMap<String, Note>,
+    /// By API resource: the first segment of the path, such as `tasks`.
+    pub api: BTreeMap<String, Note>,
     /// The services that publish events to the stream.
     pub publishers: Vec<Publisher>,
     /// The durable consumers of the stream.
@@ -120,6 +122,7 @@ impl Annotations {
             ("service", &self.services),
             ("database", &self.databases),
             ("events", &self.events),
+            ("api", &self.api),
         ];
         sections
             .into_iter()

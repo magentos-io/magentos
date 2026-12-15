@@ -111,15 +111,16 @@ fn collect_rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// `text` up to a trailing `#[cfg(test)] mod`, where the unit tests begin.
-fn production(text: &str) -> &str {
+/// `text` up to an inline `#[cfg(test)] mod tests {`, where the unit tests
+/// begin. A `mod tests;` that declares a file is not one.
+pub(super) fn production(text: &str) -> &str {
     let mut offset = 0;
     let mut lines = text.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
         if line.trim() == "#[cfg(test)]"
-            && lines
-                .peek()
-                .is_some_and(|next| next.trim_start().starts_with("mod "))
+            && lines.peek().is_some_and(|next| {
+                next.trim_start().starts_with("mod ") && next.trim_end().ends_with('{')
+            })
         {
             return &text[..offset];
         }
@@ -183,8 +184,8 @@ pub fn literals(text: &str) -> Vec<EventType> {
 }
 
 /// A string constant's value: `const NAME: &str = "value";`.
-fn string_constant(text: &str, name: &str) -> Option<String> {
-    let declaration = format!("const {name}");
+pub(super) fn string_constant(text: &str, name: &str) -> Option<String> {
+    let declaration = format!("const {name}:");
     text.lines()
         .filter(|line| line.contains(&declaration))
         .find_map(|line| {
@@ -637,6 +638,12 @@ summary = "Learns everything."
         assert_eq!(found[1].aggregate, "analytics.alert");
         assert_eq!(found[1].event, "fired");
         assert_eq!(found[1].version, 1);
+    }
+
+    #[test]
+    fn a_declared_test_module_does_not_end_the_file() {
+        let text = "#[cfg(test)]\nmod tests;\nfn a() { \"io.magentos.x.y.v1\"; }\n";
+        assert_eq!(literals(production(text)).len(), 1);
     }
 
     #[test]

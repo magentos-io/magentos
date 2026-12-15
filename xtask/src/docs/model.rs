@@ -40,6 +40,8 @@ pub struct View {
 pub enum Layout {
     /// Horizontal lanes, one per group, top to bottom.
     Lanes,
+    /// One section per group, each a list of cards with no edges.
+    List,
 }
 
 #[derive(Debug, Serialize)]

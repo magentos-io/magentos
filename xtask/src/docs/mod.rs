@@ -6,6 +6,7 @@
 //! `docs/architecture/annotations.toml` adds the prose no extractor can derive.
 
 mod annotations;
+mod api;
 mod crates;
 mod events;
 mod model;
@@ -78,6 +79,12 @@ pub fn build_model(root: &Path) -> Model {
             warnings.extend(events::add(&mut model, &sources, &schemas, &notes));
         }
         Err(error) => warnings.push(Warning::new("extractor", "events", error)),
+    }
+    match api::load(root) {
+        Ok((routes, operations)) => {
+            warnings.extend(api::add(&mut model, &routes, &operations, &notes));
+        }
+        Err(error) => warnings.push(Warning::new("extractor", "api", error)),
     }
     match fs::read_to_string(root.join("xtask").join("tests").join("architecture.rs")) {
         Ok(source) => model.rules.extend(crates::rules(&source)),

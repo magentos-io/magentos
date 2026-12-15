@@ -25,6 +25,7 @@ mod placement;
 mod runner_hosts;
 mod secrets;
 mod signals;
+mod skills;
 mod tags;
 mod tasks;
 mod tracker_issues;
@@ -2859,6 +2860,9 @@ pub enum StorageError {
     /// The resource does not carry the requested tag.
     #[error("tag does not exist")]
     TagNotFound,
+    /// The requested skill is absent.
+    #[error("skill does not exist")]
+    SkillNotFound,
     /// The scope holds no secret of that name.
     #[error("secret does not exist")]
     SecretNotFound,

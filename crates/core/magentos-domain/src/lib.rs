@@ -15,6 +15,7 @@ pub mod placement;
 pub mod planner;
 mod push;
 mod retry;
+pub mod skills;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
 pub use change_delta::field_delta;

@@ -10,6 +10,7 @@ import type { ChangeLogCommit } from "@/gen/ChangeLogCommit";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailRuleResult } from "@/gen/GuardrailRuleResult";
+import { DemoAnalytics } from "./analytics";
 import { contentHash, type DemoState, seed, uuid } from "./data";
 
 const json = (body: unknown, status = 200) =>
@@ -19,6 +20,7 @@ const failure = (status: number, code: string, message: string) =>
   json({ code, message, retryable: false }, status);
 
 const state: DemoState = seed();
+const analytics = new DemoAnalytics(state);
 let position = 1000;
 let transaction = 5000;
 const listeners = new Set<(commit: ChangeLogCommit) => void>();
@@ -786,15 +788,15 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/groups$/, () => ({ groups: [] })],
   ["GET", /^\/v1\/users$/, () => ({ users: [] })],
   ["GET", /^\/identity\/v1\/.*/, () => ({ users: [], accounts: [], tokens: [] })],
-  [
-    "GET",
-    /^\/analytics\/.*/,
-    () => failure(503, "ANALYTICS_DISABLED", "analytics is not part of the demo"),
-  ],
+  ["GET", /^\/analytics\/v1\/alerts$/, () => analytics.alerts()],
+  ["GET", /^\/analytics\/v1\/live$/, () => analytics.liveStream()],
   [
     "POST",
-    /^\/analytics\/.*/,
-    () => failure(503, "ANALYTICS_DISABLED", "analytics is not part of the demo"),
+    /^\/analytics\/v1\/query$/,
+    (_m, _q, body) => {
+      const answer = analytics.query(body);
+      return "error" in answer ? failure(400, "INVALID_QUERY", answer.error) : answer;
+    },
   ],
 ];
 

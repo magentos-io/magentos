@@ -36,3 +36,53 @@ test("the inventory works against the fake API", async () => {
   const saved = await call("PUT", `/v1/guardrails/project/${project}`, { guardrails: [] });
   expect(saved.body.version).toBe(4);
 });
+
+test("analytics answers with figures for the whole console", async () => {
+  const now = Date.now();
+  const time = {
+    from: new Date(now - 30 * 86_400_000).toISOString(),
+    to: new Date(now + 3_600_000).toISOString(),
+  };
+  const query = (body: object) => call("POST", "/analytics/v1/query", body);
+
+  const headline = await query({
+    metrics: ["attempt.success_rate", "usage.cost", "change.throughput"],
+    group_by: [],
+    filters: [],
+    time,
+  });
+  expect(headline.status).toBe(200);
+  const [rate, cost, shipped] = headline.body.rows[0];
+  expect(rate).toBeGreaterThan(0.4);
+  expect(rate).toBeLessThan(1);
+  expect(cost).toBeGreaterThan(0);
+  expect(shipped).toBeGreaterThan(20);
+
+  const agents = await query({
+    metrics: ["attempt.ended"],
+    group_by: ["agent"],
+    filters: [],
+    time,
+  });
+  expect(agents.body.rows.length).toBeGreaterThan(2);
+
+  const skills = await query({
+    metrics: ["skill.deliveries"],
+    group_by: ["skill"],
+    filters: [],
+    time,
+  });
+  expect(skills.body.rows.length).toBeGreaterThan(2);
+
+  const nodes = await query({
+    metrics: ["guardrail.node_matches", "guardrail.node_evaluations"],
+    group_by: ["guardrail", "node"],
+    filters: [],
+    time,
+  });
+  expect(nodes.body.rows.some((row: unknown[]) => row[1] === "when")).toBe(true);
+
+  expect((await query({ metrics: ["nope"], group_by: [], filters: [], time })).status).toBe(400);
+  const alerts = (await call("GET", "/analytics/v1/alerts")).body.rules;
+  expect(alerts.some((rule: { state: { firing: boolean } }) => rule.state.firing)).toBe(true);
+});

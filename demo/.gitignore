@@ -1,0 +1,6 @@
+node_modules
+.next
+out
+next-env.d.ts
+# built from ../web by `npm run build:console`
+public/console

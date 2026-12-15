@@ -3,6 +3,7 @@
  * selection, tab) in the URL, so a link shows exactly what its sender saw.
  */
 import {
+  createHashHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -346,6 +347,8 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  // The demo build lives in an iframe of a static site: hash URLs need no rewrites.
+  history: import.meta.env.MODE === "demo" ? createHashHistory() : undefined,
   defaultPreload: "intent",
   scrollRestoration: true,
 });

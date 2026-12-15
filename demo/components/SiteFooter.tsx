@@ -58,8 +58,8 @@ export function SiteFooter() {
         ))}
       </div>
       <div className="footer-base">
-        <span>Everything here runs in your browser on fictional data. No backend, no tracking.</span>
-        <span>Rust · PostgreSQL · NATS JetStream · Git</span>
+        <span>Put every agent to work. Keep every merge accountable.</span>
+        <span>Built in Rust on PostgreSQL, NATS JetStream and Git.</span>
       </div>
     </footer>
   );

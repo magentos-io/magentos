@@ -22,7 +22,7 @@ export function ConsoleFrame({ height = 640 }: { height?: number | string }) {
         <i />
         <i />
         <i />
-        <span>magentos · demo · {route}</span>
+        <span>magentos · console · {route}</span>
       </div>
       <div className="tour" role="tablist" aria-label="Guided tour">
         {TOUR.map((item) => (

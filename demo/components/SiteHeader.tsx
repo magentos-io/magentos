@@ -18,7 +18,6 @@ export function SiteHeader() {
         <Link href="/" className="brand" aria-label="Magentos home">
           <Logo />
           magentos
-          <span className="demo-pill">demo</span>
         </Link>
         <nav aria-label="Sections">
           {LINKS.map(([label, href]) => (

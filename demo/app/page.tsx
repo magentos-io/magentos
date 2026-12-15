@@ -26,7 +26,7 @@ export default function Home() {
           coding agents working in existing repositories.
         </p>
         <Crew dark />
-        <p className="live">demo · 3 agents · fake data in your browser</p>
+        <p className="live">3 agents at work, live in your browser</p>
         <div className="cta">
           <Link className="button" href="/console/">
             Open the live console

@@ -15,7 +15,7 @@ npm run dev             # http://localhost:3000, console at /console/
 
 ## Deploy on Vercel (free tier)
 
-Import the repository, set **Root Directory** to `demo`, framework Next.js. `vercel-build` builds the console, then the site. Nothing else to configure.
+Import the repository, set **Root Directory** to `demo`, framework Next.js. `vercel.json` makes Vercel run `npm run vercel-build` and serve the static `out/` folder as it is. That matters: the console is generated into `public/` during the build, and the Next.js preset only serves `public/` files that existed before the build, so the preset would answer 404 on `/console/demo.html`.
 
 ## Extending the fake API
 

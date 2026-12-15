@@ -10,7 +10,9 @@ const api = process.env.MAGENTOS_API_URL ?? "http://127.0.0.1:8080";
 // The web shell, a service of its own (docs/SHELL.md).
 const shell = process.env.MAGENTOS_SHELL_URL ?? "http://127.0.0.1:8083";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // The demo build (`vite build --mode demo`) runs on fake data inside demo/.
+  base: mode === "demo" ? "/console/" : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
@@ -30,8 +32,9 @@ export default defineConfig({
   },
   build: {
     // magentos-api embeds this folder with its `console` feature.
-    outDir: "dist",
+    outDir: mode === "demo" ? "../demo/public/console" : "dist",
     emptyOutDir: true,
+    rollupOptions: mode === "demo" ? { input: "demo.html" } : undefined,
     sourcemap: false,
     // The ELK layout worker is one prebuilt 1.4 MB script, loaded only by the graph.
     chunkSizeWarningLimit: 1500,
@@ -41,4 +44,4 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     // Screen tests (`*.test.tsx`) opt into a DOM with `// @vitest-environment jsdom`.
   },
-});
+}));

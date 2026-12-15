@@ -230,3 +230,71 @@ source = "availability"
 time = "at"
 kind = "ratio"
 numerator = [{ dimension = "state", op = "eq", values = ["busy"] }]
+
+[[metrics]]
+name = "guardrail.evaluations"
+description = "Times guardrails judged a task at a moment."
+unit = "count"
+source = "guardrail_evaluations"
+time = "evaluated_at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "guardrail.denials"
+description = "Judgements that refused the change."
+unit = "count"
+source = "guardrail_evaluations"
+time = "evaluated_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "verdict", op = "eq", values = ["deny"] }]
+
+[[metrics]]
+name = "guardrail.node_matches"
+description = "Times a node of a guardrail's tree held; cut by guardrail and node to find dead and always-true nodes."
+unit = "count"
+source = "guardrail_nodes"
+time = "evaluated_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "result", op = "eq", values = ["matched"] }]
+
+[[metrics]]
+name = "guardrail.node_evaluations"
+description = "Times a node of a guardrail's tree was looked at, not skipped."
+unit = "count"
+source = "guardrail_nodes"
+time = "evaluated_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "result", op = "in", values = ["matched", "not_matched"] }]
+
+[[metrics]]
+name = "skill.deliveries"
+description = "Times a skill was handed to a task's agent; cut by skill, version and outcome. Delivered, not read."
+unit = "count"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "skill.integrated_deliveries"
+description = "Deliveries whose attempt ended integrated."
+unit = "count"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "outcome", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "skill.attempt_duration_p50"
+description = "Median duration of the attempts a skill was delivered to."
+unit = "seconds"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.5

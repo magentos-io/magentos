@@ -327,6 +327,12 @@ pub struct HarnessConfig {
     /// Variables added to the harness's environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Where the harness looks for skills, relative to the worktree, such as
+    /// `.claude/skills`. The task's approved skills are written there before
+    /// the harness starts; a harness without it receives none. Only the host
+    /// sets it (docs/adr/0006).
+    #[serde(default)]
+    pub skills_dir: Option<String>,
     /// How messages sent during the attempt reach it.
     #[serde(default)]
     pub input: InputMode,

@@ -8,6 +8,7 @@ mod connections;
 mod delete;
 mod events;
 mod groups;
+mod guardrails;
 mod logs;
 mod me;
 mod operations;
@@ -18,6 +19,7 @@ mod roles;
 mod runner_hosts;
 mod secrets;
 mod signals;
+mod skills;
 mod tags;
 mod tasks;
 mod users;
@@ -104,6 +106,12 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(users::get::handler).delete(delete::user),
         )
         .route(
+            "/guardrails/{scope}/{id}",
+            get(guardrails::get).put(guardrails::set),
+        )
+        .route("/guardrails/validate", post(guardrails::validate))
+        .route("/guardrails/simulate", post(guardrails::simulate))
+        .route(
             "/projects",
             post(projects::create::handler).get(projects::list::handler),
         )
@@ -176,6 +184,29 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/secrets", get(tasks::secrets::handler))
+        .route("/tasks/{task_id}/skills", get(skills::task_skills))
+        .route(
+            "/organizations/{organization_id}/skills",
+            get(skills::list).post(skills::create),
+        )
+        .route(
+            "/organizations/{organization_id}/skills/import",
+            post(skills::import),
+        )
+        .route(
+            "/skills/{skill_id}",
+            get(skills::get).put(skills::update).delete(skills::delete),
+        )
+        .route("/skills/{skill_id}/scan", get(skills::scan))
+        .route("/skills/{skill_id}/approve", post(skills::approve))
+        .route(
+            "/skills/{skill_id}/assignments",
+            get(skills::assignments).post(skills::assign),
+        )
+        .route(
+            "/skills/{skill_id}/assignments/{scope}/{scope_id}",
+            axum::routing::delete(skills::unassign),
+        )
         .route(
             "/organizations/{organization_id}/secrets",
             get(secrets::list),

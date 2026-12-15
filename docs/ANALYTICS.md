@@ -97,6 +97,48 @@ resolve every dimension:
 | `attempts` | lease of a task, from its claim to its first ending | agent, harness, model, project, repository, `outcome` (`released`, `expired`, `integrated`, `not_integrated`), `duration_seconds` |
 | `changes` | proposed change | when it was proposed, validated, approved, and ended; its latest `status`; `integration_seconds` |
 
+One more view holds what [skills](SKILLS.md) were handed to which task, from
+`io.magentos.skill.delivered.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `skill_deliveries` | skill handed to a task's agent | `skill`, `version`, `scope` it was assigned at, and the `outcome` and `duration_seconds` of the attempt it was for (empty while it runs) |
+
+It records what was given, not what was read: the harness does not say, and no
+figure here claims it. The built-in metrics are `skill.deliveries`,
+`skill.integrated_deliveries` and `skill.attempt_duration_p50`; cut by `skill`
+and `version`, they relate what agents were given to how their attempts ended.
+That is a correlation, not a cause: skills go to the tasks they were assigned
+to. Nothing depends on them, and skills reach agents without analytics.
+Two more views hold what guardrails decided ([GUARDRAILS.md](GUARDRAILS.md)),
+from `io.magentos.guardrail.evaluated.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `guardrail_evaluations` | judgement of a task at a moment | `moment`, `verdict` (`allow`, `warn`, `require`, `deny`) |
+| `guardrail_nodes` | node of a guardrail's tree, per judgement | `guardrail`, `node` (its path, such as `when.of[1]`), `node_kind`, `result` (`matched`, `not_matched`, `skipped`) |
+
+They hold names and paths in trees, never a changed path or file content. The
+built-in metrics are `guardrail.evaluations`, `guardrail.denials`,
+`guardrail.node_matches` and `guardrail.node_evaluations`; cutting the last
+two by `guardrail` and `node` shows which nodes decide, and which never held
+(dead nodes) or always held. Nothing depends on them: guardrails are judged
+and enforced without analytics.
+
+The console's inventory shows these figures over the last 30 days, and
+leaves them out, without an error, when the deployment runs no analytics:
+
+- **Skills.** Each approved skill's card says how often it was delivered and
+  the share of those attempts that were integrated; the skill's page breaks
+  that down by version, with the median attempt. It is a correlation, not a
+  cause, and the page says so.
+- **Guardrails.** The list says how often each rule was judged and how often
+  its whole condition held, and how the judgements ended by verdict. The tree
+  shows, per node, how often it held, and flags a node that never held (dead?)
+  or always did (needed?) once at least 20 judgements say so. The figures are
+  those of the scope shown (the project's or the repository's), and they follow
+  node paths, so the tree shows none while it has unsaved edits.
+
 `task` is a dimension of `attempts`, `changes`, `phases`, `checks`, and `usage`, so a query can
 filter or group by one task (the console's task Insights tab does). The hourly rollups do not
 key by it, which would make a row per task and hour: a query that names `task` reads the facts.

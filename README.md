@@ -47,6 +47,10 @@ Check the API:
 cargo run --package magentos-cli -- health
 ```
 
+## Demo
+
+[`demo/`](demo/README.md) is a presentation site with the web console running on fake data, deployable on Vercel without a backend.
+
 ## Validation
 
 ```bash

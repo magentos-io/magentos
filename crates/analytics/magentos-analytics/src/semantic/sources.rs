@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 8] = [
+pub const SOURCES: [Source; 11] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -195,6 +195,67 @@ pub const SOURCES: [Source; 8] = [
             ("trust", "trust"),
         ],
         measures: &[],
+        rollup: None,
+    },
+    // What guardrails decided, one row per judgement (docs/GUARDRAILS.md).
+    Source {
+        name: "guardrail_evaluations",
+        view: "guardrail_evaluations",
+        times: &["evaluated_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("moment", "moment"),
+            ("verdict", "verdict"),
+            ("task", "task_id"),
+        ],
+        measures: &[],
+        rollup: None,
+    },
+    // What each node of each tree found, one row per node and judgement.
+    Source {
+        name: "guardrail_nodes",
+        view: "guardrail_nodes",
+        times: &["evaluated_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("guardrail", "guardrail"),
+            ("node", "node_path"),
+            ("node_kind", "node_kind"),
+            ("result", "result"),
+            ("moment", "moment"),
+            ("verdict", "verdict"),
+            ("task", "task_id"),
+        ],
+        measures: &[],
+        rollup: None,
+    },
+    // The skills handed to each task's agent, with how its attempt ended
+    // (docs/SKILLS.md). Delivered, not used: the harness does not say.
+    Source {
+        name: "skill_deliveries",
+        view: "skill_deliveries",
+        times: &["delivered_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("skill", "skill"),
+            ("version", "version"),
+            ("scope", "scope"),
+            ("outcome", "outcome"),
+            ("task", "task_id"),
+        ],
+        measures: &["duration_seconds"],
         rollup: None,
     },
 ];

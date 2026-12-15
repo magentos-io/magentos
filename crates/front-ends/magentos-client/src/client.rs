@@ -1603,6 +1603,20 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/tasks/{task_id}/skills?lease_epoch=`: the approved skills
+    /// the agent holding the task's lease receives, with their text.
+    pub async fn task_skills(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+    ) -> Result<magentos_contracts::TaskSkillsResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.route(&format!("tasks/{}/skills", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        self.send(request).await
+    }
+
     fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",

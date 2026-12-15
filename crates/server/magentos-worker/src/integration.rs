@@ -22,7 +22,7 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use magentos_contracts::{ChangeId, Mrn, PullRequestResponse};
+use magentos_contracts::{ChangeId, GuardrailVerdict, Moment, Mrn, PullRequestResponse};
 use magentos_domain::ChangeStatus;
 use magentos_providers::{
     CheckConclusion, CheckRun, CheckStatus, GitHostAdapter, GitHostRegistry, MergeMethod,
@@ -30,7 +30,10 @@ use magentos_providers::{
 };
 use magentos_storage::{Ending, IntegrationTarget, ObservedCheck, Standing, StorageError, Store};
 
-use crate::{Handler, HandlerError, OutboxDelivery};
+use crate::{
+    Handler, HandlerError, OutboxDelivery,
+    guardrails::{self, JudgeError},
+};
 
 /// Event queued when an agent proposes a change.
 pub const CHANGE_PROPOSED: &str = "io.magentos.change.proposed.v1";
@@ -253,6 +256,87 @@ impl Integrator {
                 });
             }
             Evidence::Passed => {}
+        }
+        // The guardrails in force judge the change before it merges: a denial
+        // rejects it, and a requirement waits for the approvals or checks.
+        let checks = runs
+            .iter()
+            .map(|run| {
+                let status = match (run.status, run.conclusion) {
+                    (CheckStatus::Completed, Some(CheckConclusion::Success)) => {
+                        magentos_contracts::CheckStatus::Passed
+                    }
+                    (CheckStatus::Completed, _) => magentos_contracts::CheckStatus::Failed,
+                    _ => magentos_contracts::CheckStatus::Missing,
+                };
+                (run.name.clone(), status)
+            })
+            .collect();
+        let judged = guardrails::judge(
+            &self.store,
+            host.adapter,
+            host.context,
+            &host.repository,
+            guardrails::Subject {
+                task_id: target.change.task_id,
+                moment: Moment::Integrate,
+                target_ref: &target.default_ref,
+                base_sha: &target.change.base_sha,
+                result_sha,
+                checks,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            JudgeError::Storage(error) => retryable(error),
+            JudgeError::Provider(error) => provider(error),
+        })?;
+        match judged.map(|decision| decision.verdict) {
+            Some(GuardrailVerdict::Deny { guardrails }) => {
+                return self
+                    .end(
+                        change_id,
+                        Ending::Rejected {
+                            reason: format!("refused by guardrail: {}", guardrails.join(", ")),
+                        },
+                    )
+                    .await;
+            }
+            Some(GuardrailVerdict::Require { approvals, checks }) => {
+                if u32::from(approvals) > standing.approvals {
+                    return Err(HandlerError::NotYet {
+                        after: CHECK_POLL,
+                        reason: format!(
+                            "a guardrail requires {approvals} approval(s), {} given",
+                            standing.approvals
+                        ),
+                    });
+                }
+                let missing: Vec<&String> = checks
+                    .iter()
+                    .filter(|name| {
+                        !runs.iter().any(|run| {
+                            &run.name == *name
+                                && run.status == CheckStatus::Completed
+                                && run.conclusion == Some(CheckConclusion::Success)
+                        })
+                    })
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(HandlerError::NotYet {
+                        after: CHECK_POLL,
+                        reason: format!(
+                            "a guardrail requires the check(s) {}",
+                            missing
+                                .iter()
+                                .map(|name| name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    });
+                }
+            }
+            _ => {}
         }
         if !standing.may_merge() {
             // The approval that completes the policy queues the merge.

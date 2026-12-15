@@ -16,6 +16,7 @@ import {
 } from "@/api/analytics";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { CARD, H2, PAGE } from "@/components/ui/layout";
+import { projectFilter, relativeChange } from "@/domain/analytics";
 import { compact } from "@/domain/atelier";
 import { age, taskLabel } from "@/domain/format";
 import type { AlertRule } from "@/gen/AlertRule";
@@ -36,7 +37,7 @@ export function InsightsPage() {
   const query = (back: number): MetricQuery => ({
     metrics: [...HEADLINE_METRICS],
     group_by: [],
-    filters: projectId ? [{ dimension: "project", op: "eq", values: [projectId] }] : [],
+    filters: projectFilter(projectId),
     time: week(now, back),
   });
   const current = useMetrics(query(0));
@@ -339,8 +340,7 @@ function KpiCard({
   before: number | null;
   open: boolean;
 }) {
-  const change =
-    value !== null && before !== null && before !== 0 ? (value - before) / before : null;
+  const change = relativeChange(value, before);
   const better =
     change === null || Math.abs(change) < 0.01 ? null : change > 0 === kpi.higherIsBetter;
   return (

@@ -32,6 +32,7 @@ pub mod retry;
 pub mod secrets;
 pub mod session;
 pub mod signals;
+pub mod skills;
 pub mod supervisor;
 pub mod telemetry;
 pub mod usage;

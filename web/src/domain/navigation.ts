@@ -1,5 +1,5 @@
 /**
- * The console's navigation: the six screens of the sidebar, where the work
+ * The console's navigation: the screens of the sidebar, where the work
  * happens, and the Settings hub, which keeps every page that is set once.
  * The sidebar draws the screens, the Settings page draws the hub, and the
  * command palette lists both, so all three offer the same pages to the same
@@ -23,6 +23,7 @@ export type NavPath =
   | "/members"
   | "/project"
   | "/secrets"
+  | "/inventory"
   | "/log"
   | "/dead-letters"
   | "/shell"
@@ -46,6 +47,8 @@ export type NavAccess = {
   managesCatalog: boolean;
   managesAgents: boolean;
   setsSecrets: boolean;
+  managesGuardrails: boolean;
+  managesSkills: boolean;
   watchesAttempts: boolean;
   readsLog: boolean;
   retriesDeliveries: boolean;
@@ -81,6 +84,12 @@ export function screens(access: NavAccess): NavLeaf[] {
       keys: "G Y",
     } satisfies NavLeaf),
     { id: "insights", to: "/insights", label: "Insights", keys: "G I" },
+    ...when(access.managesSkills || access.managesGuardrails, {
+      id: "inventory",
+      to: "/inventory",
+      label: "Inventory",
+      keys: "G E",
+    } satisfies NavLeaf),
   ];
 }
 

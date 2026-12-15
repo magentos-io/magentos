@@ -10,6 +10,8 @@ const operator: NavAccess = {
   watchesAttempts: true,
   readsLog: true,
   retriesDeliveries: true,
+  managesGuardrails: true,
+  managesSkills: true,
   usesShell: true,
 };
 
@@ -22,13 +24,15 @@ const agent: NavAccess = {
   watchesAttempts: false,
   readsLog: false,
   retriesDeliveries: false,
+  managesGuardrails: false,
+  managesSkills: false,
   usesShell: false,
 };
 
 const ids = (leaves: { id: string }[]) => leaves.map((leaf) => leaf.id);
 
 describe("screens", () => {
-  it("gives an operator the six screens of the sidebar", () => {
+  it("gives an operator the screens of the sidebar", () => {
     expect(ids(screens(operator))).toEqual([
       "atelier",
       "chat",
@@ -36,11 +40,18 @@ describe("screens", () => {
       "reviews",
       "capacity",
       "insights",
+      "inventory",
     ]);
   });
 
   it("leaves an agent the screens it may read", () => {
     expect(ids(screens(agent))).toEqual(["atelier", "tasks", "reviews", "insights"]);
+  });
+
+  it("offers the inventory to whoever manages skills or guardrails", () => {
+    expect(ids(screens({ ...agent, managesSkills: true }))).toContain("inventory");
+    expect(ids(screens({ ...agent, managesGuardrails: true }))).toContain("inventory");
+    expect(ids(screens(agent))).not.toContain("inventory");
   });
 });
 

@@ -88,6 +88,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/reports")
             | ("GET", "/agents/me/signals")
             | ("GET", "/tasks/{task_id}/secrets")
+            | ("GET", "/tasks/{task_id}/skills")
             | ("POST", "/tasks/{task_id}/changes")
             | ("POST", "/tasks/{task_id}/proposals")
             | ("PUT", "/runner-hosts/{host_id}")
@@ -307,6 +308,7 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/reports"),
             (Method::GET, "/v1/agents/me/signals"),
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
+            (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
             (Method::POST, "/v1/tasks/{task_id}/proposals"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
@@ -372,6 +374,10 @@ mod tests {
             (Method::GET, "/v1/projects/{project_id}/placement-policy"),
             (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
             (Method::POST, "/v1/projects/{project_id}/placement/simulate"),
+            (Method::GET, "/v1/guardrails/{scope}/{id}"),
+            (Method::PUT, "/v1/guardrails/{scope}/{id}"),
+            (Method::POST, "/v1/guardrails/validate"),
+            (Method::POST, "/v1/guardrails/simulate"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

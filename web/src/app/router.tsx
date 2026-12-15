@@ -3,11 +3,13 @@
  * selection, tab) in the URL, so a link shows exactly what its sender saw.
  */
 import {
+  createHashHistory,
   createRootRoute,
   createRoute,
   createRouter,
   lazyRouteComponent,
   Outlet,
+  redirect,
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
@@ -18,6 +20,7 @@ import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
+import { inventorySearch } from "@/domain/inventory";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
@@ -282,6 +285,33 @@ const secretsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/secrets/SecretsPage"), "SecretsPage"),
 });
 
+const inventoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory",
+  validateSearch: inventorySearch,
+  component: lazyRouteComponent(
+    () => import("@/features/inventory/InventoryPage"),
+    "InventoryPage",
+  ),
+});
+
+// Skills and guardrails moved into the inventory; the old addresses lead there.
+const skillsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/skills",
+  beforeLoad: () => {
+    throw redirect({ to: "/inventory", search: { kind: "skills", tab: "manage" } });
+  },
+});
+
+const guardrailsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/guardrails",
+  beforeLoad: () => {
+    throw redirect({ to: "/inventory", search: { kind: "guardrails", tab: "manage" } });
+  },
+});
+
 const deadLettersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dead-letters",
@@ -337,6 +367,9 @@ const routeTree = rootRoute.addChildren([
   membersRoute,
   projectSettingsRoute,
   secretsRoute,
+  inventoryRoute,
+  skillsRoute,
+  guardrailsRoute,
   deadLettersRoute,
   setupRoute,
   settingsRoute,
@@ -346,6 +379,8 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  // The demo build lives in an iframe of a static site: hash URLs need no rewrites.
+  history: import.meta.env.MODE === "demo" ? createHashHistory() : undefined,
   defaultPreload: "intent",
   scrollRestoration: true,
 });

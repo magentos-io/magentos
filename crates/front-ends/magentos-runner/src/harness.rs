@@ -232,6 +232,7 @@ mod tests {
             read_only_args: Vec::new(),
             prompt_via: PromptVia::Stdin,
             env: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
+            skills_dir: None,
             input: InputMode::NextRound,
         };
 

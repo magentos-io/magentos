@@ -155,7 +155,7 @@ describe("sidebar", () => {
       .getAllByRole("link")
       .map((link) => link.textContent?.replace(/\d+$/, ""));
     // No Discussions: this operator may not watch attempts.
-    expect(names).toEqual(["Atelier", "Tasks", "Reviews", "Capacity", "Insights"]);
+    expect(names).toEqual(["Atelier", "Tasks", "Reviews", "Capacity", "Insights", "Inventory"]);
     expect(within(sidebar).getByRole("link", { name: /Atelier/, current: "page" })).toBeTruthy();
   });
 

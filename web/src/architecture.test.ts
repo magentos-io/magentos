@@ -13,7 +13,8 @@ const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/gen/**"],
 
 /** Highest first: a folder may import its own group and any group below it. */
 const LAYERS = [
-  ["main.tsx"],
+  // The demo entry (docs: demo/README.md) sits beside main.tsx: it mounts the same app on fake data.
+  ["main.tsx", "demo"],
   ["app"],
   ["features"],
   ["components"],

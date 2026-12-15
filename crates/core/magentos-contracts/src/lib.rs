@@ -20,6 +20,7 @@ mod dependencies;
 mod discussions;
 mod events;
 mod groups;
+mod guardrails;
 mod oauth;
 mod operations;
 mod placement;
@@ -48,6 +49,7 @@ pub use dependencies::*;
 pub use discussions::*;
 pub use events::*;
 pub use groups::*;
+pub use guardrails::*;
 pub use oauth::*;
 pub use operations::*;
 pub use placement::*;
@@ -1208,6 +1210,9 @@ pub enum ValidationError {
     /// A placement policy held a value out of its bounds.
     #[error("{0}")]
     InvalidPlacementPolicy(&'static str),
+    /// A guardrail or its document was malformed or over a limit.
+    #[error("{0}")]
+    InvalidGuardrail(String),
     /// A service key request was refused.
     #[error("{0}")]
     InvalidServiceKey(&'static str),

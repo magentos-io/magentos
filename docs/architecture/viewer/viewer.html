@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magentos architecture</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Magentos architecture</h1>
+  <nav id="tabs" role="tablist" aria-label="Views"></nav>
+  <input id="search" type="search" placeholder="Search ( / )" aria-label="Search the view" autocomplete="off">
+  <button id="warnings" class="warnings" type="button" hidden></button>
+  <span id="status" class="status" role="status"></span>
+</header>
+<div class="layout">
+  <main id="main" aria-label="Diagram">
+    <p id="summary" class="summary"></p>
+    <div id="legend" class="legend"></div>
+    <div id="canvas"></div>
+    <section id="rules" class="rules" hidden></section>
+  </main>
+  <aside id="panel" class="panel" aria-label="Details" aria-live="polite"></aside>
+</div>
+<dialog id="warning-dialog" aria-label="Warnings"></dialog>
+<script src="viewer.js"></script>
+</body>
+</html>

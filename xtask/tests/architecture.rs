@@ -12,43 +12,12 @@ use std::{
 
 use serde_json::Value;
 
-/// Every workspace crate, by layer. A new crate must be placed here, and in
-/// its layer's folder (see `LAYERS`).
-const FRONT_ENDS: [&str; 7] = [
-    "magentos-cli",
-    "magentos-client",
-    "magentos-mcp",
-    "magentos-ops",
-    "magentos-runner",
-    "magentos-shell",
-    "magentos-tui",
-];
-const CORE: [&str; 2] = ["magentos-contracts", "magentos-domain"];
-const SERVER: [&str; 4] = [
-    "magentos-api",
-    "magentos-providers",
-    "magentos-storage",
-    "magentos-worker",
-];
-/// The identity service, which owns its own database, and the library every
-/// other service uses to trust the tokens it issues.
-const IDENTITY: [&str; 2] = ["magentos-auth-token", "magentos-identity"];
-/// The analytics service, which owns its own database and learns from events
-/// (docs/adr/0001), and the client other services call it with.
-const ANALYTICS: [&str; 2] = ["magentos-analytics", "magentos-analytics-client"];
-const TOOLING: [&str; 1] = ["xtask"];
+/// The layers and their crates are shared with `cargo xtask docs`, which
+/// draws them: a new crate is placed in that file.
+#[path = "../src/layers.rs"]
+mod layers;
 
-/// Each layer with the folder, relative to the workspace root, that holds its
-/// crates, each in a folder named after its package, so the tree shows the
-/// layering these tests hold.
-const LAYERS: [(&str, &[&str]); 6] = [
-    ("crates/front-ends", &FRONT_ENDS),
-    ("crates/core", &CORE),
-    ("crates/server", &SERVER),
-    ("crates/identity", &IDENTITY),
-    ("crates/analytics", &ANALYTICS),
-    ("", &TOOLING),
-];
+use layers::{ANALYTICS, CORE, FRONT_ENDS, IDENTITY, LAYERS, SERVER};
 
 /// Crates that do I/O. The core is pure: contracts and domain rules run
 /// anywhere, front ends included.

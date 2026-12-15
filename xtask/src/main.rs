@@ -6,6 +6,9 @@
 //! Each step prints only its warnings and errors: a coding agent reads every
 //! line it is shown, and a full build log would be resent on each later turn.
 
+mod docs;
+mod layers;
+
 use std::{
     env,
     io::{self, BufRead, BufReader, Write},
@@ -14,13 +17,17 @@ use std::{
 };
 
 const USAGE: &str = "usage: cargo xtask check [--no-test] [--web | --no-web] [--verbose]
+       cargo xtask docs <command>
 
   check      fmt, clippy (with the tui, runner, and console features), the
              architecture test, the workspace tests, the Compose file, and
              the web console when web/ changed on this branch
   --no-test  skip the tests that need PostgreSQL (DATABASE_URL)
   --web      always check web/;  --no-web  never
-  --verbose  print each step's full output, not only its warnings and errors";
+  --verbose  print each step's full output, not only its warnings and errors
+
+  docs       the architecture of Magentos, extracted from the working tree
+             (run `cargo xtask docs` for its commands)";
 
 /// Lines shown after each warning or error, where the file and line sit.
 const CONTEXT_LINES: usize = 6;
@@ -29,10 +36,17 @@ const MAX_LINES: usize = 100;
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
-    if args.next().as_deref() != Some("check") {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    match args.next().as_deref() {
+        Some("check") => check_command(args),
+        Some("docs") => docs::run(args),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
     }
+}
+
+fn check_command(args: impl Iterator<Item = String>) -> ExitCode {
     let mut options = Options {
         tests: true,
         web: None,

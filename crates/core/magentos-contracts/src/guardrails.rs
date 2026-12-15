@@ -429,7 +429,7 @@ impl Condition {
             }
             Self::Not { of } => of.validate(&format!("{path}.of"))?,
             Self::RefMatches { pattern } | Self::PathMatches { pattern } => {
-                validate_text(pattern).or_else(|m| fail(m))?;
+                validate_text(pattern).or_else(fail)?;
             }
             Self::ChangeSizeOver { files, lines } => {
                 if files.is_none() && lines.is_none() {
@@ -437,7 +437,7 @@ impl Condition {
                 }
             }
             Self::ActorKind { .. } => {}
-            Self::CheckStatus { name, .. } => validate_text(name).or_else(|m| fail(m))?,
+            Self::CheckStatus { name, .. } => validate_text(name).or_else(fail)?,
         }
         Ok(())
     }

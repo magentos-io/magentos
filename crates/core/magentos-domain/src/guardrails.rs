@@ -108,11 +108,10 @@ pub fn evaluate(sets: &[&GuardrailSet], facts: &Facts) -> Decision {
             Some(Effect::Deny) => denied.push(rule.name.clone()),
             Some(Effect::Warn) => warned.push(rule.name.clone()),
             Some(Effect::RequireApproval { approvals: n }) => approvals = approvals.max(*n),
-            Some(Effect::RequireCheck { name }) => {
-                if !checks.contains(name) {
-                    checks.push(name.clone());
-                }
+            Some(Effect::RequireCheck { name }) if !checks.contains(name) => {
+                checks.push(name.clone());
             }
+            Some(Effect::RequireCheck { .. }) => {}
             None => {}
         }
     }
@@ -287,8 +286,10 @@ fn lint_node(name: &str, node: &Condition, path: &str, out: &mut Vec<LintWarning
                 if of[..index].contains(child) {
                     warn(&format!("{path}.of[{index}]"), "repeats an earlier sibling");
                 }
-                if let Condition::Not { of: inner } = child {
-                    if of.iter().any(|other| other == inner.as_ref()) {
+                if let Condition::Not { of: inner } = child
+                    && of.iter().any(|other| other == inner.as_ref())
+                {
+                    {
                         warn(
                             path,
                             if all {
@@ -315,10 +316,10 @@ fn lint_node(name: &str, node: &Condition, path: &str, out: &mut Vec<LintWarning
             drop(warn);
             lint_node(name, of, &format!("{path}.of"), out);
         }
-        Condition::RefMatches { pattern } | Condition::PathMatches { pattern } => {
-            if pattern == "**" || pattern == "*" {
-                warn(path, "matches everything");
-            }
+        Condition::RefMatches { pattern } | Condition::PathMatches { pattern }
+            if pattern == "**" || pattern == "*" =>
+        {
+            warn(path, "matches everything");
         }
         _ => {}
     }

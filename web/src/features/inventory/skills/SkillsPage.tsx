@@ -11,6 +11,7 @@ import { useState } from "react";
 import { api, describeError } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, useSkillScan, useSkills } from "@/api/queries";
+import { useSkillUsage, useSkillVersions } from "@/api/usage";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { CodeEditor } from "@/components/ui/code-editor";
@@ -27,7 +28,9 @@ import { Empty } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { CARD, PILL, PILL_ON } from "@/components/ui/layout";
 import { Tag } from "@/components/ui/tag";
+import { duration } from "@/domain/format";
 import { blocksApproval, SKILL_FILTERS, type SkillFilter, skillMatches } from "@/domain/skills";
+import { type SkillUsage, USAGE_DAYS } from "@/domain/usage";
 import type { SkillResponse } from "@/gen/SkillResponse";
 import { cn } from "@/lib/utils";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
@@ -57,6 +60,16 @@ function StatusTag({ status }: { status: SkillResponse["status"] }) {
       {status === "approved" ? "Approved" : "Draft"}
     </Tag>
   );
+}
+
+/** What analytics says of a skill in one line, or nothing without analytics. */
+export function usageLine(usage: SkillUsage | undefined): string {
+  if (!usage || usage.deliveries === 0) return `Not delivered in ${USAGE_DAYS} days`;
+  const share =
+    usage.integratedShare === null
+      ? ""
+      : ` · ${Math.round(usage.integratedShare * 100)}% of attempts integrated`;
+  return `Delivered ${Math.round(usage.deliveries)}× in ${USAGE_DAYS} days${share}`;
 }
 
 /** A search box and the status filter, with how many each shows. */
@@ -116,6 +129,7 @@ export function SkillsList({
 }) {
   const access = useSkillsAccess();
   const skills = useSkills(access.blocked === null ? access.organization : null);
+  const usage = useSkillUsage(access.blocked === null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<SkillFilter>("all");
   if (access.blocked) return <Empty>{access.blocked}</Empty>;
@@ -159,6 +173,11 @@ export function SkillsList({
               v{skill.version} · {skill.source ? `from ${skill.source.repository}` : "written here"}{" "}
               · updated {new Date(skill.updated_at).toLocaleDateString()}
             </span>
+            {usage && skill.status === "approved" && (
+              <span className="text-[11px] text-muted-foreground">
+                {usageLine(usage.get(skill.name))}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -383,6 +402,7 @@ function Detail({
           </p>
         ))}
       </section>
+      {approved && <UsageSection skill={skill} />}
       <AssignmentTree skill={skill} />
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
@@ -414,5 +434,50 @@ function Detail({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** How often analytics saw the skill delivered, by version, and how those attempts ended. */
+function UsageSection({ skill }: { skill: SkillResponse }) {
+  const versions = useSkillVersions(skill.name);
+  // Without analytics there is nothing to say, and nothing is invented.
+  if (versions === null) return null;
+  return (
+    <Section
+      id="skill-usage"
+      title="Usage"
+      description={`Over the last ${USAGE_DAYS} days. Delivered to an agent, not read: the harness does not say. Skills go to the tasks they are assigned to, so this is a correlation, not a cause.`}
+    >
+      {versions.length === 0 ? (
+        <p className="m-0 text-xs text-muted-foreground">Not delivered in this period.</p>
+      ) : (
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              <th className="py-1.5 font-medium">Version</th>
+              <th className="py-1.5 font-medium">Deliveries</th>
+              <th className="py-1.5 font-medium">Integrated</th>
+              <th className="py-1.5 font-medium">Typical attempt</th>
+            </tr>
+          </thead>
+          <tbody>
+            {versions.map(({ version, usage }) => (
+              <tr key={version} className="border-t border-border">
+                <td className="py-1.5">v{version}</td>
+                <td className="py-1.5">{Math.round(usage.deliveries)}</td>
+                <td className="py-1.5">
+                  {usage.integratedShare === null
+                    ? "—"
+                    : `${Math.round(usage.integratedShare * 100)}%`}
+                </td>
+                <td className="py-1.5">
+                  {usage.medianSeconds === null ? "—" : duration(usage.medianSeconds)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Section>
   );
 }

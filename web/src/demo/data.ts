@@ -5,12 +5,15 @@ import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse"
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import type { DeadLetterResponse } from "@/gen/DeadLetterResponse";
+import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
 import type { LeaseResponse } from "@/gen/LeaseResponse";
 import type { MeResponse } from "@/gen/MeResponse";
 import type { OrganizationResponse } from "@/gen/OrganizationResponse";
 import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
 import type { RepositoryResponse } from "@/gen/RepositoryResponse";
+import type { SkillAssignment } from "@/gen/SkillAssignment";
+import type { SkillResponse } from "@/gen/SkillResponse";
 import type { TagResponse } from "@/gen/TagResponse";
 import type { TaskResponse } from "@/gen/TaskResponse";
 
@@ -46,6 +49,9 @@ export type DemoState = {
   deadLetters: DeadLetterResponse[];
   log: ChangeLogEntry[];
   placement: PlacementPolicyResponse;
+  skills: SkillResponse[];
+  skillAssignments: Record<string, SkillAssignment[]>;
+  guardrails: Record<string, GuardrailSetResponse>;
 };
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -68,6 +74,26 @@ const PATCH = `@@ -41,9 +41,18 @@ impl Cart {
 +        self.lines.iter().filter(|l| !stock.has(l.sku, l.quantity)).collect()
 +    }
  }`;
+
+/** The SHA-256 look-alike the demo shows for a skill's text: stable, not secret. */
+export function contentHash(text: string): string {
+  let h = 0x811c9dc5;
+  let out = "";
+  for (let round = 0; round < 8; round += 1) {
+    for (let i = 0; i < text.length; i += 1) {
+      h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    }
+    h = Math.imul(h ^ round, 0x01000193) >>> 0;
+    out += h.toString(16).padStart(8, "0");
+  }
+  return out;
+}
+
+export function skillBody(name: string, description: string, steps: string[]): string {
+  return `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\n${steps
+    .map((step, index) => `${index + 1}. ${step}`)
+    .join("\n")}\n`;
+}
 
 export function seed(): DemoState {
   const organization: OrganizationResponse = {
@@ -333,6 +359,145 @@ export function seed(): DemoState {
     delta: {},
   }));
 
+  const skillSpecs: [string, string, string[], boolean, number][] = [
+    [
+      "rust-conventions",
+      "How Rust is written in this codebase: errors, naming, and tests.",
+      [
+        "Return structured errors at module boundaries; never `unwrap` outside tests.",
+        "Name tests after the behaviour they pin, not the function they call.",
+        "Run `cargo clippy --all-targets` before proposing.",
+      ],
+      true,
+      3,
+    ],
+    [
+      "write-a-migration",
+      "Add a PostgreSQL migration with its change-log trigger.",
+      [
+        "Create the file in `migrations/` with the next number.",
+        "Add a `record_change` trigger and hide secret columns.",
+        "Add a storage test that the migration applies to a fresh database.",
+      ],
+      true,
+      2,
+    ],
+    [
+      "review-checklist",
+      "What to check on a change before approving it.",
+      [
+        "Read the diff for a rule that lives in a handler instead of the domain.",
+        "Confirm every new mutation takes an idempotency key.",
+        "Check that the tests fail without the change.",
+      ],
+      true,
+      1,
+    ],
+    [
+      "release-notes",
+      "Draft release notes from merged changes.",
+      [
+        "List merged changes since the last tag.",
+        "Group them by Conventional Commit type.",
+        "Ignore `chore` changes.",
+      ],
+      false,
+      1,
+    ],
+  ];
+  const skills: SkillResponse[] = skillSpecs.map(
+    ([name, description, steps, approved, version], index) => {
+      const body = skillBody(name, description, steps);
+      return {
+        id: uuid(),
+        organization_id: organization.id,
+        name,
+        description,
+        body,
+        version,
+        content_hash: contentHash(body),
+        status: approved ? "approved" : "draft",
+        source:
+          index === 0
+            ? {
+                repository: "acme-commerce/agent-skills",
+                path: "rust-conventions",
+                commit_sha: sha(0x51ca),
+                url: "https://github.com/acme-commerce/agent-skills/tree/main/rust-conventions",
+              }
+            : null,
+        approved_by: null,
+        created_at: ago(60 * 24 * (20 - index)),
+        updated_at: ago(60 * 24 * (6 - index)),
+      };
+    },
+  );
+  const skillAssignments: Record<string, SkillAssignment[]> = {};
+  const first = at(skills, 0);
+  skillAssignments[first.id] = [{ scope: "project", scope_id: project.id }];
+  skillAssignments[at(skills, 1).id] = [{ scope: "repository", scope_id: at(repositories, 0).id }];
+  skillAssignments[at(skills, 2).id] = agents
+    .slice(0, 2)
+    .map((agent) => ({ scope: "agent" as const, scope_id: agent.id }));
+
+  const guardrailSet = (
+    scope: "organization" | "project",
+    scopeId: string,
+    version: number,
+    guardrails: GuardrailSetResponse["document"]["guardrails"],
+  ): GuardrailSetResponse => ({
+    scope,
+    scope_id: scopeId,
+    version,
+    document: { guardrails },
+    defined_by: null,
+    defined_at: ago(60 * 24 * 3),
+  });
+  const guardrails: Record<string, GuardrailSetResponse> = {
+    [`organization:${organization.id}`]: guardrailSet("organization", organization.id, 2, [
+      {
+        name: "protect-main",
+        description: "Nobody pushes to the default branch directly.",
+        moments: ["propose", "integrate"],
+        when: { type: "ref_matches", pattern: "refs/heads/main" },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "require_approval", approvals: 1 },
+      },
+    ]),
+    [`project:${project.id}`]: guardrailSet("project", project.id, 3, [
+      {
+        name: "agents-need-green-ci",
+        description: "An agent's change integrates only once the tests passed.",
+        moments: ["integrate"],
+        when: { type: "actor_kind", is: "agent" },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "require_check", name: "ci/tests" },
+      },
+      {
+        name: "no-infra-by-agents",
+        description: "Agents never touch infrastructure files.",
+        moments: ["propose"],
+        when: {
+          type: "all",
+          of: [
+            { type: "actor_kind", is: "agent" },
+            { type: "path_matches", pattern: "infra/**" },
+          ],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "deny" },
+      },
+      {
+        name: "large-change-warning",
+        description: "Flag changes over 400 lines for a closer look.",
+        moments: ["propose"],
+        when: { type: "change_size_over", lines: 400 },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "warn" },
+      },
+    ]),
+  };
+
   return {
     me: {
       principal: { kind: "operator" },
@@ -369,6 +534,9 @@ export function seed(): DemoState {
     diffs,
     tags,
     messages: [],
+    skills,
+    skillAssignments,
+    guardrails,
     deadLetters,
     log,
     placement: {

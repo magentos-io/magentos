@@ -8,7 +8,9 @@
 import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeLogCommit } from "@/gen/ChangeLogCommit";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
-import { type DemoState, seed, uuid } from "./data";
+import type { Condition } from "@/gen/Condition";
+import type { GuardrailRuleResult } from "@/gen/GuardrailRuleResult";
+import { contentHash, type DemoState, seed, uuid } from "./data";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -261,8 +263,12 @@ export function startSimulation() {
 }
 
 type Params = URLSearchParams;
-// biome-ignore lint/suspicious/noExplicitAny: request bodies are whatever the console sends
-type Handler = (match: [string, string, string], query: Params, body: any) => Response | unknown;
+type Handler = (
+  match: [string, string, string, string],
+  query: Params,
+  // biome-ignore lint/suspicious/noExplicitAny: request bodies are whatever the console sends
+  body: any,
+) => Response | unknown;
 
 // biome-ignore lint/suspicious/noExplicitAny: request bodies are whatever the console sends
 function createTask(body: any) {
@@ -288,12 +294,299 @@ function createTask(body: any) {
   return task;
 }
 
+const skillName = (body: string, fallback: string) =>
+  /^name:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? fallback;
+const skillDescription = (body: string) => /^description:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? "";
+
+/** What the scan says of a skill: a curl piped to a shell blocks approval. */
+function scanSkill(body: string) {
+  return body.split("\n").flatMap((text, index) => {
+    const line = index + 1;
+    if (/curl[^|]*\|\s*(ba)?sh/.test(text))
+      return [{ severity: "block", message: "Pipes a download into a shell.", line }];
+    if (/\bsudo\b/.test(text))
+      return [{ severity: "warn", message: "Asks for elevated rights.", line }];
+    return [];
+  });
+}
+
+type Facts = {
+  ref: string;
+  paths: string[];
+  lines: number;
+  actor: string;
+  checks: Record<string, string>;
+};
+
+/** Evaluates one condition tree, recording every node as the real engine does. */
+function judge(
+  condition: Condition,
+  facts: Facts,
+  path: string,
+  nodes: GuardrailRuleResult["nodes"],
+): boolean {
+  const glob = (pattern: string, value: string) =>
+    new RegExp(
+      `^${pattern
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*\*/g, "@@GLOBSTAR@@")
+        .replace(/\*/g, "[^/]*")
+        .replace(/@@GLOBSTAR@@/g, ".*")}$`,
+    ).test(value);
+  let held: boolean;
+  switch (condition.type) {
+    case "all":
+      held = condition.of.map((c, i) => judge(c, facts, `${path}.of[${i}]`, nodes)).every(Boolean);
+      break;
+    case "any":
+      held = condition.of.map((c, i) => judge(c, facts, `${path}.of[${i}]`, nodes)).some(Boolean);
+      break;
+    case "not":
+      held = !judge(condition.of, facts, `${path}.of`, nodes);
+      break;
+    case "ref_matches":
+      held = glob(condition.pattern, facts.ref);
+      break;
+    case "path_matches":
+      held = facts.paths.some((p) => glob(condition.pattern, p));
+      break;
+    case "change_size_over":
+      held =
+        (condition.lines != null && facts.lines > condition.lines) ||
+        (condition.files != null && facts.paths.length > condition.files);
+      break;
+    case "actor_kind":
+      held = facts.actor === condition.is;
+      break;
+    case "check_status":
+      held = (facts.checks[condition.name] ?? "missing") === condition.is;
+      break;
+  }
+  nodes.push({ path, kind: condition.type, result: held ? "matched" : "not_matched" });
+  return held;
+}
+
+function guardrailVerdict(
+  rules: { name: string; applied: boolean; effect: string; approvals?: number; check?: string }[],
+) {
+  const hit = rules.filter((r) => r.applied);
+  const deny = hit.filter((r) => r.effect === "deny");
+  if (deny.length) return { type: "deny", guardrails: deny.map((r) => r.name) };
+  const approvals = Math.max(0, ...hit.map((r) => r.approvals ?? 0));
+  const checks = hit.flatMap((r) => (r.check ? [r.check] : []));
+  if (approvals || checks.length) return { type: "require", approvals, checks };
+  const warn = hit.filter((r) => r.effect === "warn");
+  if (warn.length) return { type: "warn", guardrails: warn.map((r) => r.name) };
+  return { type: "allow" };
+}
+
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/me$/, () => state.me],
   ["GET", /^\/v1\/organizations$/, () => ({ organizations: [state.organization] })],
   ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project] })],
   ["GET", /^\/v1\/repositories$/, () => ({ repositories: state.repositories })],
   ["GET", /^\/v1\/projects\/[^/]+\/agents$/, () => ({ agents: state.agents })],
+  [
+    "GET",
+    /^\/v1\/organizations\/[^/]+\/skills$/,
+    () => ({ skills: [...state.skills].sort((a, b) => a.name.localeCompare(b.name)) }),
+  ],
+  [
+    "POST",
+    /^\/v1\/organizations\/[^/]+\/skills$/,
+    (_m, _q, body) => {
+      if (state.skills.some((s) => s.name === body.name))
+        return failure(409, "CONFLICT", "a skill of that name exists");
+      const now = new Date().toISOString();
+      const skill = {
+        id: uuid(),
+        organization_id: state.organization.id,
+        name: body.name,
+        description: skillDescription(body.body),
+        body: body.body,
+        version: 1,
+        content_hash: contentHash(body.body),
+        status: "draft" as const,
+        source: null,
+        approved_by: null,
+        created_at: now,
+        updated_at: now,
+      };
+      state.skills.push(skill);
+      state.skillAssignments[skill.id] = [];
+      commit("skills", skill.id, "insert", "skill.create", { ...skill, body: undefined });
+      return skill;
+    },
+  ],
+  [
+    "POST",
+    /^\/v1\/organizations\/[^/]+\/skills\/import$/,
+    () =>
+      failure(400, "VALIDATION", "importing needs a Git connection, which the demo has none of"),
+  ],
+  [
+    "PUT",
+    /^\/v1\/skills\/([^/]+)$/,
+    (m, _q, body) => {
+      const skill = state.skills.find((s) => s.id === m[1]);
+      if (!skill) return failure(404, "NOT_FOUND", "no such skill");
+      Object.assign(skill, {
+        body: body.body,
+        description: skillDescription(body.body) || skill.description,
+        name: skillName(body.body, skill.name),
+        content_hash: contentHash(body.body),
+        version: skill.version + 1,
+        status: "draft",
+        approved_by: null,
+        updated_at: new Date().toISOString(),
+      });
+      commit("skills", skill.id, "update", "skill.update", { ...skill, body: undefined });
+      return skill;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/v1\/skills\/([^/]+)$/,
+    (m) => {
+      const index = state.skills.findIndex((s) => s.id === m[1]);
+      if (index < 0) return failure(404, "NOT_FOUND", "no such skill");
+      const [gone] = state.skills.splice(index, 1);
+      delete state.skillAssignments[m[1] ?? ""];
+      commit("skills", m[1] ?? "", "delete", "skill.delete", { id: gone?.id });
+      return {};
+    },
+  ],
+  [
+    "POST",
+    /^\/v1\/skills\/([^/]+)\/approve$/,
+    (m, _q, body) => {
+      const skill = state.skills.find((s) => s.id === m[1]);
+      if (!skill) return failure(404, "NOT_FOUND", "no such skill");
+      if (body.content_hash !== skill.content_hash)
+        return failure(409, "CONFLICT", "the text changed since you read it");
+      if (scanSkill(skill.body).some((f) => f.severity === "block"))
+        return failure(422, "SKILL_BLOCKED", "the scan blocks this skill");
+      skill.status = "approved";
+      skill.updated_at = new Date().toISOString();
+      commit("skills", skill.id, "update", "skill.approve", { ...skill, body: undefined });
+      return skill;
+    },
+  ],
+  [
+    "GET",
+    /^\/v1\/skills\/([^/]+)\/scan$/,
+    (m) => ({ findings: scanSkill(state.skills.find((s) => s.id === m[1])?.body ?? "") }),
+  ],
+  [
+    "GET",
+    /^\/v1\/skills\/([^/]+)\/assignments$/,
+    (m) => ({ assignments: state.skillAssignments[m[1] ?? ""] ?? [] }),
+  ],
+  [
+    "POST",
+    /^\/v1\/skills\/([^/]+)\/assignments$/,
+    (m, _q, body) => {
+      const list = state.skillAssignments[m[1] ?? ""] ?? [];
+      state.skillAssignments[m[1] ?? ""] = list;
+      if (!list.some((a) => a.scope === body.scope && a.scope_id === body.scope_id))
+        list.push({ scope: body.scope, scope_id: body.scope_id });
+      commit("skill_assignments", m[1] ?? "", "insert", "skill.assign", body);
+      return body;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/v1\/skills\/([^/]+)\/assignments\/([^/]+)\/([^/]+)$/,
+    (m) => {
+      const id = m[1] ?? "";
+      state.skillAssignments[id] = (state.skillAssignments[id] ?? []).filter(
+        (a) => !(a.scope === m[2] && a.scope_id === m[3]),
+      );
+      commit("skill_assignments", id, "delete", "skill.unassign", { scope: m[2], scope_id: m[3] });
+      return {};
+    },
+  ],
+  [
+    "POST",
+    /^\/v1\/guardrails\/validate$/,
+    (_m, _q, body) => {
+      const document = body.document;
+      const valid = Array.isArray(document?.guardrails);
+      return {
+        valid,
+        error: valid ? null : "the document needs a `guardrails` list",
+        document: valid ? document : null,
+        warnings: [],
+      };
+    },
+  ],
+  [
+    "POST",
+    /^\/v1\/guardrails\/simulate$/,
+    (_m, _q, body) => {
+      const stored = state.guardrails[`${body.scope}:${body.scope_id}`]?.document.guardrails ?? [];
+      const inherited =
+        body.scope === "organization"
+          ? []
+          : (state.guardrails[`organization:${state.organization.id}`]?.document.guardrails ?? []);
+      const set = body.draft?.guardrails ?? [...inherited, ...stored];
+      const facts: Facts = {
+        ref: body.target_ref,
+        paths: body.paths,
+        lines: body.lines_changed,
+        actor: body.actor,
+        checks: body.checks ?? {},
+      };
+      const evaluated = set.map((rule: (typeof set)[number]) => {
+        const nodes: GuardrailRuleResult["nodes"] = [];
+        const on = rule.moments.includes(body.moment);
+        const applied = on && judge(rule.when, facts, "when", nodes);
+        return {
+          result: { name: rule.name, evaluated: on, applied, nodes: on ? nodes : [] },
+          applied,
+          effect: rule.then.type,
+          approvals: rule.then.type === "require_approval" ? rule.then.approvals : undefined,
+          check: rule.then.type === "require_check" ? rule.then.name : undefined,
+          name: rule.name,
+        };
+      });
+      return {
+        verdict: guardrailVerdict(evaluated),
+        rules: evaluated.map((e: { result: unknown }) => e.result),
+      };
+    },
+  ],
+  [
+    "GET",
+    /^\/v1\/guardrails\/([^/]+)\/([^/]+)$/,
+    (m) =>
+      state.guardrails[`${m[1]}:${m[2]}`] ?? {
+        scope: m[1],
+        scope_id: m[2],
+        version: 0,
+        document: { guardrails: [] },
+        defined_by: null,
+        defined_at: null,
+      },
+  ],
+  [
+    "PUT",
+    /^\/v1\/guardrails\/([^/]+)\/([^/]+)$/,
+    (m, _q, body) => {
+      const key = `${m[1]}:${m[2]}`;
+      const set = {
+        scope: m[1],
+        scope_id: m[2],
+        version: (state.guardrails[key]?.version ?? 0) + 1,
+        document: { guardrails: body.guardrails },
+        defined_by: null,
+        defined_at: new Date().toISOString(),
+      };
+      state.guardrails[key] = set as never;
+      commit("guardrail_sets", key, "update", "guardrail.set", set);
+      return set;
+    },
+  ],
   [
     "GET",
     /^\/v1\/tasks$/,
@@ -523,7 +816,7 @@ export function installMockApi() {
       if (verb !== method) continue;
       const match = path.match(pattern);
       if (!match) continue;
-      const groups = Array.from(match, (part) => part ?? "") as [string, string, string];
+      const groups = Array.from(match, (part) => part ?? "") as [string, string, string, string];
       const result = handler(groups, url.searchParams, body);
       return result instanceof Response ? result : json(result);
     }

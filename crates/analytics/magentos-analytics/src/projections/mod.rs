@@ -8,6 +8,7 @@ mod changes;
 mod erasure;
 mod points;
 mod reports;
+mod skills;
 
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub use changes::Changes;
 pub use erasure::Erasure;
 pub use points::Points;
 pub use reports::{AGENT_SOURCE_PREFIX, Reports};
+pub use skills::Skills;
 
 /// Every projection the service runs.
 pub fn all() -> Vec<Arc<dyn Projection>> {
@@ -33,6 +35,7 @@ pub fn all() -> Vec<Arc<dyn Projection>> {
         Arc::new(Reports),
         Arc::new(Points),
         Arc::new(Availability),
+        Arc::new(Skills),
         // Last: it erases what the others wrote for the same event.
         Arc::new(Erasure),
     ]

@@ -97,6 +97,20 @@ resolve every dimension:
 | `attempts` | lease of a task, from its claim to its first ending | agent, harness, model, project, repository, `outcome` (`released`, `expired`, `integrated`, `not_integrated`), `duration_seconds` |
 | `changes` | proposed change | when it was proposed, validated, approved, and ended; its latest `status`; `integration_seconds` |
 
+One more view holds what [skills](SKILLS.md) were handed to which task, from
+`io.magentos.skill.delivered.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `skill_deliveries` | skill handed to a task's agent | `skill`, `version`, `scope` it was assigned at, and the `outcome` and `duration_seconds` of the attempt it was for (empty while it runs) |
+
+It records what was given, not what was read: the harness does not say, and no
+figure here claims it. The built-in metrics are `skill.deliveries`,
+`skill.integrated_deliveries` and `skill.attempt_duration_p50`; cut by `skill`
+and `version`, they relate what agents were given to how their attempts ended.
+That is a correlation, not a cause: skills go to the tasks they were assigned
+to. Nothing depends on them, and skills reach agents without analytics.
+
 `task` is a dimension of `attempts`, `changes`, `phases`, `checks`, and `usage`, so a query can
 filter or group by one task (the console's task Insights tab does). The hourly rollups do not
 key by it, which would make a row per task and hour: a query that names `task` reads the facts.

@@ -230,3 +230,32 @@ source = "availability"
 time = "at"
 kind = "ratio"
 numerator = [{ dimension = "state", op = "eq", values = ["busy"] }]
+
+[[metrics]]
+name = "skill.deliveries"
+description = "Times a skill was handed to a task's agent; cut by skill, version and outcome. Delivered, not read."
+unit = "count"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "simple"
+aggregate = "count"
+
+[[metrics]]
+name = "skill.integrated_deliveries"
+description = "Deliveries whose attempt ended integrated."
+unit = "count"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "outcome", op = "eq", values = ["integrated"] }]
+
+[[metrics]]
+name = "skill.attempt_duration_p50"
+description = "Median duration of the attempts a skill was delivered to."
+unit = "seconds"
+source = "skill_deliveries"
+time = "delivered_at"
+kind = "percentile"
+column = "duration_seconds"
+percentile = 0.5

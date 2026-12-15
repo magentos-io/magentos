@@ -259,6 +259,31 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
         )
         .await
         .unwrap();
+    // And skills handed to the agent of the integrated attempt.
+    magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+        .apply(
+            magentos_contracts::EventEnvelope::new(
+                10_002,
+                magentos_contracts::SKILL_DELIVERED,
+                "task",
+                first.task,
+                9_001,
+                at(30),
+                serde_json::json!({
+                    "task_id": first.task,
+                    "lease_epoch": 2,
+                    "skills": [{
+                        "skill_id": uuid::Uuid::new_v4(),
+                        "name": "review",
+                        "version": 1,
+                        "scope": "project"
+                    }]
+                }),
+            ),
+            magentos_contracts::Trust::Observed,
+        )
+        .await
+        .unwrap();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();

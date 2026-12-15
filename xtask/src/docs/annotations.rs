@@ -22,6 +22,10 @@ pub struct Annotations {
     pub layers: BTreeMap<String, Note>,
     /// By package name.
     pub crates: BTreeMap<String, Note>,
+    /// By Compose service name.
+    pub services: BTreeMap<String, Note>,
+    /// By database name.
+    pub databases: BTreeMap<String, Note>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +79,12 @@ impl Annotations {
 
     /// Warnings for the links to documents that do not exist.
     pub fn broken_links(&self, root: &Path) -> Vec<Warning> {
-        let sections = [("layer", &self.layers), ("crate", &self.crates)];
+        let sections = [
+            ("layer", &self.layers),
+            ("crate", &self.crates),
+            ("service", &self.services),
+            ("database", &self.databases),
+        ];
         sections
             .into_iter()
             .flat_map(|(kind, notes)| {

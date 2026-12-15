@@ -108,3 +108,73 @@ doc = "docs/SHELL.md"
 [crates.xtask]
 summary = "`cargo xtask check` before a commit, the architecture test that holds the layering, and `cargo xtask docs`, which serves this explorer."
 doc = "docs/AGENT_HARNESS.md"
+
+# Runtime: the services of compose.yaml
+
+[services.postgres]
+summary = "The PostgreSQL server. It hosts the control plane's database and the databases of the identity and analytics services, which each create theirs on first start."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[services.nats]
+summary = "NATS with JetStream: the durable event stream (MAGENTOS_EVENTS) the worker publishes to and the identity and analytics services read."
+doc = "docs/events/README.md"
+
+[services.minio]
+summary = "Opt-in S3-compatible storage for artifacts. Nothing reads artifacts from it yet."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[services.api]
+summary = "The REST API, and the console it embeds. It forwards /identity and /analytics to those services and serves the Git proxy."
+doc = "docs/API.md"
+
+[services.identity]
+summary = "The identity service: sign-in, credentials, and the access tokens every other service verifies."
+doc = "docs/IDENTITY.md"
+
+[services.analytics]
+summary = "The analytics service: metrics and estimates learned from the control plane's events."
+doc = "docs/ANALYTICS.md"
+
+[services.worker]
+summary = "Drains the outbox: publishes every event to JetStream and runs the integration handlers."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[services.web]
+summary = "The web console on its own, behind nginx, forwarding /v1 to the API."
+doc = "docs/WEB.md"
+
+[services.shell]
+summary = "Opt-in browser terminals running the command line, on a network of their own with the API and web only."
+doc = "docs/SHELL.md"
+
+[services.cli]
+summary = "Opt-in one-shot command line client, signed in with the operator token."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[services.downloader]
+summary = "Opt-in static builds of the command line client and the scripts that install them."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[services.mcp]
+summary = "Opt-in MCP adapter over Streamable HTTP, for agent harnesses that cannot start a local process."
+doc = "docs/MCP.md"
+
+[services.openbao]
+summary = "Opt-in vault that keeps the values of scoped secrets."
+doc = "docs/SECRETS.md"
+
+[services.openbao-init]
+summary = "One-shot: initialises the vault, its policy and the API's AppRole at each start."
+doc = "docs/SECRETS.md"
+
+[databases.magentos]
+summary = "The control plane's database, shared by the API and the worker. Migrations are in migrations/."
+doc = "docs/LOCAL_DEVELOPMENT.md"
+
+[databases.magentos_identity]
+summary = "The identity service's own database. Nothing else connects to it."
+doc = "docs/IDENTITY.md"
+
+[databases.magentos_analytics]
+summary = "The analytics service's own database. Nothing else connects to it."
+doc = "docs/ANALYTICS.md"

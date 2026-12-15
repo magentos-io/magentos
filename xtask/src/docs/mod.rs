@@ -8,8 +8,9 @@
 mod annotations;
 mod crates;
 mod model;
+mod runtime;
 
-use std::{fs, path::Path, process::ExitCode};
+use std::{collections::BTreeMap, fs, path::Path, process::ExitCode};
 
 use annotations::Annotations;
 use model::{Model, Warning};
@@ -48,9 +49,27 @@ pub fn build_model(root: &Path) -> Model {
     let (notes, mut warnings) = Annotations::load(root);
     warnings.extend(notes.broken_links(root));
 
+    // The binaries each crate builds, which the runtime view needs to say what
+    // an image runs.
+    let mut binary_crates = BTreeMap::new();
     match crates::load(root) {
-        Ok(workspace) => warnings.extend(crates::add(&mut model, &workspace, &notes)),
+        Ok(workspace) => {
+            for package in &workspace.packages {
+                for binary in &package.binaries {
+                    binary_crates.insert(binary.clone(), package.name.clone());
+                }
+            }
+            warnings.extend(crates::add(&mut model, &workspace, &notes));
+        }
         Err(error) => warnings.push(Warning::new("extractor", "crates", error)),
+    }
+    let binaries = binary_crates.keys().map(String::as_str).collect();
+    match runtime::load(root, &binaries) {
+        Ok((compose, found)) => {
+            warnings.extend(found);
+            warnings.extend(runtime::add(&mut model, &compose, &binary_crates, &notes));
+        }
+        Err(error) => warnings.push(Warning::new("extractor", "runtime", error)),
     }
     match fs::read_to_string(root.join("xtask").join("tests").join("architecture.rs")) {
         Ok(source) => model.rules.extend(crates::rules(&source)),

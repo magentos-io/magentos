@@ -18,8 +18,11 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": [
+      "~/*": [
         "./*"
+      ],
+      "@/*": [
+        "../web/src/*"
       ]
     },
     "plugins": [
@@ -34,6 +37,7 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
+    "../web/src/components/agent/AgentCharacter.tsx",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [

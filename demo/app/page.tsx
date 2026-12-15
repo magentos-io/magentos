@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { Logo } from "@/components/Logo";
-import { Architecture } from "@/components/Architecture";
-import { ConsoleFrame } from "@/components/ConsoleFrame";
-import { Walkthrough } from "@/components/Walkthrough";
+import { Logo } from "~/components/Logo";
+import { Architecture } from "~/components/Architecture";
+import { ConsoleFrame } from "~/components/ConsoleFrame";
+import { Crew } from "~/components/Crew";
+import { Lifecycle } from "~/components/Lifecycle";
 
 const PILLARS = [
   ["Tasks", "A unit of work on one repository, with a priority, a base commit, and requirements."],
@@ -23,9 +24,9 @@ export default function Home() {
           <Logo /> magentos
         </span>
         <div>
-          <a href="#how">How it works</a>
+          <a href="#how">Guarantees</a>
+          <a href="#flow">How it works</a>
           <a href="#architecture">Architecture</a>
-          <a href="#flow">Workflow</a>
           <a href="#console">Live demo</a>
         </div>
       </nav>
@@ -37,6 +38,7 @@ export default function Home() {
           Magentos coordinates tasks, leases, isolated execution, evidence, and Git integration for
           coding agents working in existing repositories.
         </p>
+        <Crew dark />
         <p className="live">demo · 3 agents · fake data in your browser</p>
         <div className="cta">
           <Link className="button" href="/console/">
@@ -67,7 +69,7 @@ export default function Home() {
       </section>
 
       <section id="how">
-        <h2>How it works</h2>
+        <h2>What it guarantees</h2>
         <div className="grid">
           {PILLARS.map(([title, text], i) => (
             <article key={title} className="card">
@@ -86,18 +88,22 @@ export default function Home() {
         </p>
       </section>
 
+      <section id="flow">
+        <h2>The way it works</h2>
+        <p className="muted">
+          One task from queue to merge. Press a step, pause, or simulate a worker that stalls to see
+          why lease epochs matter.
+        </p>
+        <Lifecycle />
+      </section>
+
       <section id="architecture">
         <h2>Architecture</h2>
         <p className="muted">
           PostgreSQL is the authority; events fan out over NATS JetStream; services never read each
-          other&apos;s databases.
+          other&apos;s databases. Hover a box to follow what it talks to.
         </p>
         <Architecture />
-      </section>
-
-      <section id="flow">
-        <h2>One task, end to end</h2>
-        <Walkthrough />
       </section>
 
       <section id="console">

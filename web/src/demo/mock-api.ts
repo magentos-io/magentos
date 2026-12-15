@@ -80,6 +80,39 @@ function logStream(): Response {
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 }
 
+/** Two fake machines, each running some of the project's agents. */
+function runnerHosts() {
+  const names: [string, string, number, number][] = [
+    ["workstation-lyon", "Apple M4 Max · 64 GB", 38, 52],
+    ["build-box-01", "AMD EPYC 32 cores · 128 GB", 71, 66],
+  ];
+  return names.map(([name, hardware, cpu, memory], index) => {
+    const mine = state.agents.filter((_agent, i) => i % 2 === index % 2);
+    return {
+      id: `5e1f0000-0000-4000-9000-00000000000${index + 1}`,
+      owner: { owner_type: "project", owner_id: state.project.id },
+      name,
+      hardware: { machine: hardware },
+      capacity: { cpu: "16", memory: "64GiB" },
+      software: { runner: "demo" },
+      offer: {},
+      agents: mine.map((agent) => agent.id),
+      registered_at: new Date(Date.now() - 86_400_000).toISOString(),
+      reported_at: new Date().toISOString(),
+      availability: {
+        reported_at: new Date().toISOString(),
+        slots: mine.map((agent) => ({ agent_id: agent.id, task_id: null, busy_until: null })),
+        free_capacity: {
+          cpu: `${16 - Math.round(cpu / 8)}`,
+          memory: `${Math.round(64 - memory / 2)}GiB`,
+        },
+        warm_repositories: state.repositories.slice(0, 1).map((repo) => repo.id),
+        load: { cpu_percent: cpu, memory_percent: memory },
+      },
+    };
+  });
+}
+
 const SHA = () =>
   Array.from({ length: 40 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
 
@@ -410,8 +443,31 @@ const routes: [string, RegExp, Handler][] = [
     },
   ],
   ["GET", /^\/v1\/tags\/[^/]+\/([^/]+)$/, (m) => ({ tags: state.tags[m[1]] ?? [] })],
-  ["GET", /^\/v1\/runner-hosts$/, () => ({ hosts: [] })],
-  ["GET", /^\/v1\/agent-drains$/, () => ({ drains: [] })],
+  ["GET", /^\/v1\/runner-hosts$/, () => ({ hosts: runnerHosts() })],
+  ["GET", /^\/v1\/projects\/[^/]+\/placement-policy$/, () => state.placement],
+  [
+    "PUT",
+    /^\/v1\/projects\/[^/]+\/placement-policy$/,
+    (_m, _q, body) => {
+      state.placement = {
+        ...state.placement,
+        version: state.placement.version + 1,
+        policy: body,
+        defined_at: new Date().toISOString(),
+      };
+      commit("placement_policies", state.project.id, "update", "placement.set", state.placement);
+      return state.placement;
+    },
+  ],
+  [
+    "POST",
+    /^\/v1\/projects\/[^/]+\/placement\/simulate$/,
+    () => {
+      const waiting = state.tasks.filter((t) => t.status === "ready").map((t) => t.id);
+      return { policy_version: state.placement.version, placements: [], waiting, estimated: false };
+    },
+  ],
+  ["GET", /^\/v1\/agent-drains$/, () => ({ agents: [] })],
   ["GET", /^\/v1\/connections$/, () => ({ connections: [] })],
   ["GET", /^\/v1\/dead-letters$/, () => ({ dead_letters: state.deadLetters })],
   [
@@ -436,8 +492,17 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/[a-z]+\/[^/]+\/secrets$/, () => ({ secrets: [] })],
   ["GET", /^\/v1\/groups$/, () => ({ groups: [] })],
   ["GET", /^\/v1\/users$/, () => ({ users: [] })],
-  ["GET", /^\/identity\/v1\/.*/, () => ({ users: [], tokens: [] })],
-  ["GET", /^\/analytics\/.*/, () => failure(404, "NOT_FOUND", "analytics is not part of the demo")],
+  ["GET", /^\/identity\/v1\/.*/, () => ({ users: [], accounts: [], tokens: [] })],
+  [
+    "GET",
+    /^\/analytics\/.*/,
+    () => failure(503, "ANALYTICS_DISABLED", "analytics is not part of the demo"),
+  ],
+  [
+    "POST",
+    /^\/analytics\/.*/,
+    () => failure(503, "ANALYTICS_DISABLED", "analytics is not part of the demo"),
+  ],
 ];
 
 /** Routes `fetch` calls for the API to the fake, and the rest to the network. */
@@ -463,7 +528,23 @@ export function installMockApi() {
       return result instanceof Response ? result : json(result);
     }
     // Anything the demo does not model answers like an empty list.
-    return method === "GET" ? json({}) : json({});
+    return json(
+      method === "GET"
+        ? {
+            tokens: [],
+            accounts: [],
+            users: [],
+            groups: [],
+            members: [],
+            secrets: [],
+            connections: [],
+            tags: [],
+            messages: [],
+            proposals: [],
+            entries: [],
+          }
+        : {},
+    );
   };
   startSimulation();
 }

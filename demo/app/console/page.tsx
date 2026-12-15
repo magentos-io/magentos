@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ConsoleFrame } from "@/components/ConsoleFrame";
+import { ConsoleFrame } from "~/components/ConsoleFrame";
 
 export const metadata = { title: "Magentos console (demo)" };
 

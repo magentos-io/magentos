@@ -8,6 +8,7 @@ import type { DeadLetterResponse } from "@/gen/DeadLetterResponse";
 import type { LeaseResponse } from "@/gen/LeaseResponse";
 import type { MeResponse } from "@/gen/MeResponse";
 import type { OrganizationResponse } from "@/gen/OrganizationResponse";
+import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
 import type { RepositoryResponse } from "@/gen/RepositoryResponse";
 import type { TagResponse } from "@/gen/TagResponse";
@@ -44,6 +45,7 @@ export type DemoState = {
   messages: { task_id: string; body: string; at: string }[];
   deadLetters: DeadLetterResponse[];
   log: ChangeLogEntry[];
+  placement: PlacementPolicyResponse;
 };
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -369,5 +371,18 @@ export function seed(): DemoState {
     messages: [],
     deadLetters,
     log,
+    placement: {
+      project_id: project.id,
+      version: 0,
+      policy: {
+        strategy: "balanced",
+        reservation_window_seconds: 300,
+        switch_margin: 0.1,
+        exploration: 0,
+        rules: [],
+      },
+      defined_by: null,
+      defined_at: null,
+    },
   };
 }

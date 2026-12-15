@@ -12,9 +12,6 @@ import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
-import type { ListSkillAssignmentsResponse } from "@/gen/ListSkillAssignmentsResponse";
-import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
-import type { SkillScanResponse } from "@/gen/SkillScanResponse";
 import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
@@ -27,6 +24,8 @@ import type { ListOrganizationsResponse } from "@/gen/ListOrganizationsResponse"
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
 import type { ListSecretsResponse } from "@/gen/ListSecretsResponse";
+import type { ListSkillAssignmentsResponse } from "@/gen/ListSkillAssignmentsResponse";
+import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
 import type { ListTasksResponse } from "@/gen/ListTasksResponse";
 import type { ListUsersResponse } from "@/gen/ListUsersResponse";
@@ -36,6 +35,7 @@ import type { RepositoryHeadResponse } from "@/gen/RepositoryHeadResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { RunnerHostList } from "@/gen/RunnerHostList";
+import type { SkillScanResponse } from "@/gen/SkillScanResponse";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import type { TrackerContainer } from "@/gen/TrackerContainer";
@@ -571,11 +571,7 @@ export function useSkillAssignments(skill: string | null) {
   return useQuery({
     queryKey: keys.skillAssignments(skill ?? ""),
     queryFn: ({ signal }) =>
-      api.get<ListSkillAssignmentsResponse>(
-        `/v1/skills/${skill}/assignments`,
-        undefined,
-        signal,
-      ),
+      api.get<ListSkillAssignmentsResponse>(`/v1/skills/${skill}/assignments`, undefined, signal),
     enabled: skill !== null,
     retry: false,
   });

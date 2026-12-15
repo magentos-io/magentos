@@ -63,7 +63,12 @@ function fakeApi() {
         case "/v1/organizations":
           return json({
             organizations: [
-              { id: ORGANIZATION, mrn: `mrn:io.magentos:organization:${ORGANIZATION}`, name: "Acme", created_at: "2026-01-01T00:00:00Z" },
+              {
+                id: ORGANIZATION,
+                mrn: `mrn:io.magentos:organization:${ORGANIZATION}`,
+                name: "Acme",
+                created_at: "2026-01-01T00:00:00Z",
+              },
             ],
             next_cursor: null,
           });
@@ -184,16 +189,17 @@ describe("skills centre", () => {
     await waitFor(() =>
       expect(api.calls.some((call) => call.path.endsWith("/approve"))).toBe(true),
     );
-    expect(
-      api.calls.find((call) => call.path.endsWith("/approve"))?.body,
-    ).toEqual({ content_hash: "hash-1" });
+    expect(api.calls.find((call) => call.path.endsWith("/approve"))?.body).toEqual({
+      content_hash: "hash-1",
+    });
     expect(await screen.findByText(/approved\./)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Assign" }));
     await waitFor(() =>
-      expect(
-        api.calls.find((call) => call.path.endsWith("/assignments"))?.body,
-      ).toEqual({ scope: "project", scope_id: PROJECT }),
+      expect(api.calls.find((call) => call.path.endsWith("/assignments"))?.body).toEqual({
+        scope: "project",
+        scope_id: PROJECT,
+      }),
     );
   });
 });

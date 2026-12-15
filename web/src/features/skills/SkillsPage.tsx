@@ -91,7 +91,12 @@ export function SkillsPage() {
         </Section>
         <div className="flex flex-col gap-4">
           {current ? (
-            <Detail key={current.id} skill={current} organization={organization.id} onGone={() => setSelected(null)} />
+            <Detail
+              key={current.id}
+              skill={current}
+              organization={organization.id}
+              onGone={() => setSelected(null)}
+            />
           ) : (
             <Empty>Pick a skill, or add one.</Empty>
           )}
@@ -146,10 +151,18 @@ function Adder({ organization, onAdded }: { organization: string; onAdded: (id: 
   return (
     <div className={`${CARD} mt-2 flex flex-col gap-2 p-2.5`}>
       <div className="flex gap-2 text-xs">
-        <Button size="sm" variant={mode === "write" ? "primary" : "outline"} onClick={() => setMode("write")}>
+        <Button
+          size="sm"
+          variant={mode === "write" ? "primary" : "outline"}
+          onClick={() => setMode("write")}
+        >
           Write
         </Button>
-        <Button size="sm" variant={mode === "import" ? "primary" : "outline"} onClick={() => setMode("import")}>
+        <Button
+          size="sm"
+          variant={mode === "import" ? "primary" : "outline"}
+          onClick={() => setMode("import")}
+        >
           Import
         </Button>
       </div>
@@ -161,7 +174,12 @@ function Adder({ organization, onAdded }: { organization: string; onAdded: (id: 
         onChange={(event) => setName(event.target.value)}
       />
       {mode === "write" ? (
-        <textarea aria-label="SKILL.md" className={TEXT} value={body} onChange={(event) => setBody(event.target.value)} />
+        <textarea
+          aria-label="SKILL.md"
+          className={TEXT}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+        />
       ) : (
         <>
           <select
@@ -176,9 +194,27 @@ function Adder({ organization, onAdded }: { organization: string; onAdded: (id: 
               </option>
             ))}
           </select>
-          <input aria-label="Repository" placeholder="owner/name" className={FIELD} value={repository} onChange={(event) => setRepository(event.target.value)} />
-          <input aria-label="Path" placeholder="directory (root when empty)" className={FIELD} value={path} onChange={(event) => setPath(event.target.value)} />
-          <input aria-label="Branch" placeholder="branch" className={FIELD} value={branch} onChange={(event) => setBranch(event.target.value)} />
+          <input
+            aria-label="Repository"
+            placeholder="owner/name"
+            className={FIELD}
+            value={repository}
+            onChange={(event) => setRepository(event.target.value)}
+          />
+          <input
+            aria-label="Path"
+            placeholder="directory (root when empty)"
+            className={FIELD}
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+          />
+          <input
+            aria-label="Branch"
+            placeholder="branch"
+            className={FIELD}
+            value={branch}
+            onChange={(event) => setBranch(event.target.value)}
+          />
           <p className="m-0 text-[11px] text-muted-foreground">
             Read at the commit the branch points to now, as a draft. Nothing is approved or
             assigned.
@@ -250,7 +286,10 @@ function Detail({
             variant="danger"
             onClick={() =>
               run(async () => {
-                await api.delete(`/v1/skills/${skill.id}`, newIdempotencyKey("io.magentos.skill.delete"));
+                await api.delete(
+                  `/v1/skills/${skill.id}`,
+                  newIdempotencyKey("io.magentos.skill.delete"),
+                );
                 onGone();
               })
             }
@@ -265,33 +304,46 @@ function Detail({
           {failure}
         </p>
       )}
-      <textarea aria-label="Text of the skill" className={TEXT} value={text} onChange={(event) => setText(event.target.value)} />
+      <textarea
+        aria-label="Text of the skill"
+        className={TEXT}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
       <div className="flex items-center gap-2">
         <Button
           disabled={!changed}
           onClick={() =>
             run(() =>
-              api.put(`/v1/skills/${skill.id}`, { body: text }, newIdempotencyKey("io.magentos.skill.update")),
+              api.put(
+                `/v1/skills/${skill.id}`,
+                { body: text },
+                newIdempotencyKey("io.magentos.skill.update"),
+              ),
             )
           }
         >
           Save as a new version
         </Button>
-        {changed && <span className="text-[11px] text-muted-foreground">A new text is a draft again.</span>}
+        {changed && (
+          <span className="text-[11px] text-muted-foreground">A new text is a draft again.</span>
+        )}
       </div>
-      <div className="flex flex-col gap-1" aria-label="Scan">
+      <section className="flex flex-col gap-1" aria-label="Scan">
         <h3 className="m-0 text-[13px] font-semibold">Scan</h3>
-        {findings.length === 0 && <p className="m-0 text-xs text-muted-foreground">Nothing found.</p>}
+        {findings.length === 0 && (
+          <p className="m-0 text-xs text-muted-foreground">Nothing found.</p>
+        )}
         {findings.map((finding) => (
           <p
             key={`${finding.line}:${finding.message}`}
             className={`m-0 text-xs ${finding.severity === "block" ? "text-destructive" : "text-status-validating"}`}
           >
-            {finding.severity === "block" ? "Blocks approval" : "Look at"}: line {finding.line ?? "?"}{" "}
-            {finding.message}
+            {finding.severity === "block" ? "Blocks approval" : "Look at"}: line{" "}
+            {finding.line ?? "?"} {finding.message}
           </p>
         ))}
-      </div>
+      </section>
       <Assignments skill={skill} />
     </Section>
   );
@@ -311,9 +363,16 @@ function Assignments({ skill }: { skill: SkillResponse }) {
     scope === "project"
       ? projects.map((candidate) => ({ id: candidate.id, name: candidate.name }))
       : scope === "repository"
-        ? (repositories.data?.repositories ?? []).map((candidate) => ({ id: candidate.id, name: candidate.name }))
-        : (agents.data?.agents ?? []).map((candidate) => ({ id: candidate.id, name: candidate.name }));
-  const chosen = target && options.some((option) => option.id === target) ? target : (options[0]?.id ?? null);
+        ? (repositories.data?.repositories ?? []).map((candidate) => ({
+            id: candidate.id,
+            name: candidate.name,
+          }))
+        : (agents.data?.agents ?? []).map((candidate) => ({
+            id: candidate.id,
+            name: candidate.name,
+          }));
+  const chosen =
+    target && options.some((option) => option.id === target) ? target : (options[0]?.id ?? null);
   const [failure, setFailure] = useState<string | null>(null);
 
   async function change(call: () => Promise<unknown>) {
@@ -330,9 +389,14 @@ function Assignments({ skill }: { skill: SkillResponse }) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="m-0 text-[13px] font-semibold">Assigned to</h3>
-      {held.length === 0 && <p className="m-0 text-xs text-muted-foreground">Nothing yet: no agent receives it.</p>}
+      {held.length === 0 && (
+        <p className="m-0 text-xs text-muted-foreground">Nothing yet: no agent receives it.</p>
+      )}
       {held.map((assignment) => (
-        <div key={`${assignment.scope}:${assignment.scope_id}`} className="flex items-center gap-2 text-xs">
+        <div
+          key={`${assignment.scope}:${assignment.scope_id}`}
+          className="flex items-center gap-2 text-xs"
+        >
           <span>
             {SCOPE_LABELS[assignment.scope]} <code>{assignment.scope_id}</code>
           </span>
@@ -354,13 +418,23 @@ function Assignments({ skill }: { skill: SkillResponse }) {
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Assign to" className={FIELD} value={scope} onChange={(event) => setScope(event.target.value as SkillScope)}>
+        <select
+          aria-label="Assign to"
+          className={FIELD}
+          value={scope}
+          onChange={(event) => setScope(event.target.value as SkillScope)}
+        >
           <option value="project">a project</option>
           <option value="repository">a repository</option>
           <option value="agent">an agent</option>
         </select>
         {scope !== "project" && (
-          <select aria-label="Project" className={FIELD} value={chosenProject ?? ""} onChange={(event) => setProject(event.target.value)}>
+          <select
+            aria-label="Project"
+            className={FIELD}
+            value={chosenProject ?? ""}
+            onChange={(event) => setProject(event.target.value)}
+          >
             {projects.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
                 {candidate.name}
@@ -368,7 +442,12 @@ function Assignments({ skill }: { skill: SkillResponse }) {
             ))}
           </select>
         )}
-        <select aria-label="Target" className={FIELD} value={chosen ?? ""} onChange={(event) => setTarget(event.target.value)}>
+        <select
+          aria-label="Target"
+          className={FIELD}
+          value={chosen ?? ""}
+          onChange={(event) => setTarget(event.target.value)}
+        >
           {options.map((option) => (
             <option key={option.id} value={option.id}>
               {option.name}

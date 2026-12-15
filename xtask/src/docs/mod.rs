@@ -7,38 +7,132 @@
 
 mod annotations;
 mod api;
+mod bundle;
 mod crates;
 mod events;
+mod export;
+mod fingerprint;
 mod model;
 mod runtime;
+mod server;
 
-use std::{collections::BTreeMap, fs, path::Path, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use annotations::Annotations;
+use export::Format;
 use model::{Model, Warning};
 
-pub const USAGE: &str = "usage: cargo xtask docs model
+/// The port `serve` listens on unless told otherwise.
+const DEFAULT_PORT: u16 = 7878;
 
-  model  print the architecture model, as JSON, extracted from the working tree";
+pub const USAGE: &str = "usage: cargo xtask docs <command>
+
+  serve [--port N]    serve the architecture explorer on http://127.0.0.1:7878,
+                      rebuilt from the working tree whenever a file it reads changes
+  build [--out DIR]   write the explorer as one HTML file, the model, and the
+                      diagrams, to target/architecture (nothing is committed)
+  graph <view> [--dot]
+                      print a view (crates, runtime, events) as a Mermaid
+                      diagram, or as Graphviz with --dot
+  model               print the model as JSON";
 
 /// Runs `cargo xtask docs <args>`.
 pub fn run(mut args: impl Iterator<Item = String>) -> ExitCode {
-    match args.next().as_deref() {
-        Some("model") if args.next().is_none() => {
-            let model = build_model(&crate::workspace_root());
-            match serde_json::to_string_pretty(&model) {
-                Ok(json) => {
-                    println!("{json}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("xtask: cannot write the model: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+    let root = crate::workspace_root();
+    let command = args.next();
+    let rest: Vec<String> = args.collect();
+    match (command.as_deref(), rest.as_slice()) {
+        (Some("model"), []) => print_model(&root),
+        (Some("serve"), []) => serve(&root, DEFAULT_PORT),
+        (Some("serve"), [flag, port]) if flag == "--port" => match port.parse() {
+            Ok(port) => serve(&root, port),
+            Err(_) => usage(),
+        },
+        (Some("build"), []) => build(&root, &root.join("target").join("architecture")),
+        (Some("build"), [flag, out]) if flag == "--out" => build(&root, &PathBuf::from(out)),
+        (Some("graph"), [view]) => graph(&root, view, Format::Mermaid),
+        (Some("graph"), [view, flag]) if flag == "--dot" => graph(&root, view, Format::Dot),
+        _ => usage(),
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn print_model(root: &Path) -> ExitCode {
+    match serde_json::to_string_pretty(&build_model(root)) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!("{USAGE}");
+        Err(error) => {
+            eprintln!("xtask: cannot write the model: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn serve(root: &Path, port: u16) -> ExitCode {
+    let listener = match server::bind(port) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("xtask: cannot listen on 127.0.0.1:{port}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match listener.local_addr() {
+        Ok(address) => println!(
+            "xtask: the architecture explorer is on http://{address}\nxtask: it reads the working tree, so edit a file and the page follows; Ctrl-C stops it"
+        ),
+        Err(error) => eprintln!("xtask: cannot read the address: {error}"),
+    }
+    match server::run(&listener, root.to_path_buf()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("xtask: the server stopped: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn build(root: &Path, out: &Path) -> ExitCode {
+    let model = build_model(root);
+    match bundle::build(root, out, &model) {
+        Ok(files) => {
+            println!("xtask: wrote {} to {}", files.join(", "), out.display());
+            println!("xtask: open {}", out.join("index.html").display());
+            if !model.warnings.is_empty() {
+                println!(
+                    "xtask: {} warnings, shown in the explorer",
+                    model.warnings.len()
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("xtask: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn graph(root: &Path, view: &str, format: Format) -> ExitCode {
+    match export::diagram(&build_model(root), view, format) {
+        Some(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!(
+                "xtask: `{view}` is not a view drawn as a graph (try crates, runtime, events)"
+            );
             ExitCode::from(2)
         }
     }
@@ -48,6 +142,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> ExitCode {
 /// fails leaves its view out and says why in `warnings`.
 pub fn build_model(root: &Path) -> Model {
     let mut model = Model::new();
+    // Taken first: a file saved during the extraction then shows as a change.
+    model.fingerprint = fingerprint::of(root);
     let (notes, mut warnings) = Annotations::load(root);
     warnings.extend(notes.broken_links(root));
 

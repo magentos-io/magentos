@@ -14,6 +14,9 @@ pub const MODEL_VERSION: u32 = 1;
 #[derive(Debug, Default, Serialize)]
 pub struct Model {
     pub version: u32,
+    /// Changes whenever a file the model is read from changes; the viewer
+    /// polls it to know when to ask again.
+    pub fingerprint: String,
     pub views: Vec<View>,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,

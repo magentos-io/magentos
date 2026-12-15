@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import { AgentCharacter } from "@/components/agent/AgentCharacter";
 import type { Phase } from "@/domain/atelier";
+import { CodePanel, type View } from "./CodePanel";
 import { TINTS } from "./Crew";
 
 type Step = {
+  view: View;
   title: string;
   phase: Phase;
   task: string;
@@ -18,6 +20,7 @@ type Step = {
 /** The five moments of a task, as Magentos sees them. */
 const FLOW: Step[] = [
   {
+    view: "idle",
     title: "Queued",
     phase: "idle",
     task: "ready",
@@ -27,6 +30,7 @@ const FLOW: Step[] = [
     text: "An operator, a tracker, or an agent files a task: a title, a priority, and a base commit on one repository.",
   },
   {
+    view: "idle",
     title: "Claimed",
     phase: "preparing",
     task: "claimed",
@@ -36,6 +40,7 @@ const FLOW: Step[] = [
     text: "An agent asks for work. In one PostgreSQL transaction Magentos grants a lease and raises its epoch.",
   },
   {
+    view: "typing",
     title: "Working",
     phase: "harness",
     task: "running",
@@ -45,6 +50,7 @@ const FLOW: Step[] = [
     text: "The runner works in a Git worktree with no Magentos token, and keeps renewing the lease while it is active.",
   },
   {
+    view: "checks",
     title: "Checking",
     phase: "checks",
     task: "change_proposed",
@@ -54,6 +60,7 @@ const FLOW: Step[] = [
     text: "The branch is pushed. Magentos asks the Git host that it carries the commit and builds on the base; checks become evidence.",
   },
   {
+    view: "diff",
     title: "Review",
     phase: "waiting",
     task: "change_proposed",
@@ -63,6 +70,7 @@ const FLOW: Step[] = [
     text: "Checks passed. Policy says one approval is needed, so the change waits for an operator.",
   },
   {
+    view: "merged",
     title: "Merged",
     phase: "finished",
     task: "completed",
@@ -78,6 +86,7 @@ const STALE: Step[] = [
   FLOW[0] as Step,
   FLOW[1] as Step,
   {
+    view: "idle",
     title: "Lease expires",
     phase: "stuck",
     task: "ready",
@@ -87,6 +96,7 @@ const STALE: Step[] = [
     text: "The first agent went quiet. Its lease ran out, so the task goes back to the queue.",
   },
   {
+    view: "typing",
     title: "Second claim",
     phase: "harness",
     task: "running",
@@ -96,6 +106,7 @@ const STALE: Step[] = [
     text: "Another agent claims it. The epoch is now 2: epoch 1 can no longer act on this task.",
   },
   {
+    view: "refused",
     title: "Stale push refused",
     phase: "stuck",
     task: "running",
@@ -207,6 +218,14 @@ export function Lifecycle() {
           </div>
         </aside>
       </div>
+      <CodePanel
+        view={step.view}
+        agent={secondAgent || (stale && index >= 3) ? "cursor-cy" : "claude-ada"}
+        onApprove={() => {
+          setPlaying(false);
+          setIndex(steps.length - 1);
+        }}
+      />
     </div>
   );
 }

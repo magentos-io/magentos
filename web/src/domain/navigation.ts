@@ -1,5 +1,5 @@
 /**
- * The console's navigation: the six screens of the sidebar, where the work
+ * The console's navigation: the screens of the sidebar, where the work
  * happens, and the Settings hub, which keeps every page that is set once.
  * The sidebar draws the screens, the Settings page draws the hub, and the
  * command palette lists both, so all three offer the same pages to the same
@@ -23,8 +23,7 @@ export type NavPath =
   | "/members"
   | "/project"
   | "/secrets"
-  | "/guardrails"
-  | "/skills"
+  | "/inventory"
   | "/log"
   | "/dead-letters"
   | "/shell"
@@ -85,6 +84,12 @@ export function screens(access: NavAccess): NavLeaf[] {
       keys: "G Y",
     } satisfies NavLeaf),
     { id: "insights", to: "/insights", label: "Insights", keys: "G I" },
+    ...when(access.managesSkills || access.managesGuardrails, {
+      id: "inventory",
+      to: "/inventory",
+      label: "Inventory",
+      keys: "G E",
+    } satisfies NavLeaf),
   ];
 }
 
@@ -138,18 +143,6 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
           to: "/agents",
           label: "Agents and tokens",
           keys: "G A",
-        } satisfies NavLeaf),
-        ...when(access.managesGuardrails, {
-          id: "guardrails",
-          to: "/guardrails",
-          label: "Guardrails",
-          keys: "G B",
-        } satisfies NavLeaf),
-        ...when(access.managesSkills, {
-          id: "skills",
-          to: "/skills",
-          label: "Skills",
-          keys: "G Q",
         } satisfies NavLeaf),
         { id: "account", to: "/account", label: "Your account and token", keys: "G S" },
       ],

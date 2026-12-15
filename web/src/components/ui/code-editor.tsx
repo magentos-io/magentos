@@ -30,6 +30,7 @@ export function CodeEditor({
   className,
   placeholder,
   readOnly = false,
+  marks,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -38,6 +39,8 @@ export function CodeEditor({
   className?: string;
   placeholder?: string;
   readOnly?: boolean;
+  /** Lines to shade, by line number from 1: a warning or a block. */
+  marks?: Readonly<Record<number, "warn" | "block">>;
 }) {
   const colored = useRef<HTMLPreElement>(null);
   const lines = highlight(value, language);
@@ -54,8 +57,17 @@ export function CodeEditor({
         className={cn(LAYER, "pointer-events-none absolute inset-0 overflow-hidden")}
       >
         {lines.map((line, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a line's identity is its position.
-          <div key={index} data-line={index}>
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: a line's identity is its position.
+            key={index}
+            data-line={index}
+            data-mark={marks?.[index + 1]}
+            className={cn(
+              "-mx-2 px-2",
+              marks?.[index + 1] === "block" && "bg-destructive/15",
+              marks?.[index + 1] === "warn" && "bg-status-validating/15",
+            )}
+          >
             {line.length === 0 || (line.length === 1 && line[0]?.text === "")
               ? "​"
               : line.map((token, at) => (

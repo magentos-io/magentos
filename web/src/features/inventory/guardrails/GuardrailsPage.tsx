@@ -1,19 +1,19 @@
 /**
- * The guardrails centre: the rules enforced on what agents may do
+ * The guardrails of the inventory: the rules enforced on what agents may do
  * (docs/GUARDRAILS.md). One document per scope, edited as a tree or as text
  * (JSON or YAML) over the same in-memory document. The API validates every
  * edit as it is typed and judges a described change against the draft, so the
  * tree shows what each node found before anything is saved.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, useGuardrails, useRepositories } from "@/api/queries";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
-import { CARD, PAGE } from "@/components/ui/layout";
+import { CARD } from "@/components/ui/layout";
 import {
   newGuardrail,
   resultsFor,
@@ -37,7 +37,16 @@ const FIELD =
   "h-7 rounded-[7px] border border-border-strong bg-surface px-2 text-xs text-foreground";
 const VALIDATE_DELAY_MS = 400;
 
-export function GuardrailsPage() {
+export type GuardrailTarget = {
+  scope: GuardrailScope;
+  /** What the scope belongs to, or `null` while none is picked. */
+  scopeId: string | null;
+  picker: ReactNode;
+  allowed: boolean;
+};
+
+/** Which scope's guardrails are shown, with the selects that choose it. */
+export function useGuardrailTarget(): GuardrailTarget {
   const { can, organization, projects } = useWorkspace();
   const [scope, setScope] = useState<GuardrailScope>("project");
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -50,78 +59,186 @@ export function GuardrailsPage() {
       : scope === "project"
         ? project
         : (repositoryId ?? repositories.data?.repositories[0]?.id ?? null);
-
-  if (!can(CATALOG_MANAGE)) {
-    return (
-      <div className="px-[22px] py-6">
-        <Empty>Guardrails are managed by an administrator.</Empty>
-      </div>
-    );
-  }
-  return (
-    <div className={PAGE}>
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="m-0 font-display text-2xl font-semibold">Guardrails</h1>
-          <p className="m-0 text-xs text-muted-foreground">
-            Rules the control plane enforces on what agents may do. A lower scope adds rules; it
-            never relaxes one it inherits.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Scope"
-            className={FIELD}
-            value={scope}
-            onChange={(event) => setScope(event.target.value as GuardrailScope)}
-          >
-            <option value="organization">Organization</option>
-            <option value="project">Project</option>
-            <option value="repository">Repository</option>
-          </select>
-          {scope !== "organization" && (
-            <select
-              aria-label="Project"
-              className={FIELD}
-              value={project ?? ""}
-              onChange={(event) => {
-                setProjectId(event.target.value);
-                setRepositoryId(null);
-              }}
-            >
-              {projects.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {scope === "repository" && (
-            <select
-              aria-label="Repository"
-              className={FIELD}
-              value={scopeId ?? ""}
-              onChange={(event) => setRepositoryId(event.target.value)}
-            >
-              {(repositories.data?.repositories ?? []).map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      </header>
-      {scopeId === null ? (
-        <Empty>Pick what the guardrails belong to.</Empty>
-      ) : (
-        <Editor key={`${scope}:${scopeId}`} scope={scope} scopeId={scopeId} />
+  const picker = (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label="Scope"
+        className={FIELD}
+        value={scope}
+        onChange={(event) => setScope(event.target.value as GuardrailScope)}
+      >
+        <option value="organization">Organization</option>
+        <option value="project">Project</option>
+        <option value="repository">Repository</option>
+      </select>
+      {scope !== "organization" && (
+        <select
+          aria-label="Project"
+          className={FIELD}
+          value={project ?? ""}
+          onChange={(event) => {
+            setProjectId(event.target.value);
+            setRepositoryId(null);
+          }}
+        >
+          {projects.map((candidate) => (
+            <option key={candidate.id} value={candidate.id}>
+              {candidate.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {scope === "repository" && (
+        <select
+          aria-label="Repository"
+          className={FIELD}
+          value={scopeId ?? ""}
+          onChange={(event) => setRepositoryId(event.target.value)}
+        >
+          {(repositories.data?.repositories ?? []).map((candidate) => (
+            <option key={candidate.id} value={candidate.id}>
+              {candidate.name}
+            </option>
+          ))}
+        </select>
       )}
     </div>
   );
+  return { scope, scopeId, picker, allowed: can(CATALOG_MANAGE) };
 }
 
-function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) {
+/** The editor of one scope's guardrails, or what stands in the way. */
+export function GuardrailsManage({
+  target,
+  onCreate,
+}: {
+  target: GuardrailTarget;
+  onCreate: () => void;
+}) {
+  if (!target.allowed) return <Empty>Guardrails are managed by an administrator.</Empty>;
+  if (target.scopeId === null) return <Empty>Pick what the guardrails belong to.</Empty>;
+  return (
+    <Editor
+      key={`${target.scope}:${target.scopeId}`}
+      scope={target.scope}
+      scopeId={target.scopeId}
+      onCreate={onCreate}
+    />
+  );
+}
+
+/** The inventory of one scope's guardrails: each rule, its moments and its effect. */
+export function GuardrailsList({
+  target,
+  onOpen,
+}: {
+  target: GuardrailTarget;
+  onOpen: () => void;
+}) {
+  const stored = useGuardrails(target.scope, target.scopeId ?? "");
+  if (!target.allowed) return <Empty>Guardrails are managed by an administrator.</Empty>;
+  if (target.scopeId === null) return <Empty>Pick what the guardrails belong to.</Empty>;
+  if (stored.isError) return <Empty>The guardrails could not be read.</Empty>;
+  if (!stored.data) return <Empty>Loading guardrails…</Empty>;
+  const rules = stored.data.document.guardrails;
+  return (
+    <Section
+      id="guardrails-list"
+      title="Guardrails"
+      description={`Version ${stored.data.version}, ${rules.length} rule(s) at this scope.`}
+    >
+      {rules.length === 0 && <Empty>No guardrails yet. Create one.</Empty>}
+      {rules.length > 0 && (
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              <th className="py-1.5 font-medium">Name</th>
+              <th className="py-1.5 font-medium">Moments</th>
+              <th className="py-1.5 font-medium">Effect</th>
+              <th className="py-1.5 font-medium">What it is for</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rules.map((rule) => (
+              <tr key={rule.name} className="border-t border-border">
+                <td className="py-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpen}
+                    className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] font-semibold text-foreground underline"
+                  >
+                    {rule.name}
+                  </button>
+                </td>
+                <td className="py-1.5">{rule.moments.join(", ")}</td>
+                <td className="py-1.5">{rule.then.type.replace("_", " ")}</td>
+                <td className="py-1.5 text-muted-foreground">{rule.description ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Section>
+  );
+}
+
+/** Adds guardrails to what a scope holds and saves it: the Create tab. */
+export function GuardrailsCreate({
+  target,
+  onCreated,
+}: {
+  target: GuardrailTarget;
+  onCreated: () => void;
+}) {
+  const stored = useGuardrails(target.scope, target.scopeId ?? "");
+  const client = useQueryClient();
+  const [failure, setFailure] = useState<string | null>(null);
+  if (!target.allowed) return <Empty>Guardrails are managed by an administrator.</Empty>;
+  if (target.scopeId === null) return <Empty>Pick what the guardrails belong to.</Empty>;
+  const { scope, scopeId } = target;
+  if (stored.isError) return <Empty>The guardrails could not be read.</Empty>;
+  if (!stored.data) return <Empty>Loading guardrails…</Empty>;
+  const existing = stored.data.document;
+  return (
+    <>
+      {failure && (
+        <p role="alert" className="m-0 text-xs text-destructive">
+          {failure}
+        </p>
+      )}
+      <GuardrailWizard
+        key={`${scope}:${scopeId}:${stored.data.version}`}
+        scope={scope}
+        scopeId={scopeId}
+        existing={existing}
+        onAdd={async (added) => {
+          setFailure(null);
+          try {
+            await api.put<GuardrailSetResponse>(
+              `/v1/guardrails/${scope}/${scopeId}`,
+              { guardrails: [...existing.guardrails, ...added] },
+              newIdempotencyKey("io.magentos.guardrail.set"),
+            );
+            await client.invalidateQueries({ queryKey: keys.guardrails(scope, scopeId) });
+            onCreated();
+          } catch (error) {
+            setFailure(error instanceof Error ? error.message : "The guardrails were not saved.");
+          }
+        }}
+      />
+    </>
+  );
+}
+
+function Editor({
+  scope,
+  scopeId,
+  onCreate,
+}: {
+  scope: GuardrailScope;
+  scopeId: string;
+  onCreate: () => void;
+}) {
   const stored = useGuardrails(scope, scopeId);
   const client = useQueryClient();
   const [draft, setDraft] = useState<GuardrailSet | null>(null);
@@ -129,7 +246,6 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
   const [problem, setProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ValidateGuardrailsResponse["warnings"]>([]);
   const [decision, setDecision] = useState<GuardrailDecisionResponse | null>(null);
-  const [adding, setAdding] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -198,7 +314,7 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
         description={`Version ${current.version}. Edit the tree or the text; both are one document.`}
         action={
           <div className="flex gap-2">
-            <Button onClick={() => setAdding(true)}>Add a guardrail</Button>
+            <Button onClick={onCreate}>Add a guardrail</Button>
             <Button
               onClick={() => edit({ guardrails: [...draft.guardrails, newGuardrail(draft)] })}
             >
@@ -264,14 +380,6 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
           </div>
         </div>
       </Section>
-      <GuardrailWizard
-        open={adding}
-        onOpenChange={setAdding}
-        scope={scope}
-        scopeId={scopeId}
-        existing={draft}
-        onAdd={(added) => edit({ guardrails: [...draft.guardrails, ...added] })}
-      />
       <TryChange
         scope={scope}
         scopeId={scopeId}

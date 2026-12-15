@@ -32,7 +32,7 @@ const agent: NavAccess = {
 const ids = (leaves: { id: string }[]) => leaves.map((leaf) => leaf.id);
 
 describe("screens", () => {
-  it("gives an operator the six screens of the sidebar", () => {
+  it("gives an operator the screens of the sidebar", () => {
     expect(ids(screens(operator))).toEqual([
       "atelier",
       "chat",
@@ -40,11 +40,18 @@ describe("screens", () => {
       "reviews",
       "capacity",
       "insights",
+      "inventory",
     ]);
   });
 
   it("leaves an agent the screens it may read", () => {
     expect(ids(screens(agent))).toEqual(["atelier", "tasks", "reviews", "insights"]);
+  });
+
+  it("offers the inventory to whoever manages skills or guardrails", () => {
+    expect(ids(screens({ ...agent, managesSkills: true }))).toContain("inventory");
+    expect(ids(screens({ ...agent, managesGuardrails: true }))).toContain("inventory");
+    expect(ids(screens(agent))).not.toContain("inventory");
   });
 });
 
@@ -52,7 +59,7 @@ describe("settingsGroups", () => {
   it("keeps every page set once in the hub, by theme", () => {
     expect(settingsGroups(operator).map((group) => [group.id, ids(group.items)])).toEqual([
       ["project", ["project-settings", "project-repositories", "placement", "code"]],
-      ["access", ["members", "agents", "guardrails", "skills", "account"]],
+      ["access", ["members", "agents", "account"]],
       ["integrations", ["organization", "connections", "secrets"]],
       ["advanced", ["changes", "graph", "log", "dead-letters", "shell"]],
     ]);

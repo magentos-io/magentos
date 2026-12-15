@@ -18,8 +18,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "@/api/session";
+import { inventorySearch } from "@/domain/inventory";
+import { InventoryPage } from "@/features/inventory/InventoryPage";
 import { WorkspaceProvider } from "@/workspace/context";
-import { GuardrailsPage } from "./GuardrailsPage";
 
 vi.mock("@/api/live", () => ({ startLive: () => {}, stopLive: () => {} }));
 
@@ -113,16 +114,17 @@ function renderPage() {
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
-    path: "/guardrails",
+    path: "/inventory",
+    validateSearch: inventorySearch,
     component: () => (
       <WorkspaceProvider fallback={() => <p>loading</p>}>
-        <GuardrailsPage />
+        <InventoryPage />
       </WorkspaceProvider>
     ),
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ["/guardrails"] }),
+    history: createMemoryHistory({ initialEntries: ["/inventory?kind=guardrails&tab=manage"] }),
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -172,27 +174,25 @@ describe("guardrails centre", () => {
     expect(await screen.findByText("Saved as version 1.")).toBeTruthy();
   });
 
-  it("adds a preset through the wizard, judges a change, and leaves it in the draft", async () => {
+  it("creates a preset through the wizard and lists it", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("No guardrails yet.");
     await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
 
-    await user.click(screen.getByRole("button", { name: /Protect a branch/ }));
+    await user.click(await screen.findByRole("button", { name: /Protect a branch/ }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect((screen.getByLabelText("Name of protect-main") as HTMLInputElement).value).toBe(
       "protect-main",
     );
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.click(screen.getByRole("button", { name: "Add to the draft" }));
+    await user.click(screen.getByRole("button", { name: "Create guardrail" }));
 
-    // It joined the draft; nothing was saved.
-    expect(await screen.findByLabelText("Name of protect-main")).toBeTruthy();
-    expect(api.puts).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    // It was saved, and the list shows it.
     await waitFor(() => expect(api.puts).toHaveLength(1));
     expect(JSON.stringify(api.puts[0])).toContain("protect-main");
+    expect(await screen.findByRole("button", { name: "protect-main" })).toBeTruthy();
   });
 
   it("imports a document through the wizard once the API calls it valid", async () => {

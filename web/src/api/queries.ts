@@ -12,6 +12,8 @@ import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
+import type { GuardrailScope } from "@/gen/GuardrailScope";
+import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
 import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
@@ -54,6 +56,7 @@ export const scopes = {
   connections: ["connections"],
   organizations: ["organizations"],
   secrets: ["secrets"],
+  guardrails: ["guardrails"],
   groups: ["groups"],
   /** Users, and the identity service's accounts behind them. */
   users: ["users"],
@@ -85,6 +88,7 @@ export const keys = {
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
   connections: scopes.connections,
   organizations: scopes.organizations,
+  guardrails: (scope: GuardrailScope, id: string) => [...scopes.guardrails, scope, id] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
   groups: (organization: string) => [...scopes.groups, organization] as const,
   /** Under `groups`, so a change to a group refreshes its members. */
@@ -534,6 +538,17 @@ export function useOrganizations(enabled: boolean) {
     queryFn: ({ signal }) =>
       api.get<ListOrganizationsResponse>("/v1/organizations", { limit: PAGE }, signal),
     enabled,
+  });
+}
+
+/** A scope's guardrails, or an empty set as version 0. Operators only. */
+export function useGuardrails(scope: GuardrailScope, id: string | null) {
+  return useQuery({
+    queryKey: keys.guardrails(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<GuardrailSetResponse>(`/v1/guardrails/${scope}/${id}`, undefined, signal),
+    enabled: id !== null,
+    retry: false,
   });
 }
 

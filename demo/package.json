@@ -5,7 +5,7 @@
   "description": "Magentos presentation site with the real console on fake data. Static export, no backend.",
   "scripts": {
     "dev": "next dev",
-    "build:console": "npm --prefix ../web ci && npm --prefix ../web run build -- --mode demo",
+    "build:console": "npm --prefix ../web ci --include=dev && npm --prefix ../web run build:demo",
     "build": "next build",
     "vercel-build": "npm run build:console && next build",
     "typecheck": "tsc --noEmit"

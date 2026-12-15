@@ -11,8 +11,9 @@ use axum::response::sse::Event;
 use magentos_contracts::{
     AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AgentPrincipal,
     AttemptActivityList, ChangeLogPosition, LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, TaskId,
+    capability,
 };
-use magentos_domain::authorization::AgentReach;
+use magentos_domain::authorization::{AgentReach, Grants};
 use magentos_storage::{StorageError, Store};
 use tokio::{
     sync::{broadcast, mpsc, watch},
@@ -53,19 +54,21 @@ impl AttemptFeed {
     }
 
     /// Streams the output of `task` after line `after` of attempt `epoch`.
-    /// Without `pinned`, it moves on to later attempts as they appear.
+    /// Without `pinned`, it moves on to later attempts as they appear, each
+    /// only if `grants` still allow watching it.
     pub(crate) fn output(
         &self,
         task: TaskId,
         epoch: i64,
         after: i64,
         pinned: bool,
+        grants: Grants,
     ) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
         let (sender, receiver) = mpsc::channel(BUFFERED_EVENTS);
         let store = self.store.clone();
         let reports = self.reports.subscribe();
         self.run(sender.clone(), async move {
-            relay_output(store, reports, sender, task, epoch, after, pinned).await;
+            relay_output(store, reports, sender, task, epoch, after, pinned, grants).await;
         });
         ReceiverStream::new(receiver).map(Ok)
     }
@@ -158,6 +161,10 @@ async fn wake(reports: &mut broadcast::Receiver<Uuid>, task: Option<TaskId>) {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one stream's whole position and authority"
+)]
 async fn relay_output(
     store: Store,
     mut reports: broadcast::Receiver<Uuid>,
@@ -166,6 +173,7 @@ async fn relay_output(
     mut epoch: i64,
     mut after: i64,
     pinned: bool,
+    grants: Grants,
 ) {
     loop {
         // Read before draining, so the old attempt is drained in full.
@@ -199,7 +207,25 @@ async fn relay_output(
             }
         }
         match latest {
-            Some(latest) if latest > epoch => (epoch, after) = (latest, 0),
+            Some(latest) if latest > epoch => {
+                // A later attempt may be another agent's, private to its owner.
+                let location = match store.attempt_location(task, Some(latest)).await {
+                    Ok(location) => location,
+                    Err(error) => return unreadable(error),
+                };
+                let allowed = location.map_or_else(
+                    || grants.allows_everywhere(capability::ATTEMPT_WATCH),
+                    |location| {
+                        grants
+                            .allowing(capability::ATTEMPT_WATCH, location)
+                            .is_some()
+                    },
+                );
+                if !allowed {
+                    return;
+                }
+                (epoch, after) = (latest, 0);
+            }
             _ => wake(&mut reports, Some(task)).await,
         }
     }

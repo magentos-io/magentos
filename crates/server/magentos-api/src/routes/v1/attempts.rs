@@ -107,19 +107,22 @@ pub(crate) async fn output_stream(
 ) -> Result<impl IntoResponse, ApiError> {
     let Query(query) = query.map_err(ApiError::validation)?;
     validate_attempt_output_query(&query).map_err(ApiError::validation)?;
+    let resume: Option<(i64, i64)> = headers
+        .get(LAST_EVENT_ID)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(':'))
+        .and_then(|(epoch, line)| Some((epoch.parse().ok()?, line.parse().ok()?)));
+    // Authorize the attempt that is streamed: a resumed one, not the one the
+    // query names, so `Last-Event-ID` cannot reach another agent's output.
+    let authorized = resume.map(|(epoch, _)| epoch).or(query.epoch);
     require_on_attempt(
         &state,
         &grants,
         capability::ATTEMPT_WATCH,
         task_id,
-        query.epoch,
+        authorized,
     )
     .await?;
-    let resume = headers
-        .get(LAST_EVENT_ID)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split_once(':'))
-        .and_then(|(epoch, line)| Some((epoch.parse().ok()?, line.parse().ok()?)));
     let (epoch, after) = match resume {
         Some(resume) => resume,
         None => {
@@ -136,7 +139,7 @@ pub(crate) async fn output_stream(
     };
     let events = state
         .attempt_feed
-        .output(task_id, epoch, after, query.epoch.is_some());
+        .output(task_id, epoch, after, query.epoch.is_some(), grants.0);
     Ok((
         [("x-accel-buffering", "no")],
         Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE_INTERVAL)),
@@ -181,9 +184,23 @@ pub(crate) async fn messages(
     grants: CallerGrants,
 ) -> Result<impl IntoResponse, ApiError> {
     require_on_task(&state, &grants, capability::ATTEMPT_WATCH, task_id).await?;
-    Ok(Json(AttemptMessageList {
-        messages: state.store.list_attempt_messages(task_id).await?,
-    }))
+    // Each message belongs to an attempt, whose agent may be someone's
+    // private one: keep only the attempts the caller may watch.
+    let mut messages = state.store.list_attempt_messages(task_id).await?;
+    let mut watchable = std::collections::HashMap::new();
+    for message in &messages {
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            watchable.entry(message.lease_epoch)
+        {
+            let location = state
+                .store
+                .attempt_location(task_id, Some(message.lease_epoch))
+                .await?;
+            entry.insert(grants.require(capability::ATTEMPT_WATCH, location).is_ok());
+        }
+    }
+    messages.retain(|message| watchable[&message.lease_epoch]);
+    Ok(Json(AttemptMessageList { messages }))
 }
 
 /// `POST /v1/tasks/{task_id}/messages`: tells the agent working on it

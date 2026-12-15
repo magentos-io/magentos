@@ -55,6 +55,13 @@ version, and the placement's cost, term by term. A renewal emits nothing.
 project's [placement policy](../PLACEMENT.md), as the API returns it, with
 the operator who set it.
 
+`io.magentos.guardrail.set_changed.v1` carries each new version of a scope's
+[guardrails](../GUARDRAILS.md), as the API returns it, with the operator who
+set it. `io.magentos.guardrail.evaluated.v1` is queued each time guardrails
+judged a task at a moment (`propose` or `integrate`): the task, the version of
+each scope's guardrails, the verdict, and every node's result by its path in
+the tree. It holds no changed path and no file content.
+
 ## Published by analytics
 
 `io.magentos.analytics.alert.fired.v1`, `alert.resolved.v1`,

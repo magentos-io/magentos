@@ -1,0 +1,91 @@
+# Guardrails
+
+A guardrail is a rule the control plane enforces on what agents may do. It is
+a **condition tree** and an **effect**: when the tree holds at a **moment** of
+a task's life, the effect applies. The runner never enforces anything; the API
+and the worker judge, and a runner is not trusted to.
+
+```yaml
+guardrails:
+  - name: protect-infra
+    description: Agents do not change infrastructure.
+    moments: [propose]
+    when:
+      type: all
+      of:
+        - type: path_matches
+          pattern: infra/**
+        - type: actor_kind
+          is: agent
+    then: { type: deny }
+```
+
+## The document
+
+A scope (an organisation, a project, or a repository) keeps one document. JSON
+is canonical and YAML is another syntax of the same document; one validator in
+`magentos-contracts` reads both. Unknown keys are refused. At most 50
+guardrails per document, 5 levels deep and 32 nodes per tree; names are unique.
+
+**Nodes.** `all`, `any` and `not` group; the leaves are a closed list, with
+globs only (`*` and `?` stay within a path segment, `**` crosses them) and no
+expression or script:
+
+| Leaf | Holds when | Moments |
+|---|---|---|
+| `ref_matches {pattern}` | the target ref matches | all |
+| `actor_kind {is}` | the actor is `agent`, `user`, or `operator` | all |
+| `path_matches {pattern}` | a changed path matches | `propose`, `integrate` |
+| `change_size_over {files, lines}` | the change touches more files or lines | `propose`, `integrate` |
+| `check_status {name, is}` | a check is `passed`, `failed`, or `missing` | `integrate` |
+
+A guardrail may only name moments at which all its leaves have their facts;
+validation says which does not.
+
+**Effects.** `deny`, `require_approval {approvals}`, `require_check {name}`,
+`warn`. Several guardrails can apply; a denial beats a requirement, which beats
+a warning, so the order of guardrails never matters.
+
+**Moments.** `propose` judges a change before it is recorded; a denial is `403`
+and nothing is recorded. `integrate` judges it before the merge, after the
+checks passed: a denial rejects the change, and a requirement waits (without
+using up delivery attempts) until the approvals or checks are there. `claim`
+is accepted in documents (for rules about ref and actor) but nothing judges
+at a claim yet, so such a guardrail has no effect today.
+
+## Inheritance
+
+Guardrails apply from the organisation to the project to the repository: a
+lower scope adds rules and never removes or relaxes one it inherits.
+Guardrails sit under the host's policy, as every repository setting does
+([ADR 0006](adr/0006-repositories-do-not-configure-the-host.md)): they cannot
+widen what a runner may do.
+
+## Fail closed
+
+When the Git host lists too many files to judge a change, a change under
+guardrails is denied rather than judged on a partial list.
+
+## Authoring and trying
+
+```bash
+magentos guardrails validate --file rules.yaml
+magentos guardrails set --scope project --id <id> --file rules.yaml
+magentos guardrails simulate --scope project --id <id> --moment propose \
+  --path infra/main.tf --actor agent [--draft rules.yaml]
+magentos guardrails get --scope project --id <id>
+```
+
+`validate` also warns about shapes that never do what they seem to: a repeated
+sibling, a condition and its negation in one group, a double negation, a
+group of one, a pattern that matches everything.
+
+The `simulate` answer holds the verdict and the result of every node of every
+tree (`matched`, `not_matched`, or `skipped` when an earlier sibling settled
+the group), so the reason for a decision reads off the tree.
+
+## Events
+
+`io.magentos.guardrail.set_changed.v1` and `io.magentos.guardrail.evaluated.v1`
+(see [events](events/README.md)). The second carries the per-node results that
+analytics learns from.

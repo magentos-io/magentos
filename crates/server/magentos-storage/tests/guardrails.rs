@@ -55,7 +55,10 @@ async fn guardrails_are_versioned_replayed_inherited_and_logged(pool: PgPool) {
         .set_guardrails(GuardrailScope::Repository, repo.0, set, None, "g-4")
         .await
         .unwrap();
-    let effective = store.effective_guardrails(repo.0).await.unwrap();
+    let effective = store
+        .effective_guardrails(GuardrailScope::Repository, repo.0)
+        .await
+        .unwrap();
     let scopes: Vec<_> = effective.iter().map(|s| (s.scope, s.version)).collect();
     assert_eq!(
         scopes,

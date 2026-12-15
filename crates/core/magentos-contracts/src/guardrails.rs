@@ -6,11 +6,13 @@
 //! that is JSON when stored and may be written as YAML. The leaves are a
 //! closed list, so no expression a caller writes is ever run.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{UserId, ValidationError};
+use crate::{TaskId, UserId, ValidationError};
 
 /// The most guardrails a set may hold.
 pub const MAX_GUARDRAILS: usize = 50;
@@ -192,6 +194,177 @@ pub struct GuardrailSetResponse {
     pub defined_by: Option<UserId>,
     /// When; absent for a scope that never set any.
     pub defined_at: Option<DateTime<Utc>>,
+}
+
+/// Asks whether a document is valid, and what its shape says.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ValidateGuardrailsRequest {
+    /// The document, as JSON or YAML.
+    pub document: String,
+}
+
+/// A finding about the shape of a tree.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailWarning {
+    /// The guardrail.
+    pub guardrail: String,
+    /// The node, as `when.of[1]`.
+    pub path: String,
+    /// What is wrong.
+    pub message: String,
+}
+
+/// The answer to a validation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ValidateGuardrailsResponse {
+    /// Whether the document parses and holds every rule.
+    pub valid: bool,
+    /// Why not, when it is not valid.
+    pub error: Option<String>,
+    /// The document as JSON, when valid.
+    pub document: Option<GuardrailSet>,
+    /// Shapes that never do what they seem to, when valid.
+    pub warnings: Vec<GuardrailWarning>,
+}
+
+/// A change to judge, and the scope whose guardrails judge it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SimulateGuardrailsRequest {
+    /// The scope.
+    pub scope: GuardrailScope,
+    /// Its organisation, project, or repository.
+    pub scope_id: Uuid,
+    /// A draft that stands in for the scope's own guardrails; the stored
+    /// ones (and those it inherits) apply when absent.
+    #[serde(default)]
+    pub draft: Option<GuardrailSet>,
+    /// The moment.
+    pub moment: Moment,
+    /// The ref the change targets.
+    pub target_ref: String,
+    /// The paths it touches.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The lines it adds and removes.
+    #[serde(default)]
+    pub lines_changed: u32,
+    /// Who acts.
+    pub actor: GuardrailActor,
+    /// What checks reported.
+    #[serde(default)]
+    pub checks: BTreeMap<String, CheckStatus>,
+}
+
+/// What one node of a tree found.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum NodeVerdict {
+    /// The condition held.
+    Matched,
+    /// It did not.
+    NotMatched,
+    /// An earlier sibling settled the group.
+    Skipped,
+}
+
+/// A node's result.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailNodeResult {
+    /// Where the node is, as `when.of[1]`.
+    pub path: String,
+    /// Its kind.
+    pub kind: String,
+    /// What it found.
+    pub result: NodeVerdict,
+}
+
+/// What one guardrail did.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailRuleResult {
+    /// Its name.
+    pub name: String,
+    /// Whether it applies at the moment.
+    pub evaluated: bool,
+    /// Whether its condition held.
+    pub applied: bool,
+    /// Every node.
+    pub nodes: Vec<GuardrailNodeResult>,
+}
+
+/// The verdict.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum GuardrailVerdict {
+    /// Nothing applies.
+    Allow,
+    /// Allowed, with these guardrails to mention.
+    Warn {
+        /// Their names.
+        guardrails: Vec<String>,
+    },
+    /// Held until the approvals and checks are met.
+    Require {
+        /// The most approvals any guardrail asks for.
+        approvals: u8,
+        /// The checks that must pass.
+        checks: Vec<String>,
+    },
+    /// Refused.
+    Deny {
+        /// The guardrails that refuse.
+        guardrails: Vec<String>,
+    },
+}
+
+/// A decision and how it came about.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailDecisionResponse {
+    /// The verdict.
+    pub verdict: GuardrailVerdict,
+    /// Each guardrail, in order.
+    pub rules: Vec<GuardrailRuleResult>,
+}
+
+/// Event queued each time guardrails judged a task at a moment, whatever the
+/// verdict. Analytics reads the per-node results from it.
+pub const GUARDRAIL_EVALUATED: &str = "io.magentos.guardrail.evaluated.v1";
+
+/// The version of a scope's guardrails that took part in a decision.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailVersion {
+    /// The scope.
+    pub scope: GuardrailScope,
+    /// Its organisation, project, or repository.
+    pub scope_id: Uuid,
+    /// The version.
+    pub version: i32,
+}
+
+/// Payload of [`GUARDRAIL_EVALUATED`]. It holds identifiers and results only:
+/// never a changed path or a file's content.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GuardrailEvaluated {
+    /// The task.
+    pub task_id: TaskId,
+    /// The moment.
+    pub moment: Moment,
+    /// The guardrails in force, one version per scope.
+    pub versions: Vec<GuardrailVersion>,
+    /// The decision and every node's result.
+    pub decision: GuardrailDecisionResponse,
 }
 
 /// The guardrails of one scope.

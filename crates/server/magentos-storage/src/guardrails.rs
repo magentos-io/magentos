@@ -1,7 +1,10 @@
 //! Guardrails: each scope's rules, kept in versions.
 
 use chrono::{DateTime, Utc};
-use magentos_contracts::{GuardrailScope, GuardrailSet, GuardrailSetResponse, UserId};
+use magentos_contracts::{
+    GUARDRAIL_EVALUATED, GuardrailEvaluated, GuardrailScope, GuardrailSet, GuardrailSetResponse,
+    TaskId, UserId,
+};
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
@@ -95,36 +98,88 @@ impl Store {
         }))
     }
 
-    /// The guardrails in force for a repository: its organisation's, its
-    /// project's, and its own, in that order, each the latest version.
+    /// The guardrails in force for a scope, widest first: its organisation's,
+    /// its project's, and its repository's, as far as the scope reaches. Each
+    /// is the latest version; a scope that set none is left out.
     pub async fn effective_guardrails(
         &self,
-        repository_id: Uuid,
+        scope: GuardrailScope,
+        scope_id: Uuid,
     ) -> Result<Vec<GuardrailSetResponse>, StorageError> {
-        let owners: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-            "SELECT r.project_id, p.organization_id
-             FROM repositories r JOIN projects p ON p.id = r.project_id
-             WHERE r.id = $1",
-        )
-        .bind(repository_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let (project_id, organization_id) = owners.ok_or(StorageError::RepositoryNotFound)?;
-        let mut scopes = Vec::new();
-        if let Some(organization_id) = organization_id {
-            scopes.push((GuardrailScope::Organization, organization_id));
-        }
-        scopes.push((GuardrailScope::Project, project_id));
-        scopes.push((GuardrailScope::Repository, repository_id));
+        self.ensure_guardrail_scope(scope, scope_id).await?;
+        let (organization_id, project_id, repository_id) = match scope {
+            GuardrailScope::Organization => (Some(scope_id), None, None),
+            GuardrailScope::Project => {
+                let organization: Option<Uuid> =
+                    sqlx::query_scalar("SELECT organization_id FROM projects WHERE id = $1")
+                        .bind(scope_id)
+                        .fetch_one(&self.pool)
+                        .await?;
+                (organization, Some(scope_id), None)
+            }
+            GuardrailScope::Repository => {
+                let (project_id, organization): (Uuid, Option<Uuid>) = sqlx::query_as(
+                    "SELECT r.project_id, p.organization_id
+                     FROM repositories r JOIN projects p ON p.id = r.project_id
+                     WHERE r.id = $1",
+                )
+                .bind(scope_id)
+                .fetch_one(&self.pool)
+                .await?;
+                (organization, Some(project_id), Some(scope_id))
+            }
+        };
+        let scopes = [
+            organization_id.map(|id| (GuardrailScope::Organization, id)),
+            project_id.map(|id| (GuardrailScope::Project, id)),
+            repository_id.map(|id| (GuardrailScope::Repository, id)),
+        ];
         let mut transaction = self.begin_read().await?;
         let mut sets = Vec::new();
-        for (scope, scope_id) in scopes {
+        for (scope, scope_id) in scopes.into_iter().flatten() {
             if let Some(found) = latest(&mut transaction, scope, scope_id).await? {
                 sets.push(found);
             }
         }
         transaction.commit().await?;
         Ok(sets)
+    }
+
+    /// The guardrails in force for a task: those of its repository, its
+    /// project, and its organisation.
+    pub async fn task_guardrails(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<GuardrailSetResponse>, StorageError> {
+        let repository: Option<Uuid> =
+            sqlx::query_scalar("SELECT repository_id FROM tasks WHERE id = $1")
+                .bind(task_id.0)
+                .fetch_optional(&self.pool)
+                .await?;
+        let repository = repository.ok_or(StorageError::TaskNotFound)?;
+        self.effective_guardrails(GuardrailScope::Repository, repository)
+            .await
+    }
+
+    /// Queues [`GUARDRAIL_EVALUATED`] for a decision. `key` names the
+    /// decision (a task, a moment, a commit), so a retry queues it once.
+    pub async fn record_guardrail_evaluation(
+        &self,
+        evaluated: GuardrailEvaluated,
+        key: &str,
+    ) -> Result<(), StorageError> {
+        let hash = request_hash(GUARDRAIL_EVALUATED, &evaluated)?;
+        let task_id = evaluated.task_id.0;
+        let _: GuardrailEvaluated = self
+            .run_command(GUARDRAIL_EVALUATED, key, &hash, 200, async |_transaction| {
+                let event = NewEvent::new("task", task_id, GUARDRAIL_EVALUATED, &evaluated)?;
+                Ok(Executed {
+                    response: evaluated.clone(),
+                    events: vec![event],
+                })
+            })
+            .await?;
+        Ok(())
     }
 
     async fn ensure_guardrail_scope(

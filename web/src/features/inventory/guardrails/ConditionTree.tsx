@@ -11,6 +11,7 @@ import {
   newNode,
   notChildPath,
 } from "@/domain/guardrails";
+import { type NodeFlag, type NodeUsage, nodeFlag } from "@/domain/usage";
 import type { Condition } from "@/gen/Condition";
 import type { NodeVerdict } from "@/gen/NodeVerdict";
 import { cn } from "@/lib/utils";
@@ -29,13 +30,15 @@ export type TreeProps = {
   /** The path of the node, as the API names it: `when`, `when.of[1]`. */
   path: string;
   results: ReadonlyMap<string, NodeVerdict>;
+  /** What analytics saw each node do over the window, by path; absent without analytics. */
+  usage?: ReadonlyMap<string, NodeUsage>;
   /** Replaces this node; `null` removes it from its group. */
   onChange: (next: Condition | null) => void;
   /** Whether the node is the root, which cannot be removed. */
   root?: boolean;
 };
 
-export function ConditionTree({ node, path, results, onChange, root = false }: TreeProps) {
+export function ConditionTree({ node, path, results, usage, onChange, root = false }: TreeProps) {
   const result = results.get(path);
   const remove = !root && (
     <Button size="sm" variant="ghost" aria-label={`Remove ${path}`} onClick={() => onChange(null)}>
@@ -68,6 +71,7 @@ export function ConditionTree({ node, path, results, onChange, root = false }: T
         {result && (
           <span className="text-[11px] text-muted-foreground">{result.replace("_", " ")}</span>
         )}
+        {usage && <UsageBadge usage={usage.get(path)} />}
         {remove}
       </div>
       {(node.type === "all" || node.type === "any") && (
@@ -79,6 +83,7 @@ export function ConditionTree({ node, path, results, onChange, root = false }: T
               node={child}
               path={childPath(path, index)}
               results={results}
+              usage={usage}
               onChange={(next) =>
                 onChange({
                   ...node,
@@ -106,6 +111,7 @@ export function ConditionTree({ node, path, results, onChange, root = false }: T
             node={node.of}
             path={notChildPath(path)}
             results={results}
+            usage={usage}
             onChange={(next) => next && onChange({ ...node, of: next })}
           />
         </div>
@@ -216,4 +222,29 @@ function Leaf({
 function toCount(text: string): number | undefined {
   const value = Number.parseInt(text, 10);
   return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+const FLAG_TEXT: Record<NodeFlag, string> = {
+  never: "never held: dead?",
+  always: "always held: needed?",
+};
+
+/** How often a node held over the window, and whether it never or always did. */
+export function UsageBadge({ usage }: { usage: NodeUsage | undefined }) {
+  if (!usage || usage.evaluations === 0) {
+    return <span className="text-[11px] text-muted-foreground">not looked at</span>;
+  }
+  const flag = nodeFlag(usage);
+  return (
+    <span
+      data-flag={flag ?? undefined}
+      className={cn(
+        "text-[11px]",
+        flag ? "font-semibold text-status-validating" : "text-muted-foreground",
+      )}
+    >
+      held {usage.matches}/{usage.evaluations}
+      {flag ? ` · ${FLAG_TEXT[flag]}` : ""}
+    </span>
+  );
 }

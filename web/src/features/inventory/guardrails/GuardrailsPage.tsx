@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys, useGuardrails, useRepositories } from "@/api/queries";
+import { useGuardrailUsage } from "@/api/usage";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
@@ -22,6 +23,7 @@ import {
   verdictSummary,
   withEffect,
 } from "@/domain/guardrails";
+import { guardrailFilters, type NodeUsage, USAGE_DAYS } from "@/domain/usage";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailDecisionResponse } from "@/gen/GuardrailDecisionResponse";
 import type { GuardrailScope } from "@/gen/GuardrailScope";
@@ -136,6 +138,10 @@ export function GuardrailsList({
   onOpen: () => void;
 }) {
   const stored = useGuardrails(target.scope, target.scopeId ?? "");
+  const usage = useGuardrailUsage(
+    guardrailFilters(target.scope, target.scopeId),
+    target.allowed && target.scopeId !== null,
+  );
   if (!target.allowed) return <Empty>Guardrails are managed by an administrator.</Empty>;
   if (target.scopeId === null) return <Empty>Pick what the guardrails belong to.</Empty>;
   if (stored.isError) return <Empty>The guardrails could not be read.</Empty>;
@@ -148,6 +154,14 @@ export function GuardrailsList({
       description={`Version ${stored.data.version}, ${rules.length} rule(s) at this scope.`}
     >
       {rules.length === 0 && <Empty>No guardrails yet. Create one.</Empty>}
+      {usage && usage.verdicts.length > 0 && (
+        <p className="m-0 text-xs text-muted-foreground" data-testid="verdicts">
+          Last {USAGE_DAYS} days:{" "}
+          {usage.verdicts
+            .map(({ verdict, count }) => `${Math.round(count)} ${verdict}`)
+            .join(" · ")}
+        </p>
+      )}
       {rules.length > 0 && (
         <table className="w-full border-collapse text-xs">
           <thead>
@@ -155,6 +169,7 @@ export function GuardrailsList({
               <th className="py-1.5 font-medium">Name</th>
               <th className="py-1.5 font-medium">Moments</th>
               <th className="py-1.5 font-medium">Effect</th>
+              {usage && <th className="py-1.5 font-medium">Judged / held</th>}
               <th className="py-1.5 font-medium">What it is for</th>
             </tr>
           </thead>
@@ -172,6 +187,11 @@ export function GuardrailsList({
                 </td>
                 <td className="py-1.5">{rule.moments.join(", ")}</td>
                 <td className="py-1.5">{rule.then.type.replace("_", " ")}</td>
+                {usage && (
+                  <td className="py-1.5">
+                    <RuleUsage usage={usage.nodes.get(rule.name)?.get("when")} />
+                  </td>
+                )}
                 <td className="py-1.5 text-muted-foreground">{rule.description ?? ""}</td>
               </tr>
             ))}
@@ -179,6 +199,18 @@ export function GuardrailsList({
         </table>
       )}
     </Section>
+  );
+}
+
+/** How often a rule was judged and how often its whole condition held: its root node. */
+function RuleUsage({ usage }: { usage: NodeUsage | undefined }) {
+  if (!usage || usage.evaluations === 0) {
+    return <span className="text-muted-foreground">never judged</span>;
+  }
+  return (
+    <span>
+      {usage.evaluations} / {usage.matches}
+    </span>
   );
 }
 
@@ -240,6 +272,7 @@ function Editor({
   onCreate: () => void;
 }) {
   const stored = useGuardrails(scope, scopeId);
+  const usage = useGuardrailUsage(guardrailFilters(scope, scopeId));
   const client = useQueryClient();
   const [draft, setDraft] = useState<GuardrailSet | null>(null);
   const [text, setText] = useState("");
@@ -340,6 +373,8 @@ function Editor({
                 key={guardrail.name}
                 guardrail={guardrail}
                 results={resultsFor(decision, guardrail.name)}
+                // Paths of an edited tree no longer mean what analytics counted.
+                usage={dirty || !usage ? undefined : (usage.nodes.get(guardrail.name) ?? new Map())}
                 onChange={(next) =>
                   edit({
                     guardrails: draft.guardrails.flatMap((existing, at) =>
@@ -395,10 +430,12 @@ function Editor({
 export function GuardrailCard({
   guardrail,
   results,
+  usage,
   onChange,
 }: {
   guardrail: GuardrailSet["guardrails"][number];
   results: ReadonlyMap<string, import("@/gen/NodeVerdict").NodeVerdict>;
+  usage?: ReadonlyMap<string, NodeUsage>;
   onChange: (next: GuardrailSet["guardrails"][number] | null) => void;
 }) {
   const stats = useMemo(() => treeStats(guardrail.when), [guardrail.when]);
@@ -477,6 +514,7 @@ export function GuardrailCard({
         node={guardrail.when}
         path="when"
         results={results}
+        usage={usage}
         onChange={(next: Condition | null) => next && onChange({ ...guardrail, when: next })}
       />
       <p className="m-0 text-[11px] text-muted-foreground">

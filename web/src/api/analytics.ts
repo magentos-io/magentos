@@ -116,18 +116,4 @@ export function useAnalyticsLive(enabled = true) {
   return { snapshot, error };
 }
 
-/** The value of `metric` in the first row, or null when it was not measured. */
-export function firstValue(result: MetricResult | null | undefined, metric: string): number | null {
-  if (!result) return null;
-  const column = result.columns.findIndex((candidate) => candidate.name === metric);
-  const value = column < 0 ? null : result.rows[0]?.[column];
-  return typeof value === "number" ? value : null;
-}
-
-/** Rows of `result` as records keyed by column name. */
-export function records(result: MetricResult | null | undefined): Record<string, unknown>[] {
-  if (!result) return [];
-  return result.rows.map((row) =>
-    Object.fromEntries(result.columns.map((column, index) => [column.name, row[index]])),
-  );
-}
+export { firstValue, records } from "@/domain/analytics";

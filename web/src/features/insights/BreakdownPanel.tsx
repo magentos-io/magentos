@@ -5,12 +5,12 @@
  * checks fail, the two questions a drop raises.
  */
 import { Link } from "@tanstack/react-router";
-import { describeFailure, records, useMetrics } from "@/api/analytics";
+import { describeFailure, useMetrics } from "@/api/analytics";
 import { useRepositories } from "@/api/queries";
 import { CARD, H2, PILL, PILL_ON } from "@/components/ui/layout";
+import { groups, projectFilter, relativeChange } from "@/domain/analytics";
 import { shortUuid } from "@/domain/format";
 import type { MetricQuery } from "@/gen/MetricQuery";
-import type { MetricResult } from "@/gen/MetricResult";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/workspace/context";
 import { BREAKDOWN_LABEL, BREAKDOWNS, type Breakdown, type Kpi, week } from "./kpis";
@@ -25,23 +25,6 @@ const OUTCOME: Record<string, string> = {
   released: "Released by the agent",
   expired: "Lease expired",
 };
-
-type Group = {
-  key: string | null;
-  values: Record<string, number | null>;
-};
-
-/** One group per row, the metrics of the row by name. */
-function groups(result: MetricResult | null | undefined, dimension: string): Group[] {
-  return records(result).map((row) => ({
-    key: typeof row[dimension] === "string" ? (row[dimension] as string) : null,
-    values: Object.fromEntries(
-      Object.entries(row)
-        .filter(([name]) => name !== dimension)
-        .map(([name, value]) => [name, typeof value === "number" ? value : null]),
-    ),
-  }));
-}
 
 export function BreakdownPanel({
   kpi,
@@ -72,7 +55,7 @@ export function BreakdownPanel({
   const query = (back: number): MetricQuery => ({
     metrics,
     group_by: [by],
-    filters: projectId ? [{ dimension: "project", op: "eq", values: [projectId] }] : [],
+    filters: projectFilter(projectId),
     time: week(now, back),
   });
   const current = useMetrics(query(0));
@@ -152,10 +135,7 @@ function GroupRow({
   name: string;
   row: { value: number | null; volume: number | null; before: number | null };
 }) {
-  const change =
-    row.value !== null && row.before !== null && row.before !== 0
-      ? (row.value - row.before) / row.before
-      : null;
+  const change = relativeChange(row.value, row.before);
   const better =
     change === null || Math.abs(change) < 0.01 ? null : change > 0 === kpi.higherIsBetter;
   return (
@@ -189,9 +169,7 @@ function GroupRow({
 
 /** How attempts ended, and the checks that fail: what a falling success rate asks next. */
 function WhyItFails({ now, projectId }: { now: number; projectId: string | null }) {
-  const filters: MetricQuery["filters"] = projectId
-    ? [{ dimension: "project", op: "eq", values: [projectId] }]
-    : [];
+  const filters = projectFilter(projectId);
   const time = week(now, 0);
   const endings = useMetrics({
     metrics: ["attempt.ended"],

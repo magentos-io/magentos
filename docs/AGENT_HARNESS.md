@@ -25,6 +25,9 @@ cargo xtask check --web       # also check web/ when this branch did not change 
 cargo xtask check --verbose   # print each step's full output
 ```
 
+`cargo xtask docs serve` is not a check: it draws the architecture from the
+working tree (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+
 Each step prints only its warnings, errors, failed tests, and panics, each
 with the six lines after it, where the file and line sit, and at most 100
 lines a step. A coding agent reads every line it is shown and resends it on
@@ -55,7 +58,7 @@ magentos-mcp.exe`. Give the check its own build directory:
 | Front ends never touch the database | `xtask/tests/architecture.rs` |
 | Contracts and domain rules do no I/O | `xtask/tests/architecture.rs` |
 | Only the server crates use `sqlx`; nothing depends on `magentos-api` | `xtask/tests/architecture.rs` |
-| Every crate is in a layer and inherits the workspace lints | `xtask/tests/architecture.rs` |
+| Every crate is in a layer (the lists are in `xtask/src/layers.rs`) and inherits the workspace lints | `xtask/tests/architecture.rs` |
 | Every crate sits in its layer's folder, `crates/<layer>/<package>/` | `xtask/tests/architecture.rs` |
 | Manifests take workspace crates from `[workspace.dependencies]`, never by `path` | `xtask/tests/architecture.rs` |
 | A lint suppression says why | `clippy::allow_attributes_without_reason` in `[workspace.lints]` |

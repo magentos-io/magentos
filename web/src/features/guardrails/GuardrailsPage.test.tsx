@@ -65,12 +65,20 @@ function fakeApi() {
           return json(snapshot);
         }
         default:
-          return json({ guardrails: [], code: "NOT_FOUND", message: url.pathname, retryable: false }, 404);
+          return json(
+            { guardrails: [], code: "NOT_FOUND", message: url.pathname, retryable: false },
+            404,
+          );
       }
     }
     if (url.pathname === "/v1/guardrails/validate") {
       try {
-        return json({ valid: true, error: null, document: JSON.parse(body.document), warnings: [] });
+        return json({
+          valid: true,
+          error: null,
+          document: JSON.parse(body.document),
+          warnings: [],
+        });
       } catch {
         return json({ valid: false, error: "document: not valid", document: null, warnings: [] });
       }

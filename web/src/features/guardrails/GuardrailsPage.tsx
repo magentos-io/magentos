@@ -20,6 +20,7 @@ import {
   toText,
   treeStats,
   verdictSummary,
+  withEffect,
 } from "@/domain/guardrails";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailDecisionResponse } from "@/gen/GuardrailDecisionResponse";
@@ -195,7 +196,9 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
         description={`Version ${current.version}. Edit the tree or the text; both are one document.`}
         action={
           <div className="flex gap-2">
-            <Button onClick={() => edit({ guardrails: [...draft.guardrails, newGuardrail(draft)] })}>
+            <Button
+              onClick={() => edit({ guardrails: [...draft.guardrails, newGuardrail(draft)] })}
+            >
               Add a guardrail
             </Button>
             <Button variant="primary" disabled={!dirty || problem !== null} onClick={save}>
@@ -293,7 +296,7 @@ function GuardrailCard({
           aria-label={`Effect of ${guardrail.name}`}
           className={FIELD}
           value={guardrail.then.type}
-          onChange={(event) => onChange({ ...guardrail, then: effectOf(event.target.value) })}
+          onChange={(event) => onChange(withEffect(guardrail, effectOf(event.target.value)))}
         >
           <option value="deny">deny</option>
           <option value="require_approval">require approval</option>
@@ -307,10 +310,12 @@ function GuardrailCard({
             inputMode="numeric"
             value={guardrail.then.approvals}
             onChange={(event) =>
-              onChange({
-                ...guardrail,
-                then: { type: "require_approval", approvals: Number(event.target.value) || 1 },
-              })
+              onChange(
+                withEffect(guardrail, {
+                  type: "require_approval",
+                  approvals: Number(event.target.value) || 1,
+                }),
+              )
             }
           />
         )}
@@ -320,7 +325,7 @@ function GuardrailCard({
             className={`${FIELD} w-32 font-mono`}
             value={guardrail.then.name}
             onChange={(event) =>
-              onChange({ ...guardrail, then: { type: "require_check", name: event.target.value } })
+              onChange(withEffect(guardrail, { type: "require_check", name: event.target.value }))
             }
           />
         )}

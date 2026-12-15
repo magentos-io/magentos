@@ -65,7 +65,9 @@ export function ConditionTree({ node, path, results, onChange, root = false }: T
           ))}
         </select>
         <Leaf node={node} path={path} onChange={onChange} />
-        {result && <span className="text-[11px] text-muted-foreground">{result.replace("_", " ")}</span>}
+        {result && (
+          <span className="text-[11px] text-muted-foreground">{result.replace("_", " ")}</span>
+        )}
         {remove}
       </div>
       {(node.type === "all" || node.type === "any") && (

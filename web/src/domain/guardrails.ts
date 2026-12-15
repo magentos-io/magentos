@@ -67,8 +67,15 @@ export function newGuardrail(set: GuardrailSet): Guardrail {
     description: "",
     moments: ["propose"],
     when: newNode("actor_kind"),
+    // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
     then: { type: "warn" },
   } as Guardrail;
+}
+
+/** The guardrail with another effect. */
+export function withEffect(guardrail: Guardrail, effect: Guardrail["then"]): Guardrail {
+  // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+  return { ...guardrail, then: effect };
 }
 
 /** The steps of a node path such as `when.of[1].of`; `when` is the root. */
@@ -123,9 +130,7 @@ export function editAt(
   }
   return {
     ...root,
-    of: children.map((child, index) =>
-      index === second ? editAt(child, rest, replace) : child,
-    ),
+    of: children.map((child, index) => (index === second ? editAt(child, rest, replace) : child)),
   } as Condition;
 }
 

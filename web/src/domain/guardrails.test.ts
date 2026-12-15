@@ -55,7 +55,12 @@ describe("guardrail trees", () => {
     const decision = {
       verdict: { type: "deny", guardrails: ["a"] },
       rules: [
-        { name: "a", evaluated: true, applied: true, nodes: [{ path: "when", kind: "all", result: "matched" }] },
+        {
+          name: "a",
+          evaluated: true,
+          applied: true,
+          nodes: [{ path: "when", kind: "all", result: "matched" }],
+        },
       ],
     } as GuardrailDecisionResponse;
     expect(resultsFor(decision, "a").get("when")).toBe("matched");

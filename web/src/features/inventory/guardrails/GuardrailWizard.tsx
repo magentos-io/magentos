@@ -1,14 +1,13 @@
 /**
  * The guardrail wizard: build a rule from a starting point or import a
- * document (JSON or YAML), judge a described change against it, then add it to
- * the draft of the page, which is saved from there (docs/GUARDRAILS.md). The
+ * document (JSON or YAML), judge a described change against it, then save it
+ * to the scope (docs/GUARDRAILS.md). The
  * API validates every document; this only walks the steps.
  */
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { CodeEditor } from "@/components/ui/code-editor";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Wizard } from "@/components/Wizard";
 import {
@@ -32,43 +31,8 @@ const STEPS = [{ label: "Start" }, { label: "Rule" }, { label: "Try" }, { label:
 
 type Start = "preset" | "import";
 
+/** Builds or imports guardrails and hands them to `onAdd` once judged. */
 export function GuardrailWizard({
-  open,
-  onOpenChange,
-  scope,
-  scopeId,
-  existing,
-  onAdd,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  scope: GuardrailScope;
-  scopeId: string;
-  existing: GuardrailSet;
-  onAdd: (added: Guardrail[]) => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogTitle>Add a guardrail</DialogTitle>
-        <DialogDescription>
-          Build a rule or import a document. It joins the draft; nothing is enforced until you save.
-        </DialogDescription>
-        <Steps
-          scope={scope}
-          scopeId={scopeId}
-          existing={existing}
-          onAdd={(added) => {
-            onAdd(added);
-            onOpenChange(false);
-          }}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function Steps({
   scope,
   scopeId,
   existing,
@@ -77,8 +41,10 @@ function Steps({
   scope: GuardrailScope;
   scopeId: string;
   existing: GuardrailSet;
-  onAdd: (added: Guardrail[]) => void;
+  /** Called with the guardrails to add; the wizard waits for it to finish. */
+  onAdd: (added: Guardrail[]) => void | Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
   const [start, setStart] = useState<Start>("preset");
   const [preset, setPreset] = useState<string>("blank");
@@ -143,8 +109,20 @@ function Steps({
       step={step}
       onStep={setStep}
       canNext={!blocked}
-      nextLabel="Add to the draft"
-      onNext={step === 3 ? () => onAdd(added) : undefined}
+      nextLabel="Create guardrail"
+      busy={busy}
+      onNext={
+        step === 3
+          ? async () => {
+              setBusy(true);
+              try {
+                await onAdd(added);
+              } finally {
+                setBusy(false);
+              }
+            }
+          : undefined
+      }
     >
       {step === 0 && (
         <>
@@ -285,8 +263,7 @@ function Steps({
       {step === 3 && (
         <>
           <p className="m-0 text-xs">
-            {added.length} guardrail(s) join the draft of this {scope}. Save it on the page to
-            enforce it.
+            {added.length} guardrail(s) will be saved to this {scope}, and enforced from then on.
           </p>
           <CodeEditor
             label="Added document"

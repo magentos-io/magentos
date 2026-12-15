@@ -65,11 +65,10 @@ Changes to skills are events of names, versions and hashes, never of text.
 "Delivered" is what is recorded: the harness does not say whether it read a
 skill, and nothing here claims it did.
 
-## The console's wizard
+## In the console
 
-"Add a skill" on the Skills page walks four steps: a source (write from a
-template, paste text, upload a `SKILL.md`, or import from a repository), the
-content in an editor with syntax highlighting (Markdown with YAML front
-matter), a review, and the scan of the draft it creates. It makes the same
-requests as `create` and `import` and approves or assigns nothing: the draft
-opens in the skills centre, where you read the text and approve it.
+Skills are in **Inventory** (`/inventory?kind=skills`), with three tabs.
+
+- **List** shows a card per skill (what it is for, its status, version and source) with a search box and a Drafts / Approved filter.
+- **Create** is one page: choose a source (write from a template, paste text, upload a `SKILL.md`, or import a folder from a repository), fill it in an editor with syntax highlighting (Markdown with YAML front matter), and create a draft. A summary beside it shows the name and description read from the front matter. The scan of the new draft follows. It makes the same requests as `create` and `import`, and approves or assigns nothing.
+- **Manage** shows the skills beside the one open. The open skill has its status and why it cannot be approved yet, the text with the lines the scan flagged shaded, the scan, and where it is assigned, as a tree: the organization, its projects, and under each project its repositories and agents. A checkbox assigns the skill at that node; a repository or agent under an assigned project is marked "via its project", and the buttons above assign it to every project or remove every assignment. Delete asks first.

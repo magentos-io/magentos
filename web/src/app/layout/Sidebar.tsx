@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   House,
+  Library,
   ListChecks,
   MessageSquare,
   Server,
@@ -30,6 +31,7 @@ const ICONS: Record<string, ReactNode> = {
   reviews: <Check className={ICON} aria-hidden />,
   capacity: <Server className={ICON} aria-hidden />,
   insights: <BarChart3 className={ICON} aria-hidden />,
+  inventory: <Library className={ICON} aria-hidden />,
 };
 
 const NAV =

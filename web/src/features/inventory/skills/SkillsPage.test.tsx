@@ -18,8 +18,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "@/api/session";
+import { inventorySearch } from "@/domain/inventory";
+import { InventoryPage } from "@/features/inventory/InventoryPage";
 import { WorkspaceProvider } from "@/workspace/context";
-import { SkillsPage } from "./SkillsPage";
 
 vi.mock("@/api/live", () => ({ startLive: () => {}, stopLive: () => {} }));
 
@@ -140,16 +141,17 @@ function renderPage() {
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
-    path: "/skills",
+    path: "/inventory",
+    validateSearch: inventorySearch,
     component: () => (
       <WorkspaceProvider fallback={() => <p>loading</p>}>
-        <SkillsPage />
+        <InventoryPage />
       </WorkspaceProvider>
     ),
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ["/skills"] }),
+    history: createMemoryHistory({ initialEntries: ["/inventory?kind=skills&tab=manage"] }),
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -178,14 +180,10 @@ describe("skills centre", () => {
 
     expect(await screen.findByText("No skills yet.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Add a skill" }));
-    await user.click(screen.getByRole("button", { name: "Next" }));
-    // The next step stays off until the skill has a name.
-    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    // The template's front matter already names the skill; a typed name wins.
+    expect((screen.getByLabelText("Skill name") as HTMLInputElement).placeholder).toBe("my-skill");
     await user.clear(screen.getByLabelText("Skill name"));
     await user.type(screen.getByLabelText("Skill name"), "review");
-    await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Create draft" }));
     // The wizard shows the scan, then opens the draft.
     expect(await screen.findByText(/links to somewhere/)).toBeTruthy();
@@ -194,7 +192,7 @@ describe("skills centre", () => {
     // The new draft is shown with what the scan found.
     expect(await screen.findByLabelText("Text of the skill")).toBeTruthy();
     expect(await screen.findByText(/links to somewhere/)).toBeTruthy();
-    expect(screen.getByText(/draft\./)).toBeTruthy();
+    expect(screen.getByText(/Draft: no agent receives it/)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Approve this text" }));
     await waitFor(() =>
@@ -203,14 +201,16 @@ describe("skills centre", () => {
     expect(api.calls.find((call) => call.path.endsWith("/approve"))?.body).toEqual({
       content_hash: "hash-1",
     });
-    expect(await screen.findByText(/approved\./)).toBeTruthy();
+    expect(await screen.findByText(/Approved: agents receive this text/)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Assign" }));
+    await user.click(screen.getByRole("checkbox", { name: "Assign to project app" }));
     await waitFor(() =>
       expect(api.calls.find((call) => call.path.endsWith("/assignments"))?.body).toEqual({
         scope: "project",
         scope_id: PROJECT,
       }),
     );
+    // Assigned directly now: the tree says so.
+    expect(await screen.findByText("assigned")).toBeTruthy();
   });
 });

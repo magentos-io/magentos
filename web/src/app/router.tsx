@@ -9,6 +9,7 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  redirect,
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
@@ -19,6 +20,7 @@ import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
+import { inventorySearch } from "@/domain/inventory";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
@@ -283,19 +285,31 @@ const secretsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/secrets/SecretsPage"), "SecretsPage"),
 });
 
-const guardrailsRoute = createRoute({
+const inventoryRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/guardrails",
+  path: "/inventory",
+  validateSearch: inventorySearch,
   component: lazyRouteComponent(
-    () => import("@/features/guardrails/GuardrailsPage"),
-    "GuardrailsPage",
+    () => import("@/features/inventory/InventoryPage"),
+    "InventoryPage",
   ),
 });
 
+// Skills and guardrails moved into the inventory; the old addresses lead there.
 const skillsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/skills",
-  component: lazyRouteComponent(() => import("@/features/skills/SkillsPage"), "SkillsPage"),
+  beforeLoad: () => {
+    throw redirect({ to: "/inventory", search: { kind: "skills", tab: "manage" } });
+  },
+});
+
+const guardrailsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/guardrails",
+  beforeLoad: () => {
+    throw redirect({ to: "/inventory", search: { kind: "guardrails", tab: "manage" } });
+  },
 });
 
 const deadLettersRoute = createRoute({
@@ -353,6 +367,7 @@ const routeTree = rootRoute.addChildren([
   membersRoute,
   projectSettingsRoute,
   secretsRoute,
+  inventoryRoute,
   skillsRoute,
   guardrailsRoute,
   deadLettersRoute,

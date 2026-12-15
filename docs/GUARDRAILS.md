@@ -100,11 +100,13 @@ always held decides nothing. The console does not paint these on the tree yet;
 `magentos analytics query` answers them today. Without analytics, `validate`
 still reports the structural findings above.
 
-## The console's wizard
+## In the console
 
-"Add a guardrail" on the Guardrails page starts from a preset (protect a
-branch, review sensitive paths, limit change size, require a check), a blank
-rule, or an imported document (JSON or YAML, pasted or uploaded, checked by
-`validate` as it is typed). The rule is built with the same tree as the page,
-can be judged against a described change with `simulate`, and joins the page's
-draft. Nothing is enforced until the draft is saved there.
+Guardrails are in **Inventory** (`/inventory?kind=guardrails`), with three tabs
+for the scope you pick. **List** shows each rule with its moments and effect.
+**Create** is a wizard: start from a preset (protect a branch, review sensitive
+paths, limit change size, require a check), a blank rule, or an imported
+document (JSON or YAML, pasted or uploaded, checked by `validate` as it is
+typed); build it with the condition tree; judge a described change with
+`simulate`; then save it to the scope. **Manage** is the editor of the whole
+document, as a tree or as text.

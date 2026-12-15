@@ -12,7 +12,6 @@ import { newIdempotencyKey } from "@/api/idempotency";
 import {
   keys,
   useAgents,
-  useConnections,
   useRepositories,
   useSkillAssignments,
   useSkillScan,
@@ -20,6 +19,7 @@ import {
 } from "@/api/queries";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
+import { CodeEditor } from "@/components/ui/code-editor";
 import { Empty } from "@/components/ui/empty";
 import { CARD, PAGE } from "@/components/ui/layout";
 import { blocksApproval, SCOPE_LABELS } from "@/domain/skills";
@@ -28,18 +28,16 @@ import type { SkillResponse } from "@/gen/SkillResponse";
 import type { SkillScope } from "@/gen/SkillScope";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { SkillWizard } from "./SkillWizard";
 
 const FIELD =
   "h-7 rounded-[7px] border border-border-strong bg-surface px-2 text-xs text-foreground";
-const TEXT =
-  "min-h-48 w-full rounded-lg border border-border-strong bg-surface p-2 font-mono text-xs";
-
-const TEMPLATE = "---\nname: my-skill\ndescription: What this is for.\n---\n# My skill\n";
 
 export function SkillsPage() {
   const { can, organization } = useWorkspace();
   const skills = useSkills(organization?.id ?? null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   if (!can(CATALOG_MANAGE)) {
     return (
@@ -87,7 +85,15 @@ export function SkillsPage() {
               </button>
             ))}
           </div>
-          <Adder organization={organization.id} onAdded={setSelected} />
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            Add a skill
+          </Button>
+          <SkillWizard
+            organization={organization.id}
+            open={adding}
+            onOpenChange={setAdding}
+            onDone={setSelected}
+          />
         </Section>
         <div className="flex flex-col gap-4">
           {current ? (
@@ -102,133 +108,6 @@ export function SkillsPage() {
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Creates a draft from text, or imports one from a repository. */
-function Adder({ organization, onAdded }: { organization: string; onAdded: (id: string) => void }) {
-  const client = useQueryClient();
-  const connections = useConnections(true);
-  const [mode, setMode] = useState<"write" | "import">("write");
-  const [name, setName] = useState("");
-  const [body, setBody] = useState(TEMPLATE);
-  const [connection, setConnection] = useState("");
-  const [repository, setRepository] = useState("");
-  const [path, setPath] = useState("");
-  const [branch, setBranch] = useState("main");
-  const [failure, setFailure] = useState<string | null>(null);
-
-  async function add() {
-    setFailure(null);
-    try {
-      const made =
-        mode === "write"
-          ? await api.post<SkillResponse>(
-              `/v1/organizations/${organization}/skills`,
-              { name, body },
-              newIdempotencyKey("io.magentos.skill.create"),
-            )
-          : await api.post<SkillResponse>(
-              `/v1/organizations/${organization}/skills/import`,
-              {
-                connection_id: connection || connections.data?.connections[0]?.id,
-                repository,
-                path,
-                ref: branch || null,
-                name: name || null,
-              },
-              newIdempotencyKey("io.magentos.skill.import"),
-            );
-      await client.invalidateQueries({ queryKey: keys.skills(organization) });
-      onAdded(made.id);
-      setName("");
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : "The skill was not added.");
-    }
-  }
-
-  return (
-    <div className={`${CARD} mt-2 flex flex-col gap-2 p-2.5`}>
-      <div className="flex gap-2 text-xs">
-        <Button
-          size="sm"
-          variant={mode === "write" ? "primary" : "outline"}
-          onClick={() => setMode("write")}
-        >
-          Write
-        </Button>
-        <Button
-          size="sm"
-          variant={mode === "import" ? "primary" : "outline"}
-          onClick={() => setMode("import")}
-        >
-          Import
-        </Button>
-      </div>
-      <input
-        aria-label="Skill name"
-        placeholder={mode === "import" ? "name (the folder's, when left out)" : "name"}
-        className={FIELD}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      {mode === "write" ? (
-        <textarea
-          aria-label="SKILL.md"
-          className={TEXT}
-          value={body}
-          onChange={(event) => setBody(event.target.value)}
-        />
-      ) : (
-        <>
-          <select
-            aria-label="Connection"
-            className={FIELD}
-            value={connection}
-            onChange={(event) => setConnection(event.target.value)}
-          >
-            {(connections.data?.connections ?? []).map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Repository"
-            placeholder="owner/name"
-            className={FIELD}
-            value={repository}
-            onChange={(event) => setRepository(event.target.value)}
-          />
-          <input
-            aria-label="Path"
-            placeholder="directory (root when empty)"
-            className={FIELD}
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-          />
-          <input
-            aria-label="Branch"
-            placeholder="branch"
-            className={FIELD}
-            value={branch}
-            onChange={(event) => setBranch(event.target.value)}
-          />
-          <p className="m-0 text-[11px] text-muted-foreground">
-            Read at the commit the branch points to now, as a draft. Nothing is approved or
-            assigned.
-          </p>
-        </>
-      )}
-      <Button variant="primary" onClick={add}>
-        {mode === "write" ? "Create draft" : "Import draft"}
-      </Button>
-      {failure && (
-        <p role="alert" className="m-0 text-xs text-destructive">
-          {failure}
-        </p>
-      )}
     </div>
   );
 }
@@ -304,11 +183,12 @@ function Detail({
           {failure}
         </p>
       )}
-      <textarea
-        aria-label="Text of the skill"
-        className={TEXT}
+      <CodeEditor
+        label="Text of the skill"
+        language="markdown"
+        className="min-h-64"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={setText}
       />
       <div className="flex items-center gap-2">
         <Button

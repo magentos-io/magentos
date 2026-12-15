@@ -150,7 +150,7 @@ describe("guardrails centre", () => {
     renderPage();
 
     expect(await screen.findByText("No guardrails yet.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
+    await user.click(screen.getByRole("button", { name: "Blank rule" }));
 
     // The tree and the text are one document.
     expect(await screen.findByLabelText("Name of guardrail-1")).toBeTruthy();
@@ -172,11 +172,52 @@ describe("guardrails centre", () => {
     expect(await screen.findByText("Saved as version 1.")).toBeTruthy();
   });
 
-  it("keeps Save off while the text is not a valid document", async () => {
+  it("adds a preset through the wizard, judges a change, and leaves it in the draft", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("No guardrails yet.");
     await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
+
+    await user.click(screen.getByRole("button", { name: /Protect a branch/ }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect((screen.getByLabelText("Name of protect-main") as HTMLInputElement).value).toBe(
+      "protect-main",
+    );
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Add to the draft" }));
+
+    // It joined the draft; nothing was saved.
+    expect(await screen.findByLabelText("Name of protect-main")).toBeTruthy();
+    expect(api.puts).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.puts).toHaveLength(1));
+    expect(JSON.stringify(api.puts[0])).toContain("protect-main");
+  });
+
+  it("imports a document through the wizard once the API calls it valid", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("No guardrails yet.");
+    await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
+    await user.click(screen.getByRole("button", { name: /Import a document/ }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    const next = screen.getByRole("button", { name: "Next" }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    await user.click(screen.getByLabelText("Imported document"));
+    await user.paste(
+      '{"guardrails":[{"name":"imported","moments":["propose"],"when":{"type":"actor_kind","is":"agent"},"then":{"type":"warn"}}]}',
+    );
+    await screen.findByText(/Valid: 1 guardrail/);
+    expect(next.disabled).toBe(false);
+  });
+
+  it("keeps Save off while the text is not a valid document", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("No guardrails yet.");
+    await user.click(screen.getByRole("button", { name: "Blank rule" }));
     const text = screen.getByLabelText("Document");
     await user.clear(text);
     await user.type(text, "nope");

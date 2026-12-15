@@ -177,8 +177,19 @@ describe("skills centre", () => {
     renderPage();
 
     expect(await screen.findByText("No skills yet.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add a skill" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    // The next step stays off until the skill has a name.
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    await user.clear(screen.getByLabelText("Skill name"));
     await user.type(screen.getByLabelText("Skill name"), "review");
+    await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Create draft" }));
+    // The wizard shows the scan, then opens the draft.
+    expect(await screen.findByText(/links to somewhere/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open skill" }));
 
     // The new draft is shown with what the scan found.
     expect(await screen.findByLabelText("Text of the skill")).toBeTruthy();

@@ -64,3 +64,12 @@ Changes to skills are events of names, versions and hashes, never of text.
 [analytics](ANALYTICS.md) relates outcomes to the skills an agent was given.
 "Delivered" is what is recorded: the harness does not say whether it read a
 skill, and nothing here claims it did.
+
+## The console's wizard
+
+"Add a skill" on the Skills page walks four steps: a source (write from a
+template, paste text, upload a `SKILL.md`, or import from a repository), the
+content in an editor with syntax highlighting (Markdown with YAML front
+matter), a review, and the scan of the draft it creates. It makes the same
+requests as `create` and `import` and approves or assigns nothing: the draft
+opens in the skills centre, where you read the text and approve it.

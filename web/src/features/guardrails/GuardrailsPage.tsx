@@ -31,6 +31,7 @@ import type { ValidateGuardrailsResponse } from "@/gen/ValidateGuardrailsRespons
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { ConditionTree } from "./ConditionTree";
+import { GuardrailWizard } from "./GuardrailWizard";
 
 const FIELD =
   "h-7 rounded-[7px] border border-border-strong bg-surface px-2 text-xs text-foreground";
@@ -128,6 +129,7 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
   const [problem, setProblem] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ValidateGuardrailsResponse["warnings"]>([]);
   const [decision, setDecision] = useState<GuardrailDecisionResponse | null>(null);
+  const [adding, setAdding] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -196,10 +198,11 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
         description={`Version ${current.version}. Edit the tree or the text; both are one document.`}
         action={
           <div className="flex gap-2">
+            <Button onClick={() => setAdding(true)}>Add a guardrail</Button>
             <Button
               onClick={() => edit({ guardrails: [...draft.guardrails, newGuardrail(draft)] })}
             >
-              Add a guardrail
+              Blank rule
             </Button>
             <Button variant="primary" disabled={!dirty || problem !== null} onClick={save}>
               Save
@@ -261,6 +264,14 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
           </div>
         </div>
       </Section>
+      <GuardrailWizard
+        open={adding}
+        onOpenChange={setAdding}
+        scope={scope}
+        scopeId={scopeId}
+        existing={draft}
+        onAdd={(added) => edit({ guardrails: [...draft.guardrails, ...added] })}
+      />
       <TryChange
         scope={scope}
         scopeId={scopeId}
@@ -273,7 +284,7 @@ function Editor({ scope, scopeId }: { scope: GuardrailScope; scopeId: string }) 
   );
 }
 
-function GuardrailCard({
+export function GuardrailCard({
   guardrail,
   results,
   onChange,
@@ -380,7 +391,7 @@ function effectOf(type: string): GuardrailSet["guardrails"][number]["then"] {
   }
 }
 
-function TryChange({
+export function TryChange({
   scope,
   scopeId,
   draft,

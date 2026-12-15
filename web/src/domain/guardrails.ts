@@ -202,3 +202,84 @@ export function treeStats(node: Condition): { depth: number; nodes: number } {
     nodes: 1 + stats.reduce((sum, stat) => sum + stat.nodes, 0),
   };
 }
+
+/** Starting points the wizard offers; each is a valid guardrail once named. */
+export const GUARDRAIL_PRESETS: readonly {
+  id: string;
+  label: string;
+  hint: string;
+  build: () => Guardrail;
+}[] = [
+  {
+    id: "protect-branch",
+    label: "Protect a branch",
+    hint: "Agents may not integrate into main",
+    build: () =>
+      ({
+        name: "protect-main",
+        description: "Agents never integrate into main on their own.",
+        moments: ["integrate"],
+        when: {
+          type: "all",
+          of: [
+            { type: "ref_matches", pattern: "refs/heads/main" },
+            { type: "actor_kind", is: "agent" },
+          ],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "deny" },
+      }) as Guardrail,
+  },
+  {
+    id: "review-paths",
+    label: "Review sensitive paths",
+    hint: "A person approves changes to a directory",
+    build: () =>
+      ({
+        name: "review-sensitive-paths",
+        description: "Changes under infra/ need one approval.",
+        moments: ["propose"],
+        when: { type: "path_matches", pattern: "infra/**" },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "require_approval", approvals: 1 },
+      }) as Guardrail,
+  },
+  {
+    id: "limit-size",
+    label: "Limit change size",
+    hint: "Warn when a change touches many files",
+    build: () =>
+      ({
+        name: "large-change",
+        description: "Warn about changes of more than 20 files.",
+        moments: ["propose"],
+        when: { type: "change_size_over", files: 20 },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "warn" },
+      }) as Guardrail,
+  },
+  {
+    id: "require-ci",
+    label: "Require a passing check",
+    hint: "Integration waits for CI",
+    build: () =>
+      ({
+        name: "require-ci",
+        description: "Nothing integrates before ci has passed.",
+        moments: ["integrate"],
+        when: { type: "not", of: { type: "check_status", name: "ci", is: "passed" } },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "deny" },
+      }) as Guardrail,
+  },
+];
+
+/** Why `added` cannot join `existing`: a name already used, or `null`. */
+export function nameClash(existing: GuardrailSet, added: readonly Guardrail[]): string | null {
+  const used = new Set(existing.guardrails.map((guardrail) => guardrail.name));
+  for (const guardrail of added) {
+    if (used.has(guardrail.name)) return `A guardrail named ${guardrail.name} already exists.`;
+    used.add(guardrail.name);
+  }
+  return null;
+}

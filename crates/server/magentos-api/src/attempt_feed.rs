@@ -10,8 +10,9 @@ use std::{convert::Infallible, future::pending, time::Duration};
 use axum::response::sse::Event;
 use magentos_contracts::{
     AGENT_SIGNALS_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT, AgentPrincipal,
-    AttemptActivityList, ChangeLogPosition, LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, TaskId, UserId,
+    AttemptActivityList, ChangeLogPosition, LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, TaskId,
 };
+use magentos_domain::authorization::AgentReach;
 use magentos_storage::{StorageError, Store};
 use tokio::{
     sync::{broadcast, mpsc, watch},
@@ -69,17 +70,17 @@ impl AttemptFeed {
         ReceiverStream::new(receiver).map(Ok)
     }
 
-    /// Streams what the live attempts `owner` may see are doing: the whole
+    /// Streams what the live attempts `reach` covers are doing: the whole
     /// list, then the whole list again whenever it changes.
     pub(crate) fn activity(
         &self,
-        owner: Option<UserId>,
+        reach: AgentReach,
     ) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
         let (sender, receiver) = mpsc::channel(BUFFERED_EVENTS);
         let store = self.store.clone();
         let reports = self.reports.subscribe();
         self.run(sender.clone(), async move {
-            relay_activity(store, reports, sender, owner).await;
+            relay_activity(store, reports, sender, reach).await;
         });
         ReceiverStream::new(receiver).map(Ok)
     }
@@ -208,12 +209,12 @@ async fn relay_activity(
     store: Store,
     mut reports: broadcast::Receiver<Uuid>,
     sender: mpsc::Sender<Event>,
-    owner: Option<UserId>,
+    reach: AgentReach,
 ) {
     let window = Duration::from_secs(LIVE_ATTEMPT_SECONDS);
     let mut previous = None;
     loop {
-        let attempts = match store.list_live_attempts(owner, window).await {
+        let attempts = match store.list_live_attempts(&reach, window).await {
             Ok(attempts) => attempts,
             Err(error) => return unreadable(error),
         };

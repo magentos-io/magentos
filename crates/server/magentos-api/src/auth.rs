@@ -6,6 +6,8 @@
 //! service exchanges for one (see [`Authenticator`]). The API never stores or
 //! checks a credential itself. An agent may only call the routes in
 //! [`agent_may_call`], and only on its own project, which storage enforces.
+//! A person may call a route when their [`Grants`] hold the permission that
+//! [`policy::rule`] names for it (`docs/AUTHORIZATION.md`).
 //!
 //! Who acts comes from the token alone: no header names a user.
 
@@ -17,9 +19,14 @@ use axum::{
 };
 use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
 use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId, UserPrincipal};
+use magentos_domain::authorization::{Grants, Location};
 use magentos_storage::{ChangeContext, with_change_context};
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    policy::{self, Rule},
+    state::AppState,
+};
 
 pub use magentos_auth_token::Authenticator;
 
@@ -92,59 +99,6 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
     )
 }
 
-/// Routes a user who does not administer the deployment may call: reading
-/// tasks, changes, code, and the catalog. The change log, dead letters,
-/// reports, and connections stay with administrators, as does every change.
-/// Organization roles will widen this.
-pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
-    let route = route.strip_prefix("/v1").unwrap_or(route);
-    // What a user may steer in projects they own; the handler checks it.
-    if method == Method::POST {
-        return matches!(
-            route,
-            "/agents/{agent_id}/commands" | "/tasks/{task_id}/messages"
-        );
-    }
-    method == Method::GET
-        && matches!(
-            route,
-            "/me"
-                | "/agent-drains"
-                | "/attempts"
-                | "/attempts/stream"
-                | "/tasks/{task_id}/messages"
-                | "/tasks/{task_id}/proposals"
-                | "/tasks/{task_id}/output"
-                | "/tasks/{task_id}/output/stream"
-                | "/tasks"
-                | "/tasks/{task_id}"
-                | "/changes"
-                | "/changes/{change_id}"
-                | "/changes/{change_id}/integration"
-                | "/changes/{change_id}/diff"
-                | "/dependencies"
-                | "/organizations"
-                | "/organizations/{organization_id}"
-                | "/users"
-                | "/users/{user_id}"
-                | "/groups"
-                | "/groups/{group_id}"
-                | "/groups/{group_id}/members"
-                | "/projects"
-                | "/projects/{project_id}"
-                | "/projects/{project_id}/agents"
-                | "/projects/{project_id}/placement-policy"
-                | "/projects/{project_id}/placement/simulate"
-                | "/repositories"
-                | "/repositories/{repository_id}"
-                | "/repositories/{repository_id}/head"
-                | "/repositories/{repository_id}/tree"
-                | "/repositories/{repository_id}/file"
-                | "/tree/{resource}/{id}"
-                | "/tags/{resource}/{id}"
-        )
-}
-
 /// Authenticates the request, applies the route policy, and runs the handler
 /// inside a change context attributed to the caller.
 pub(crate) async fn authenticate(
@@ -176,14 +130,28 @@ async fn authorize(
         .extensions
         .get::<MatchedPath>()
         .map_or("", MatchedPath::as_str);
+    let grants = match principal {
+        Principal::Operator => Grants::operator(),
+        // An administrator's own agents are theirs too: administering the
+        // deployment does not read other people's.
+        Principal::User(user) => {
+            Grants::person(user.admin, state.store.held_grants(user.user_id).await?)
+        }
+        Principal::Agent(_) | Principal::Worker => Grants::default(),
+    };
     let allowed = match principal {
         Principal::Agent(_) => agent_may_call(&parts.method, route),
-        Principal::User(user) if !user.admin => member_may_call(&parts.method, route),
+        Principal::User(user) if !user.admin => match policy::rule(&parts.method, route) {
+            None => false,
+            Some(Rule::Anyone | Rule::Listed(_)) => true,
+            Some(Rule::Everywhere(permission)) => grants.allows_everywhere(permission),
+            Some(Rule::PerResource(permission)) => grants.allows_somewhere(permission),
+        },
         Principal::Operator | Principal::User(_) | Principal::Worker => true,
     };
     if !allowed {
         return Err(ApiError::Forbidden(
-            "this operation requires the operator or an administrator".into(),
+            "no role you hold allows this operation".into(),
         ));
     }
 
@@ -195,6 +163,7 @@ async fn authorize(
         .filter(|value| value.len() <= MAX_REQUEST_ID_LENGTH)
         .map(str::to_owned);
     parts.extensions.insert(principal);
+    parts.extensions.insert(grants.clone());
     let context = ChangeContext {
         principal: Some(principal),
         request_id,
@@ -226,6 +195,46 @@ impl Caller {
         match self.0 {
             Principal::Agent(agent) => Some(agent.project_id),
             Principal::Operator | Principal::User(_) | Principal::Worker => None,
+        }
+    }
+}
+
+/// The grants of the request's caller: what a person may do and where.
+/// Empty for agents, whose routes are fixed.
+pub(crate) struct CallerGrants(pub(crate) Grants);
+
+impl<S: Send + Sync> FromRequestParts<S> for CallerGrants {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Grants>()
+            .cloned()
+            .map(Self)
+            .ok_or_else(|| ApiError::Unauthenticated("the request is not authenticated".into()))
+    }
+}
+
+impl CallerGrants {
+    /// Refuses unless the caller may do `permission` on a resource at
+    /// `location`. An unknown resource (`None`) is refused unless the caller
+    /// may do it everywhere, so a refusal never tells whether it exists.
+    pub(crate) fn require(
+        &self,
+        permission: &str,
+        location: Option<Location>,
+    ) -> Result<(), ApiError> {
+        let allowed = match location {
+            Some(location) => self.0.allowing(permission, location).is_some(),
+            None => self.0.allows_everywhere(permission),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(format!(
+                "no role you hold allows {permission} here"
+            )))
         }
     }
 }

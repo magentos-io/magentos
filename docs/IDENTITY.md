@@ -14,8 +14,9 @@ accepts only access tokens, and exchanges here the credentials clients still
 send. People are [accounts](#accounts) here, invited by email, and the control
 plane's users follow them by events. They [sign in](#signing-in) through the
 deployment's OIDC providers, at the service's routes; the CLI and console
-flows that use them, and organization roles, come next (see
-[Roadmap](#roadmap)).
+flows that use them come next (see [Roadmap](#roadmap)). What a person may do
+is decided by the control plane, from the roles they hold there (see
+[Authorization](AUTHORIZATION.md)).
 
 ## How services trust it
 
@@ -424,5 +425,6 @@ Then start the API with `MAGENTOS_IDENTITY_URL=http://127.0.0.1:8085` (see
 1. Sign-in from the CLI (`magentos login`: browser, device code, or token)
    and the web console, a local OIDC provider in Compose, and the operator
    token turning off once sign-in is configured.
-2. Organization roles and per-organization identity providers.
+2. Per-organization identity providers. (Roles are held in the control plane:
+   see [Authorization](AUTHORIZATION.md).)
 3. SAML.

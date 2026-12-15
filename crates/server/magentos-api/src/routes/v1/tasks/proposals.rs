@@ -9,16 +9,16 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AcceptProposalRequest, ProposalId, ProposeTicketRequest, TaskId, validate_accept_proposal,
-    validate_propose_ticket,
+    AcceptProposalRequest, ProposalId, ProposeTicketRequest, TaskId, capability,
+    validate_accept_proposal, validate_propose_ticket,
 };
 
 use crate::{
-    auth::{AgentCaller, Caller},
+    auth::{AgentCaller, Caller, CallerGrants},
     error::ApiError,
     idempotency::IdempotencyKey,
     json::ApiJson,
-    routes::v1::attempts::may_watch,
+    routes::v1::attempts::require_on_task,
     state::AppState,
 };
 
@@ -44,8 +44,9 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Path(task_id): Path<TaskId>,
     caller: Caller,
+    grants: CallerGrants,
 ) -> Result<impl IntoResponse, ApiError> {
-    may_watch(&state, caller.0, task_id).await?;
+    require_on_task(&state, &grants, capability::ATTEMPT_WATCH, task_id).await?;
     Ok(Json(
         state
             .store
@@ -60,11 +61,12 @@ pub(crate) async fn accept(
     State(state): State<AppState>,
     Path((task_id, proposal_id)): Path<(TaskId, ProposalId)>,
     Caller(principal): Caller,
+    grants: CallerGrants,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<AcceptProposalRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_accept_proposal(&request).map_err(ApiError::validation)?;
-    may_watch(&state, principal, task_id).await?;
+    require_on_task(&state, &grants, capability::ATTEMPT_WATCH, task_id).await?;
     let actor = principal.acting_user();
     let task = state
         .store

@@ -148,7 +148,9 @@ impl IntoResponse for ApiError {
                 | StorageError::AgentTokenNotFound
                 | StorageError::DeliveryNotFound
                 | StorageError::DependencyNotFound
-                | StorageError::ProposalNotFound,
+                | StorageError::ProposalNotFound
+                | StorageError::RoleNotFound
+                | StorageError::RoleBindingNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
             Self::Storage(
@@ -180,7 +182,10 @@ impl IntoResponse for ApiError {
                 | StorageError::AgentDisabled
                 | StorageError::NotADiscussion
                 | StorageError::DiscussionTakesNoChange
-                | StorageError::ProposalNotPending,
+                | StorageError::ProposalNotPending
+                | StorageError::RoleInUse
+                | StorageError::RoleBindingExists
+                | StorageError::AgentNotOwned,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {
                 (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED")

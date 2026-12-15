@@ -14,6 +14,7 @@ mod operations;
 mod organizations;
 mod projects;
 mod repositories;
+mod roles;
 mod runner_hosts;
 mod secrets;
 mod signals;
@@ -24,7 +25,7 @@ mod users;
 use axum::{
     Router,
     middleware::from_fn_with_state,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
 };
 
 use crate::{auth::authenticate, state::AppState};
@@ -259,5 +260,15 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             put(runner_hosts::report_availability),
         )
         .route("/agents/{agent_id}/disable", post(agents::disable))
+        .route("/roles", get(roles::list).post(roles::create))
+        .route(
+            "/roles/{role_id}",
+            get(roles::get).patch(roles::update).delete(roles::delete),
+        )
+        .route(
+            "/role-bindings",
+            get(roles::list_bindings).post(roles::create_binding),
+        )
+        .route("/role-bindings/{binding_id}", delete(roles::delete_binding))
         .route_layer(from_fn_with_state(state, authenticate))
 }

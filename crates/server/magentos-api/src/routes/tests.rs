@@ -31,6 +31,7 @@ mod browser;
 mod catalog;
 mod changes;
 mod oauth;
+mod roles;
 mod secrets;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.
@@ -232,6 +233,14 @@ async fn every_mutation_requires_an_idempotency_key() {
         (
             format!("/v1/projects/{id}/agents"),
             json!({"name": "agent"}),
+        ),
+        (
+            "/v1/roles".to_owned(),
+            json!({"name": "reviewer", "permissions": ["io.magentos.change.review"]}),
+        ),
+        (
+            "/v1/role-bindings".to_owned(),
+            json!({"role": "viewer", "user_id": id, "project_id": id}),
         ),
     ];
 

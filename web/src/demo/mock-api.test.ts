@@ -20,7 +20,7 @@ test("the inventory works against the fake API", async () => {
 
   const project = (await call("GET", "/v1/projects")).body.projects[0].id;
   const set = (await call("GET", `/v1/guardrails/project/${project}`)).body;
-  expect(set.document.guardrails.length).toBe(3);
+  expect(set.document.guardrails.length).toBe(5);
   const verdict = await call("POST", "/v1/guardrails/simulate", {
     scope: "project",
     scope_id: project,

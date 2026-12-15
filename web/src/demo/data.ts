@@ -404,6 +404,61 @@ export function seed(): DemoState {
       false,
       1,
     ],
+    [
+      "write-a-test-first",
+      "Red, green, refactor: start from a failing test.",
+      [
+        "Write the smallest test that fails for the right reason.",
+        "Make it pass with the simplest change.",
+        "Refactor with the tests green; commit each step.",
+      ],
+      true,
+      2,
+    ],
+    [
+      "api-error-handling",
+      "How the storefront API reports failures to its callers.",
+      [
+        "Use the error envelope with a stable `code`; never leak internals.",
+        "Mark an error retryable only when repeating the call can succeed.",
+        "Add a test for each new error code.",
+      ],
+      true,
+      1,
+    ],
+    [
+      "accessibility-review",
+      "Check a UI change for keyboard and screen-reader use.",
+      [
+        "Tab through every new control; focus must stay visible.",
+        "Give each input a label and each icon button a name.",
+        "Check contrast of any new colour pair.",
+      ],
+      true,
+      4,
+    ],
+    [
+      "incident-triage",
+      "First steps when a failing deploy is reported.",
+      [
+        "Find the first failing check and read its log, not the last.",
+        "Revert the change if the fix is not obvious within the hour.",
+        "Write what happened in the task before closing it.",
+      ],
+      false,
+      1,
+    ],
+    [
+      "dependency-upgrade",
+      "Upgrade one dependency at a time, safely.",
+      [
+        "Read the changelog for breaking changes first.",
+        "Upgrade one crate or package per change.",
+        "Run the full test suite and note anything skipped.",
+      ],
+      false,
+      2,
+    ],
   ];
   const skills: SkillResponse[] = skillSpecs.map(
     ([name, description, steps, approved, version], index) => {
@@ -440,8 +495,20 @@ export function seed(): DemoState {
     .slice(0, 2)
     .map((agent) => ({ scope: "agent" as const, scope_id: agent.id }));
 
+  const assign = (index: number, items: SkillAssignment[]) => {
+    skillAssignments[at(skills, index).id] = items;
+  };
+  assign(3, []);
+  assign(4, [{ scope: "project", scope_id: project.id }]);
+  assign(5, [{ scope: "repository", scope_id: at(repositories, 0).id }]);
+  assign(6, [{ scope: "repository", scope_id: at(repositories, 1).id }]);
+  assign(
+    7,
+    agents.slice(2, 3).map((agent) => ({ scope: "agent" as const, scope_id: agent.id })),
+  );
+
   const guardrailSet = (
-    scope: "organization" | "project",
+    scope: "organization" | "project" | "repository",
     scopeId: string,
     version: number,
     guardrails: GuardrailSetResponse["document"]["guardrails"],
@@ -462,6 +529,28 @@ export function seed(): DemoState {
         when: { type: "ref_matches", pattern: "refs/heads/main" },
         // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
         then: { type: "require_approval", approvals: 1 },
+      },
+      {
+        name: "no-secrets-files",
+        description: "Nobody changes env or key files through a proposal.",
+        moments: ["propose"],
+        when: {
+          type: "any",
+          of: [
+            { type: "path_matches", pattern: "**/.env*" },
+            { type: "path_matches", pattern: "**/*.pem" },
+          ],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "deny" },
+      },
+      {
+        name: "tag-releases-need-two",
+        description: "Release tags need two approvals.",
+        moments: ["integrate"],
+        when: { type: "ref_matches", pattern: "refs/tags/*" },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "require_approval", approvals: 2 },
       },
     ]),
     [`project:${project.id}`]: guardrailSet("project", project.id, 3, [
@@ -495,7 +584,58 @@ export function seed(): DemoState {
         // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
         then: { type: "warn" },
       },
+      {
+        name: "lockfile-needs-review",
+        description: "A changed lockfile needs a human approval.",
+        moments: ["propose", "integrate"],
+        when: {
+          type: "any",
+          of: [
+            { type: "path_matches", pattern: "Cargo.lock" },
+            { type: "path_matches", pattern: "**/package-lock.json" },
+          ],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "require_approval", approvals: 1 },
+      },
+      {
+        name: "claim-needs-lint",
+        description: "An agent may integrate only after the lint check passed.",
+        moments: ["integrate"],
+        when: {
+          type: "all",
+          of: [
+            { type: "actor_kind", is: "agent" },
+            { type: "not", of: { type: "check_status", name: "ci/lint", is: "passed" } },
+          ],
+        },
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+        then: { type: "deny" },
+      },
     ]),
+    [`repository:${at(repositories, 2).id}`]: guardrailSet(
+      "repository",
+      at(repositories, 2).id,
+      1,
+      [
+        {
+          name: "infrastructure-two-eyes",
+          description: "Every change to infrastructure needs two approvals.",
+          moments: ["integrate"],
+          when: { type: "ref_matches", pattern: "refs/heads/main" },
+          // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+          then: { type: "require_approval", approvals: 2 },
+        },
+        {
+          name: "terraform-plan-check",
+          description: "The plan check must pass before a change integrates.",
+          moments: ["integrate"],
+          when: { type: "path_matches", pattern: "**/*.tf" },
+          // biome-ignore lint/suspicious/noThenProperty: `then` is the API's name for a guardrail's effect.
+          then: { type: "require_check", name: "ci/terraform-plan" },
+        },
+      ],
+    ),
   };
 
   return {

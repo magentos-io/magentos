@@ -11,7 +11,8 @@ import { describeError, request } from "@/api/client";
 import { keys, usePlacementPolicy, useRunnerHosts } from "@/api/queries";
 import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
-import { BUTTON, CARD, H2, PAGE, PILL, PILL_ON } from "@/components/ui/layout";
+import { Button } from "@/components/ui/button";
+import { CARD, H2, PAGE, PILL, PILL_ON } from "@/components/ui/layout";
 import { compact, type ModelAccount, modelAccounts } from "@/domain/atelier";
 import { age } from "@/domain/format";
 import { minutes, STRATEGIES, strategyLabel } from "@/domain/placement";
@@ -243,17 +244,15 @@ function Strategies({ project, current }: { project: string; current: PlacementP
               : null}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className={cn(
-            BUTTON,
-            "border-primary bg-primary text-white hover:bg-[#b0185a] hover:text-white",
-          )}
-          disabled={strategy === current.policy.strategy || apply.isPending}
+        <Button
+          variant="primary"
+          size="lg"
+          disabled={strategy === current.policy.strategy}
+          loading={apply.isPending}
           onClick={() => apply.mutate()}
         >
           {apply.isPending ? "Applying…" : apply.isError ? "Retry" : "Apply"}
-        </button>
+        </Button>
         {apply.error && (
           <span className="text-[13px] text-destructive">{describeError(apply.error)}</span>
         )}

@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useRepositories } from "@/api/queries";
 import { AgentCharacter } from "@/components/agent/AgentCharacter";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
+import { Button } from "@/components/ui/button";
 import { CARD, PAGE, PILL, PILL_ON } from "@/components/ui/layout";
 import { COLUMNS, type Column, columnOf } from "@/domain/atelier";
 import { taskLabel } from "@/domain/format";
@@ -102,13 +103,9 @@ export function TasksPage() {
             />
           </label>
           {canCreate && !creating && (
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="min-h-9 cursor-pointer rounded-full border-0 bg-primary px-3.5 font-[inherit] text-[13px] font-semibold text-white"
-            >
+            <Button variant="primary" onClick={() => setCreating(true)}>
               New task
-            </button>
+            </Button>
           )}
         </div>
 

@@ -18,6 +18,7 @@ import {
   RepositoryPicker,
   registerRepositories,
 } from "@/components/operations/RepositoryPicker";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { HARNESSES, launchCommand } from "@/domain/atelier";
 import { nameProblem } from "@/domain/setup";
@@ -30,10 +31,6 @@ import { useWorkspace } from "@/workspace/context";
 
 export type Creating = "project" | "organization";
 
-const PRIMARY =
-  "min-h-11 cursor-pointer rounded-[10px] border-0 bg-ink px-5 font-[inherit] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50";
-const SECONDARY =
-  "min-h-11 cursor-pointer rounded-[10px] border border-border bg-surface px-4 font-[inherit] text-sm font-semibold text-foreground";
 const FIELD =
   "box-border h-12 w-full rounded-xl border border-border bg-surface px-3.5 font-[inherit] text-[15px] text-foreground";
 
@@ -68,14 +65,9 @@ function Heading({
           {title}
         </DialogTitle>
       </div>
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={onClose}
-        className="flex size-10 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-background"
-      >
-        <X className="size-[18px]" aria-hidden />
-      </button>
+      <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+        <X aria-hidden />
+      </Button>
     </div>
   );
 }
@@ -135,13 +127,19 @@ function NewOrganization({ onClose }: { onClose: () => void }) {
       <DialogDescription className="m-0 text-[13px] text-muted-foreground">
         {trimmed && problem
           ? problem
-          : "You will own it. Invite members afterwards, from Settings › Members and groups."}
+          : "You will own it. Invite members afterwards, from Organization › Members and roles."}
       </DialogDescription>
       <Failure error={create.error} />
       <div className="flex justify-end gap-2">
-        <button type="submit" className={PRIMARY} disabled={problem !== null || create.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          disabled={problem !== null}
+          loading={create.isPending}
+        >
           {create.isPending ? "Creating…" : create.isError ? "Retry" : "Create the organization"}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -327,8 +325,10 @@ function NewProject({ onClose }: { onClose: () => void }) {
                 aria-pressed={harness === choice.id}
                 onClick={() => setHarness(choice.id)}
                 className={cn(
-                  "flex cursor-pointer flex-col items-start gap-1 rounded-xl bg-surface px-3.5 py-3 text-left font-[inherit] text-foreground",
-                  harness === choice.id ? "border-2 border-primary" : "border border-border",
+                  "flex cursor-pointer flex-col items-start gap-1 rounded-xl bg-surface px-3.5 py-3 text-left font-[inherit] text-foreground transition-colors active:translate-y-px",
+                  harness === choice.id
+                    ? "border-2 border-primary bg-accent"
+                    : "border border-border hover:border-border-strong hover:bg-hover",
                 )}
               >
                 <span className="text-sm font-semibold">{choice.name}</span>
@@ -349,14 +349,16 @@ function NewProject({ onClose }: { onClose: () => void }) {
 
       <div className="flex justify-end gap-2">
         {step === 2 && !project && (
-          <button type="button" className={SECONDARY} onClick={() => setStep(1)}>
+          <Button size="lg" onClick={() => setStep(1)}>
             Back
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="submit"
-          className={PRIMARY}
-          disabled={(step === 1 && problem !== null) || (step === 2 && create.isPending)}
+          variant="primary"
+          size="lg"
+          disabled={step === 1 && problem !== null}
+          loading={step === 2 && create.isPending}
         >
           {step === 1
             ? "Continue"
@@ -369,7 +371,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
                     ? `Create the project with ${chosen.length} repositor${chosen.length === 1 ? "y" : "ies"}`
                     : "Create the project"
               : "Done"}
-        </button>
+        </Button>
       </div>
     </form>
   );

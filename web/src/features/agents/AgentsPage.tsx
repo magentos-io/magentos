@@ -116,7 +116,7 @@ export function AgentsPage() {
             <div className="mb-1 text-xs text-muted-foreground">
               {organization?.name ?? "Every project"}
             </div>
-            <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Agents</h1>
+            <h2 className="m-0 text-lg font-semibold tracking-[-0.01em]">Enrolled agents</h2>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs text-muted-foreground">

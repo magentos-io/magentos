@@ -3,7 +3,8 @@ import { ChevronRight, Plus, Search } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AgentPanel } from "@/components/atelier/AgentPanel";
 import { AtelierProvider, useAtelier } from "@/components/atelier/AtelierProvider";
-import { screens } from "@/domain/navigation";
+import { Button } from "@/components/ui/button";
+import { type NavTab, placeOf } from "@/domain/navigation";
 import { TASK_CREATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useWorkspace } from "@/workspace/context";
@@ -62,34 +63,41 @@ function Shell({ children }: { children: ReactNode }) {
     "g x": () => void navigate({ to: "/shell" }),
   });
 
-  // The six screens and Settings title the page; a page of the Settings hub
-  // keeps its own heading under a way back to the hub.
-  const screen = screens(access).find((leaf) =>
-    leaf.to === "/" ? pathname === "/" : pathname === leaf.to || pathname.startsWith(`${leaf.to}/`),
-  );
-  const title = screen?.label ?? (pathname === "/settings" ? "Settings" : null);
+  const place = placeOf(pathname, access);
+  // A screen titles its own page; a task's page, deeper, shows the way back
+  // to its screen; a page of a section keeps its own heading under its place.
+  const screen = place && !place.section && place.entry.id !== "account" ? place.entry : null;
+  const deeper = screen !== null && !place?.tab && pathname !== screen.to;
 
   return (
     <div className="flex min-h-screen flex-wrap bg-background text-[13px] text-foreground">
       <Sidebar pathname={pathname} />
       <main className="box-border flex min-w-0 flex-[999_1_560px] flex-col">
         <header className="flex flex-wrap items-center gap-3 px-[clamp(16px,3vw,40px)] pt-5 pb-2">
-          {title ? (
+          {screen && !deeper ? (
             <h1 className="m-0 flex-[1_1_200px] font-display text-[26px] leading-[1.2] font-bold tracking-[-0.02em]">
-              {title}
+              {screen.label}
             </h1>
           ) : (
-            <p className="m-0 flex flex-[1_1_200px] items-center gap-1 text-sm">
-              <Link to="/settings" className="font-semibold">
-                Settings
-              </Link>
-              <ChevronRight className="size-4 text-faint" aria-hidden />
+            <p className="m-0 flex flex-[1_1_200px] items-center gap-1 text-sm text-muted-foreground">
+              {screen ? (
+                <Link to={screen.to} className="font-semibold">
+                  {screen.label}
+                </Link>
+              ) : place?.section ? (
+                <>
+                  <span>{place.section.title}</span>
+                  <ChevronRight className="size-4 text-faint" aria-hidden />
+                  <span className="font-semibold text-foreground">{place.entry.label}</span>
+                </>
+              ) : null}
+              {deeper && <ChevronRight className="size-4 text-faint" aria-hidden />}
             </p>
           )}
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="box-border flex h-11 flex-[0_1_340px] cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-surface px-3 text-left font-[inherit] text-[13px] text-faint"
+            className="box-border flex h-11 flex-[0_1_340px] cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-surface px-3 text-left font-[inherit] text-[13px] text-faint transition-colors hover:border-border-strong hover:text-muted-foreground"
           >
             <Search className="size-4" aria-hidden />
             <span className="min-w-0 flex-1 truncate">Find a task, an agent, an action…</span>
@@ -98,16 +106,15 @@ function Shell({ children }: { children: ReactNode }) {
             </kbd>
           </button>
           {workspace.projectId && workspace.offers(TASK_CREATE) && (
-            <Link
-              to="/tasks"
-              search={{ new: true }}
-              className="flex h-11 items-center gap-2 rounded-[10px] bg-ink px-[18px] text-sm font-semibold text-white no-underline hover:text-white"
-            >
-              <Plus className="size-4" aria-hidden strokeWidth={2.4} />
-              New task
-            </Link>
+            <Button asChild variant="primary" size="lg">
+              <Link to="/tasks" search={{ new: true }}>
+                <Plus aria-hidden strokeWidth={2.4} />
+                New task
+              </Link>
+            </Button>
           )}
         </header>
+        {place?.entry.tabs && <EntryTabs tabs={place.entry.tabs} current={place.tab} />}
         {children}
       </main>
       <CommandPalette
@@ -118,5 +125,33 @@ function Shell({ children }: { children: ReactNode }) {
       />
       <AgentPanel />
     </div>
+  );
+}
+
+/** The pages of one sidebar entry, as tabs under the header. */
+function EntryTabs({ tabs, current }: { tabs: NavTab[]; current?: NavTab }) {
+  return (
+    <nav
+      aria-label="Pages of this section"
+      className="flex flex-wrap gap-5 border-b border-border px-[clamp(16px,3vw,40px)]"
+    >
+      {tabs.map((tab) => {
+        const on = tab.to === current?.to;
+        return (
+          <Link
+            key={tab.to}
+            to={tab.to}
+            aria-current={on ? "page" : undefined}
+            className={
+              on
+                ? "-mb-px inline-flex h-10 items-center border-b-2 border-primary text-[13px] font-semibold text-foreground no-underline hover:text-foreground"
+                : "-mb-px inline-flex h-10 items-center border-b-2 border-transparent text-[13px] text-muted-foreground no-underline transition-colors hover:border-border-strong hover:text-foreground"
+            }
+          >
+            {tab.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

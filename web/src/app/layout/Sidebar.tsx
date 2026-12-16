@@ -1,21 +1,32 @@
 import { Link } from "@tanstack/react-router";
 import {
   BarChart3,
+  Bot,
+  Building2,
   Check,
   ChevronDown,
+  ChevronRight,
+  CircleUser,
+  Code2,
+  History,
   House,
+  KeyRound,
   Library,
   ListChecks,
+  MailWarning,
   MessageSquare,
-  Server,
-  Settings,
+  Network,
+  Plug,
+  SlidersHorizontal,
+  SquareTerminal,
+  Users,
 } from "lucide-react";
 import { Popover } from "radix-ui";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { useAlerts } from "@/api/analytics";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { needsYou, weekOf } from "@/domain/atelier";
-import { currentScreen, screens } from "@/domain/navigation";
+import { ACCOUNT, currentEntry, type NavLeaf, screens, sections } from "@/domain/navigation";
 import { initials, ownedBy } from "@/domain/organizations";
 import { cn } from "@/lib/utils";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
@@ -23,21 +34,61 @@ import { useWorkspace } from "@/workspace/context";
 import { useNavAccess } from "@/workspace/use-nav-access";
 import { CreateDialog, type Creating } from "./CreateDialog";
 
-const ICON = "size-5";
-const ICONS: Record<string, ReactNode> = {
-  atelier: <House className={ICON} aria-hidden />,
-  chat: <MessageSquare className={ICON} aria-hidden />,
-  tasks: <ListChecks className={ICON} aria-hidden />,
-  reviews: <Check className={ICON} aria-hidden />,
-  capacity: <Server className={ICON} aria-hidden />,
-  insights: <BarChart3 className={ICON} aria-hidden />,
-  inventory: <Library className={ICON} aria-hidden />,
+const ICONS: Record<string, typeof House> = {
+  atelier: House,
+  chat: MessageSquare,
+  tasks: ListChecks,
+  reviews: Check,
+  agents: Bot,
+  insights: BarChart3,
+  code: Code2,
+  inventory: Library,
+  "project-settings": SlidersHorizontal,
+  members: Users,
+  connections: Plug,
+  secrets: KeyRound,
+  organization: Building2,
+  history: History,
+  graph: Network,
+  "dead-letters": MailWarning,
+  shell: SquareTerminal,
+  account: CircleUser,
 };
 
 const NAV =
-  "flex min-h-11 w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm no-underline";
-const NAV_IDLE = "font-medium text-soft hover:bg-surface-2 hover:text-soft";
+  "flex w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm no-underline transition-colors";
+const NAV_IDLE = "font-medium text-soft hover:bg-surface-2 hover:text-foreground active:bg-pressed";
 const NAV_ON = "bg-accent font-semibold text-accent-foreground hover:text-accent-foreground";
+/** A screen: where the work happens, tall and bold. */
+const SCREEN = "min-h-11";
+/** An entry of a section: set up or looked into now and then, so smaller. */
+const ITEM = "min-h-9 text-[13px] [&_svg]:size-4";
+
+/** The sections folded by default: what is opened only to look closer. */
+const FOLDED_BY_DEFAULT = ["activity"];
+const FOLDED_KEY = "magentos.nav.folded";
+
+function useFolded(): [(id: string) => boolean, (id: string) => void] {
+  const [folded, setFolded] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem(FOLDED_KEY);
+      return stored ? (JSON.parse(stored) as string[]) : FOLDED_BY_DEFAULT;
+    } catch {
+      return FOLDED_BY_DEFAULT;
+    }
+  });
+  const toggle = (id: string) =>
+    setFolded((current) => {
+      const next = current.includes(id) ? current.filter((one) => one !== id) : [...current, id];
+      try {
+        localStorage.setItem(FOLDED_KEY, JSON.stringify(next));
+      } catch {
+        // Private mode: the choice lasts until the page reloads.
+      }
+      return next;
+    });
+  return [(id) => folded.includes(id), toggle];
+}
 
 /** The logo of the design: an M on a magenta square. */
 export function Brand() {
@@ -61,16 +112,53 @@ export function Brand() {
   );
 }
 
+function Entry({
+  entry,
+  on,
+  size,
+  badge,
+}: {
+  entry: NavLeaf;
+  on: boolean;
+  size: string;
+  badge?: { text: string; tone: string; label: string } | null;
+}) {
+  const Icon = ICONS[entry.id] ?? House;
+  return (
+    <Link
+      to={entry.to}
+      aria-current={on ? "page" : undefined}
+      className={cn(NAV, size, on ? NAV_ON : NAV_IDLE)}
+    >
+      <Icon className="size-5 flex-none" aria-hidden />
+      <span className="flex-1 truncate">{entry.label}</span>
+      {badge && (
+        <span
+          title={badge.label}
+          className={cn(
+            "rounded-full px-[7px] py-1 text-[11px] leading-none font-bold",
+            badge.tone,
+          )}
+        >
+          {badge.text}
+        </span>
+      )}
+    </Link>
+  );
+}
+
 /**
- * The console's sidebar: the organization and project shown, the six screens
- * where the work happens with what waits in each, the week's deliveries, and
- * Settings, which keeps every page that is set once.
+ * The console's sidebar: the organization and project shown, the screens
+ * where the work happens with what waits in each, then the project's, the
+ * organization's, and the activity's pages in sections that fold, the week's
+ * deliveries, and your account.
  */
 export function Sidebar({ pathname }: { pathname: string }) {
   const access = useNavAccess();
   const { views, tasks, changes, openChanges, now } = useAtelier();
   const alerts = useAlerts();
-  const current = currentScreen(pathname, access);
+  const current = currentEntry(pathname, access);
+  const [isFolded, toggle] = useFolded();
 
   const stuck = views.filter((view) => needsYou(view.phase)).length;
   const open = tasks.filter((task) => !["completed", "cancelled"].includes(task.status)).length;
@@ -105,31 +193,44 @@ export function Sidebar({ pathname }: { pathname: string }) {
     <aside className="relative z-[2] box-border flex max-w-full flex-[1_1_220px] flex-col gap-[18px] border-r border-border bg-panel px-3.5 py-5 md:sticky md:top-0 md:h-screen md:max-w-[260px] md:overflow-y-auto">
       <Brand />
       <Switcher />
-      <nav aria-label="Main" className="flex flex-col gap-0.5">
-        {screens(access).map((screen) => {
-          const on = current === screen.id;
-          const badge = badges[screen.id];
+      <nav aria-label="Main" className="flex flex-col gap-4">
+        <div className="flex flex-col gap-0.5">
+          {screens(access).map((entry) => (
+            <Entry
+              key={entry.id}
+              entry={entry}
+              on={current === entry.id}
+              size={SCREEN}
+              badge={badges[entry.id]}
+            />
+          ))}
+        </div>
+        {sections(access).map((section) => {
+          const holdsCurrent = section.items.some((entry) => entry.id === current);
+          // The section of the page shown stays open, whatever was chosen.
+          const shut = isFolded(section.id) && !holdsCurrent;
+          const Chevron = shut ? ChevronRight : ChevronDown;
           return (
-            <Link
-              key={screen.id}
-              to={screen.to}
-              aria-current={on ? "page" : undefined}
-              className={cn(NAV, on ? NAV_ON : NAV_IDLE)}
-            >
-              {ICONS[screen.id]}
-              <span className="flex-1">{screen.label}</span>
-              {badge && (
-                <span
-                  title={badge.label}
-                  className={cn(
-                    "rounded-full px-[7px] py-1 text-[11px] leading-none font-bold",
-                    badge.tone,
-                  )}
-                >
-                  {badge.text}
-                </span>
+            <section key={section.id} aria-labelledby={`nav-${section.id}`}>
+              <button
+                type="button"
+                id={`nav-${section.id}`}
+                aria-expanded={!shut}
+                disabled={holdsCurrent}
+                onClick={() => toggle(section.id)}
+                className="flex w-full cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-[11px] font-semibold tracking-[0.06em] text-faint uppercase transition-colors hover:text-soft disabled:cursor-default disabled:hover:text-faint"
+              >
+                <span className="flex-1">{section.title}</span>
+                {!holdsCurrent && <Chevron className="size-3.5" aria-hidden />}
+              </button>
+              {!shut && (
+                <div className="mt-0.5 flex flex-col gap-0.5">
+                  {section.items.map((entry) => (
+                    <Entry key={entry.id} entry={entry} on={current === entry.id} size={ITEM} />
+                  ))}
+                </div>
               )}
-            </Link>
+            </section>
           );
         })}
       </nav>
@@ -149,14 +250,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           </div>
         </section>
-        <Link
-          to="/settings"
-          aria-current={current === "settings" ? "page" : undefined}
-          className={cn(NAV, current === "settings" ? NAV_ON : NAV_IDLE)}
-        >
-          <Settings className={ICON} aria-hidden />
-          Settings
-        </Link>
+        <Entry entry={ACCOUNT} on={current === ACCOUNT.id} size={SCREEN} />
       </div>
     </aside>
   );

@@ -345,10 +345,13 @@ const verificationRoute = createRoute({
   ),
 });
 
+// The Settings hub gave way to the sidebar's sections; its address leads home.
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
-  component: lazyRouteComponent(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
+  beforeLoad: () => {
+    throw redirect({ to: "/" });
+  },
 });
 
 const accountRoute = createRoute({

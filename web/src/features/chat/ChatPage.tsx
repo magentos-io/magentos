@@ -15,6 +15,7 @@ import { type AgentView, useAtelier } from "@/components/atelier/AtelierProvider
 import { AgentCommandButton } from "@/components/operations/AgentCommandButton";
 import { MessageBox } from "@/components/operations/MessageBox";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
+import { Button } from "@/components/ui/button";
 import { CARD, PAGE } from "@/components/ui/layout";
 import { needsYou, tokens } from "@/domain/atelier";
 import { clock, taskLabel } from "@/domain/format";
@@ -285,13 +286,9 @@ function Conversation({ view }: { view: AgentView }) {
             </Link>
           )}
           {holds && task && offers(TASK_RELEASE) && (
-            <button
-              type="button"
-              onClick={() => setReleasing(true)}
-              className="min-h-11 cursor-pointer rounded-[10px] border border-border bg-surface font-[inherit] text-[13px] font-semibold text-destructive hover:bg-surface-2"
-            >
+            <Button variant="danger" size="lg" onClick={() => setReleasing(true)}>
               Release the task
-            </button>
+            </Button>
           )}
         </div>
       </aside>

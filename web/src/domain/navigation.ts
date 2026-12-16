@@ -125,6 +125,7 @@ export function sections(access: NavAccess): NavSection[] {
           leaf({ id: "project-settings", to: "/project", label: "Project settings", keys: "G P" }, [
             { to: "/project", label: "Settings and repositories", keys: "G P" },
             { to: "/verification", label: "Tests and reviews" },
+            { to: "/kits", label: "Languages (kits) and access" },
           ]),
         ),
       ],

@@ -247,18 +247,6 @@ export const ACCESS_GRANT: OperationSpec = {
   id: "io.magentos.access.grant",
   title: "Grant capability",
   capability: "io.magentos.access.manage",
-export const ROLE_DEFINE: OperationSpec = {
-  id: "io.magentos.role.define",
-  title: "Define role",
-  capability: "io.magentos.role.manage",
-  danger: "safe",
-  intervention: false,
-};
-
-export const ROLE_EDIT: OperationSpec = {
-  id: "io.magentos.role.edit",
-  title: "Edit role",
-  capability: "io.magentos.role.manage",
   danger: "confirm",
   intervention: false,
 };
@@ -267,18 +255,6 @@ export const ACCESS_REVOKE: OperationSpec = {
   id: "io.magentos.access.revoke",
   title: "Revoke grant",
   capability: "io.magentos.access.manage",
-export const ROLE_DELETE: OperationSpec = {
-  id: "io.magentos.role.delete",
-  title: "Delete role",
-  capability: "io.magentos.role.manage",
-  danger: "destructive",
-  intervention: false,
-};
-
-export const ROLE_GIVE: OperationSpec = {
-  id: "io.magentos.role.give",
-  title: "Give role",
-  capability: "io.magentos.role.manage",
   danger: "confirm",
   intervention: false,
 };
@@ -287,10 +263,6 @@ export const ACCESS_ANSWER: OperationSpec = {
   id: "io.magentos.access.answer",
   title: "Answer request",
   capability: "io.magentos.access.manage",
-export const ROLE_TAKE_BACK: OperationSpec = {
-  id: "io.magentos.role.take_back",
-  title: "Take back role",
-  capability: "io.magentos.role.manage",
   danger: "confirm",
   intervention: false,
 };
@@ -311,5 +283,44 @@ export const KIT_SETTINGS: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS];
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];
+export const ROLE_DEFINE: OperationSpec = {
+  id: "io.magentos.role.define",
+  title: "Define role",
+  capability: "io.magentos.role.manage",
+  danger: "safe",
+  intervention: false,
+};
+
+export const ROLE_EDIT: OperationSpec = {
+  id: "io.magentos.role.edit",
+  title: "Edit role",
+  capability: "io.magentos.role.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ROLE_DELETE: OperationSpec = {
+  id: "io.magentos.role.delete",
+  title: "Delete role",
+  capability: "io.magentos.role.manage",
+  danger: "destructive",
+  intervention: false,
+};
+
+export const ROLE_GIVE: OperationSpec = {
+  id: "io.magentos.role.give",
+  title: "Give role",
+  capability: "io.magentos.role.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ROLE_TAKE_BACK: OperationSpec = {
+  id: "io.magentos.role.take_back",
+  title: "Take back role",
+  capability: "io.magentos.role.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];

@@ -811,6 +811,9 @@ export function useDelegation(scope: ScopeRef | null) {
       ),
     enabled: scope !== null,
     retry: false,
+  });
+}
+
 /** Every role, predefined first, with what it allows. */
 export function useRoles(enabled: boolean) {
   return useQuery({

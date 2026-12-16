@@ -57,11 +57,11 @@ impl KitRun {
         api: &ApiClient,
         courier: &crate::courier::Courier,
         repository: RepositoryId,
-        worktree: &Path,
+        facts: (Vec<String>, Vec<String>),
         kit: &magentos_contracts::RepoKitConfig,
         in_container: bool,
     ) -> Result<Option<Self>, String> {
-        let (files, extensions) = facts_of(worktree).await;
+        let (files, extensions) = facts;
         let request = ProfileRequest {
             repository: repository.0,
             files,
@@ -415,7 +415,7 @@ impl KitRun {
 
 /// The names of the files at the top of a directory, and the extensions of
 /// the files anywhere in it, a few levels down.
-async fn facts_of(root: &Path) -> (Vec<String>, Vec<String>) {
+pub async fn facts_of(root: &Path) -> (Vec<String>, Vec<String>) {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut files = BTreeSet::new();
@@ -451,4 +451,18 @@ async fn facts_of(root: &Path) -> (Vec<String>, Vec<String>) {
     })
     .await
     .unwrap_or_default()
+}
+
+/// The same facts from the paths of a commit's files, without a checkout.
+pub fn facts_from_paths(paths: &[String]) -> (Vec<String>, Vec<String>) {
+    let kept = paths.iter().filter(|path| {
+        let parts: Vec<&str> = path.split('/').collect();
+        let (directories, _) = parts.split_at(parts.len() - 1);
+        directories.len() <= FACTS_DEPTH && directories.iter().all(|part| !SKIPPED.contains(part))
+    });
+    let facts = magentos_domain::catalog::RepoFacts::from_paths(kept.map(String::as_str));
+    (
+        facts.files.into_iter().collect(),
+        facts.extensions.into_iter().collect(),
+    )
 }

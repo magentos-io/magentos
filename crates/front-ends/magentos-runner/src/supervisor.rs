@@ -415,10 +415,7 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
     let api = client_for(agent, &shared.user_agent).ok();
     if let Some(record) = &record {
         let repo = shared.repositories.get(record.repository_id);
-        let worktree = Worktree {
-            path: record.worktree.clone(),
-            branch: record.branch.clone(),
-        };
+        let worktree = Worktree::at(record.worktree.clone(), record.branch.clone());
         if worktree.path.exists() {
             let credential = api
                 .as_ref()
@@ -516,7 +513,7 @@ async fn save(
     if worktree.commits_since(base_sha).await.ok()? == 0 {
         return None;
     }
-    repo.push(worktree, credential).await.ok()
+    repo.push(worktree, base_sha, credential).await.ok()
 }
 
 #[cfg(test)]

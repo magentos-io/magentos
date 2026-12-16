@@ -50,10 +50,17 @@ pub struct Hardening {
     pub image: Option<String>,
 }
 
+/// Where a workspace volume is mounted in the container.
+pub const WORKSPACE: &str = "/magentos/work";
+
 /// A running task container.
 #[derive(Clone, Debug)]
 pub struct Container {
     name: String,
+    /// The Docker volume that holds the task's clone, when it is cloned in
+    /// the container rather than mounted from the host.
+    volume: Option<String>,
+    keep_volume: std::sync::Arc<std::sync::atomic::AtomicBool>,
     paths: PathMap,
     git_env: Vec<(String, String)>,
     /// Variables of every command: where a read-only container may write,
@@ -64,9 +71,22 @@ pub struct Container {
     sidecars: Vec<Container>,
 }
 
+/// A task's clone made in its container, in a Docker volume the host never
+/// sees: the container clones from the runner's read-only cache.
+#[derive(Clone, Debug)]
+pub struct Volume {
+    /// The volume's name.
+    pub name: String,
+    /// The runner's bare clone, mounted read-only to clone from.
+    pub cache: PathBuf,
+}
+
 /// What a task container mounts.
 #[derive(Clone, Debug)]
 pub struct Mounts {
+    /// The task's clone in a volume; the worktree and Git directory below are
+    /// then not mounted.
+    pub volume: Option<Volume>,
     /// The task's worktree, where the harness and the checks run.
     pub worktree: PathBuf,
     /// The repository's Git directory, which the worktree's commits write.
@@ -87,25 +107,52 @@ impl Container {
         let name = format!("magentos-{slug}");
         // A container left by a crashed run of the same lease.
         let _ = docker(&["rm", "--force", &name]).await;
+
         let image = hardening
             .and_then(|hardening| hardening.image.as_deref())
             .or(config.image.as_deref())
             .ok_or("no image: the kit gave none and runner.executor.image is not set")?;
-        let args = run_args(
-            config,
-            &name,
-            mounts,
-            reserved,
-            &user().await,
-            image,
-            hardening,
-        );
+        let user = user().await;
+        if let Some(volume) = &mounts.volume {
+            // A new volume belongs to root; the task's user must write it.
+            let owner = user.clone().unwrap_or_else(|| "0:0".to_owned());
+            docker(&[
+                "run",
+                "--rm",
+                "--user",
+                "0",
+                "--entrypoint",
+                "sh",
+                "--volume",
+                &format!("{}:{WORKSPACE}", volume.name),
+                image,
+                "-c",
+                &format!("chown {owner} {WORKSPACE}"),
+            ])
+            .await
+            .map_err(|error| format!("cannot prepare the workspace volume: {error}"))?;
+        }
+        let args = run_args(config, &name, mounts, reserved, &user, image, hardening);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         docker(&args)
             .await
             .map_err(|error| format!("cannot start the task container: {error}"))?;
-        let paths = PathMap::new(&[&mounts.worktree, &mounts.git_dir, &mounts.run_dir]);
-        let git_env = git_env(mounts, &paths);
+        let (paths, git_env) = match &mounts.volume {
+            Some(volume) => (
+                PathMap::new(&[&volume.cache, &mounts.run_dir]),
+                vec![
+                    // The container's user does not own the cache.
+                    ("GIT_CONFIG_COUNT".to_owned(), "1".to_owned()),
+                    ("GIT_CONFIG_KEY_0".to_owned(), "safe.directory".to_owned()),
+                    ("GIT_CONFIG_VALUE_0".to_owned(), "*".to_owned()),
+                ],
+            ),
+            None => {
+                let paths = PathMap::new(&[&mounts.worktree, &mounts.git_dir, &mounts.run_dir]);
+                let git_env = git_env(mounts, &paths);
+                (paths, git_env)
+            }
+        };
         let mut extra_env = Vec::new();
         if hardening.is_some() {
             // The root is read-only, so programs keep their state in /tmp.
@@ -113,6 +160,8 @@ impl Container {
         }
         Ok(Self {
             name,
+            volume: mounts.volume.as_ref().map(|volume| volume.name.clone()),
+            keep_volume: Default::default(),
             paths,
             git_env,
             extra_env,
@@ -164,6 +213,117 @@ impl Container {
             .push(("PATH".to_owned(), format!("{}:{base}", tools.join(":"))));
     }
 
+    /// Removes the volume a crashed run of the same lease left, so that the
+    /// lease starts again from the commit.
+    pub async fn reset_volume(name: &str) {
+        let _ = docker(&["volume", "rm", "--force", name]).await;
+    }
+
+    /// Whether the clone lives in the container's volume.
+    pub fn has_volume(&self) -> bool {
+        self.volume.is_some()
+    }
+
+    /// Keeps the volume of the clone when the container is removed, for
+    /// inspection.
+    pub fn keep_workspace(&self) {
+        self.keep_volume
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The volume's name, when it is kept.
+    pub fn kept_volume(&self) -> Option<&str> {
+        self.volume
+            .as_deref()
+            .filter(|_| self.keep_volume.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Runs `program args` in the container at `cwd`, with `env`, and returns
+    /// its standard output.
+    pub async fn run(
+        &self,
+        cwd: &str,
+        env: &[(String, String)],
+        program: &str,
+        args: &[&str],
+    ) -> Result<String, String> {
+        let mut command: Vec<String> = vec!["exec".into(), "--workdir".into(), cwd.to_owned()];
+        for (name, value) in self.git_env.iter().chain(&self.extra_env).chain(env) {
+            command.extend(["--env".to_owned(), format!("{name}={value}")]);
+        }
+        command.push(self.name.clone());
+        command.push(program.to_owned());
+        command.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let refs: Vec<&str> = command.iter().map(String::as_str).collect();
+        docker(&refs).await
+    }
+
+    /// Clones the runner's cache `cache` into the workspace, with its objects
+    /// shared, and checks `sha` out on the new branch `branch`.
+    pub async fn clone_workspace(
+        &self,
+        cache: &Path,
+        branch: &str,
+        sha: &str,
+    ) -> Result<(), String> {
+        let source = container_path(&cache.to_string_lossy());
+        self.run(
+            "/",
+            &[],
+            "git",
+            &[
+                "clone",
+                "--quiet",
+                "--no-checkout",
+                "--shared",
+                &source,
+                WORKSPACE,
+            ],
+        )
+        .await
+        .map_err(|error| format!("cannot clone the repository in the container: {error}"))?;
+        self.run(
+            WORKSPACE,
+            &[],
+            "git",
+            &["checkout", "--quiet", "-B", branch, sha],
+        )
+        .await
+        .map_err(|error| format!("cannot check out {sha} in the container: {error}"))?;
+        Ok(())
+    }
+
+    /// Copies the commits since `base` out of the workspace, as a bundle at
+    /// `destination` on the host.
+    pub async fn bundle(&self, base: &str, destination: &Path) -> Result<(), String> {
+        let inside = "/tmp/magentos.bundle";
+        self.run(
+            WORKSPACE,
+            &[],
+            "git",
+            &[
+                "bundle",
+                "create",
+                "--quiet",
+                inside,
+                &format!("{base}..HEAD"),
+            ],
+        )
+        .await?;
+        let from = format!("{}:{inside}", self.name);
+        docker(&["cp", &from, &destination.to_string_lossy()])
+            .await
+            .map(|_| ())
+    }
+
+    /// Copies `source` on the host into the workspace at `target`.
+    pub async fn copy_in(&self, source: &Path, target: &str) -> Result<(), String> {
+        let to = format!("{}:{target}", self.name);
+        docker(&["cp", &source.to_string_lossy(), &to])
+            .await
+            .map(|_| ())
+    }
+
     /// The container's name.
     pub fn name(&self) -> &str {
         &self.name
@@ -188,6 +348,11 @@ impl Container {
         }
         let _ = docker(&["stop", "--time", &timeout.to_string(), &self.name]).await;
         let _ = docker(&["rm", "--force", &self.name]).await;
+        if let Some(volume) = &self.volume
+            && self.kept_volume().is_none()
+        {
+            let _ = docker(&["volume", "rm", "--force", volume]).await;
+        }
     }
 }
 
@@ -208,11 +373,22 @@ fn run_args(
     if let Some(user) = user {
         args.extend(["--user".to_owned(), user.clone()]);
     }
-    for (source, mode) in [
-        (&mounts.worktree, ""),
-        (&mounts.git_dir, ""),
-        (&mounts.run_dir, ":ro"),
-    ] {
+    let mut sources: Vec<(&PathBuf, &str)> = Vec::new();
+    match &mounts.volume {
+        Some(volume) => {
+            args.extend([
+                "--volume".to_owned(),
+                format!("{}:{WORKSPACE}", volume.name),
+            ]);
+            sources.push((&volume.cache, ":ro"));
+        }
+        None => {
+            sources.push((&mounts.worktree, ""));
+            sources.push((&mounts.git_dir, ""));
+        }
+    }
+    sources.push((&mounts.run_dir, ":ro"));
+    for (source, mode) in sources {
         let source = source.to_string_lossy();
         let target = container_path(&source);
         if target == source {
@@ -252,7 +428,10 @@ fn run_args(
     }
     args.extend([
         "--workdir".to_owned(),
-        container_path(&mounts.worktree.to_string_lossy()),
+        match &mounts.volume {
+            Some(_) => WORKSPACE.to_owned(),
+            None => container_path(&mounts.worktree.to_string_lossy()),
+        },
     ]);
     // Whatever the image's entrypoint, the container only waits for `exec`.
     args.extend(["--entrypoint".to_owned(), "sleep".to_owned()]);
@@ -506,6 +685,7 @@ mod tests {
             ..ExecutorConfig::default()
         };
         let mounts = Mounts {
+            volume: None,
             worktree: PathBuf::from("/repo/w"),
             git_dir: PathBuf::from("/repo/.git"),
             run_dir: PathBuf::from("/repo/r"),
@@ -569,6 +749,7 @@ mod tests {
             ..ExecutorConfig::default()
         };
         let mounts = Mounts {
+            volume: None,
             worktree: PathBuf::from("/repo/.magentos/worktrees/t-e1"),
             git_dir: PathBuf::from("/repo/.git"),
             run_dir: PathBuf::from("/repo/.magentos/runs/a/t-e1"),
@@ -609,6 +790,7 @@ mod tests {
     #[test]
     fn a_windows_task_is_mounted_and_translated() {
         let mounts = Mounts {
+            volume: None,
             worktree: PathBuf::from(r"C:\Users\me\x.git\.magentos/worktrees\t-e1"),
             git_dir: PathBuf::from(r"C:\Users\me\x.git"),
             run_dir: PathBuf::from(r"C:\Users\me\x.git\.magentos/runs\a\t-e1"),

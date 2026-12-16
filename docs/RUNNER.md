@@ -348,12 +348,16 @@ A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
 ## No checkout needed
 
-`magentos run` works from any directory. A task's repository is cloned on
+`magentos run` works from any directory. A task's repository is fetched on
 demand, through the Git proxy, into the cache directory (the system's
-temporary directory with the Docker executor), the task gets a worktree there,
-and the worktree is removed after the task unless `keep_worktree` says
-otherwise. The container mounts that worktree; nothing of the directory you
-started the runner in is read or mounted.
+temporary directory with the Docker executor). With the host executor the task
+gets a worktree there. With the Docker executor nothing of the repository is
+checked out on the host: the container clones it, with its objects shared, from
+the cache mounted read-only, into a Docker volume (`magentos-ws-<task>`) that is
+removed with the container unless `keep_worktree` keeps it. The container has
+no credential: its commits leave as a bundle that the host fetches into the
+cache and pushes. The kit's language detection and the choice of checks read
+the commit in the cache.
 
 ## Sharing work between sessions
 
@@ -366,12 +370,13 @@ checksum-keyed cache; skills are leased to a task and are fetched each time.
 ## Docker executor
 
 With `[runner.executor] kind = "docker"`, each task runs in a container of
-`image`, started when its worktree and secrets are ready and removed before
-the runner publishes:
+`image`, started when its secrets are ready and removed once the runner has
+published (a host worktree is mounted from the host; see
+[No checkout needed](#no-checkout-needed) for the Docker clone):
 
-- The container mounts the worktree, the repository's Git directory (commits
-  go there), and the task's run directory (its prompt, read-only), each at its
-  own path, plus `mounts`. It runs as the runner's user, on `network` when set.
+- The container mounts its workspace volume at `/magentos/work`, the cache
+  (read-only), and the task's run directory (its prompt, read-only), each at
+  its own path, plus `mounts`. It runs as the runner's user, on `network` when set.
   The image's entrypoint is replaced by `sleep`: the image needs `sleep`, `sh`
   for shell checks, and what the harness and the checks run, Git included.
 - **The capacity the task reserves becomes the container's limits**:

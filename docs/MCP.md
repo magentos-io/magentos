@@ -121,7 +121,7 @@ with a git-ignored dotenv file instead.
 ## Streamable HTTP
 
 Harnesses that run in a remote sandbox, or that cannot start a local process,
-reach the same nine tools over
+reach the same ten tools over
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
 
 ```bash
@@ -218,6 +218,7 @@ releases, so check them against your client's version.
 | `task_renew` | `POST /v1/tasks/{task_id}/renew` | **`task_id`**, **`lease_epoch`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_release` | `POST /v1/tasks/{task_id}/release` | **`task_id`**, **`lease_epoch`**, `idempotency_key` |
 | `change_propose` | `POST /v1/tasks/{task_id}/changes` | **`task_id`**, **`lease_epoch`**, **`result_sha`**, **`branch`**, `idempotency_key` |
+| `verification_submit` | `POST /v1/tasks/{task_id}/verification` | **`task_id`**, **`lease_epoch`**, **`role`** (`test` or `review`), **`commit_sha`**, `approved`, `findings`, `checks`, `container`, `done`, `idempotency_key` |
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |
 | `change_list` | `GET /v1/changes?task_id=` | **`task_id`** |
 

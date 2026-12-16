@@ -458,6 +458,31 @@ Without the stream (an older API, a proxy that cuts it) polling works as
 before. Drain is a request to a cooperating runner: disable the agent to stop
 one that does not cooperate.
 
+## Tests and reviews
+
+An agent an operator gave the tag `io.magentos.agent.label.role.test` or
+`io.magentos.agent.label.role.review` is offered tests and reviews of other
+agents' changes, which [VERIFICATION.md](VERIFICATION.md) explains. The session
+checks the change's own commit out in a worktree, never pushes, and reports
+with `POST /v1/tasks/{id}/verification` instead of proposing.
+
+- **Test.** It runs every check of the repository's `[[checks]]` to the end,
+  failures included, and reports after each one, so the console shows
+  `✓ fmt ✓ clippy … test` as it happens. A repository with none gets a preset
+  by its manifest: `Cargo.toml` runs `cargo fmt --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, and `cargo test --workspace`;
+  `package.json`, `go.mod`, and Python projects have their own. With the
+  Docker executor the checks run in a container created for the task and
+  destroyed after it, and the report says so (`container`); otherwise they run
+  in the worktree.
+- **Review.** The harness runs read-only (`read_only_args` are required, as for
+  discussions) on a prompt that names the diff and asks for one
+  `magentos-review` block: `{"approved": false, "findings": ["..."]}`. A
+  reply with no valid block releases the task.
+
+Their output streams like any attempt's (see *Watching attempts*), so the
+console follows a test or a review while it runs.
+
 ## Messages
 
 People who may watch an attempt can tell its agent something while it works:

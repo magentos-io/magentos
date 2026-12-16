@@ -36,3 +36,4 @@ pub mod skills;
 pub mod supervisor;
 pub mod telemetry;
 pub mod usage;
+pub mod verification;

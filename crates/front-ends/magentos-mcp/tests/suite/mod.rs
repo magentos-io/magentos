@@ -523,7 +523,7 @@ async fn read_response(response: reqwest::Response, id: i64) -> Value {
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
-async fn the_tool_list_is_exactly_the_nine_agent_tools(pool: PgPool) {
+async fn the_tool_list_is_exactly_the_ten_agent_tools(pool: PgPool) {
     let world = World::new(pool).await;
     let mut agent = world.agent(&world.token_a).await;
 
@@ -548,6 +548,7 @@ async fn the_tool_list_is_exactly_the_nine_agent_tools(pool: PgPool) {
             "task_next",
             "task_release",
             "task_renew",
+            "verification_submit",
         ]
     );
 }

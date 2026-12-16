@@ -44,3 +44,21 @@ the change's current commit. The merge worker may merge a `validated` change
 once it passes. `change_tests` keeps every check of a test (`fmt`, `clippy`,
 `test`, and so on), each with its status, so a test can be followed while it
 runs.
+
+## Reporting and watching
+
+- **Agents** report with `POST /v1/tasks/{task_id}/verification` (MCP
+  `verification_submit`, `magentos run`): the checks of a test, so far or
+  with `done: true`, or a review's `approved` and `findings`. A review and a
+  finished test end the task. The report must be about the change's current
+  commit, and an agent never reviews its own change.
+- **Operators** read `GET /v1/changes/{change_id}/verification`: the settings
+  in force, the state (`pending`, `passed`, `failed`, `blocked`), what is
+  missing, every test with its checks, and every review. The console's
+  Reviews page shows it on each card and refreshes it while the change is open;
+  `magentos verification get|effective|set` and the Settings page *Tests and
+  reviews* set it.
+- **A failure sends the change back.** When a check fails or a reviewer
+  rejects, the worker ends the change as rejected with the findings as the
+  reason, and the task goes back to `ready` while it has attempts left.
+- **Analytics.** See [ANALYTICS.md](ANALYTICS.md): `verification.*` metrics.

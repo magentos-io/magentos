@@ -758,6 +758,7 @@ mod tests {
                 history: Vec::new(),
                 requirements: Default::default(),
                 reservation: None,
+                verifies: None,
             })),
         );
         app.store.seed(

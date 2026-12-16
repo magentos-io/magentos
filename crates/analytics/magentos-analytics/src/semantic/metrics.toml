@@ -298,3 +298,53 @@ time = "delivered_at"
 kind = "percentile"
 column = "duration_seconds"
 percentile = 0.5
+
+[[metrics]]
+name = "verification.tests"
+description = "Tests of changes that agents finished, passed or not."
+unit = "count"
+source = "verifications"
+time = "reported_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "kind", op = "eq", values = ["test"] }]
+
+[[metrics]]
+name = "verification.test_pass_rate"
+description = "Share of finished tests whose every check passed."
+unit = "ratio"
+source = "verifications"
+time = "reported_at"
+kind = "ratio"
+filters = [{ dimension = "kind", op = "eq", values = ["test"] }]
+numerator = [{ dimension = "outcome", op = "eq", values = ["passed"] }]
+
+[[metrics]]
+name = "verification.reviews"
+description = "Reviews of changes that agents gave."
+unit = "count"
+source = "verifications"
+time = "reported_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "kind", op = "eq", values = ["review"] }]
+
+[[metrics]]
+name = "verification.review_approval_rate"
+description = "Share of agents' reviews that approved the change."
+unit = "ratio"
+source = "verifications"
+time = "reported_at"
+kind = "ratio"
+filters = [{ dimension = "kind", op = "eq", values = ["review"] }]
+numerator = [{ dimension = "outcome", op = "eq", values = ["approved"] }]
+
+[[metrics]]
+name = "verification.findings"
+description = "Findings reviewers reported; cut by agent to see which reviewers find the most."
+unit = "count"
+source = "verifications"
+time = "reported_at"
+kind = "simple"
+aggregate = "sum"
+column = "findings"

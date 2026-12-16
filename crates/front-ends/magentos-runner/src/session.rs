@@ -25,7 +25,8 @@ use magentos_contracts::{
     AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
     NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
     ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    TaskDetailResponse, TaskId, TaskKind, task_branch,
+    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind, VerificationSubmission,
+    VerifiedChange, task_branch,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ use crate::{
     activity::{ActivityProbe, Sample},
     agents::AgentCredentials,
     cache::{self, Repositories},
-    checks::run_checks,
+    checks::{self, run_checks},
     config::{CONFIG_FILE, Config, ConfigError, ExecutorKind, HarnessConfig, KeepWorktree},
     discussion::{self, Said},
     events::{Event, EventSink, SessionEvent},
@@ -55,6 +56,7 @@ use crate::{
     secrets::TaskSecrets,
     signals::{LeaseWatch, Signals},
     telemetry::{Metering, Reporter},
+    verification,
 };
 
 /// Directory of the sessions' records and logs, in the state directory.
@@ -580,6 +582,16 @@ impl Session {
                                 let finish = if task.discussion() {
                                     self.discuss(&mut keeper, &task, &checkout, container.as_ref())
                                         .await
+                                } else if let Some(change) = task.verifies() {
+                                    self.verify(
+                                        &mut keeper,
+                                        &task,
+                                        &checkout,
+                                        &secrets,
+                                        container.as_ref(),
+                                        change,
+                                    )
+                                    .await
                                 } else {
                                     self.develop(
                                         &mut keeper,
@@ -668,6 +680,9 @@ impl Session {
         let fetched = async {
             let head = repo.sync(&credential).await?;
             repo.fetch_commit(&task.base_sha, &credential).await?;
+            if let Some(change) = task.verifies() {
+                repo.fetch_commit(&change.commit_sha, &credential).await?;
+            }
             Ok::<_, GitError>(head)
         }
         .await;
@@ -685,7 +700,13 @@ impl Session {
             });
         }
         let worktree = repo
-            .add_worktree(&path, &task.branch, &task.base_sha)
+            .add_worktree(
+                &path,
+                &task.branch,
+                // A test and a review look at the change's own commit.
+                task.verifies()
+                    .map_or(task.base_sha.as_str(), |change| change.commit_sha.as_str()),
+            )
             .await
             .map_err(|error| failed("cannot create the worktree", &error))?;
         Ok(Checkout {
@@ -1054,6 +1075,277 @@ impl Session {
         Finish::release(format!("the check {failed_check} still fails"))
     }
 
+    /// Tests or reviews the change the task is about, then reports.
+    async fn verify(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        checkout: &Checkout,
+        secrets: &TaskSecrets,
+        container: Option<&Container>,
+        change: &VerifiedChange,
+    ) -> Finish {
+        match task.detail.task.kind {
+            TaskKind::Test => {
+                self.test_change(keeper, task, checkout, secrets, container, change)
+                    .await
+            }
+            _ => self.review_change(keeper, task, checkout, change).await,
+        }
+    }
+
+    /// Runs every check of the repository on the change's commit, reporting
+    /// each as it ends, whether or not an earlier one failed.
+    async fn test_change(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        checkout: &Checkout,
+        secrets: &TaskSecrets,
+        container: Option<&Container>,
+        change: &VerifiedChange,
+    ) -> Finish {
+        let worktree = &checkout.worktree;
+        let mut checks = checkout.config.checks.clone();
+        if checks.is_empty() {
+            checks = verification::preset_checks(&worktree.path);
+        }
+        let sequence = std::sync::atomic::AtomicU32::new(0);
+        let isolated = container.is_some();
+        if checks.is_empty() {
+            let failed = [checks::CheckOutcome {
+                name: "checks".to_owned(),
+                passed: false,
+                duration: Duration::ZERO,
+                tail: format!(
+                    "the repository's {CONFIG_FILE} names no checks and its stack is not known"
+                ),
+            }];
+            return match self
+                .report_test(task, change, isolated, &failed, &[], true, &sequence)
+                .await
+            {
+                Ok(()) => Finish::Reported,
+                Err(reason) => Finish::release(reason),
+            };
+        }
+        let names: Vec<String> = checks.iter().map(|check| check.name.clone()).collect();
+        let live = self.shared.live_of(&self.credentials.name);
+        let log = task.run_dir.join("checks.log");
+        let gate = &self.shared.checks_gate;
+        let mut outcomes = Vec::new();
+        for (index, check) in checks.iter().enumerate() {
+            let pending: Vec<&str> = names[index..].iter().map(String::as_str).collect();
+            // Progress is for people watching; a lost report changes nothing.
+            let _ = self
+                .report_test(
+                    task, change, isolated, &outcomes, &pending, false, &sequence,
+                )
+                .await;
+            let started_at = task.started(AttemptPhase::Checks);
+            let ran = keeper
+                .guard(
+                    async {
+                        let _permit = gate.acquire().await;
+                        run_checks(
+                            std::slice::from_ref(check),
+                            &worktree.path,
+                            &log,
+                            secrets,
+                            container,
+                            live.as_ref(),
+                        )
+                        .await
+                    },
+                    Watch::busy(),
+                )
+                .await;
+            match ran {
+                Err(interrupt) => return Finish::from(interrupt),
+                Ok(mut ran) => {
+                    let passed = ran.iter().all(|outcome| outcome.passed);
+                    task.phase(AttemptPhase::Checks, started_at, passed);
+                    outcomes.append(&mut ran);
+                }
+            }
+        }
+        match self
+            .report_test(task, change, isolated, &outcomes, &[], true, &sequence)
+            .await
+        {
+            Ok(()) => Finish::Reported,
+            Err(reason) => Finish::release(reason),
+        }
+    }
+
+    /// Sends a test's checks so far, or all of them with `done`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one report, built from the test's state"
+    )]
+    async fn report_test(
+        &self,
+        task: &Task,
+        change: &VerifiedChange,
+        container: bool,
+        outcomes: &[checks::CheckOutcome],
+        pending: &[&str],
+        done: bool,
+        sequence: &std::sync::atomic::AtomicU32,
+    ) -> Result<(), String> {
+        let request = SubmitVerificationRequest {
+            lease_epoch: task.epoch,
+            submission: VerificationSubmission::Test {
+                commit_sha: change.commit_sha.clone(),
+                container,
+                checks: verification::report(outcomes, pending),
+                image_digest: None,
+                done,
+            },
+        };
+        self.submit(task, request, sequence).await
+    }
+
+    /// Asks the harness to review the change read-only, and reports its verdict.
+    async fn review_change(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        checkout: &Checkout,
+        change: &VerifiedChange,
+    ) -> Finish {
+        // Fail closed, as a discussion does: a reviewer must not write.
+        if self.harness.read_only_args.is_empty() {
+            return Finish::Release {
+                reason: "the harness has no `read_only_args`, so it cannot review read-only; \
+                         set them in its `[harness.<name>]`"
+                    .to_owned(),
+                fast_crash: true,
+            };
+        }
+        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        let secrets = &NO_SECRETS;
+        let worktree = &checkout.worktree;
+        let task_id = task.id.0.to_string();
+        let text = verification::review_prompt(
+            &task.detail.task.title,
+            task.detail.task.description.trim(),
+            &task.base_sha,
+            &change.commit_sha,
+        );
+        let prompt_file = task.run_dir.join("prompt.md");
+        if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
+            return Finish::release(format!("cannot write the prompt: {error}"));
+        }
+        let live = self.shared.live_of(&self.credentials.name);
+        let mut spec = harness::spec(
+            &self.harness,
+            &Launch {
+                prompt: &text,
+                prompt_file: &prompt_file,
+                model: self.credentials.model.as_deref(),
+                worktree: &worktree.path,
+                task_id: &task_id,
+                branch: &task.branch,
+                checks: &[],
+                read_only: true,
+                secrets,
+                log: task.run_dir.join("harness.log"),
+            },
+        );
+        for (variable, value) in checkout.identity.variables() {
+            if !spec.env.iter().any(|(name, _)| name == variable) {
+                spec.env.push((variable.to_owned(), value.to_owned()));
+            }
+        }
+        spec.live = live.map(|live| (live, OutputSource::Harness));
+        let started = Instant::now();
+        let started_at = task.started(AttemptPhase::Harness);
+        let mut process = match Process::spawn(&spec).await {
+            Ok(process) => process,
+            Err(error) => {
+                return Finish::Release {
+                    reason: error.to_string(),
+                    fast_crash: true,
+                };
+            }
+        };
+        let waited = keeper.guard(process.wait(), Watch::busy()).await;
+        if waited.is_err() {
+            process.terminate(GRACE).await;
+        }
+        let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
+        task.phase(AttemptPhase::Harness, started_at, succeeded);
+        let status = match waited {
+            Err(interrupt) => return Finish::from(interrupt),
+            Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
+            Ok(Ok(status)) => status,
+        };
+        if !status.success() {
+            return Finish::Release {
+                reason: "the reviewer's harness failed".to_owned(),
+                fast_crash: started.elapsed() < FAST_CRASH,
+            };
+        }
+        let output = tokio::fs::read(task.run_dir.join("harness.log"))
+            .await
+            .map(|log| String::from_utf8_lossy(&log).into_owned())
+            .unwrap_or_default();
+        let verdict = verification::verdict_in_output(&output)
+            .or_else(|| verification::verdict_in(&process.tail()));
+        let (approved, findings) = match verdict {
+            Some(Ok(verdict)) => verdict,
+            Some(Err(problem)) => {
+                return Finish::release(format!("the reviewer's verdict is not valid: {problem}"));
+            }
+            None => return Finish::release("the reviewer gave no verdict".to_owned()),
+        };
+        let request = SubmitVerificationRequest {
+            lease_epoch: task.epoch,
+            submission: VerificationSubmission::Review {
+                commit_sha: change.commit_sha.clone(),
+                approved,
+                findings,
+            },
+        };
+        match self
+            .submit(task, request, &std::sync::atomic::AtomicU32::new(0))
+            .await
+        {
+            Ok(()) => Finish::Reported,
+            Err(reason) => Finish::release(reason),
+        }
+    }
+
+    /// Sends a verification report, trying again while the answer is unknown.
+    async fn submit(
+        &self,
+        task: &Task,
+        request: SubmitVerificationRequest,
+        sequence: &std::sync::atomic::AtomicU32,
+    ) -> Result<(), String> {
+        let count = sequence.fetch_add(1, Ordering::Relaxed);
+        let key = derived_key(
+            "runner-verify",
+            &[
+                &task.id.0.to_string(),
+                &task.epoch.to_string(),
+                &count.to_string(),
+            ],
+        );
+        let mut last = String::new();
+        for attempt in 0..3_u64 {
+            match self.api.submit_verification(task.id, &request, &key).await {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    last = error.to_string();
+                    sleep(Duration::from_millis(500 * (attempt + 1))).await;
+                }
+            }
+        }
+        Err(format!("cannot report the verification: {last}"))
+    }
+
     /// Talks with the person who opened a discussion: the harness answers
     /// each message, read-only, and each ticket it proposes goes to Magentos.
     /// The discussion ends when the person stops answering: the release
@@ -1319,18 +1611,23 @@ impl Session {
     ) {
         let mut pushed = None;
         let ending = match (finish, checkout) {
-            (Finish::Propose, Some(checkout)) if !task.discussion() => {
+            (Finish::Reported, _) => Ending::Proposed,
+            (Finish::Propose, Some(checkout))
+                if !task.discussion() && task.verifies().is_none() =>
+            {
                 self.publish(keeper, task, checkout, &mut pushed).await
             }
             (finish, checkout) => {
                 // A discussion is read-only: what it left is not kept.
-                if let Some(checkout) = checkout.filter(|_| !task.discussion()) {
+                if let Some(checkout) =
+                    checkout.filter(|_| !task.discussion() && task.verifies().is_none())
+                {
                     pushed = self.push_work(task, checkout).await;
                 }
                 match finish {
                     Finish::Lost => self.lost(task),
                     Finish::Release { reason, .. } => self.release(keeper, task, reason).await,
-                    Finish::Abort | Finish::Propose => {
+                    Finish::Abort | Finish::Propose | Finish::Reported => {
                         self.release(keeper, task, "the runner was stopped".to_owned())
                             .await
                     }
@@ -1458,7 +1755,7 @@ impl Session {
         match Finish::from(interrupt) {
             Finish::Lost => self.lost(task),
             Finish::Release { reason, .. } => self.release(keeper, task, reason).await,
-            Finish::Abort | Finish::Propose => {
+            Finish::Abort | Finish::Propose | Finish::Reported => {
                 self.release(keeper, task, "the runner was stopped".to_owned())
                     .await
             }
@@ -1586,7 +1883,8 @@ impl Session {
             .commits_since(&task.base_sha)
             .await
             .is_ok_and(|count| count == 0);
-        let delete_branch = nothing_new || (pushed.is_some() && pushed == head);
+        let delete_branch =
+            task.verifies().is_some() || nothing_new || (pushed.is_some() && pushed == head);
         if let Err(error) = repo.remove_worktree(worktree, delete_branch).await {
             self.emit(SessionEvent::Warning {
                 message: format!("could not remove {}: {error}", worktree.path.display()),
@@ -1613,6 +1911,14 @@ impl Task {
     /// Whether the task is a discussion, worked read-only.
     fn discussion(&self) -> bool {
         self.detail.task.kind == TaskKind::Discussion
+    }
+
+    /// The change the task tests or reviews, when it does.
+    fn verifies(&self) -> Option<&VerifiedChange> {
+        self.detail
+            .verifies
+            .as_ref()
+            .filter(|_| self.detail.task.kind.is_verification())
     }
 
     /// Says that `phase` starts now, and returns when.
@@ -1649,7 +1955,12 @@ struct Checkout {
 /// What to do once the work stopped.
 enum Finish {
     Propose,
-    Release { reason: String, fast_crash: bool },
+    /// A test or a review reported, which ended the task on the server.
+    Reported,
+    Release {
+        reason: String,
+        fast_crash: bool,
+    },
     Lost,
     Abort,
 }

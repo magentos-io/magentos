@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useChangeDiff, useChangeIntegration } from "@/api/queries";
 import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
+import { ChangeVerification } from "@/components/ChangeVerification";
 import { DiffView } from "@/components/DiffView";
 import { ReviewChangeDialog, type Verdict } from "@/components/operations/ReviewChangeDialog";
 import { BUTTON, CARD, PAGE } from "@/components/ui/layout";
@@ -152,6 +153,7 @@ function ReviewCard({ change, title }: { change: ChangeResponse; title: string |
           )}
         </div>
       </div>
+      <ChangeVerification changeId={change.id} open />
       {showDiff && (
         <div className="overflow-hidden rounded-xl border border-border">
           <DiffView changeId={change.id} />

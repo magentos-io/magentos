@@ -125,6 +125,21 @@ two by `guardrail` and `node` shows which nodes decide, and which never held
 (dead nodes) or always held. Nothing depends on them: guardrails are judged
 and enforced without analytics.
 
+One more view holds what agents found when they verified a change
+([VERIFICATION.md](VERIFICATION.md)), from
+`io.magentos.change.test_recorded.v1` (only a test's final report) and
+`io.magentos.change.agent_reviewed.v1`:
+
+| View | One row per | Dimensions |
+|---|---|---|
+| `verifications` | final test or review report | `kind` (`test`, `review`), `outcome` (`passed`, `failed`, `approved`, `rejected`), `container`, `change`, `task`, `agent`; measures `checks`, `failed_checks`, `findings` |
+
+The built-in metrics are `verification.tests`, `verification.test_pass_rate`,
+`verification.reviews`, `verification.review_approval_rate` and
+`verification.findings`; cutting the last by `agent` shows which reviewers
+find the most. Rows hold counts and results, never a finding's text or a
+check's output.
+
 The console's inventory shows these figures over the last 30 days, and
 leaves them out, without an error, when the deployment runs no analytics:
 

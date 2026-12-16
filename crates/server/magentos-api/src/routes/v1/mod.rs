@@ -253,6 +253,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/dead-letters", get(operations::dead_letters))
         .route("/dead-letters/{delivery_id}/retry", post(operations::retry))
         .route("/tasks/{task_id}/changes", post(changes::propose::handler))
+        .route(
+            "/changes/{change_id}/verification",
+            get(changes::verification::get),
+        )
+        .route(
+            "/tasks/{task_id}/verification",
+            post(changes::verification::handler),
+        )
         .route("/changes", get(changes::list::handler))
         .route("/changes/{change_id}", get(changes::get::handler))
         .route(

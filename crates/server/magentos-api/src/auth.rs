@@ -83,12 +83,14 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/tasks/{task_id}/secrets")
             | ("GET", "/tasks/{task_id}/skills")
             | ("POST", "/tasks/{task_id}/changes")
+            | ("POST", "/tasks/{task_id}/verification")
             | ("POST", "/tasks/{task_id}/proposals")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
             | ("GET", "/changes/{change_id}/integration")
+            | ("GET", "/changes/{change_id}/verification")
             | ("GET", "/changes/{change_id}/diff")
     )
 }
@@ -122,6 +124,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/changes"
                 | "/changes/{change_id}"
                 | "/changes/{change_id}/integration"
+                | "/changes/{change_id}/verification"
                 | "/changes/{change_id}/diff"
                 | "/dependencies"
                 | "/organizations"
@@ -301,12 +304,14 @@ mod tests {
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
+            (Method::POST, "/v1/tasks/{task_id}/verification"),
             (Method::POST, "/v1/tasks/{task_id}/proposals"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
             (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
             (Method::GET, "/v1/changes/{change_id}/integration"),
+            (Method::GET, "/v1/changes/{change_id}/verification"),
             (Method::GET, "/v1/changes/{change_id}/diff"),
         ] {
             assert!(agent_may_call(&method, route), "{method} {route}");

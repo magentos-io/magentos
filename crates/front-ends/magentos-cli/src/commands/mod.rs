@@ -35,6 +35,7 @@ pub(crate) mod tree;
 #[cfg(feature = "tui")]
 pub(crate) mod tui;
 pub(crate) mod users;
+pub(crate) mod verification;
 
 use clap::Subcommand;
 
@@ -115,6 +116,9 @@ pub(crate) enum Command {
     /// try them on a change (operator token required).
     #[command(subcommand)]
     Guardrails(guardrails::Command),
+    /// How many tests and reviews a change needs.
+    #[command(subcommand)]
+    Verification(verification::Command),
     /// Manage the skills agents receive: create or import a draft, approve
     /// it, and assign it (operator token required).
     #[command(subcommand)]
@@ -185,6 +189,7 @@ impl Command {
             Self::Secrets(command) => command.run(client).await,
             Self::Skills(command) => command.run(client).await,
             Self::Guardrails(command) => command.run(client).await,
+            Self::Verification(command) => command.run(client).await,
             Self::ServiceKeys(command) => command.run(client).await,
             Self::RunnerHosts(command) => command.run(client).await,
             Self::Report(args) => report::run(client, args).await,

@@ -6,14 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 magentos-contracts.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 rand.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

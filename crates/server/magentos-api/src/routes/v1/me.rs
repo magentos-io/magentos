@@ -1,34 +1,10 @@
 //! `GET /v1/me` handler.
 
 use axum::{Json, extract::State, response::IntoResponse};
-use magentos_contracts::{MeResponse, Principal, capability};
+use magentos_contracts::{MODULE_SECRETS, MODULE_SHELL, MeResponse, Principal};
+use magentos_domain::access::{Access, Registry};
 
 use crate::{auth::Caller, state::AppState};
-
-/// Each capability and whether the operator (or an administrator), an agent,
-/// and a member have it. It mirrors the route policy and the handlers' own
-/// checks.
-const CAPABILITIES: [(&str, bool, bool, bool); 19] = [
-    (capability::TASK_READ, true, true, true),
-    (capability::TASK_CREATE, true, false, false),
-    (capability::TASK_DELETE, true, false, false),
-    (capability::TASK_LEASE, false, true, false),
-    (capability::TASK_RELEASE_OWN, false, true, false),
-    (capability::TASK_RELEASE_ANY, true, false, false),
-    (capability::CHANGE_READ, true, true, true),
-    (capability::CODE_READ, true, false, true),
-    (capability::CHANGE_PROPOSE, false, true, false),
-    (capability::CHANGE_REVIEW, true, false, false),
-    (capability::TAG_WRITE, true, false, false),
-    (capability::AGENT_MANAGE, true, false, false),
-    (capability::LOG_READ, true, false, false),
-    (capability::ATTEMPT_WATCH, true, false, true),
-    (capability::ATTEMPT_STEER, true, false, true),
-    (capability::EVENTS_EXPORT, true, false, false),
-    (capability::TASK_REQUEUE, true, false, false),
-    (capability::DELIVERY_MANAGE, true, false, false),
-    (capability::CATALOG_MANAGE, true, false, false),
-];
 
 /// Describes the caller, so a client can adapt to what it may do.
 pub(crate) async fn handler(
@@ -42,32 +18,16 @@ pub(crate) async fn handler(
     })
 }
 
-/// The web shell is the operator's and administrators', and only when the
-/// deployment offers it: agents are untrusted and never get a shell. Secrets
-/// are offered only when the deployment has a secret store: their management
-/// to the operator and administrators, their values to agents.
+/// The capabilities the caller holds, from the registry. The web shell is the
+/// operator's and administrators', and only when the deployment offers it:
+/// agents are untrusted and never get a shell. Secrets are offered only when
+/// the deployment has a secret store: their management to the operator and
+/// administrators, their values to agents.
 fn capabilities(principal: &Principal, shell_enabled: bool, secrets_enabled: bool) -> Vec<String> {
-    let shell = (shell_enabled && principal.administers()).then_some(capability::SHELL_USE);
-    let secrets = secrets_enabled
-        .then(|| match principal {
-            Principal::Agent(_) => Some(capability::TASK_SECRETS),
-            _ if principal.administers() => Some(capability::SECRET_MANAGE),
-            _ => None,
-        })
-        .flatten();
-    CAPABILITIES
-        .iter()
-        .filter(|(_, operator, agent, member)| match principal {
-            Principal::Agent(_) => *agent,
-            Principal::Worker => false,
-            Principal::User(user) if !user.admin => *member,
-            Principal::Operator | Principal::User(_) => *operator,
-        })
-        .map(|(name, _, _, _)| *name)
-        .chain(shell)
-        .chain(secrets)
-        .map(ToOwned::to_owned)
-        .collect()
+    let registry = Registry::built_in()
+        .with_module(MODULE_SHELL, shell_enabled)
+        .with_module(MODULE_SECRETS, secrets_enabled);
+    Access::defaults_only(&registry).capabilities_of(principal)
 }
 
 #[cfg(test)]

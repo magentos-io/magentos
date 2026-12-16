@@ -6,6 +6,7 @@ use magentos_contracts::{ConnectionAuthMethod, ConnectionProvider};
 use serde_json::Value;
 use thiserror::Error;
 
+pub mod access;
 mod base_url;
 mod change_delta;
 mod change_status;

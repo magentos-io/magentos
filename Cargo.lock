@@ -2446,10 +2446,13 @@ dependencies = [
 name = "magentos-domain"
 version = "3.0.0"
 dependencies = [
+ "chrono",
  "magentos-contracts",
  "rand 0.8.8",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "toml",
  "url",
  "uuid",
 ]

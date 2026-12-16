@@ -7,6 +7,7 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
+mod access;
 mod accounts;
 mod agents;
 mod analytics;
@@ -38,6 +39,7 @@ mod tasks;
 mod tracker;
 mod verification;
 
+pub use access::*;
 pub use accounts::*;
 pub use agents::*;
 pub use analytics::*;
@@ -1241,6 +1243,12 @@ pub enum ValidationError {
     /// Verification settings could not be satisfied.
     #[error("{0}")]
     InvalidVerification(String),
+    /// A capability, grant, or request was malformed or not allowed.
+    #[error("{0}")]
+    InvalidAccess(String),
+    /// A language pack, kit, tool, or run profile was malformed.
+    #[error("{0}")]
+    InvalidKit(String),
     /// A service key request was refused.
     #[error("{0}")]
     InvalidServiceKey(&'static str),

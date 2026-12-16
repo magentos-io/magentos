@@ -25,7 +25,9 @@ claim by id all read the same tags with `requirements_met`.
 - **Opt in.** An agent takes tests and reviews only when an operator gave it
   the tag `io.magentos.agent.label.role.test` or
   `io.magentos.agent.label.role.review`. An agent without one never takes a
-  verification task, so existing agents are unaffected.
+  verification task, so existing agents are unaffected. The console's Agents
+  page has the two switches, *Takes tests* and *Reviews changes*, on each
+  agent's card; they set and remove those tags.
 - **Never the author.** A task carries `io.magentos.task.excludes.agent` with
   the agent that proposed the change; that agent's offer does not meet it.
 - **Containers.** A test that needs one carries

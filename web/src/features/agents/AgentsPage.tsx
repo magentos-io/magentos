@@ -3,6 +3,7 @@
  * what it is doing, the tags it matches, and its tokens, and a side panel
  * that enrolls one or gives an existing one a new token.
  */
+
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import {
@@ -43,6 +44,7 @@ import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { AgentRoles } from "./AgentRoles";
 
 type Row = {
   agent: AgentResponse;
@@ -295,6 +297,8 @@ function AgentCard({
       </div>
 
       <Doing activity={activity} now={now} />
+
+      {!disabled && <AgentRoles agentId={agent.id} agentName={agent.name} tags={tags} />}
 
       {tags && tags.length > 0 && (
         <div className="flex flex-wrap gap-1.5">

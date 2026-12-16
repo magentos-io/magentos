@@ -12,7 +12,7 @@ use magentos_contracts::{RepositoryId, RunnerOffer, validate_register_runner_hos
 use magentos_runner::{
     agents::{AGENTS_DIR, AgentCredentials},
     cache,
-    config::{Config, HOST_CONFIG_FILE},
+    config::{Config, ExecutorKind, HOST_CONFIG_FILE},
     events::{Event, EventSink},
     host,
     session::{Retired, Shutdown},
@@ -35,14 +35,16 @@ pub(crate) struct Args {
     /// The host's configuration; `.magentos/runner.toml` of `--dir` by
     /// default. Each repository's `.magentos.toml` adds its checks, prompt,
     /// and lease timings.
-    #[arg(long)]
+    /// A file named here must exist.
+    #[arg(long, env = "MAGENTOS_RUNNER_CONFIG")]
     config: Option<PathBuf>,
     /// Claim only this repository's tasks; every repository of the agents'
     /// projects by default.
     #[arg(long, value_name = "ID")]
     repository: Option<uuid::Uuid>,
     /// Where the repositories are cloned, as bare `<id>.git` directories;
-    /// `~/.cache/magentos/runner` by default.
+    /// `[runner] cache_dir` of the configuration, else the system's temporary
+    /// directory with the Docker executor, else `~/.cache/magentos/runner`.
     #[arg(long)]
     cache_dir: Option<PathBuf>,
     /// Where the agents' credentials files are; `.magentos/agents` of
@@ -91,7 +93,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
     let agents = select_agents(enrolled, &args, config.runner.agents)?;
     let host = host_report(&args, &config.runner.offer)?;
     let settings = Settings {
-        cache_dir: cache_root(&args)?,
+        cache_dir: cache_root(&args, &config)?,
         state_dir: host::default_state_dir().ok_or_else(|| {
             CliError::Context(
                 "no home directory for the runner's state: set XDG_STATE_HOME".to_owned(),
@@ -120,6 +122,7 @@ pub(crate) async fn run(args: Args) -> Result<(), CliError> {
         .map(|agent| agent.name.as_str())
         .collect();
     if args.check {
+        println!("cache: {}", settings.cache_dir.display());
         println!("ready to run {}", names.join(", "));
         return Ok(());
     }
@@ -160,8 +163,13 @@ fn host_config(args: &Args) -> Result<Config, CliError> {
         .config
         .clone()
         .unwrap_or_else(|| args.dir.join(HOST_CONFIG_FILE));
-    let config = Config::load(&path)
-        .map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
+    let loaded = if args.config.is_some() {
+        Config::load_named(&path)
+    } else {
+        Config::load(&path)
+    };
+    let config =
+        loaded.map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
     if let Ok(text) = std::fs::read_to_string(&path) {
         for ignored in Config::ignored_in_host_file(&text) {
             eprintln!("warning: {}: ignored: {ignored}", path.display());
@@ -171,9 +179,12 @@ fn host_config(args: &Args) -> Result<Config, CliError> {
 }
 
 /// The directory of the caches, created, as an absolute path.
-fn cache_root(args: &Args) -> Result<PathBuf, CliError> {
-    let dir = match &args.cache_dir {
+fn cache_root(args: &Args, config: &Config) -> Result<PathBuf, CliError> {
+    let dir = match args.cache_dir.as_ref().or(config.runner.cache_dir.as_ref()) {
         Some(dir) => dir.clone(),
+        None if config.runner.executor.kind == ExecutorKind::Docker => {
+            std::env::temp_dir().join("magentos").join("runner")
+        }
         None => cache::default_dir().ok_or_else(|| {
             CliError::Context("no home directory for the cache: give --cache-dir".to_owned())
         })?,

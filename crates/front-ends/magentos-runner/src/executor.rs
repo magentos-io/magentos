@@ -87,7 +87,7 @@ impl Container {
         let image = hardening
             .and_then(|hardening| hardening.image.as_deref())
             .or(config.image.as_deref())
-            .ok_or("runner.executor.image is not set")?;
+            .ok_or("no image: the kit gave none and runner.executor.image is not set")?;
         let args = run_args(
             config,
             &name,
@@ -444,11 +444,11 @@ pub async fn preflight(config: &ExecutorConfig) -> Vec<String> {
             "the docker executor needs a running Docker: {error}"
         )];
     }
-    let Some(default) = config.image.as_deref() else {
-        return vec!["runner.executor.image is not set".to_owned()];
-    };
     let mut problems = Vec::new();
-    let images: std::collections::BTreeSet<&str> = std::iter::once(default)
+    let images: std::collections::BTreeSet<&str> = config
+        .image
+        .iter()
+        .map(String::as_str)
         .chain(config.images.values().map(String::as_str))
         .collect();
     for image in images {

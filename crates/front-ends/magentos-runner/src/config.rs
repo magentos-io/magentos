@@ -130,6 +130,11 @@ pub struct RunnerConfig {
     pub remote: Option<String>,
     /// Ignored, like `remote`.
     pub git: Option<String>,
+    /// Where the repositories are cloned, as bare `<id>.git` directories.
+    /// `--cache-dir` wins; else the system's temporary directory with the
+    /// Docker executor (its clones are disposable), else
+    /// `~/.cache/magentos/runner`.
+    pub cache_dir: Option<PathBuf>,
     /// Directory of the worktrees, relative to the repository's cache.
     pub worktree_dir: PathBuf,
     /// Wait before asking again when no task is eligible.
@@ -171,8 +176,9 @@ pub struct RunnerConfig {
 pub struct ExecutorConfig {
     /// On the host, or in one container per task.
     pub kind: ExecutorKind,
-    /// The image of the task containers; required with `kind = "docker"`.
-    /// With kits, the default of a task whose pack has no image of its own.
+    /// The image of the task containers. Optional: a kit image the server
+    /// verified, or `images` for the detected pack, is used first. With
+    /// neither, a task refuses to start.
     pub image: Option<String>,
     /// The image of a task by the pack detected for its repository, such as
     /// `"io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1"`. Each holds the
@@ -220,6 +226,7 @@ impl Default for RunnerConfig {
             agents: None,
             remote: None,
             git: None,
+            cache_dir: None,
             worktree_dir: PathBuf::from(".magentos/worktrees"),
             poll_interval: Span::seconds(30),
             max_parallel_checks: 1,
@@ -516,6 +523,18 @@ impl Config {
         }
     }
 
+    /// Reads a file the caller named: unlike [`Config::load`], a missing file
+    /// is an error, never the defaults.
+    pub fn load_named(path: &Path) -> Result<Self, ConfigError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(source) => Err(ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
     /// Parses and checks the text of a `.magentos.toml`.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config: Self =
@@ -573,13 +592,12 @@ impl Config {
             }
         }
         let executor = &self.runner.executor;
-        if executor.kind == ExecutorKind::Docker
-            && executor
-                .image
-                .as_deref()
-                .is_none_or(|image| image.trim().is_empty())
+        if executor
+            .image
+            .as_deref()
+            .is_some_and(|image| image.trim().is_empty())
         {
-            return invalid("runner.executor.image must name an image with kind = \"docker\"");
+            return invalid("runner.executor.image is empty: name an image or leave it out");
         }
         if let Some((pack, _)) = executor
             .images

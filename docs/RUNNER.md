@@ -131,6 +131,11 @@ magentos run --repository <id>    # one of them only
 magentos run --agents-dir ~/agents/acme-app --agents 3
 ```
 
+`--config <file>` (or `MAGENTOS_RUNNER_CONFIG`) names the host file exactly: a
+missing file is an error, while the default `.magentos/runner.toml` may be
+absent. `magentos run` needs no checkout; `--check` prints the cache directory
+it resolved.
+
 The agents' credentials files come from `--agents-dir`, `.magentos/agents` of
 `--dir` by default; `magentos agents enroll` writes them.
 
@@ -220,6 +225,7 @@ worktree_dir = ".magentos/worktrees" # in each repository's cache
 poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
+# cache_dir = "/var/cache/magentos"  # --cache-dir wins; $TMPDIR/magentos/runner with docker
 cache_retention = "30d"             # delete clones unused this long, or "never"
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
@@ -228,7 +234,7 @@ live_output = true                  # send redacted output so people can watch
 
 [runner.executor]
 kind = "host"                       # host | docker
-# image = "ghcr.io/acme/dev:1"      # required with kind = "docker"; the default image
+# image = "ghcr.io/acme/dev:1"      # the default image; optional when kits or `images` give one
 # images = { "io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1" }  # by detected pack
 # network = "none"                  # Docker's default network when absent
 # mounts = ["/opt/cache:/opt/cache:ro"]

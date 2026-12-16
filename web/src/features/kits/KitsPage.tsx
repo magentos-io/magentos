@@ -275,9 +275,7 @@ function Editor({
         <input
           type="checkbox"
           checked={draft.enabled === true}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, enabled: event.target.checked }))
-          }
+          onChange={(event) => setDraft((value) => ({ ...value, enabled: event.target.checked }))}
         />
         Use kits here and below
       </label>

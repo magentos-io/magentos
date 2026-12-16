@@ -38,6 +38,7 @@ const SKIPPED: [&str; 5] = [".git", "node_modules", "target", ".venv", "vendor"]
 pub struct KitRun {
     profile: RunProfile,
     tool_specs: Vec<ToolSpec>,
+    image: Option<String>,
     has_exec_any: bool,
     hosts: BTreeSet<String>,
     egress: Option<Egress>,
@@ -100,6 +101,7 @@ impl KitRun {
         Ok(Some(Self {
             profile,
             tool_specs: response.tool_specs,
+            image: response.image,
             has_exec_any,
             hosts,
             egress: None,
@@ -171,6 +173,7 @@ impl KitRun {
             tools_root: tools_root
                 .filter(|_| !self.installed.is_empty())
                 .map(Path::to_path_buf),
+            image: self.image.clone(),
         }
     }
 

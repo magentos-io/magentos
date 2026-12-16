@@ -46,6 +46,8 @@ pub struct Hardening {
     pub network: bool,
     /// The tool cache, mounted read-only at [`TOOLS_MOUNT`].
     pub tools_root: Option<PathBuf>,
+    /// The kit's verified image, used instead of the configured one.
+    pub image: Option<String>,
 }
 
 /// A running task container.
@@ -82,9 +84,9 @@ impl Container {
         let name = format!("magentos-{slug}");
         // A container left by a crashed run of the same lease.
         let _ = docker(&["rm", "--force", &name]).await;
-        let image = config
-            .image
-            .as_deref()
+        let image = hardening
+            .and_then(|hardening| hardening.image.as_deref())
+            .or(config.image.as_deref())
             .ok_or("runner.executor.image is not set")?;
         let args = run_args(
             config,

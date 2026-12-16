@@ -1758,6 +1758,50 @@ impl ApiClient {
             .await
     }
 
+    /// `POST /v1/kits/images`: asks for an image of a pack at a scope.
+    pub async fn request_kit_image(
+        &self,
+        request: &magentos_contracts::RequestImageBuild,
+        key: &str,
+    ) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.mutate("kits/images", request, key).await
+    }
+
+    /// `GET /v1/kits/images`: the images of a scope and the scopes above it.
+    pub async fn kit_images(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitImageList, ApiError> {
+        self.send(self.kit_scope_query("kits/images", scope)).await
+    }
+
+    /// `GET /v1/kits/images/{id}`.
+    pub async fn kit_image(&self, id: Uuid) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.send(self.http.get(self.route(&format!("kits/images/{id}"))))
+            .await
+    }
+
+    /// `POST /v1/kits/images/claim`: an agent that may build takes the next
+    /// build of its project.
+    pub async fn claim_kit_image(
+        &self,
+        key: &str,
+    ) -> Result<Option<magentos_contracts::KitImage>, ApiError> {
+        let request = self.http.post(self.route("kits/images/claim"));
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/kits/images/{id}/report`: what a build produced.
+    pub async fn report_kit_image(
+        &self,
+        id: Uuid,
+        report: &magentos_contracts::ReportImageBuild,
+        key: &str,
+    ) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.mutate(&format!("kits/images/{id}/report"), report, key)
+            .await
+    }
+
     fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",

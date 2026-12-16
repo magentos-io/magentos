@@ -348,6 +348,10 @@ pub struct ProfileResponse {
     /// The registry entries of the tools the profile names, with their
     /// downloads and checksums, for the runner to install.
     pub tool_specs: Vec<crate::ToolSpec>,
+    /// The verified image of the kit, as `reference@digest`, when one was
+    /// built; runs use it instead of the pack's base image.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 /// The kits of a scope and the scopes above it, widest first.
@@ -391,4 +395,129 @@ pub struct KitCatalogResponse {
     pub presets: BTreeMap<String, crate::PresetSpec>,
     /// The tools kits may install.
     pub tools: Vec<ToolSummary>,
+}
+
+/// How far an image build got.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum ImageStatus {
+    /// Waiting for a runner that may build.
+    Requested,
+    /// A runner builds it.
+    Building,
+    /// Built, and the control plane has not checked it yet.
+    Built,
+    /// The control plane rendered the same Dockerfile again and accepted it:
+    /// runs may use it.
+    Verified,
+    /// The build did not match what was rendered.
+    Rejected,
+    /// The build did not finish.
+    Failed,
+}
+
+impl ImageStatus {
+    /// The stored form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Building => "building",
+            Self::Built => "built",
+            Self::Verified => "verified",
+            Self::Rejected => "rejected",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Parses a stored name.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Requested,
+            Self::Building,
+            Self::Built,
+            Self::Verified,
+            Self::Rejected,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == name)
+    }
+}
+
+/// An image of a kit, built from a rendered Dockerfile.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct KitImage {
+    /// The image build.
+    pub id: uuid::Uuid,
+    /// The scope it was requested for.
+    pub scope: ScopeRef,
+    /// The pack.
+    pub pack_id: String,
+    /// The pack's version.
+    pub pack_version: String,
+    /// The Dockerfile the control plane rendered.
+    pub dockerfile: String,
+    /// Its SHA-256.
+    pub dockerfile_sha256: String,
+    /// The base image.
+    pub base: String,
+    /// The tools baked into it.
+    pub baked: Vec<ToolRef>,
+    /// How far it got.
+    pub status: ImageStatus,
+    /// Who asked, when a user did.
+    pub requested_by: Option<UserId>,
+    /// When.
+    pub requested_at: DateTime<Utc>,
+    /// The agent that builds or built it.
+    pub built_by: Option<crate::AgentId>,
+    /// The image's reference once built, such as `registry/kit:abc`.
+    pub image_ref: Option<String>,
+    /// Its digest, such as `sha256:...`.
+    pub digest: Option<String>,
+    /// Why it was rejected or failed.
+    pub reason: Option<String>,
+    /// When the control plane accepted it.
+    pub verified_at: Option<DateTime<Utc>>,
+}
+
+/// `POST /v1/kits/images`: asks for an image of a pack at a scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct RequestImageBuild {
+    /// The scope whose settings the image is rendered from.
+    pub scope: ScopeRef,
+    /// The pack.
+    pub pack: String,
+}
+
+/// What a runner reports of a build.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReportImageBuild {
+    /// Whether the build succeeded.
+    pub ok: bool,
+    /// The SHA-256 of the Dockerfile it built, which must be the rendered one.
+    pub dockerfile_sha256: String,
+    /// The image's reference.
+    #[serde(default)]
+    pub image_ref: Option<String>,
+    /// The image's digest.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// The end of the build's output, or why it failed.
+    #[serde(default)]
+    pub log: String,
+}
+
+/// `GET /v1/kits/images`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct KitImageList {
+    /// The images, newest first.
+    pub images: Vec<KitImage>,
 }

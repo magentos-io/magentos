@@ -19,6 +19,7 @@ mod guardrails;
 mod history;
 mod integration;
 mod interventions;
+mod kit_images;
 mod kits;
 mod leases;
 mod messages;
@@ -2985,6 +2986,9 @@ pub enum StorageError {
     /// The access request does not exist.
     #[error("access request does not exist")]
     AccessRequestNotFound,
+    /// The kit image build does not exist.
+    #[error("kit image does not exist")]
+    KitImageNotFound,
     /// A stored grant or request is not valid.
     #[error("stored access record is invalid")]
     InvalidStoredAccess,

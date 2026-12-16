@@ -139,20 +139,33 @@ pub(crate) async fn profile(
             .map(|extension| extension.to_ascii_lowercase())
             .collect(),
     };
-    let baked: BTreeSet<ToolRef> = BTreeSet::new();
-    let profile = resolve(&ProfileInput {
-        catalog: &catalog,
-        layers: &layers,
-        facts: &facts,
-        repo: &request.repo,
-        task: &request.task,
-        baked: &baked,
-    })
-    .map_err(|error| {
-        ApiError::validation(magentos_contracts::ValidationError::InvalidKit(
-            error.to_string(),
-        ))
-    })?;
+    let mut baked: BTreeSet<ToolRef> = BTreeSet::new();
+    let resolve_with = |baked: &BTreeSet<ToolRef>| {
+        resolve(&ProfileInput {
+            catalog: &catalog,
+            layers: &layers,
+            facts: &facts,
+            repo: &request.repo,
+            task: &request.task,
+            baked,
+        })
+        .map_err(|error| {
+            ApiError::validation(magentos_contracts::ValidationError::InvalidKit(
+                error.to_string(),
+            ))
+        })
+    };
+    let mut profile = resolve_with(&baked)?;
+    // A verified image of the kit replaces the base image, and what it bakes
+    // is not installed again.
+    let mut image = None;
+    if let Some(pack) = &profile.pack
+        && let Some((reference, tools)) = state.store.verified_image(&chain, &pack.id).await?
+    {
+        baked = tools.into_iter().collect();
+        profile = resolve_with(&baked)?;
+        image = Some(reference);
+    }
     // What `exec.any` the caller really holds decides the check; an agent
     // does not get to claim it.
     let has_any = match caller {
@@ -184,5 +197,74 @@ pub(crate) async fn profile(
         profile,
         verdict,
         tool_specs,
+        image,
     }))
+}
+
+/// `POST /images`: asks for an image of a pack at a scope.
+pub(crate) async fn request_image(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<magentos_contracts::RequestImageBuild>,
+) -> Result<impl IntoResponse, ApiError> {
+    let catalog = state.catalog();
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(
+            state
+                .store
+                .request_image_build(&caller, request, &catalog, &idempotency_key)
+                .await?,
+        ),
+    ))
+}
+
+/// `GET /images`: the images of a scope and the scopes above it.
+pub(crate) async fn list_images(
+    State(state): State<AppState>,
+    Query(query): Query<ScopeQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(magentos_contracts::KitImageList {
+        images: state.store.list_kit_images(query.scope()).await?,
+    }))
+}
+
+/// `GET /images/{image_id}`: one image build.
+pub(crate) async fn get_image(
+    State(state): State<AppState>,
+    axum::extract::Path(image_id): axum::extract::Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.store.get_kit_image(image_id).await?))
+}
+
+/// `POST /images/claim`: an agent that may build takes the next build of its
+/// project.
+pub(crate) async fn claim_image(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .claim_image_build(&caller, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// `POST /images/{image_id}/report`: the agent reports what it built.
+pub(crate) async fn report_image(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    axum::extract::Path(image_id): axum::extract::Path<Uuid>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(report): ApiJson<magentos_contracts::ReportImageBuild>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .report_image_build(&caller, image_id, report, &idempotency_key)
+            .await?,
+    ))
 }

@@ -152,6 +152,7 @@ impl IntoResponse for ApiError {
                 | StorageError::DeliveryNotFound
                 | StorageError::DependencyNotFound
                 | StorageError::GrantNotFound
+                | StorageError::KitImageNotFound
                 | StorageError::AccessRequestNotFound
                 | StorageError::ProposalNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),

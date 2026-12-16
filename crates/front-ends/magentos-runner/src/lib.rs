@@ -12,6 +12,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod build;
 pub mod cache;
 pub mod checks;
 pub mod config;

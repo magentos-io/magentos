@@ -35,6 +35,37 @@ pub(crate) enum Command {
     Layers(ScopeOnly),
     /// What a run in a repository would be, and whether a command would run.
     Profile(ProfileArgs),
+    /// Images of kits: render, request, and build.
+    #[command(subcommand)]
+    Image(ImageCommand),
+}
+
+/// Images of kits.
+#[derive(Subcommand)]
+pub(crate) enum ImageCommand {
+    /// Ask for an image of a pack, rendered from a scope's settings
+    /// (needs io.magentos.kit.image.build there).
+    Request {
+        /// The pack.
+        pack: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        /// Stable key used to safely retry this mutation.
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
+    /// List the images of a scope and the scopes above it.
+    List(ScopeOnly),
+    /// Show one image build, its Dockerfile included.
+    Show { image_id: Uuid },
+    /// Claim and build the next image of this agent's project, as the agent
+    /// whose token this is (needs io.magentos.kit.image.build).
+    #[cfg(feature = "runner")]
+    Build {
+        /// A registry to push the image to; it stays local when absent.
+        #[arg(long)]
+        registry: Option<String>,
+    },
 }
 
 /// Language packs.
@@ -148,6 +179,7 @@ impl Command {
             Self::Settings(command) => command.run(client).await,
             Self::Layers(args) => print(&client.api().kit_layers(args.scope.scope()).await?),
             Self::Profile(args) => profile(client, args).await,
+            Self::Image(command) => command.run(client).await,
         }
     }
 }
@@ -344,4 +376,58 @@ async fn profile(client: &ApiClient, args: ProfileArgs) -> Result<(), CliError> 
         ..ProfileRequest::default()
     };
     print(&client.api().kit_profile(&request).await?)
+}
+
+impl ImageCommand {
+    async fn run(self, client: &ApiClient) -> Result<(), CliError> {
+        match self {
+            Self::Request {
+                pack,
+                scope,
+                idempotency_key,
+            } => {
+                let key = magentos_client::idempotency_key(idempotency_key, "cli");
+                print(
+                    &client
+                        .api()
+                        .request_kit_image(
+                            &magentos_contracts::RequestImageBuild {
+                                scope: scope.scope(),
+                                pack,
+                            },
+                            &key,
+                        )
+                        .await?,
+                )
+            }
+            Self::List(args) => print(&client.api().kit_images(args.scope.scope()).await?),
+            Self::Show { image_id } => print(&client.api().kit_image(image_id).await?),
+            #[cfg(feature = "runner")]
+            Self::Build { registry } => {
+                let work = std::env::temp_dir().join("magentos-builds");
+                match magentos_runner::build::build_next(client.api(), registry.as_deref(), &work)
+                    .await
+                    .map_err(CliError::Context)?
+                {
+                    Some(built) => {
+                        println!(
+                            "{} {}: {}",
+                            built.image.pack_id,
+                            built.image.status.as_str(),
+                            if built.verified {
+                                built.image.image_ref.clone().unwrap_or_default()
+                            } else {
+                                built.note
+                            }
+                        );
+                        Ok(())
+                    }
+                    None => {
+                        println!("no build is waiting for this agent");
+                        Ok(())
+                    }
+                }
+            }
+        }
+    }
 }

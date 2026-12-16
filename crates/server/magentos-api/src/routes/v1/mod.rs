@@ -114,6 +114,13 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(kits::get_settings).put(kits::set_settings),
         )
         .route("/kits/layers", get(kits::layers))
+        .route(
+            "/kits/images",
+            get(kits::list_images).post(kits::request_image),
+        )
+        .route("/kits/images/claim", post(kits::claim_image))
+        .route("/kits/images/{image_id}", get(kits::get_image))
+        .route("/kits/images/{image_id}/report", post(kits::report_image))
         .route("/kits/profile", post(kits::profile))
         .route("/access/capabilities", get(access::capabilities))
         .route("/access/can", post(access::can))

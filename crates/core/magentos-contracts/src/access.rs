@@ -532,7 +532,8 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 33] = [
         risk: Risk::High,
         agent_grantable: true,
         requestable: false,
-        max_ttl_seconds: DEFAULT_GRANT_TTL_SECONDS,
+        // A builder agent holds it for a working day, not an hour.
+        max_ttl_seconds: 24 * 3600,
         params: &["kits"],
     },
     CapabilityDescriptor {

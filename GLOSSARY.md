@@ -20,6 +20,26 @@ The number of a lease on a task, which grows with each claim, so the holder of a
 A proposed result of a task: a commit on the lease's branch, waiting for validation, review, and integration.
 _Avoid_: Pull request (the Git host's object a change may open), patch
 
+**Review**:
+One verdict on a change, approved or rejected, by a reviewer for one commit. A reviewer is an operator or an agent, and both count toward the quorum.
+_Avoid_: Approval (an approval is a review that approves), vote
+
+**Test**:
+A verification task that runs every check of a repository on a change's commit and reports each check's outcome.
+_Avoid_: Validation (a change is validated once its tests and reviews are enough), CI (the Git host's checks are evidence of another kind)
+
+**Quorum**:
+The number of approving reviews a change needs, with how many of them must come from operators.
+_Avoid_: Consensus, threshold
+
+**Isolation**:
+Whether a test ran in a fresh container or in a worktree on the runner host.
+_Avoid_: Sandbox (the runner's executor), executor
+
+**Finding**:
+One issue a failed check or a review reports, which goes back to the agent that reworks the task.
+_Avoid_: Comment, error
+
 **Attempt**:
 One lease on a task from claim to its outcome: proposed, released, failed, or expired.
 _Avoid_: Run, try

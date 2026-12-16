@@ -500,3 +500,117 @@ pub fn plan<'a>(
     steps.extend(spec.lint.iter().map(|argv| ("lint", argv.as_slice())));
     steps
 }
+
+/// Whether `new`, the settings of a scope below `parents`, only narrows what
+/// they allow. A scope that sets what no scope above sets is the first to set
+/// it and is free, within what is valid.
+pub fn check_narrowing(
+    catalog: &Catalog,
+    parents: &[KitLayer],
+    new: &KitSettings,
+) -> Result<(), String> {
+    if new.enabled == Some(true)
+        && parents
+            .iter()
+            .filter_map(|layer| layer.settings.enabled)
+            .any(|enabled| !enabled)
+    {
+        return Err("kits are off in a scope above, and no scope below turns them on".into());
+    }
+    for (id, policy) in &new.kits {
+        let Some(pack) = catalog.pack(id) else {
+            return Err(format!("{id} is not a pack of this deployment"));
+        };
+        let mut blocked = false;
+        let mut allowed_presets: Option<BTreeSet<String>> = None;
+        for layer in parents {
+            if let Some(above) = layer.settings.kits.get(id) {
+                blocked |= !above.enabled;
+                if let Some(presets) = &above.presets {
+                    allowed_presets = Some(match allowed_presets {
+                        Some(current) => intersect(current, presets.clone()),
+                        None => presets.clone(),
+                    });
+                }
+            }
+        }
+        if policy.enabled && blocked {
+            return Err(format!("{id} is off in a scope above, and no scope below turns it on"));
+        }
+        if let Some(presets) = &policy.presets {
+            let base: BTreeSet<String> = allowed_presets
+                .unwrap_or_else(|| pack.network.presets.iter().cloned().collect());
+            if let Some(extra) = presets.iter().find(|preset| !base.contains(*preset)) {
+                return Err(format!("{id}: the preset {extra} is not one the scopes above allow"));
+            }
+        }
+    }
+    let parent_mode = parents
+        .iter()
+        .filter_map(|layer| layer.settings.exec_mode)
+        .reduce(Ord::min);
+    if let (Some(parent), Some(new)) = (parent_mode, new.exec_mode)
+        && new > parent
+    {
+        return Err(format!(
+            "exec_mode {} is wider than the {} the scopes above allow",
+            new.as_str(),
+            parent.as_str()
+        ));
+    }
+    let subset = |name: &str,
+                  pick: &dyn Fn(&KitSettings) -> Option<&BTreeSet<String>>,
+                  new: Option<&BTreeSet<String>>|
+     -> Result<(), String> {
+        let parent = parents
+            .iter()
+            .filter_map(|layer| pick(&layer.settings))
+            .cloned()
+            .reduce(intersect);
+        if let (Some(parent), Some(new)) = (parent, new)
+            && let Some(extra) = new.iter().find(|item| !parent.contains(*item))
+        {
+            return Err(format!("{name} {extra} is not allowed by the scopes above"));
+        }
+        Ok(())
+    };
+    subset("host", &|settings| settings.network_hosts.as_ref(), new.network_hosts.as_ref())?;
+    subset("program", &|settings| settings.exec_allow.as_ref(), new.exec_allow.as_ref())?;
+    subset("tool", &|settings| settings.tools.as_ref(), new.tools.as_ref())?;
+    if let Some(hosts) = &new.network_hosts
+        && let Some(bad) = hosts.iter().find(|host| {
+            host.is_empty()
+                || !host
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+        })
+    {
+        return Err(format!("{bad:?} is not an exact host name"));
+    }
+    let parent_limits = parents
+        .iter()
+        .fold(Limits::default(), |limits, layer| limits.narrow(layer.settings.limits));
+    for (name, asked, allowed) in [
+        ("memory_mib", new.limits.memory_mib, parent_limits.memory_mib),
+        ("cpu_millis", new.limits.cpu_millis, parent_limits.cpu_millis),
+        ("timeout_seconds", new.limits.timeout_seconds, parent_limits.timeout_seconds),
+        ("processes", new.limits.processes, parent_limits.processes),
+    ] {
+        if let (Some(asked), Some(allowed)) = (asked, allowed)
+            && asked > allowed
+        {
+            return Err(format!("{name} {asked} is above the {allowed} the scopes above allow"));
+        }
+    }
+    for tool in &new.image.tools {
+        if catalog.tool(&tool.name, &tool.version).is_none() {
+            return Err(format!("the tool {}@{} is not in the registry", tool.name, tool.version));
+        }
+    }
+    for key in new.image.env.keys() {
+        if key.starts_with("MAGENTOS_") {
+            return Err(format!("{key} belongs to the runner"));
+        }
+    }
+    Ok(())
+}

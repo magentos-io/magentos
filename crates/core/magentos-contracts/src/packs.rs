@@ -284,11 +284,3 @@ pub struct PackSummary {
     /// Its results format.
     pub results: ResultsSpec,
 }
-
-/// `GET /v1/kits/packs`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub struct PackListResponse {
-    /// The packs the deployment has loaded.
-    pub packs: Vec<PackSummary>,
-}

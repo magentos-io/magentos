@@ -81,6 +81,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/reports")
             | ("GET", "/agents/me/signals")
             | ("GET", "/access/capabilities")
+            | ("POST", "/kits/profile")
             | ("POST", "/access/can")
             | ("GET", "/access/requests")
             | ("GET", "/access/requests/{request_id}")
@@ -118,6 +119,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
             route,
             "/me"
                 | "/access/capabilities"
+                | "/kits/catalog"
                 | "/agent-drains"
                 | "/attempts"
                 | "/attempts/stream"

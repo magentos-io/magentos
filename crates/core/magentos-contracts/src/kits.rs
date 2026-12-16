@@ -316,10 +316,13 @@ impl ExecVerdict {
 pub struct ProfileRequest {
     /// The repository.
     pub repository: uuid::Uuid,
-    /// The files of the repository, relative and `/`-separated, when the
-    /// caller knows them; used to detect the language.
+    /// The names of the files at the top of the repository, to detect its
+    /// language.
     #[serde(default)]
-    pub paths: Vec<String>,
+    pub files: Vec<String>,
+    /// The extensions of the files anywhere in it, with their dot.
+    #[serde(default)]
+    pub extensions: Vec<String>,
     /// The repository's own kit settings, as its `.magentos.toml` states.
     #[serde(default)]
     pub repo: RepoKitConfig,
@@ -342,4 +345,50 @@ pub struct ProfileResponse {
     pub profile: RunProfile,
     /// The verdict on `check`, when one was given.
     pub verdict: Option<ExecVerdict>,
+    /// The registry entries of the tools the profile names, with their
+    /// downloads and checksums, for the runner to install.
+    pub tool_specs: Vec<crate::ToolSpec>,
+}
+
+/// The kits of a scope and the scopes above it, widest first.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct KitLayersResponse {
+    /// Each scope that set some, widest first.
+    pub layers: Vec<KitSettingsResponse>,
+}
+
+/// `PUT /v1/kits/settings`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SetKitSettingsRequest {
+    /// The scope.
+    pub scope: ScopeRef,
+    /// Its settings.
+    pub settings: KitSettings,
+}
+
+/// A tool as the catalog lists it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ToolSummary {
+    /// The name.
+    pub name: String,
+    /// The version.
+    pub version: String,
+    /// The platforms it is available for.
+    pub platforms: Vec<String>,
+}
+
+/// `GET /v1/kits/catalog`: what the deployment knows.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct KitCatalogResponse {
+    /// The language packs.
+    pub packs: Vec<crate::PackSummary>,
+    /// The package host presets.
+    pub presets: BTreeMap<String, crate::PresetSpec>,
+    /// The tools kits may install.
+    pub tools: Vec<ToolSummary>,
 }

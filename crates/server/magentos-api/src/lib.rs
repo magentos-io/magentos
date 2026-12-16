@@ -138,6 +138,15 @@ pub async fn serve(
         Some(url) => state.with_analytics_proxy(url),
         None => state,
     };
+    let state = match std::env::var("MAGENTOS_KITS_DIR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(dir) => state
+            .with_kits_dir(std::path::PathBuf::from(dir.trim()))
+            .map_err(|error| sqlx::Error::Configuration(error.into()))?,
+        None => state,
+    };
     let state = match secrets {
         Some(settings) => {
             let store = OpenBaoStore::new(settings)

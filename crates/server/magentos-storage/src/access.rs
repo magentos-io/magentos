@@ -587,7 +587,7 @@ pub(crate) async fn chain_in(
     Ok(ScopeChain(scopes))
 }
 
-async fn snapshot_in(
+pub(crate) async fn snapshot_in(
     connection: &mut PgConnection,
     principal: &Principal,
     registry: Registry,

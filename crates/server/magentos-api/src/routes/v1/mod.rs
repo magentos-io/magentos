@@ -10,6 +10,7 @@ mod delete;
 mod events;
 mod groups;
 mod guardrails;
+mod kits;
 mod logs;
 mod me;
 mod operations;
@@ -106,6 +107,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
         )
+        .route("/kits/catalog", get(kits::catalog))
+        .route("/kits/reload", post(kits::reload))
+        .route(
+            "/kits/settings",
+            get(kits::get_settings).put(kits::set_settings),
+        )
+        .route("/kits/layers", get(kits::layers))
+        .route("/kits/profile", post(kits::profile))
         .route("/access/capabilities", get(access::capabilities))
         .route("/access/can", post(access::can))
         .route(

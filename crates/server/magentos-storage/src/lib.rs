@@ -19,6 +19,7 @@ mod guardrails;
 mod history;
 mod integration;
 mod interventions;
+mod kits;
 mod leases;
 mod messages;
 mod next;

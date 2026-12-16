@@ -136,28 +136,27 @@ pub struct TaskReleaseArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationSubmitArgs {
-    /// The test or review task you hold.
+    /// Your test or review task.
     pub task_id: TaskId,
     /// The `lease_epoch` that `task_claim` returned.
     pub lease_epoch: i64,
-    /// What you did: `test` or `review`.
+    /// `test` or `review`.
     pub role: String,
-    /// Full SHA of the commit you tested or reviewed.
+    /// Full SHA you checked.
     pub commit_sha: String,
-    /// A review: whether you approve. A rejection needs `findings`.
+    /// Review: whether you approve.
     #[serde(default)]
     pub approved: Option<bool>,
-    /// A review: what you found, one issue each.
+    /// Review: the issues.
     #[serde(default)]
     pub findings: Vec<String>,
-    /// A test: every check, `{name, status, tail, duration_ms}` with status
-    /// `running`, `passed`, `failed`, or `skipped`.
+    /// Test: every check so far.
     #[serde(default)]
     pub checks: Vec<VerificationCheckArg>,
-    /// A test: whether it ran in a fresh container.
+    /// Test: ran in a fresh container.
     #[serde(default)]
     pub container: bool,
-    /// A test: true on the last report, which ends the task.
+    /// Test: the last report.
     #[serde(default)]
     pub done: bool,
     /// Key of an earlier attempt, to retry it; omit it on a first try.
@@ -169,14 +168,14 @@ pub struct VerificationSubmitArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationCheckArg {
-    /// The check's name, such as `clippy`.
+    /// Its name.
     pub name: String,
     /// `running`, `passed`, `failed`, or `skipped`.
     pub status: String,
-    /// The end of its output.
+    /// Its last output lines.
     #[serde(default)]
     pub tail: String,
-    /// How long it ran, in milliseconds.
+    /// Milliseconds.
     #[serde(default)]
     pub duration_ms: u64,
 }
@@ -475,9 +474,7 @@ impl MagentosTools {
         )
     }
 
-    /// Reports a test or a review you hold the lease of: the checks of a test
-    /// (send `done: true` with the last one) or a review's verdict and
-    /// findings. A review, and a finished test, end the task.
+    /// Reports your test (`done: true` on the last) or review. Call this to finish it.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<VerificationSubmitArgs>()

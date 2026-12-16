@@ -114,7 +114,9 @@ impl IntoResponse for ApiError {
             Self::Unauthenticated(_) => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
             Self::Forbidden(_)
             | Self::Storage(
-                StorageError::RunnerHostOwnedElsewhere | StorageError::NotOnRunnerHost,
+                StorageError::RunnerHostOwnedElsewhere
+                | StorageError::NotOnRunnerHost
+                | StorageError::AccessForbidden(_),
             ) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::IdentityUnavailable => {
                 retry_after = Some(1);
@@ -149,6 +151,9 @@ impl IntoResponse for ApiError {
                 | StorageError::AgentTokenNotFound
                 | StorageError::DeliveryNotFound
                 | StorageError::DependencyNotFound
+                | StorageError::GrantNotFound
+                | StorageError::KitImageNotFound
+                | StorageError::AccessRequestNotFound
                 | StorageError::ProposalNotFound
                 | StorageError::RoleNotFound
                 | StorageError::RoleBindingNotFound,
@@ -184,6 +189,7 @@ impl IntoResponse for ApiError {
                 | StorageError::AgentDisabled
                 | StorageError::NotADiscussion
                 | StorageError::DiscussionTakesNoChange
+                | StorageError::AccessConflict(_)
                 | StorageError::ProposalNotPending
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists

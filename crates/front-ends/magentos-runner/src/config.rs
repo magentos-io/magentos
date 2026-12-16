@@ -48,6 +48,9 @@ pub struct Config {
     /// The prompt the model reads.
     #[serde(default)]
     pub prompt: PromptConfig,
+    /// What the repository says of its kit; only what narrows is kept.
+    #[serde(default)]
+    pub kit: magentos_contracts::RepoKitConfig,
 }
 
 fn config_version() -> u32 {
@@ -63,6 +66,7 @@ impl Default for Config {
             harness: BTreeMap::new(),
             checks: Vec::new(),
             prompt: PromptConfig::default(),
+            kit: magentos_contracts::RepoKitConfig::default(),
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct RepositoryConfig {
     pub checks: Vec<Check>,
     /// The prompt the model reads.
     pub prompt: PromptConfig,
+    /// What the repository says of its kit: a pack, commands, and limits.
+    pub kit: magentos_contracts::RepoKitConfig,
     /// The host's to decide: read, then ignored.
     runner: Option<toml::Value>,
     /// The host's to decide: read, then ignored.
@@ -124,6 +130,11 @@ pub struct RunnerConfig {
     pub remote: Option<String>,
     /// Ignored, like `remote`.
     pub git: Option<String>,
+    /// Where the repositories are cloned, as bare `<id>.git` directories.
+    /// `--cache-dir` wins; else the system's temporary directory with the
+    /// Docker executor (its clones are disposable), else
+    /// `~/.cache/magentos/runner`.
+    pub cache_dir: Option<PathBuf>,
     /// Directory of the worktrees, relative to the repository's cache.
     pub worktree_dir: PathBuf,
     /// Wait before asking again when no task is eligible.
@@ -165,8 +176,19 @@ pub struct RunnerConfig {
 pub struct ExecutorConfig {
     /// On the host, or in one container per task.
     pub kind: ExecutorKind,
-    /// The image of the task containers; required with `kind = "docker"`.
+    /// The image of the task containers. Optional: a kit image the server
+    /// verified, or `images` for the detected pack, is used first. With
+    /// neither, a task refuses to start.
     pub image: Option<String>,
+    /// The image of a task by the pack detected for its repository, such as
+    /// `"io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1"`. Each holds the
+    /// harness, Git, and that language's toolchain. A kit image the server
+    /// verified comes first, and `image` is the default.
+    pub images: BTreeMap<String, String>,
+    /// Host environment variables copied into the task containers when they
+    /// are set, such as `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`: the
+    /// harness runs in the container, where the host's login is not.
+    pub pass_env: Vec<String>,
     /// The Docker network of the task containers; Docker's default when
     /// absent. `"none"` cuts them off.
     pub network: Option<String>,
@@ -182,6 +204,8 @@ impl Default for ExecutorConfig {
         Self {
             kind: ExecutorKind::Host,
             image: None,
+            images: BTreeMap::new(),
+            pass_env: Vec::new(),
             network: None,
             mounts: Vec::new(),
             stop_timeout: Span::seconds(10),
@@ -207,6 +231,7 @@ impl Default for RunnerConfig {
             agents: None,
             remote: None,
             git: None,
+            cache_dir: None,
             worktree_dir: PathBuf::from(".magentos/worktrees"),
             poll_interval: Span::seconds(30),
             max_parallel_checks: 1,
@@ -379,6 +404,10 @@ pub struct Check {
     /// Variables added to the check's environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Which sidecar container runs it: the extra packs of a repository in
+    /// several languages each have one. Set by the kit, never by a file.
+    #[serde(skip)]
+    pub sidecar: Option<usize>,
 }
 
 fn check_timeout() -> Span {
@@ -393,6 +422,10 @@ pub enum CommandLine {
     Shell(String),
     /// Run directly.
     Argv(Vec<String>),
+    /// Not run: the kit's policy refused it, with this reason. Never read
+    /// from a file.
+    #[serde(skip_deserializing)]
+    Refused(String),
 }
 
 impl fmt::Display for CommandLine {
@@ -400,6 +433,7 @@ impl fmt::Display for CommandLine {
         match self {
             Self::Shell(line) => formatter.write_str(line),
             Self::Argv(argv) => formatter.write_str(&argv.join(" ")),
+            Self::Refused(reason) => write!(formatter, "refused: {reason}"),
         }
     }
 }
@@ -498,6 +532,18 @@ impl Config {
         }
     }
 
+    /// Reads a file the caller named: unlike [`Config::load`], a missing file
+    /// is an error, never the defaults.
+    pub fn load_named(path: &Path) -> Result<Self, ConfigError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(source) => Err(ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
     /// Parses and checks the text of a `.magentos.toml`.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config: Self =
@@ -545,6 +591,7 @@ impl Config {
             let empty = match &check.run {
                 CommandLine::Shell(line) => line.trim().is_empty(),
                 CommandLine::Argv(argv) => argv.is_empty(),
+                CommandLine::Refused(_) => false,
             };
             if empty {
                 return Err(ConfigError::Invalid(format!(
@@ -554,13 +601,21 @@ impl Config {
             }
         }
         let executor = &self.runner.executor;
-        if executor.kind == ExecutorKind::Docker
-            && executor
-                .image
-                .as_deref()
-                .is_none_or(|image| image.trim().is_empty())
+        if executor
+            .image
+            .as_deref()
+            .is_some_and(|image| image.trim().is_empty())
         {
-            return invalid("runner.executor.image must name an image with kind = \"docker\"");
+            return invalid("runner.executor.image is empty: name an image or leave it out");
+        }
+        if let Some((pack, _)) = executor
+            .images
+            .iter()
+            .find(|(pack, image)| pack.trim().is_empty() || image.trim().is_empty())
+        {
+            return invalid(&format!(
+                "runner.executor.images maps a pack identifier to an image, and {pack:?} has none"
+            ));
         }
         if executor.mounts.iter().any(|mount| !mount.contains(':')) {
             return invalid("each runner.executor.mounts entry is /host/path:/container/path");
@@ -598,6 +653,7 @@ impl Config {
         let mut config = self.clone();
         config.checks = repository.checks;
         config.prompt = repository.prompt;
+        config.kit = repository.kit;
         if let Some(mut lease) = repository.lease {
             lease.max_duration = lease.max_duration.min(self.lease.max_duration);
             lease.idle_timeout = lease.idle_timeout.min(lease.max_duration);
@@ -798,5 +854,25 @@ mod tests {
         let old = "[runner]\ngit = \"proxy\"\n\n[[checks]]\nname = \"a\"\nrun = \"true\"\n";
         assert!(Config::parse(old).is_ok());
         assert_eq!(Config::ignored_in_host_file(old).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod image_map_tests {
+    use super::*;
+
+    #[test]
+    fn each_pack_can_have_its_own_image_and_an_empty_one_is_refused() {
+        let text = "[runner.executor]\nkind = \"docker\"\nimage = \"dev:1\"\n[runner.executor.images]\n\"io.magentos.lang.rust\" = \"dev-rust:1\"\n\"io.magentos.lang.go\" = \"dev-go:1\"\n";
+
+        let config = Config::parse(text).unwrap();
+
+        assert_eq!(config.runner.executor.images.len(), 2);
+        assert_eq!(
+            config.runner.executor.images["io.magentos.lang.go"],
+            "dev-go:1"
+        );
+        let blank = text.replace("dev-go:1", " ");
+        assert!(Config::parse(&blank).is_err());
     }
 }

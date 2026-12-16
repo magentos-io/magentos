@@ -132,6 +132,33 @@ _Avoid_: KPI, stat, indicator
 A distribution predicting a quantity, such as an attempt's duration, with its sample count and scope.
 _Avoid_: Prediction, forecast, guess
 
+**Capability**:
+One thing a caller may do, named in the `io.magentos` namespace. A module declares its own; one decision function answers for every caller.
+_Avoid_: Permission, scope (a scope is where a capability applies)
+
+**Capability grant**:
+A capability given to one user or agent at a scope, with limits and an expiry, never beyond what its granter holds.
+_Avoid_: Role (a role is a named set of permissions)
+
+**Ceiling**:
+What a scope above allows and no scope below can lift: the capabilities no agent may hold, a kit switched off, the widest command mode.
+_Avoid_: Limit (a limit is one number a grant or a kit carries)
+
+**Request**:
+An agent's ask for a capability it lacks, which a person answers. An approval is a grant that ends.
+_Avoid_: Delegation (the setting that lets agents ask)
+
+**Pack**:
+A language as data: how to detect it, its commands, tools, image, and package hosts.
+_Avoid_: Plugin, template
+
+**Kit**:
+A pack as a scope enables and limits it, with the images built for it.
+_Avoid_: Toolchain, profile (a profile is what a kit resolves to for one run)
+
+**Run profile**:
+What one run may be and do, resolved from every scope, the task, and the repository's own file; each level only narrows the one above.
+
 ## Access
 
 **Permission**:

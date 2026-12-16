@@ -1,8 +1,14 @@
 //! `GET /v1/me` handler.
 
 use axum::{Json, extract::State, response::IntoResponse};
-use magentos_contracts::{AGENT_PERMISSIONS, MeResponse, Principal, USER_PERMISSIONS, capability};
-use magentos_domain::authorization::Grants;
+use magentos_contracts::{
+    AGENT_PERMISSIONS, MODULE_SECRETS, MODULE_SHELL, MeResponse, Principal, USER_PERMISSIONS,
+    capability,
+};
+use magentos_domain::{
+    access::{Access, Registry},
+    authorization::Grants,
+};
 
 use crate::{
     auth::{Caller, CallerGrants},
@@ -58,11 +64,22 @@ fn capabilities(
             })
             .collect(),
     };
-    permissions
+    // What the capability registry adds: requests, command execution, kits.
+    let registry = Registry::built_in()
+        .with_module(MODULE_SHELL, shell_enabled)
+        .with_module(MODULE_SECRETS, secrets_enabled);
+    let from_registry = Access::defaults_only(&registry).capabilities_of(principal);
+    let mut all: Vec<String> = permissions
         .into_iter()
         .filter(|permission| offered(permission))
         .map(ToOwned::to_owned)
-        .collect()
+        .collect();
+    for name in from_registry {
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all
 }
 
 #[cfg(test)]

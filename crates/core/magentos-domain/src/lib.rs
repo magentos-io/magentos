@@ -6,17 +6,21 @@ use magentos_contracts::{ConnectionAuthMethod, ConnectionProvider};
 use serde_json::Value;
 use thiserror::Error;
 
+pub mod access;
 pub mod authorization;
 mod base_url;
+pub mod catalog;
 mod change_delta;
 mod change_status;
 mod eligibility;
 pub mod guardrails;
+pub mod image;
 pub mod matching;
 pub mod placement;
 pub mod planner;
 mod push;
 mod retry;
+pub mod run_profile;
 pub mod skills;
 pub mod verification;
 

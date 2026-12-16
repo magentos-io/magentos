@@ -1,5 +1,6 @@
 //! Version 1 of the public HTTP API.
 
+mod access;
 mod agents;
 mod attempts;
 mod catalog;
@@ -9,6 +10,7 @@ mod delete;
 mod events;
 mod groups;
 mod guardrails;
+mod kits;
 mod logs;
 mod me;
 mod operations;
@@ -105,6 +107,41 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
+        )
+        .route("/kits/catalog", get(kits::catalog))
+        .route("/kits/reload", post(kits::reload))
+        .route(
+            "/kits/settings",
+            get(kits::get_settings).put(kits::set_settings),
+        )
+        .route("/kits/layers", get(kits::layers))
+        .route(
+            "/kits/images",
+            get(kits::list_images).post(kits::request_image),
+        )
+        .route("/kits/images/claim", post(kits::claim_image))
+        .route("/kits/images/{image_id}", get(kits::get_image))
+        .route("/kits/images/{image_id}/report", post(kits::report_image))
+        .route("/kits/profile", post(kits::profile))
+        .route("/access/capabilities", get(access::capabilities))
+        .route("/access/can", post(access::can))
+        .route(
+            "/access/grants",
+            get(access::list_grants).post(access::grant),
+        )
+        .route(
+            "/access/grants/{grant_id}",
+            axum::routing::delete(access::revoke),
+        )
+        .route(
+            "/access/requests",
+            get(access::list_requests).post(access::request),
+        )
+        .route("/access/requests/{request_id}", get(access::get_request))
+        .route("/access/requests/{request_id}/answer", post(access::answer))
+        .route(
+            "/access/delegation",
+            get(access::get_delegation).put(access::set_delegation),
         )
         .route(
             "/guardrails/{scope}/{id}",

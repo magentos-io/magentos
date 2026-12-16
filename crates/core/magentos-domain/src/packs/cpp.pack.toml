@@ -1,0 +1,24 @@
+[pack]
+id = "io.magentos.lang.cpp"
+version = "1.0.0"
+name = "C and C++ (CMake)"
+
+[detect]
+files = ["CMakeLists.txt"]
+extensions = [".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"]
+priority = 100
+
+[commands]
+setup = [{ argv = ["cmake", "-S", ".", "-B", "build"] }]
+build = [["cmake", "--build", "build"]]
+test = [["ctest", "--test-dir", "build", "--output-on-failure"]]
+
+[requires]
+cmake = ">=3.20"
+
+[image]
+base = "docker.io/library/gcc:14-bookworm"
+apt = ["cmake", "ninja-build"]
+
+[results]
+format = "plain"

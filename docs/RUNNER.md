@@ -131,6 +131,11 @@ magentos run --repository <id>    # one of them only
 magentos run --agents-dir ~/agents/acme-app --agents 3
 ```
 
+`--config <file>` (or `MAGENTOS_RUNNER_CONFIG`) names the host file exactly: a
+missing file is an error, while the default `.magentos/runner.toml` may be
+absent. `magentos run` needs no checkout; `--check` prints the cache directory
+it resolved.
+
 The agents' credentials files come from `--agents-dir`, `.magentos/agents` of
 `--dir` by default; `magentos agents enroll` writes them.
 
@@ -220,6 +225,7 @@ worktree_dir = ".magentos/worktrees" # in each repository's cache
 poll_interval = "30s"
 max_parallel_checks = 1             # sessions running their checks at once
 keep_worktree = "on-failure"        # never | on-failure | always
+# cache_dir = "/var/cache/magentos"  # --cache-dir wins; $TMPDIR/magentos/runner with docker
 cache_retention = "30d"             # delete clones unused this long, or "never"
 commit_leftovers = true             # commit what the model left before pushing
 commit_hooks = false                # run the repository's commit hooks on those commits
@@ -228,7 +234,9 @@ live_output = true                  # send redacted output so people can watch
 
 [runner.executor]
 kind = "host"                       # host | docker
-# image = "ghcr.io/acme/dev:1"      # required with kind = "docker"
+# image = "ghcr.io/acme/dev:1"      # the default image; optional when kits or `images` give one
+# images = { "io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1" }  # by detected pack
+# pass_env = ["CLAUDE_CODE_OAUTH_TOKEN"]  # host variables copied into the container
 # network = "none"                  # Docker's default network when absent
 # mounts = ["/opt/cache:/opt/cache:ro"]
 stop_timeout = "10s"
@@ -339,15 +347,42 @@ configuration is read. The built-in template is
 
 A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
+## No checkout needed
+
+`magentos run` works from any directory. A task's repository is fetched on
+demand, through the Git proxy, into the cache directory (the system's
+temporary directory with the Docker executor). With the host executor the task
+gets a worktree there. With the Docker executor nothing of the repository is
+checked out on the host: the container clones it, with its objects shared, from
+the cache mounted read-only, into a Docker volume (`magentos-ws-<task>`) that is
+removed with the container unless `keep_worktree` keeps it. The container has
+no credential: its commits leave as a bundle that the host fetches into the
+cache and pushes. The kit's language detection and the choice of checks read
+the commit in the cache.
+
+A repository with no `[[checks]]` and no kit gets the checks its files suggest
+(`mvn -B -ntp verify` for a `pom.xml`, `cargo test` for a `Cargo.toml`, and so
+on), and the runner says so. The harness may run only the checks it is given
+and Git, so without any it cannot build or test.
+
+## Sharing work between sessions
+
+Sessions of one runner share a courier: the kit profile of a repository is
+reused for a minute and fetched once when several tasks ask at the same time,
+and a Docker image is pulled once and only when the host lacks it. A profile is
+policy, so it is never served when it is stale. Tools keep their own
+checksum-keyed cache; skills are leased to a task and are fetched each time.
+
 ## Docker executor
 
 With `[runner.executor] kind = "docker"`, each task runs in a container of
-`image`, started when its worktree and secrets are ready and removed before
-the runner publishes:
+`image`, started when its secrets are ready and removed once the runner has
+published (a host worktree is mounted from the host; see
+[No checkout needed](#no-checkout-needed) for the Docker clone):
 
-- The container mounts the worktree, the repository's Git directory (commits
-  go there), and the task's run directory (its prompt, read-only), each at its
-  own path, plus `mounts`. It runs as the runner's user, on `network` when set.
+- The container mounts its workspace volume at `/magentos/work`, the cache
+  (read-only), and the task's run directory (its prompt, read-only), each at
+  its own path, plus `mounts`. It runs as the runner's user, on `network` when set.
   The image's entrypoint is replaced by `sleep`: the image needs `sleep`, `sh`
   for shell checks, and what the harness and the checks run, Git included.
 - **The capacity the task reserves becomes the container's limits**:
@@ -355,6 +390,19 @@ the runner publishes:
   becomes `--cpus`, and `gpu` becomes `--gpus` (rounded up). The reservation
   the server counted on the [runner host](#runner-host) is what the kernel
   enforces.
+- **The image** is the kit's verified image when the server gave one, else the
+  `images` entry of the detected pack, else `image`. `--check` verifies each.
+- **A repository in several languages** matches several [packs](PACKS.md): the
+  main pack's container runs the harness and its checks, and each other pack
+  gets a sidecar container of its own image over the same worktree, where that
+  pack's checks run (named `magentos-<task>-p1`, and so on). Each pack starts
+  from its own language image, so no single image holds all toolchains. On the
+  host executor every check runs on the host.
+- **The harness logs in inside the container**, where the host's login is not:
+  name the host variables to copy in `pass_env`, such as
+  `["CLAUDE_CODE_OAUTH_TOKEN"]` (from `claude setup-token`) or
+  `["ANTHROPIC_API_KEY"]`, and export them before `magentos run`. The home
+  directory is `/tmp/home`.
 - The harness and the checks run through `docker exec`. Their variables, the
   task's secrets among them, reach the `docker` command's environment and are
   passed by name: no value is written to a command line or a file.
@@ -371,6 +419,23 @@ from the repository: it can write the shared Git directory, as a harness on the
 host can. `MAGENTOS_TEST_DOCKER_IMAGE=magentos-shell:latest cargo test -p
 magentos-runner` also runs a task in a container. The executor is the host's
 choice, in `.magentos/runner.toml`.
+
+## Kits
+
+When a scope turns [kits](KITS.md) on for a repository, the runner asks the
+server for the run profile (`POST /v1/kits/profile`) after the checkout and
+works under it: the kit's commands replace the repository's `[[checks]]`
+(its own argv checks that the kit allows are kept; shell lines run only in
+`any` mode), each command is checked against the profile before it starts, the
+container is closed (no capabilities, read-only root, the profile's limits, no
+network unless the agent holds `io.magentos.exec.network`), and the tools the
+image lacks are installed into `<state_dir>/tools`. A repository may add a
+`[kit]` table to its `.magentos.toml` (`pack`, `commands`, `exec_mode`,
+`network_hosts`, `limits`); only what narrows is kept, and the rest is
+reported as ignored.
+
+`magentos kits image build` runs `docker build` for a build the server
+rendered, with no Magentos credential in its environment.
 
 ## Files
 

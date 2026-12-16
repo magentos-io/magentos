@@ -345,6 +345,12 @@ const verificationRoute = createRoute({
   ),
 });
 
+const kitsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/kits",
+  component: lazyRouteComponent(() => import("@/features/kits/KitsPage"), "KitsPage"),
+});
+
 // The Settings hub gave way to the sidebar's sections; its address leads home.
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -394,6 +400,7 @@ const routeTree = rootRoute.addChildren([
   deadLettersRoute,
   setupRoute,
   verificationRoute,
+  kitsRoute,
   settingsRoute,
   accountRoute,
   shellRoute,

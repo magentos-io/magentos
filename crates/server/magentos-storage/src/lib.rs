@@ -5,6 +5,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, OsRng, rand_core::RngCore},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod access;
 mod agents;
 mod attempts;
 mod authorization;
@@ -19,6 +20,8 @@ mod guardrails;
 mod history;
 mod integration;
 mod interventions;
+mod kit_images;
+mod kits;
 mod leases;
 mod messages;
 mod next;
@@ -33,6 +36,7 @@ mod tags;
 mod tasks;
 mod tracker_issues;
 mod verification;
+pub use access::AccessSnapshot;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
@@ -2997,6 +3001,24 @@ pub enum StorageError {
     /// The ticket proposal was already accepted, superseded, or dismissed.
     #[error("the ticket proposal is no longer pending")]
     ProposalNotPending,
+    /// The caller lacks the capability, or would give more than they hold.
+    #[error("{0}")]
+    AccessForbidden(String),
+    /// The grant or request is already settled, or a limit is reached.
+    #[error("{0}")]
+    AccessConflict(String),
+    /// The grant does not exist or was revoked.
+    #[error("grant does not exist")]
+    GrantNotFound,
+    /// The access request does not exist.
+    #[error("access request does not exist")]
+    AccessRequestNotFound,
+    /// The kit image build does not exist.
+    #[error("kit image does not exist")]
+    KitImageNotFound,
+    /// A stored grant or request is not valid.
+    #[error("stored access record is invalid")]
+    InvalidStoredAccess,
     /// The task is not in a state that accepts a proposed change.
     #[error("task cannot receive a change in its current state")]
     TaskNotProposable,

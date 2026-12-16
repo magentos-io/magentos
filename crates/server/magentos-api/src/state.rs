@@ -43,6 +43,13 @@ pub(crate) struct AppState {
     pub(crate) secrets: Option<Arc<dyn SecretStore>>,
     /// Where the `MAGENTOS_OAUTH_*` fallback settings are read.
     pub(crate) oauth_environment: OAuthEnvironment,
+    /// The language packs, presets, and tools: the built-in ones and those an
+    /// operator placed in `kits_dir`. Replaced whole on reload.
+    pub(crate) catalog:
+        std::sync::Arc<std::sync::RwLock<std::sync::Arc<magentos_domain::catalog::Catalog>>>,
+    /// The directory of the operator's catalog documents, if the deployment
+    /// has one (`MAGENTOS_KITS_DIR`).
+    pub(crate) kits_dir: Option<std::path::PathBuf>,
 }
 
 /// Reads one `MAGENTOS_OAUTH_*` variable: the process environment in a
@@ -128,7 +135,70 @@ impl AppState {
             shell_enabled: false,
             secrets: None,
             oauth_environment: OAuthEnvironment::process(),
+            catalog: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+                magentos_domain::catalog::Catalog::built_in(),
+            ))),
+            kits_dir: None,
         }
+    }
+
+    /// Loads the operator's catalog documents from `dir` on top of the
+    /// built-in ones, and again on each reload.
+    pub(crate) fn with_kits_dir(mut self, dir: std::path::PathBuf) -> Result<Self, String> {
+        self.kits_dir = Some(dir);
+        self.reload_catalog()?;
+        Ok(self)
+    }
+
+    /// The catalog in force.
+    pub(crate) fn catalog(&self) -> std::sync::Arc<magentos_domain::catalog::Catalog> {
+        self.catalog
+            .read()
+            .expect("the catalog lock is never held across a panic")
+            .clone()
+    }
+
+    /// Reads the operator's documents again. The catalog changes only if all
+    /// of them load; otherwise the error says why and nothing changes.
+    pub(crate) fn reload_catalog(
+        &self,
+    ) -> Result<std::sync::Arc<magentos_domain::catalog::Catalog>, String> {
+        let mut documents = Vec::new();
+        if let Some(dir) = &self.kits_dir {
+            let mut paths: Vec<_> = std::fs::read_dir(dir)
+                .map_err(|error| format!("cannot read {}: {error}", dir.display()))?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "toml")
+                })
+                .collect();
+            paths.sort();
+            for path in paths {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+                documents.push((path.display().to_string(), text));
+            }
+        }
+        let sources: Vec<magentos_domain::catalog::Source<'_>> = documents
+            .iter()
+            .map(|(name, text)| magentos_domain::catalog::Source {
+                name,
+                text,
+                origin: magentos_domain::catalog::Origin::Operator,
+            })
+            .collect();
+        let next = std::sync::Arc::new(
+            magentos_domain::catalog::Catalog::built_in()
+                .extend(&sources)
+                .map_err(|errors| errors.to_string())?,
+        );
+        *self
+            .catalog
+            .write()
+            .expect("the catalog lock is never held across a panic") = next.clone();
+        Ok(next)
     }
 
     /// Ignores the `MAGENTOS_OAUTH_*` variables: OAuth apps come from the

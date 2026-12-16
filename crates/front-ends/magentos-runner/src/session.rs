@@ -100,6 +100,8 @@ const MIN_CREDENTIAL_LENGTH: usize = 12;
 
 /// What every session shares.
 pub struct Shared {
+    /// What sessions fetch or prepare once for all: profiles, images.
+    pub courier: crate::courier::Courier,
     /// The clones of the repositories worked on.
     pub repositories: Repositories,
     /// The host's configuration.
@@ -547,6 +549,7 @@ impl Session {
             preparing,
             matches!(prepared, Ok(Ok(_))),
         );
+        let mut ended: Option<Container> = None;
         let (checkout, finish) = match prepared {
             Err(interrupt) => (None, Finish::from(interrupt)),
             Ok(Err(message)) => {
@@ -602,7 +605,11 @@ impl Session {
                                     )
                                     .await
                                 };
-                                if let Some(container) = &container {
+                                // A clone made in the container is published
+                                // from it: it stops once the task is over.
+                                if checkout.worktree.is_remote() {
+                                    ended = container.clone();
+                                } else if let Some(container) = &container {
                                     let timeout = self.shared.config.runner.executor.stop_timeout.0;
                                     container.stop(timeout.as_secs()).await;
                                 }
@@ -623,6 +630,10 @@ impl Session {
         );
         self.finish(&mut keeper, &task, checkout.as_ref(), finish)
             .await;
+        if let Some(container) = ended {
+            let timeout = self.shared.config.runner.executor.stop_timeout.0;
+            container.stop(timeout.as_secs()).await;
+        }
         self.shared.occupy(self.credentials.agent_id, None);
         self.shared.watch_attempt(&self.credentials.name, None);
         feed.finish().await;
@@ -699,22 +710,89 @@ impl Session {
                 ),
             });
         }
-        let worktree = repo
-            .add_worktree(
-                &path,
-                &task.branch,
-                // A test and a review look at the change's own commit.
-                task.verifies()
-                    .map_or(task.base_sha.as_str(), |change| change.commit_sha.as_str()),
+        // A test and a review look at the change's own commit.
+        let start = task
+            .verifies()
+            .map_or(task.base_sha.as_str(), |change| change.commit_sha.as_str());
+        let mut config = project.config;
+        let in_container = self.shared.config.runner.executor.kind != ExecutorKind::Host;
+        // With a container, the clone is made in it, later: what the kit and
+        // the checks read comes from the commit in the cache.
+        let (worktree, files_dir, facts) = if in_container {
+            let files_dir = task.run_dir.join("tree");
+            repo.snapshot_top(start, &files_dir)
+                .await
+                .map_err(|error| failed("cannot read the repository's files", &error))?;
+            let paths = repo
+                .tree_paths(start)
+                .await
+                .map_err(|error| failed("cannot read the repository's files", &error))?;
+            (
+                crate::git::Worktree::in_container(task.branch.clone()),
+                files_dir,
+                crate::kit::facts_from_paths(&paths),
             )
-            .await
-            .map_err(|error| failed("cannot create the worktree", &error))?;
+        } else {
+            let worktree = repo
+                .add_worktree(&path, &task.branch, start)
+                .await
+                .map_err(|error| failed("cannot create the worktree", &error))?;
+            let facts = crate::kit::facts_of(&worktree.path).await;
+            (worktree.clone(), worktree.path, facts)
+        };
+        let tools_root = self.shared.state_dir.join("tools");
+        let mut kit = crate::kit::KitRun::resolve(
+            &self.api,
+            &self.shared.courier,
+            repository_id,
+            facts,
+            &config.kit,
+            in_container,
+        )
+        .await?;
+        if let Some(kit) = kit.as_mut() {
+            kit.prepare_all(&tools_root).await?;
+            config.checks = kit.all_checks(&files_dir, &config.checks, &tools_root);
+            self.emit(SessionEvent::Warning {
+                message: format!(
+                    "the kit {} runs this task in {} mode{}",
+                    kit.pack(),
+                    kit.mode().as_str(),
+                    if kit.ignored().is_empty() {
+                        String::new()
+                    } else {
+                        format!("; ignored: {}", kit.ignored().join("; "))
+                    }
+                ),
+            });
+        }
+        if config.checks.is_empty() {
+            // Nothing says how to build and test, and the harness may only run
+            // the checks it is given: use what the repository's files suggest
+            // (`mvn verify` for a `pom.xml`), so the work is built and tested.
+            config.checks = verification::preset_checks(&files_dir);
+            if !config.checks.is_empty() {
+                self.emit(SessionEvent::Warning {
+                    message: format!(
+                        "no [[checks]] in {CONFIG_FILE} and no kit: running {} from the repository's files",
+                        config.checks
+                            .iter()
+                            .map(|check| check.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                });
+            }
+        }
         Ok(Checkout {
             identity: identity(repo.root(), &self.credentials).await,
             repo,
             worktree,
-            config: project.config,
+            config,
             template: project.template,
+            kit,
+            tools_root,
+            files_dir,
         })
     }
 
@@ -736,7 +814,7 @@ impl Session {
     /// profile of the harness names where it looks for them. Skills help and
     /// are not required: an API that has none, or a failure, leaves the task
     /// to go on without them, and says so.
-    async fn deliver_skills(&self, task: &Task, worktree: &std::path::Path) {
+    async fn deliver_skills(&self, task: &Task, worktree: &crate::git::Worktree) {
         let Some(dir) = self.harness.skills_dir.as_deref() else {
             return;
         };
@@ -757,7 +835,46 @@ impl Session {
         if received.skills.is_empty() {
             return;
         }
-        if let Err(error) = crate::skills::install(worktree, dir, &received.skills).await {
+        let installed = match worktree.container().filter(|_| worktree.is_remote()) {
+            // Written beside the task, in a repository of their own so that
+            // Git can ignore them, then copied into the container's clone.
+            Some(container) => {
+                let stage = task.run_dir.join("skills-stage");
+                let _ = tokio::fs::remove_dir_all(&stage).await;
+                let staged = async {
+                    tokio::fs::create_dir_all(&stage)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    crate::git::git(&stage, &["init", "--quiet"])
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    crate::skills::install(&stage, dir, &received.skills)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    let top = dir.trim_matches('/').split('/').next().unwrap_or(dir);
+                    container
+                        .copy_in(
+                            &stage.join(top),
+                            &format!("{}/", crate::executor::WORKSPACE),
+                        )
+                        .await?;
+                    let exclude =
+                        format!("echo '/{}/' >> .git/info/exclude", dir.trim_matches('/'));
+                    container
+                        .run(crate::executor::WORKSPACE, &[], "sh", &["-c", &exclude])
+                        .await
+                        .map(|_| ())
+                }
+                .await;
+                let _ = tokio::fs::remove_dir_all(&stage).await;
+                staged
+            }
+            None => crate::skills::install(&worktree.path, dir, &received.skills)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+        };
+        if let Err(error) = installed {
             self.emit(SessionEvent::Warning {
                 message: format!("cannot write the task's skills, going on without them: {error}"),
             });
@@ -816,22 +933,95 @@ impl Session {
         if config.kind == ExecutorKind::Host {
             return Ok(None);
         }
-        let git_dir = git(
-            &worktree.path,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        let mounts = Mounts {
-            worktree: worktree.path.clone(),
-            git_dir: PathBuf::from(git_dir.trim()),
-            run_dir: task.run_dir.clone(),
+        let mounts = if worktree.is_remote() {
+            Mounts {
+                volume: Some(crate::executor::Volume {
+                    name: format!("magentos-ws-{}", task.slug),
+                    cache: checkout.repo.root().to_owned(),
+                }),
+                worktree: worktree.path.clone(),
+                git_dir: PathBuf::new(),
+                run_dir: task.run_dir.clone(),
+            }
+        } else {
+            let git_dir = git(
+                &worktree.path,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            Mounts {
+                volume: None,
+                worktree: worktree.path.clone(),
+                git_dir: PathBuf::from(git_dir.trim()),
+                run_dir: task.run_dir.clone(),
+            }
         };
         let reserved = reservation(&task.detail.requirements);
-        let container = Container::start(config, &task.slug, &mounts, &reserved).await?;
+        let hardening = checkout
+            .kit
+            .as_ref()
+            .map(|kit| kit.hardening(Some(&checkout.tools_root), &config.images));
+        if let Some(image) = hardening
+            .as_ref()
+            .and_then(|hardening| hardening.image.as_deref())
+            .or(config.image.as_deref())
+        {
+            self.shared.courier.ensure_image(image).await?;
+        }
+        if let Some(volume) = &mounts.volume {
+            Container::reset_volume(&volume.name).await;
+        }
+        let mut container =
+            Container::start(config, &task.slug, &mounts, &reserved, hardening.as_ref()).await?;
+        if let Some(kit) = &checkout.kit {
+            container.add_tools(&kit.tool_dirs()).await;
+            // Each other pack of a repository in several languages runs in
+            // a container of its own image, over the same worktree.
+            for (index, other) in kit.also().iter().enumerate() {
+                let slug = format!("{}-p{}", task.slug, index + 1);
+                let hardening = other.hardening(Some(&checkout.tools_root), &config.images);
+                if let Some(image) = hardening.image.as_deref()
+                    && let Err(error) = self.shared.courier.ensure_image(image).await
+                {
+                    container.stop(config.stop_timeout.0.as_secs()).await;
+                    return Err(error);
+                }
+                let mut sidecar =
+                    match Container::start(config, &slug, &mounts, &reserved, Some(&hardening))
+                        .await
+                    {
+                        Ok(sidecar) => sidecar,
+                        Err(error) => {
+                            container.stop(config.stop_timeout.0.as_secs()).await;
+                            return Err(error);
+                        }
+                    };
+                sidecar.add_tools(&other.tool_dirs()).await;
+                container.add_sidecar(sidecar);
+            }
+        }
+        if worktree.is_remote() {
+            let start = task
+                .verifies()
+                .map_or(task.base_sha.as_str(), |change| change.commit_sha.as_str());
+            if let Err(error) = container
+                .clone_workspace(checkout.repo.root(), &task.branch, start)
+                .await
+            {
+                container.stop(config.stop_timeout.0.as_secs()).await;
+                return Err(error);
+            }
+            worktree.attach(container.clone());
+        }
         self.emit(SessionEvent::ContainerStarted {
             name: container.name().to_owned(),
         });
+        for name in container.sidecar_names() {
+            self.emit(SessionEvent::ContainerStarted {
+                name: name.to_owned(),
+            });
+        }
         Ok(Some(container))
     }
 
@@ -849,7 +1039,7 @@ impl Session {
         let config = &checkout.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
-        self.deliver_skills(task, &worktree.path).await;
+        self.deliver_skills(task, worktree).await;
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
         let mut mailbox = Mailbox::new(
@@ -898,6 +1088,7 @@ impl Session {
                     branch: &task.branch,
                     checks,
                     read_only: false,
+                    sandboxed: container.is_some(),
                     secrets,
                     log: task.run_dir.join("harness.log"),
                 },
@@ -1090,7 +1281,10 @@ impl Session {
                 self.test_change(keeper, task, checkout, secrets, container, change)
                     .await
             }
-            _ => self.review_change(keeper, task, checkout, change).await,
+            _ => {
+                self.review_change(keeper, task, checkout, container, change)
+                    .await
+            }
         }
     }
 
@@ -1108,7 +1302,7 @@ impl Session {
         let worktree = &checkout.worktree;
         let mut checks = checkout.config.checks.clone();
         if checks.is_empty() {
-            checks = verification::preset_checks(&worktree.path);
+            checks = verification::preset_checks(&checkout.files_dir);
         }
         let sequence = std::sync::atomic::AtomicU32::new(0);
         let isolated = container.is_some();
@@ -1212,6 +1406,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
+        container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
         // Fail closed, as a discussion does: a reviewer must not write.
@@ -1249,6 +1444,7 @@ impl Session {
                 branch: &task.branch,
                 checks: &[],
                 read_only: true,
+                sandboxed: container.is_some(),
                 secrets,
                 log: task.run_dir.join("harness.log"),
             },
@@ -1259,6 +1455,10 @@ impl Session {
             }
         }
         spec.live = live.map(|live| (live, OutputSource::Harness));
+        let spec = match container {
+            Some(container) => container.wrap(spec),
+            None => spec,
+        };
         let started = Instant::now();
         let started_at = task.started(AttemptPhase::Harness);
         let mut process = match Process::spawn(&spec).await {
@@ -1270,7 +1470,34 @@ impl Session {
                 };
             }
         };
-        let waited = keeper.guard(process.wait(), Watch::busy()).await;
+        // A `stream-json` harness waits for more input after its answer: one
+        // review is one turn, so the input closes when the turn ends.
+        let conversation = process.take_input();
+        let waiting = async {
+            match conversation {
+                Some((input, mut turns)) => {
+                    let ended = async {
+                        loop {
+                            if turns.borrow().ended >= 1 {
+                                break;
+                            }
+                            if turns.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        status = process.wait() => status,
+                        () = ended => {
+                            drop(input);
+                            process.wait().await
+                        }
+                    }
+                }
+                None => process.wait().await,
+            }
+        };
+        let waited = keeper.guard(waiting, Watch::busy()).await;
         if waited.is_err() {
             process.terminate(GRACE).await;
         }
@@ -1428,6 +1655,7 @@ impl Session {
                     branch: &task.branch,
                     checks: &[],
                     read_only: true,
+                    sandboxed: container.is_some(),
                     secrets,
                     log: task.run_dir.join("harness.log"),
                 },
@@ -1667,7 +1895,11 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
-                    checkout.repo.push(worktree, &credential).await.map(Some)
+                    checkout
+                        .repo
+                        .push(worktree, &task.base_sha, &credential)
+                        .await
+                        .map(Some)
                 },
                 Watch::busy(),
             )
@@ -1824,7 +2056,11 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
-            checkout.repo.push(worktree, &credential).await.map(Some)
+            checkout
+                .repo
+                .push(worktree, &task.base_sha, &credential)
+                .await
+                .map(Some)
         }
         .await;
         match &result {
@@ -1873,6 +2109,9 @@ impl Session {
             KeepWorktree::OnFailure => ending != Ending::Proposed,
         };
         if keep {
+            if let Some(container) = worktree.container().filter(|_| worktree.is_remote()) {
+                container.keep_workspace();
+            }
             self.emit(SessionEvent::Kept {
                 worktree: worktree.path.clone(),
             });
@@ -1950,6 +2189,13 @@ struct Checkout {
     template: String,
     /// Who the task's commits are by.
     identity: Identity,
+    /// The task's kit, when the repository has kits on.
+    kit: Option<crate::kit::KitRun>,
+    /// Where the repository's top-level files can be read on the host: the
+    /// worktree, or a copy of them when the clone is in the container.
+    files_dir: PathBuf,
+    /// Where installed tools are kept.
+    tools_root: PathBuf,
 }
 
 /// What to do once the work stopped.

@@ -127,6 +127,7 @@ pub async fn run(
 ) -> Result<Vec<(String, Retired)>, ConfigError> {
     let permits = usize::try_from(settings.config.runner.max_parallel_checks).unwrap_or(1);
     let shared = Arc::new(Shared {
+        courier: Default::default(),
         repositories: Repositories::new(settings.cache_dir),
         state_dir: settings.state_dir,
         repository_id: settings.repository_id,
@@ -414,10 +415,7 @@ pub async fn recover(shared: &Shared, agent: &AgentCredentials) {
     let api = client_for(agent, &shared.user_agent).ok();
     if let Some(record) = &record {
         let repo = shared.repositories.get(record.repository_id);
-        let worktree = Worktree {
-            path: record.worktree.clone(),
-            branch: record.branch.clone(),
-        };
+        let worktree = Worktree::at(record.worktree.clone(), record.branch.clone());
         if worktree.path.exists() {
             let credential = api
                 .as_ref()
@@ -515,7 +513,7 @@ async fn save(
     if worktree.commits_since(base_sha).await.ok()? == 0 {
         return None;
     }
-    repo.push(worktree, credential).await.ok()
+    repo.push(worktree, base_sha, credential).await.ok()
 }
 
 #[cfg(test)]
@@ -539,6 +537,7 @@ mod tests {
         std::fs::create_dir_all(cache.join(format!("{}.git", warm.0))).unwrap();
         std::fs::write(cache.join(format!("{}.git/HEAD", warm.0)), "ref").unwrap();
         let shared = Shared {
+            courier: Default::default(),
             repositories: Repositories::new(cache.clone()),
             config: Config::default(),
             state_dir: cache.clone(),

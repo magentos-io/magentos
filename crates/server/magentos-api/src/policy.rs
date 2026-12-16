@@ -272,6 +272,29 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         }
 
         // What only agents do: leases, reports, proposals, and their hosts.
+        // Kits and access: reading is the catalog's; changing who may do what,
+        // or what runs, stays with whoever manages the deployment's catalog.
+        (
+            "GET",
+            "/access/capabilities"
+            | "/access/requests"
+            | "/access/requests/{request_id}"
+            | "/access/delegation"
+            | "/kits/catalog"
+            | "/kits/layers"
+            | "/kits/images"
+            | "/kits/images/{image_id}",
+        ) => everywhere(CATALOG_READ),
+        (
+            "GET" | "POST" | "PUT" | "DELETE",
+            "/access/grants"
+            | "/access/grants/{grant_id}"
+            | "/access/requests/{request_id}/answer"
+            | "/access/delegation"
+            | "/kits/reload"
+            | "/kits/settings"
+            | "/kits/images",
+        ) => everywhere(CATALOG_MANAGE),
         _ => None,
     }
 }

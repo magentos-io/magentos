@@ -1,15 +1,18 @@
 //! What the command line understands, and how `tab` completes it.
 
 /// The palette's commands; each view is also a command, by its name.
-pub const COMMANDS: [&str; 28] = [
+pub const COMMANDS: [&str; 32] = [
     "all",
+    "answer",
     "approve",
     "connect",
     "connect-browser",
+    "delegation",
     "delete",
     "depend",
     "disable",
     "filter",
+    "grant",
     "help",
     "import",
     "new",
@@ -23,6 +26,7 @@ pub const COMMANDS: [&str; 28] = [
     "repo",
     "requeue",
     "retry",
+    "revoke",
     "tag",
     "task",
     "undepend",
@@ -33,13 +37,17 @@ pub const COMMANDS: [&str; 28] = [
 ];
 
 /// Commands that take an argument, so completing one adds a space.
-const TAKE_ARGUMENT: [&str; 10] = [
+const TAKE_ARGUMENT: [&str; 14] = [
+    "answer",
+    "delegation",
     "depend",
     "filter",
+    "grant",
     "open",
     "project",
     "repo",
     "repository",
+    "revoke",
     "tag",
     "task",
     "undepend",

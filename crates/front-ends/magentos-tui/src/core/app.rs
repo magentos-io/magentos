@@ -1991,6 +1991,18 @@ impl App {
                 }
                 return Vec::new();
             }
+            "grant" | "revoke" | "answer" | "delegation" => {
+                return match access_operation(name, argument) {
+                    Ok(operation) => {
+                        self.ask(operation);
+                        Vec::new()
+                    }
+                    Err(usage) => {
+                        self.say(&usage, true);
+                        Vec::new()
+                    }
+                };
+            }
             "depend" | "undepend" => {
                 let Some(task_id) = self.selected_task() else {
                     self.say("select the task that waits first", true);
@@ -2398,6 +2410,11 @@ impl App {
             Operation::DisableAgent { .. }
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
+            | Operation::GrantAccess { .. }
+            | Operation::RevokeGrant { .. }
+            | Operation::AnswerRequest { .. }
+            | Operation::SetDelegation { .. }
+            | Operation::SetKitSettings { .. }
             | Operation::DeleteSecret { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }
@@ -2989,6 +3006,62 @@ fn new_resource(
         }
         _ => return Err(format!("{kind} cannot go there")),
     })
+}
+
+/// The operation of a `grant`, `revoke`, `answer`, or `delegation` command, or
+/// how to write it. They act at the deployment's scope; the CLI's
+/// `magentos access` names narrower ones.
+fn access_operation(name: &str, argument: &str) -> Result<Operation, String> {
+    use magentos_contracts::{
+        AgentId, DelegationSetting, GrantRequest, GrantSubject, Params, RequestAnswer, ScopeRef,
+        UserId,
+    };
+    let words: Vec<&str> = argument.split_whitespace().collect();
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|_| format!("{text:?} is not an ID"));
+    match (name, words.as_slice()) {
+        ("grant", [kind @ ("user" | "agent"), id, capability, rest @ ..]) if rest.len() <= 1 => {
+            let id = uuid(id)?;
+            let subject = if *kind == "user" {
+                GrantSubject::User(UserId(id))
+            } else {
+                GrantSubject::Agent(AgentId(id))
+            };
+            let ttl_seconds = rest
+                .first()
+                .map(|ttl| magentos_client::parse_lifetime(ttl).map(u64::from))
+                .transpose()?;
+            Ok(Operation::GrantAccess {
+                request: Box::new(GrantRequest {
+                    subject,
+                    capability: (*capability).to_owned(),
+                    params: Params::none(),
+                    scope: ScopeRef::DEPLOYMENT,
+                    ttl_seconds,
+                }),
+            })
+        }
+        ("revoke", [grant]) => Ok(Operation::RevokeGrant {
+            grant_id: uuid(grant)?,
+        }),
+        ("answer", [request, verdict @ ("approve" | "deny")]) => Ok(Operation::AnswerRequest {
+            request_id: uuid(request)?,
+            answer: if *verdict == "approve" {
+                RequestAnswer::Approve { ttl_seconds: None }
+            } else {
+                RequestAnswer::Deny
+            },
+        }),
+        ("delegation", [state @ ("on" | "off")]) => Ok(Operation::SetDelegation {
+            setting: DelegationSetting {
+                scope: ScopeRef::DEPLOYMENT,
+                enabled: *state == "on",
+            },
+        }),
+        ("grant", _) => Err("grant user|agent <id> <capability> [ttl, such as 1h]".to_owned()),
+        ("revoke", _) => Err("revoke <grant id>".to_owned()),
+        ("answer", _) => Err("answer <request id> approve|deny".to_owned()),
+        _ => Err("delegation on|off".to_owned()),
+    }
 }
 
 /// What the operator types to confirm a destructive `operation`.

@@ -12,6 +12,7 @@ clap.workspace = true
 keyring.workspace = true
 magentos-client = { workspace = true, features = ["loopback"] }
 magentos-contracts.workspace = true
+magentos-domain.workspace = true
 magentos-ops.workspace = true
 magentos-runner = { workspace = true, optional = true }
 magentos-tui = { workspace = true, optional = true }

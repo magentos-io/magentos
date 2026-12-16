@@ -2394,6 +2394,7 @@ dependencies = [
  "keyring",
  "magentos-client",
  "magentos-contracts",
+ "magentos-domain",
  "magentos-ops",
  "magentos-runner",
  "magentos-tui",
@@ -2446,10 +2447,13 @@ dependencies = [
 name = "magentos-domain"
 version = "3.0.0"
 dependencies = [
+ "chrono",
  "magentos-contracts",
  "rand 0.8.8",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "toml",
  "url",
  "uuid",
 ]
@@ -2550,13 +2554,18 @@ dependencies = [
 name = "magentos-runner"
 version = "3.0.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "flate2",
  "magentos-client",
  "magentos-contracts",
+ "magentos-domain",
  "nix 0.31.3",
  "rand 0.8.8",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "toml",

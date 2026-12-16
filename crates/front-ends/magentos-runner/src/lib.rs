@@ -12,15 +12,19 @@
 
 pub mod activity;
 pub mod agents;
+pub mod build;
 pub mod cache;
 pub mod checks;
 pub mod config;
+pub mod courier;
 pub mod discussion;
+pub mod egress;
 pub mod events;
 pub mod executor;
 pub mod git;
 pub mod harness;
 pub mod host;
+pub mod kit;
 pub mod lease;
 pub mod live;
 pub mod load;
@@ -35,5 +39,6 @@ pub mod signals;
 pub mod skills;
 pub mod supervisor;
 pub mod telemetry;
+pub mod tools;
 pub mod usage;
 pub mod verification;

@@ -82,6 +82,28 @@ pub mod capability {
     /// List, set, and delete the secrets of organisations, users, and
     /// projects. Listed only when the API has a secret store.
     pub const SECRET_MANAGE: &str = "io.magentos.secret.manage";
+    /// Grant and revoke capabilities, and answer agents' requests.
+    pub const ACCESS_MANAGE: &str = "io.magentos.access.manage";
+    /// Ask for a capability or kit the agent lacks.
+    pub const ACCESS_REQUEST: &str = "io.magentos.access.request";
+    /// Run the commands of the kit's presets in a sandbox.
+    pub const EXEC_RUN: &str = "io.magentos.exec.run";
+    /// Run any command, not only the presets, still in a sandbox.
+    pub const EXEC_ANY: &str = "io.magentos.exec.any";
+    /// Reach the network from a sandbox, only to the granted hosts.
+    pub const EXEC_NETWORK: &str = "io.magentos.exec.network";
+    /// Enable an existing kit at a scope.
+    pub const KIT_ENABLE: &str = "io.magentos.kit.enable";
+    /// Define, change, and remove kits and their images.
+    pub const KIT_MANAGE: &str = "io.magentos.kit.manage";
+    /// Build a kit's image.
+    pub const KIT_IMAGE_BUILD: &str = "io.magentos.kit.image.build";
+    /// Define language packs.
+    pub const PACK_DEFINE: &str = "io.magentos.kit.pack.define";
+    /// Edit the registry of tools kits may install.
+    pub const TOOL_REGISTRY_MANAGE: &str = "io.magentos.tool.registry.manage";
+    /// Switch agent requests on and off at a scope.
+    pub const DELEGATION_MANAGE: &str = "io.magentos.delegation.manage";
     /// Read the secrets of a task whose lease the caller holds. Listed only
     /// when the API has a secret store.
     pub const TASK_SECRETS: &str = "io.magentos.task.secrets";

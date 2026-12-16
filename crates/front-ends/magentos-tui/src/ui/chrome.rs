@@ -867,6 +867,34 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("value"),
             Span::raw("every version is deleted; runners keep what they already read"),
         ])],
+        Operation::GrantAccess { request } => vec![Line::from(vec![
+            label("grant"),
+            Span::raw(format!(
+                "{} applies at once, with no more reach than yours{}",
+                request.capability,
+                if request.ttl_seconds.is_some() {
+                    ", and ends"
+                } else {
+                    ", until revoked"
+                }
+            )),
+        ])],
+        Operation::RevokeGrant { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("the holder loses it on its next call"),
+        ])],
+        Operation::AnswerRequest { .. } => vec![Line::from(vec![
+            label("agent"),
+            Span::raw("an approval makes a grant that ends; the agent's next command uses it"),
+        ])],
+        Operation::SetKitSettings { .. } => vec![Line::from(vec![
+            label("runs"),
+            Span::raw("the next command of every run below this scope follows the new settings"),
+        ])],
+        Operation::SetDelegation { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("their requests here are accepted, or refused, from now on"),
+        ])],
         Operation::SetTag { .. }
         | Operation::RemoveTag { .. }
         | Operation::Create(_)

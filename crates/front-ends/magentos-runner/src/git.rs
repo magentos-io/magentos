@@ -13,6 +13,8 @@ use std::{
 };
 
 use thiserror::Error;
+
+use crate::executor::Container;
 use tokio::{process::Command, sync::Mutex};
 
 /// A Git command that failed.
@@ -364,6 +366,42 @@ impl GitRepo {
         }
     }
 
+    /// The paths of the files of commit `sha`, for detecting languages
+    /// without a checkout.
+    pub async fn tree_paths(&self, sha: &str) -> Result<Vec<String>, GitError> {
+        let listing = git(&self.root, &["ls-tree", "-r", "--name-only", "-z", sha]).await?;
+        Ok(listing
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Writes the files at the top of commit `sha`, the small ones, into
+    /// `destination` on the host: what checks are chosen from, without a
+    /// checkout.
+    pub async fn snapshot_top(&self, sha: &str, destination: &Path) -> Result<(), GitError> {
+        const LARGEST: u64 = 512 * 1024;
+        tokio::fs::create_dir_all(destination).await?;
+        let listing = git(&self.root, &["ls-tree", "-l", "-z", sha]).await?;
+        for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
+            let Some((meta, name)) = entry.split_once('\t') else {
+                continue;
+            };
+            let fields: Vec<&str> = meta.split_whitespace().collect();
+            let [_, "blob", object, size] = fields[..] else {
+                continue;
+            };
+            if size.parse::<u64>().is_ok_and(|size| size > LARGEST) {
+                tokio::fs::write(destination.join(name), b"").await?;
+                continue;
+            }
+            let body = git(&self.root, &["cat-file", "blob", object]).await?;
+            tokio::fs::write(destination.join(name), body).await?;
+        }
+        Ok(())
+    }
+
     /// Creates a worktree at `path` on a new branch `branch` at `start`,
     /// replacing what a crashed run left there.
     pub async fn add_worktree(
@@ -385,10 +423,7 @@ impl GitRepo {
             &["worktree", "add", "--quiet", "-B", branch, &target, start],
         )
         .await?;
-        Ok(Worktree {
-            path: path.to_owned(),
-            branch: branch.to_owned(),
-        })
+        Ok(Worktree::at(path.to_owned(), branch.to_owned()))
     }
 
     /// Removes a worktree and, when `delete_branch`, its local branch.
@@ -398,6 +433,14 @@ impl GitRepo {
         delete_branch: bool,
     ) -> Result<(), GitError> {
         let _guard = self.lock.lock().await;
+        if worktree.remote {
+            // The clone goes with the container's volume; only the branch the
+            // bundle created in the cache is left.
+            if delete_branch {
+                let _ = git(&self.root, &["branch", "--quiet", "-D", &worktree.branch]).await;
+            }
+            return Ok(());
+        }
         git(
             &self.root,
             &[
@@ -420,10 +463,53 @@ impl GitRepo {
     pub async fn push(
         &self,
         worktree: &Worktree,
+        base: &str,
         credential: &GitCredential,
     ) -> Result<String, GitError> {
         let head = worktree.head().await?;
         let _guard = self.lock.lock().await;
+        if let Some(container) = worktree.container().filter(|_| worktree.remote) {
+            // The container has no network and no credential: its commits
+            // come out as a bundle, into the cache, and the push is the
+            // host's.
+            let bundle = std::env::temp_dir().join(format!(
+                "magentos-{}.bundle",
+                head.chars().take(12).collect::<String>()
+            ));
+            container
+                .bundle(base, &bundle)
+                .await
+                .map_err(|message| GitError::Failed {
+                    args: "bundle".to_owned(),
+                    message,
+                })?;
+            let branch = format!("refs/heads/{}", worktree.branch);
+            let fetched = git(
+                &self.root,
+                &[
+                    "fetch",
+                    "--quiet",
+                    &bundle.to_string_lossy(),
+                    &format!("+HEAD:{branch}"),
+                ],
+            )
+            .await;
+            let _ = tokio::fs::remove_file(&bundle).await;
+            fetched?;
+            git_as(
+                &self.root,
+                &[
+                    "push",
+                    "--quiet",
+                    "--force",
+                    credential.proxy_url(),
+                    &format!("{branch}:{branch}"),
+                ],
+                Some(credential),
+            )
+            .await?;
+            return Ok(head);
+        }
         git_as(
             &worktree.path,
             &[
@@ -440,33 +526,99 @@ impl GitRepo {
     }
 }
 
-/// One task's worktree.
+/// One task's worktree: on the host, or a clone in the task's container,
+/// which is reached through `docker exec` once the container is attached.
 #[derive(Clone, Debug)]
 pub struct Worktree {
-    /// Where it is.
+    /// Where it is: a host path, or [`crate::executor::WORKSPACE`] in the
+    /// container.
     pub path: PathBuf,
     /// The branch checked out in it.
     pub branch: String,
+    /// The container holding the clone, when it is not on the host.
+    container: std::sync::Arc<std::sync::Mutex<Option<Container>>>,
+    /// Whether the clone is made in a container.
+    remote: bool,
 }
 
 impl Worktree {
+    /// A worktree on the host.
+    pub fn at(path: PathBuf, branch: String) -> Self {
+        Self {
+            path,
+            branch,
+            container: Default::default(),
+            remote: false,
+        }
+    }
+
+    /// A clone that its container will make: nothing of it is on the host.
+    pub fn in_container(branch: String) -> Self {
+        Self {
+            path: PathBuf::from(crate::executor::WORKSPACE),
+            branch,
+            container: Default::default(),
+            remote: true,
+        }
+    }
+
+    /// Whether the clone lives in the container.
+    pub fn is_remote(&self) -> bool {
+        self.remote
+    }
+
+    /// Says which container holds the clone.
+    pub fn attach(&self, container: Container) {
+        *self
+            .container
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(container);
+    }
+
+    /// The attached container.
+    pub fn container(&self) -> Option<Container> {
+        self.container
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// `git args` in the worktree, wherever it is.
+    async fn git(&self, args: &[&str]) -> Result<String, GitError> {
+        self.git_with(args, &[]).await
+    }
+
+    async fn git_with(&self, args: &[&str], env: &[(String, String)]) -> Result<String, GitError> {
+        if !self.remote {
+            return git(&self.path, args).await;
+        }
+        let container = self.container().ok_or_else(|| GitError::Failed {
+            args: args.join(" "),
+            message: "the task's container is not running".to_owned(),
+        })?;
+        container
+            .run(&self.path.to_string_lossy(), env, "git", args)
+            .await
+            .map_err(|message| GitError::Failed {
+                args: args.join(" "),
+                message,
+            })
+    }
+
     /// The commit checked out.
     pub async fn head(&self) -> Result<String, GitError> {
-        Ok(git(&self.path, &["rev-parse", "HEAD"])
-            .await?
-            .trim()
-            .to_owned())
+        Ok(self.git(&["rev-parse", "HEAD"]).await?.trim().to_owned())
     }
 
     /// A digest of the uncommitted changes, which moves whenever a file is
     /// edited, created, or deleted.
     pub async fn change_digest(&self) -> Result<u64, GitError> {
-        let diff = git(&self.path, &["diff", "HEAD", "--no-ext-diff", "--binary"]).await?;
-        let untracked = git(
-            &self.path,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-        )
-        .await?;
+        let diff = self
+            .git(&["diff", "HEAD", "--no-ext-diff", "--binary"])
+            .await?;
+        let untracked = self
+            .git(&["ls-files", "--others", "--exclude-standard", "-z"])
+            .await?;
         let mut hasher = DefaultHasher::new();
         diff.hash(&mut hasher);
         untracked.hash(&mut hasher);
@@ -475,7 +627,8 @@ impl Worktree {
 
     /// Whether anything is left uncommitted.
     pub async fn is_dirty(&self) -> Result<bool, GitError> {
-        Ok(!git(&self.path, &["status", "--porcelain"])
+        Ok(!self
+            .git(&["status", "--porcelain"])
             .await?
             .trim()
             .is_empty())
@@ -491,12 +644,20 @@ impl Worktree {
         hooks: bool,
         identity: &Identity,
     ) -> Result<(), GitError> {
-        git(&self.path, &["add", "--all"]).await?;
+        self.git(&["add", "--all"]).await?;
         let mut args = vec!["commit", "--quiet"];
         if !hooks {
             args.push("--no-verify");
         }
         args.extend(["--message", message]);
+        if self.remote {
+            let env: Vec<(String, String)> = identity
+                .variables()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect();
+            self.git_with(&args, &env).await?;
+            return Ok(());
+        }
         let mut command = Command::new("git");
         command.envs(identity.variables());
         run(command, &self.path, &args).await?;
@@ -505,11 +666,9 @@ impl Worktree {
 
     /// How many commits the head has beyond `base`.
     pub async fn commits_since(&self, base: &str) -> Result<u32, GitError> {
-        let count = git(
-            &self.path,
-            &["rev-list", "--count", &format!("{base}..HEAD")],
-        )
-        .await?;
+        let count = self
+            .git(&["rev-list", "--count", &format!("{base}..HEAD")])
+            .await?;
         Ok(count.trim().parse().unwrap_or(0))
     }
 }
@@ -610,10 +769,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let worktree = Worktree {
-            path: work.clone(),
-            branch: "main".to_owned(),
-        };
+        let worktree = Worktree::at(work.clone(), "main".to_owned());
         std::fs::write(work.join("a.txt"), "a").unwrap();
 
         let identity = Identity::resolve(&work, "agent", "agent@example.com").await;

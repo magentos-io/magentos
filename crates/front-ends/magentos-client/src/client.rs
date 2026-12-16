@@ -1641,6 +1641,230 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/access/capabilities`: every capability the deployment offers.
+    pub async fn access_capabilities(
+        &self,
+    ) -> Result<magentos_contracts::CapabilityListResponse, ApiError> {
+        self.send(self.http.get(self.route("access/capabilities")))
+            .await
+    }
+
+    /// `POST /v1/access/can`: may a subject use a capability, and why.
+    pub async fn access_can(
+        &self,
+        request: &magentos_contracts::CanRequest,
+    ) -> Result<magentos_contracts::CanResponse, ApiError> {
+        self.send(self.http.post(self.route("access/can")).json(request))
+            .await
+    }
+
+    /// `GET /v1/access/grants`: live grants, of one subject when named.
+    pub async fn access_grants(
+        &self,
+        subject: Option<magentos_contracts::GrantSubject>,
+    ) -> Result<magentos_contracts::GrantListResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/grants"));
+        if let Some(subject) = subject {
+            request = request.query(&[
+                ("subject_kind", subject.kind().to_owned()),
+                ("subject_id", subject.uuid().to_string()),
+            ]);
+        }
+        self.send(request).await
+    }
+
+    /// `POST /v1/access/grants`: grants a capability.
+    pub async fn grant_access(
+        &self,
+        request: &magentos_contracts::GrantRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::Grant, ApiError> {
+        self.mutate("access/grants", request, key).await
+    }
+
+    /// `DELETE /v1/access/grants/{grant_id}`: revokes a grant.
+    pub async fn revoke_grant(
+        &self,
+        grant_id: Uuid,
+        key: &str,
+    ) -> Result<magentos_contracts::Grant, ApiError> {
+        let request = self
+            .http
+            .delete(self.route(&format!("access/grants/{grant_id}")));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/access/requests`: agents' requests, an agent's own.
+    pub async fn access_requests(
+        &self,
+        status: Option<magentos_contracts::RequestStatus>,
+    ) -> Result<magentos_contracts::RequestListResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/requests"));
+        if let Some(status) = status {
+            request = request.query(&[("status", status.as_str())]);
+        }
+        self.send(request).await
+    }
+
+    /// `GET /v1/access/requests/{request_id}`.
+    pub async fn access_request(
+        &self,
+        request_id: Uuid,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("access/requests/{request_id}"))),
+        )
+        .await
+    }
+
+    /// `POST /v1/access/requests`: an agent asks for a capability it lacks.
+    pub async fn request_capability(
+        &self,
+        request: &magentos_contracts::CapabilityRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.mutate("access/requests", request, key).await
+    }
+
+    /// `POST /v1/access/requests/{request_id}/answer`.
+    pub async fn answer_request(
+        &self,
+        request_id: Uuid,
+        answer: &magentos_contracts::RequestAnswer,
+        key: &str,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.mutate(&format!("access/requests/{request_id}/answer"), answer, key)
+            .await
+    }
+
+    /// `GET /v1/access/delegation`: whether agents may ask at a scope.
+    pub async fn delegation(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::DelegationResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/delegation"));
+        request = request.query(&[("scope", scope.scope.as_str())]);
+        if let Some(id) = scope.id {
+            request = request.query(&[("id", id.to_string())]);
+        }
+        self.send(request).await
+    }
+
+    /// `PUT /v1/access/delegation`: switches agent requests on or off.
+    pub async fn set_delegation(
+        &self,
+        setting: &magentos_contracts::DelegationSetting,
+        key: &str,
+    ) -> Result<magentos_contracts::DelegationSetting, ApiError> {
+        let request = self.http.put(self.route("access/delegation")).json(setting);
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/kits/catalog`: the packs, presets, and tools the deployment
+    /// knows.
+    pub async fn kit_catalog(&self) -> Result<magentos_contracts::KitCatalogResponse, ApiError> {
+        self.send(self.http.get(self.route("kits/catalog"))).await
+    }
+
+    /// `POST /v1/kits/reload`: reads the operator's catalog documents again.
+    pub async fn reload_kit_catalog(
+        &self,
+    ) -> Result<magentos_contracts::KitCatalogResponse, ApiError> {
+        self.send(self.http.post(self.route("kits/reload"))).await
+    }
+
+    fn kit_scope_query(&self, path: &str, scope: magentos_contracts::ScopeRef) -> RequestBuilder {
+        let mut request = self
+            .http
+            .get(self.route(path))
+            .query(&[("scope", scope.scope.as_str())]);
+        if let Some(id) = scope.id {
+            request = request.query(&[("id", id.to_string())]);
+        }
+        request
+    }
+
+    /// `GET /v1/kits/settings`: a scope's latest kit settings.
+    pub async fn kit_settings(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitSettingsResponse, ApiError> {
+        self.send(self.kit_scope_query("kits/settings", scope))
+            .await
+    }
+
+    /// `GET /v1/kits/layers`: the settings of a scope and every scope above.
+    pub async fn kit_layers(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitLayersResponse, ApiError> {
+        self.send(self.kit_scope_query("kits/layers", scope)).await
+    }
+
+    /// `PUT /v1/kits/settings`: sets a scope's kit settings.
+    pub async fn set_kit_settings(
+        &self,
+        request: &magentos_contracts::SetKitSettingsRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::KitSettingsResponse, ApiError> {
+        let request = self.http.put(self.route("kits/settings")).json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/kits/profile`: what a run in a repository would be.
+    pub async fn kit_profile(
+        &self,
+        request: &magentos_contracts::ProfileRequest,
+    ) -> Result<magentos_contracts::ProfileResponse, ApiError> {
+        self.send(self.http.post(self.route("kits/profile")).json(request))
+            .await
+    }
+
+    /// `POST /v1/kits/images`: asks for an image of a pack at a scope.
+    pub async fn request_kit_image(
+        &self,
+        request: &magentos_contracts::RequestImageBuild,
+        key: &str,
+    ) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.mutate("kits/images", request, key).await
+    }
+
+    /// `GET /v1/kits/images`: the images of a scope and the scopes above it.
+    pub async fn kit_images(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitImageList, ApiError> {
+        self.send(self.kit_scope_query("kits/images", scope)).await
+    }
+
+    /// `GET /v1/kits/images/{id}`.
+    pub async fn kit_image(&self, id: Uuid) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.send(self.http.get(self.route(&format!("kits/images/{id}"))))
+            .await
+    }
+
+    /// `POST /v1/kits/images/claim`: an agent that may build takes the next
+    /// build of its project.
+    pub async fn claim_kit_image(
+        &self,
+        key: &str,
+    ) -> Result<Option<magentos_contracts::KitImage>, ApiError> {
+        let request = self.http.post(self.route("kits/images/claim"));
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/kits/images/{id}/report`: what a build produced.
+    pub async fn report_kit_image(
+        &self,
+        id: Uuid,
+        report: &magentos_contracts::ReportImageBuild,
+        key: &str,
+    ) -> Result<magentos_contracts::KitImage, ApiError> {
+        self.mutate(&format!("kits/images/{id}/report"), report, key)
+            .await
+    }
+
     fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",

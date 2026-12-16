@@ -1,0 +1,22 @@
+[pack]
+id = "io.magentos.lang.cpp-make"
+version = "1.0.0"
+name = "C and C++ (Make)"
+
+[detect]
+files = ["Makefile", "GNUmakefile"]
+extensions = [".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"]
+priority = 90
+
+[commands]
+build = [["make"]]
+test = [["make", "test"]]
+
+[requires]
+make = ">=4"
+
+[image]
+base = "docker.io/library/gcc:14-bookworm"
+
+[results]
+format = "plain"

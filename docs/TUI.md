@@ -218,7 +218,7 @@ where the agents and the worker should have got on alone.
 | `c` | Copy the commands that check the change's result out |
 | `t`, `T` | Set a tag (`key` or `key=value`), remove a tag |
 | `/` | Filter tasks |
-| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `catalog`, `connections`, `connect [<name> [in <owner>]]`, `connect-browser [<name> [in <owner>]]`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
+| `:` | Command: `home`, `tasks`, `changes`, `agents`, `log`, `report`, `queues`, `graph`, `catalog`, `connections`, `connect [<name> [in <owner>]]`, `connect-browser [<name> [in <owner>]]`, `task <id prefix>`, `filter <text>`, `tag <k=v>`, `untag <k>`, `depend <id prefix>`, `undepend <id prefix>`, `new`, `import`, `release`, `wait`, `disable`, `approve`, `reject`, `requeue`, `delete`, `refresh`, `retry`, `reconnect`, `grant user|agent <id> <capability> [ttl]`, `revoke <grant id>`, `answer <request id> approve|deny`, `delegation on|off`, `help`, `quit`; `tab` completes a command, or a project or repository name after `project` or `repo`, and lists the candidates when several fit |
 | `r` | Retry the last failed operation |
 | `ctrl-l` | Read everything on screen again |
 | `ctrl-r` | Follow live updates again after they stopped |

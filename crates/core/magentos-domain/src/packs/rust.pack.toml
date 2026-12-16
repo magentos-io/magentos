@@ -1,0 +1,26 @@
+[pack]
+id = "io.magentos.lang.rust"
+version = "1.0.0"
+name = "Rust"
+
+[detect]
+files = ["Cargo.toml"]
+extensions = [".rs"]
+priority = 100
+
+[commands]
+build = [["cargo", "build", "--all-targets"]]
+test = [["cargo", "test"]]
+lint = [["cargo", "clippy", "--all-targets"], ["cargo", "fmt", "--check"]]
+
+[requires]
+rust = ">=1.85"
+
+[image]
+base = "docker.io/library/rust:1-slim-bookworm"
+
+[network]
+presets = ["rust-packages"]
+
+[results]
+format = "plain"

@@ -45,6 +45,10 @@ pub struct Launch<'a> {
     /// Whether the model may only read (a discussion): the harness's
     /// `read_only_args` replace its `allow_args`.
     pub read_only: bool,
+    /// Whether the harness runs in a container made for the task: the
+    /// container is the sandbox, so the harness may run any command in it
+    /// instead of asking permission for each.
+    pub sandboxed: bool,
     /// The task's secrets: the harness gets those it may see, and none of
     /// their values reaches its log.
     pub secrets: &'a TaskSecrets,
@@ -81,6 +85,14 @@ pub fn spec(harness: &HarnessConfig, launch: &Launch<'_>) -> Spec {
                     .map(|arg| arg.replace("{command}", &command)),
             );
         }
+    }
+    if launch.sandboxed
+        && !launch.read_only
+        && let Some(at) = argv.iter().position(|arg| arg == "--permission-mode")
+        && let Some(mode) = argv.get_mut(at + 1)
+    {
+        // Claude Code would otherwise stop at every command it was not given.
+        "bypassPermissions".clone_into(mode);
     }
     let program = argv.remove(0);
     let mut env: Vec<(String, String)> = harness
@@ -156,6 +168,7 @@ mod tests {
             branch: "magentos/t1-e1",
             checks,
             read_only: false,
+            sandboxed: false,
             secrets: &NO_SECRETS,
             log: PathBuf::from("/runs/harness.log"),
         }
@@ -207,6 +220,7 @@ mod tests {
             &preset("claude-code").unwrap(),
             &Launch {
                 read_only: true,
+                sandboxed: false,
                 ..launch(Some("opus"), &checks)
             },
         );

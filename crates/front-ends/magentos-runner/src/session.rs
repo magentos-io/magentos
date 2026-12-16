@@ -1088,6 +1088,7 @@ impl Session {
                     branch: &task.branch,
                     checks,
                     read_only: false,
+                    sandboxed: container.is_some(),
                     secrets,
                     log: task.run_dir.join("harness.log"),
                 },
@@ -1280,7 +1281,10 @@ impl Session {
                 self.test_change(keeper, task, checkout, secrets, container, change)
                     .await
             }
-            _ => self.review_change(keeper, task, checkout, change).await,
+            _ => {
+                self.review_change(keeper, task, checkout, container, change)
+                    .await
+            }
         }
     }
 
@@ -1402,6 +1406,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
+        container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
         // Fail closed, as a discussion does: a reviewer must not write.
@@ -1439,6 +1444,7 @@ impl Session {
                 branch: &task.branch,
                 checks: &[],
                 read_only: true,
+                sandboxed: container.is_some(),
                 secrets,
                 log: task.run_dir.join("harness.log"),
             },
@@ -1449,6 +1455,10 @@ impl Session {
             }
         }
         spec.live = live.map(|live| (live, OutputSource::Harness));
+        let spec = match container {
+            Some(container) => container.wrap(spec),
+            None => spec,
+        };
         let started = Instant::now();
         let started_at = task.started(AttemptPhase::Harness);
         let mut process = match Process::spawn(&spec).await {
@@ -1618,6 +1628,7 @@ impl Session {
                     branch: &task.branch,
                     checks: &[],
                     read_only: true,
+                    sandboxed: container.is_some(),
                     secrets,
                     log: task.run_dir.join("harness.log"),
                 },

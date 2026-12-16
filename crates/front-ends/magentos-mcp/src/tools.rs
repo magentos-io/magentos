@@ -58,13 +58,13 @@ pub struct TaskListArgs {
     /// Only tasks of this repository.
     #[serde(default)]
     pub repository_id: Option<RepositoryId>,
-    /// Only tasks in this state, such as `ready` or `claimed`.
+    /// Only this status, such as `ready`.
     #[serde(default)]
     pub status: Option<String>,
-    /// Only tasks carrying this `key` or `key=value` tag.
+    /// Only this `key` or `key=value` tag.
     #[serde(default)]
     pub tag: Option<String>,
-    /// Maximum number of tasks; the server applies a default and a cap.
+    /// Most tasks to return.
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -81,10 +81,10 @@ pub struct TaskGetArgs {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskNextArgs {
-    /// Lease length in seconds; omit it for the longest the project allows.
+    /// Lease seconds; default the longest allowed.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -93,12 +93,12 @@ pub struct TaskNextArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskClaimArgs {
-    /// Task to claim; its status must be `ready`.
+    /// A `ready` task.
     pub task_id: TaskId,
-    /// Lease length in seconds; omit it for the longest the project allows.
+    /// Lease seconds; default the longest allowed.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -107,14 +107,14 @@ pub struct TaskClaimArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRenewArgs {
-    /// Task whose lease to extend.
+    /// Task to renew.
     pub task_id: TaskId,
-    /// The `lease_epoch` that `task_claim` returned.
+    /// From `task_claim`.
     pub lease_epoch: i64,
-    /// New lease length from now, in seconds; omit it for the longest allowed.
+    /// New lease seconds; default the longest allowed.
     #[serde(default)]
     pub requested_lease_seconds: Option<u32>,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -125,9 +125,9 @@ pub struct TaskRenewArgs {
 pub struct TaskReleaseArgs {
     /// Task to give back.
     pub task_id: TaskId,
-    /// The `lease_epoch` that `task_claim` returned.
+    /// From `task_claim`.
     pub lease_epoch: i64,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -138,7 +138,7 @@ pub struct TaskReleaseArgs {
 pub struct VerificationSubmitArgs {
     /// Your test or review task.
     pub task_id: TaskId,
-    /// The `lease_epoch` that `task_claim` returned.
+    /// From `task_claim`.
     pub lease_epoch: i64,
     /// `test` or `review`.
     pub role: String,
@@ -159,7 +159,7 @@ pub struct VerificationSubmitArgs {
     /// Test: the last report.
     #[serde(default)]
     pub done: bool,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -168,17 +168,17 @@ pub struct VerificationSubmitArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityRequestArgs {
-    /// What you lack, such as `io.magentos.exec.network`.
+    /// Such as `io.magentos.exec.network`.
     pub capability: String,
-    /// Why, in a sentence. A person reads it.
+    /// Why.
     pub reason: String,
-    /// What you need, such as `{"hosts":["pypi.org"]}`.
+    /// Such as `{"hosts":["pypi.org"]}`.
     #[serde(default)]
     pub limits: Option<serde_json::Map<String, serde_json::Value>>,
-    /// The task you work on.
+    /// Your task.
     #[serde(default)]
     pub task_id: Option<TaskId>,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -214,14 +214,13 @@ pub struct VerificationCheckArg {
 pub struct ChangeProposeArgs {
     /// Task the result belongs to.
     pub task_id: TaskId,
-    /// The `lease_epoch` that `task_claim` returned.
+    /// From `task_claim`.
     pub lease_epoch: i64,
     /// Full SHA of the result commit, already pushed to `branch`.
     pub result_sha: String,
-    /// Short branch name that carries the result, without `refs/heads/`:
-    /// `magentos/<task_id>-e<lease_epoch>`.
+    /// `magentos/<task_id>-e<lease_epoch>`, without `refs/heads/`.
     pub branch: String,
-    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
 }
@@ -342,8 +341,7 @@ impl MagentosTools {
     }
 
     /// Reads one task with its repository and lease. Call this to check a task
-    /// before claiming it, or after an error. It is free to claim when `status`
-    /// is `ready`, even if the lease still names a past holder.
+    /// before claiming it (free when `status` is `ready`), or after an error.
     #[tool(
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = input::<TaskGetArgs>()
@@ -358,9 +356,8 @@ impl MagentosTools {
         answer("task_get", api.get_task(args.task_id).await)
     }
 
-    /// Claims the best ready task for you (priority, dependencies, tags) and
-    /// returns its lease and detail, or `claimed: null`. Call this to start
-    /// work, then keep `lease_epoch`.
+    /// Claims the best ready task; returns its lease and detail, or
+    /// `claimed: null`. Call this to start work, then keep `lease_epoch`.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<TaskNextArgs>()
@@ -474,9 +471,8 @@ impl MagentosTools {
         )
     }
 
-    /// Proposes the commit you pushed to a branch as the task's result;
-    /// Magentos checks it with the Git host. Call this once the work is pushed.
-    /// If the outcome is uncertain, use `change_list`, never a new key.
+    /// Proposes your pushed commit as the task's result. Call this once the
+    /// work is pushed; if the outcome is uncertain, use `change_list`.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<ChangeProposeArgs>()
@@ -554,8 +550,7 @@ impl MagentosTools {
         )
     }
 
-    /// Asks a person for a capability a command needed, with the reason. A
-    /// person decides; call it once, then go on.
+    /// Call this once when a command needs a capability you lack; a person decides.
     #[tool(
         annotations(destructive_hint = false, open_world_hint = false),
         input_schema = input::<CapabilityRequestArgs>()

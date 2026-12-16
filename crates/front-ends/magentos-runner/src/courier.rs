@@ -102,12 +102,12 @@ impl Courier {
         if known(self) {
             return Ok(());
         }
-        if !docker(&["image", "inspect", "--format", "{{.Id}}", image]).await {
-            if !docker(&["pull", "--quiet", image]).await {
-                return Err(format!(
-                    "the image {image} is not on this host and cannot be pulled"
-                ));
-            }
+        if !docker(&["image", "inspect", "--format", "{{.Id}}", image]).await
+            && !docker(&["pull", "--quiet", image]).await
+        {
+            return Err(format!(
+                "the image {image} is not on this host and cannot be pulled"
+            ));
         }
         self.ready_images
             .lock()

@@ -1,9 +1,10 @@
 /**
- * The console's navigation: the screens of the sidebar, where the work
- * happens, and the Settings hub, which keeps every page that is set once.
- * The sidebar draws the screens, the Settings page draws the hub, and the
- * command palette lists both, so all three offer the same pages to the same
- * caller.
+ * The console's navigation: the screens where the work happens, then three
+ * sections (the project, the organization, the activity), each entry once.
+ * Pages about the same thing share one entry and show as its tabs, so an
+ * entry's name says where everything about it lives. The sidebar draws the
+ * groups, the shell draws an entry's title and tabs, and the command palette
+ * lists every page, so all three offer the same pages to the same caller.
  */
 
 export type NavPath =
@@ -13,7 +14,6 @@ export type NavPath =
   | "/reviews"
   | "/capacity"
   | "/insights"
-  | "/settings"
   | "/changes"
   | "/graph"
   | "/agents"
@@ -31,14 +31,17 @@ export type NavPath =
   | "/shell"
   | "/account";
 
+/** One page of an entry that has several. */
+export type NavTab = { to: NavPath; label: string; keys?: string };
+
 export type NavLeaf = {
   id: string;
   to: NavPath;
-  /** A section of the page, without its `#`. */
-  hash?: string;
   label: string;
   /** The `g` hotkey, as the palette prints it. */
   keys?: string;
+  /** The pages of the entry, its own first, when it has more than one. */
+  tabs?: NavTab[];
 };
 
 /** What the caller may open, from `GET /v1/me`. */
@@ -67,7 +70,12 @@ export const PROJECT_SETTINGS_SECTIONS = [
 
 const when = <T>(allowed: boolean, value: T): T[] => (allowed ? [value] : []);
 
-/** The sidebar's screens the caller may open. */
+/** An entry with the tabs the caller may open; one tab left is no tabs. */
+function leaf(entry: Omit<NavLeaf, "tabs">, tabs: NavTab[] = []): NavLeaf {
+  return tabs.length > 1 ? { ...entry, tabs } : entry;
+}
+
+/** The screens where the work happens, at the top of the sidebar. */
 export function screens(access: NavAccess): NavLeaf[] {
   return [
     { id: "atelier", to: "/", label: "Atelier", keys: "G O" },
@@ -79,101 +87,62 @@ export function screens(access: NavAccess): NavLeaf[] {
     } satisfies NavLeaf),
     { id: "tasks", to: "/tasks", label: "Tasks", keys: "G T" },
     { id: "reviews", to: "/reviews", label: "Reviews", keys: "G V" },
-    ...when(access.managesAgents, {
-      id: "capacity",
-      to: "/capacity",
-      label: "Capacity",
-      keys: "G Y",
-    } satisfies NavLeaf),
+    ...when(
+      access.managesAgents,
+      leaf({ id: "agents", to: "/capacity", label: "Agents", keys: "G Y" }, [
+        { to: "/capacity", label: "Capacity and placement", keys: "G Y" },
+        { to: "/agents", label: "Enrolled agents and tokens", keys: "G A" },
+      ]),
+    ),
     { id: "insights", to: "/insights", label: "Insights", keys: "G I" },
-    ...when(access.managesSkills || access.managesGuardrails, {
-      id: "inventory",
-      to: "/inventory",
-      label: "Inventory",
-      keys: "G E",
-    } satisfies NavLeaf),
   ];
 }
 
-export type SettingsGroup = { id: string; title: string; items: NavLeaf[] };
+export type NavSection = { id: string; title: string; items: NavLeaf[] };
 
-/** The Settings hub: what is set once, by theme; a group with nothing to open is left out. */
-export function settingsGroups(access: NavAccess): SettingsGroup[] {
-  const groups: SettingsGroup[] = [
+/** The sections under the screens; a section with nothing to open is left out. */
+export function sections(access: NavAccess): NavSection[] {
+  const all: NavSection[] = [
     {
       id: "project",
       title: "Project",
       items: [
-        ...when(access.managesCatalog, {
-          id: "project-settings",
-          to: "/project",
-          label: "Project settings",
-          keys: "G P",
-        } satisfies NavLeaf),
-        ...when(access.managesCatalog, {
-          id: "project-repositories",
-          to: "/project",
-          hash: "repositories",
-          label: "Repositories and .magentos.toml",
-        } satisfies NavLeaf),
-        ...when(access.managesAgents, {
-          id: "placement",
-          to: "/capacity",
-          hash: "placement",
-          label: "Placement rules",
-        } satisfies NavLeaf),
-        ...when(access.managesCatalog, {
-          id: "verification",
-          to: "/verification",
-          label: "Tests and reviews",
-        } satisfies NavLeaf),
         ...when(access.readsCode, {
           id: "code",
           to: "/code",
-          label: "Source code",
+          label: "Code",
           keys: "G R",
         } satisfies NavLeaf),
+        ...when(access.managesSkills || access.managesGuardrails, {
+          id: "inventory",
+          to: "/inventory",
+          label: "Skills and guardrails",
+          keys: "G E",
+        } satisfies NavLeaf),
+        ...when(
+          access.managesCatalog,
+          leaf({ id: "project-settings", to: "/project", label: "Project settings", keys: "G P" }, [
+            { to: "/project", label: "Settings and repositories", keys: "G P" },
+            { to: "/verification", label: "Tests and reviews" },
+          ]),
+        ),
       ],
     },
     {
-      id: "access",
-      title: "Access",
+      id: "organization",
+      title: "Organization",
       items: [
-        ...when(access.readsCatalog, {
-          id: "members",
-          to: "/members",
-          label: "Members and groups",
-          keys: "G M",
-        } satisfies NavLeaf),
-        ...when(access.readsCatalog, {
-          id: "access",
-          to: "/access",
-          label: "Roles and access",
-          keys: "G Z",
-        } satisfies NavLeaf),
-        ...when(access.managesAgents, {
-          id: "agents",
-          to: "/agents",
-          label: "Agents and tokens",
-          keys: "G A",
-        } satisfies NavLeaf),
-        { id: "account", to: "/account", label: "Your account and token", keys: "G S" },
-      ],
-    },
-    {
-      id: "integrations",
-      title: "Integrations",
-      items: [
-        ...when(access.readsCatalog, {
-          id: "organization",
-          to: "/organization",
-          label: "Organization",
-          keys: "G H",
-        } satisfies NavLeaf),
+        ...when(
+          access.readsCatalog,
+          leaf({ id: "members", to: "/members", label: "Members and roles", keys: "G M" }, [
+            { to: "/members", label: "Members and groups", keys: "G M" },
+            { to: "/access", label: "Roles and access", keys: "G Z" },
+          ]),
+        ),
         ...when(access.managesCatalog, {
           id: "connections",
           to: "/connections",
-          label: "GitHub connections",
+          label: "Connections",
           keys: "G N",
         } satisfies NavLeaf),
         ...when(access.setsSecrets, {
@@ -182,20 +151,27 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
           label: "Secrets",
           keys: "G K",
         } satisfies NavLeaf),
+        ...when(access.readsCatalog, {
+          id: "organization",
+          to: "/organization",
+          label: "Organization profile",
+          keys: "G H",
+        } satisfies NavLeaf),
       ],
     },
     {
-      id: "advanced",
-      title: "Advanced",
+      id: "activity",
+      title: "Activity",
       items: [
-        { id: "changes", to: "/changes", label: "Every change", keys: "G C" },
+        leaf({ id: "history", to: "/changes", label: "History", keys: "G C" }, [
+          { to: "/changes", label: "Every change", keys: "G C" },
+          ...when(access.readsLog, {
+            to: "/log",
+            label: "Change log",
+            keys: "G L",
+          } satisfies NavTab),
+        ]),
         { id: "graph", to: "/graph", label: "Task graph", keys: "G G" },
-        ...when(access.readsLog, {
-          id: "log",
-          to: "/log",
-          label: "Change log",
-          keys: "G L",
-        } satisfies NavLeaf),
         ...when(access.retriesDeliveries, {
           id: "dead-letters",
           to: "/dead-letters",
@@ -211,29 +187,69 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
       ],
     },
   ];
-  return groups.filter((group) => group.items.length > 0);
+  return all.filter((section) => section.items.length > 0);
 }
 
-/** The screen the path belongs to: a task's page is the board's, every page
- * of the hub is Settings'. */
-export function currentScreen(pathname: string, access: NavAccess): string {
-  const screen = screens(access).find((leaf) =>
-    leaf.to === "/" ? pathname === "/" : pathname === leaf.to || pathname.startsWith(`${leaf.to}/`),
-  );
-  return screen?.id ?? "settings";
+/** Your own account, at the foot of the sidebar. */
+export const ACCOUNT: NavLeaf = {
+  id: "account",
+  to: "/account",
+  label: "Your account",
+  keys: "G S",
+};
+
+const matches = (path: NavPath, pathname: string) =>
+  path === "/" ? pathname === "/" : pathname === path || pathname.startsWith(`${path}/`);
+
+/** Where the page sits: its entry, the tab it shows, and the section, if any. */
+export type NavPlace = { entry: NavLeaf; tab?: NavTab; section?: NavSection };
+
+/** The entry the path belongs to: a task's page is the board's, the change
+ * log is History's. */
+export function placeOf(pathname: string, access: NavAccess): NavPlace | null {
+  const owns = (entry: NavLeaf) =>
+    entry.tabs
+      ? entry.tabs.find((tab) => matches(tab.to, pathname))
+      : matches(entry.to, pathname)
+        ? true
+        : undefined;
+  for (const entry of screens(access)) {
+    const found = owns(entry);
+    if (found) return { entry, tab: found === true ? undefined : found };
+  }
+  for (const section of sections(access)) {
+    for (const entry of section.items) {
+      const found = owns(entry);
+      if (found) return { entry, section, tab: found === true ? undefined : found };
+    }
+  }
+  if (matches(ACCOUNT.to, pathname)) return { entry: ACCOUNT };
+  return null;
 }
 
-/** Every page, flat, as the command palette lists them: a hub page carries its group's name. */
+/** The id of the sidebar entry the path belongs to, if any. */
+export function currentEntry(pathname: string, access: NavAccess): string | null {
+  return placeOf(pathname, access)?.entry.id ?? null;
+}
+
+/** Every page, flat, as the command palette lists them, under its section's name. */
 export function pages(access: NavAccess): (NavLeaf & { section: string })[] {
+  type Page = NavLeaf & { section: string };
+  const flat = (entry: NavLeaf, section: string): Page[] =>
+    entry.tabs
+      ? entry.tabs.map((tab) => ({
+          id: `${entry.id}:${tab.to}`,
+          to: tab.to,
+          keys: tab.keys,
+          label: `${entry.label} · ${tab.label}`,
+          section,
+        }))
+      : [{ ...entry, section }];
   return [
-    ...screens(access).map((leaf) => ({ ...leaf, section: "Screens" })),
-    { id: "settings", to: "/settings" as const, label: "Settings", section: "Screens" },
-    ...settingsGroups(access).flatMap((group) =>
-      group.items.map((leaf) => ({
-        ...leaf,
-        label: `Settings · ${leaf.label}`,
-        section: group.title,
-      })),
+    ...screens(access).flatMap((entry) => flat(entry, "Screens")),
+    ...sections(access).flatMap((section) =>
+      section.items.flatMap((entry) => flat(entry, section.title)),
     ),
+    { ...ACCOUNT, section: "Account" },
   ];
 }

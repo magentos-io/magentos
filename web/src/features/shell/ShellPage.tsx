@@ -77,7 +77,7 @@ export function ShellPage() {
 
   if (!can(SHELL_USE)) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>
           The web shell is not offered here: it is for the operator, on a deployment that turns it
           on.
@@ -88,7 +88,7 @@ export function ShellPage() {
 
   const status = describeShell(state);
   return (
-    <div className="flex flex-col gap-3 px-[22px] pt-[18px] pb-6">
+    <div className="flex flex-col gap-3 px-[clamp(16px,3vw,40px)] pt-[18px] pb-6">
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Shell</h1>
         <span className="text-xs text-muted-foreground">

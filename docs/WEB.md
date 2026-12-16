@@ -89,38 +89,46 @@ connection from another origin. Who acts is the token's holder (see
 ## Screens
 
 The console is the **Atelier**: a light theme, magenta accent, where each
-agent is a character whose pose follows what it does. The sidebar holds six
-screens where the work happens; everything set once is under **Settings**.
+agent is a character whose pose follows what it does. The sidebar holds the six
+screens where the work happens, then three sections, **Project**,
+**Organization**, and **Activity**, each page in one place only, and *Your
+account* at its foot. Pages about the same thing share one entry and show as
+its tabs under the header: *Agents* holds Capacity and the enrolled agents,
+*Members and roles* holds members and roles, *Project settings* holds the
+settings and the tests and reviews, *History* holds every change and the change
+log. A section folds; Activity starts folded, and the section of the page shown
+stays open. A screen titles its page; a page of a section shows where it sits
+(`Organization › Members and roles`), and a task's page the way back to Tasks.
 
 | Screen | Keys | What it shows |
 | --- | --- | --- |
 | Atelier | `g o` | A live line (how many agents work, how many need you, how many changes wait for review) with *Help* and *Review*; the team's week (changes integrated, share of decided changes integrated, first-try and no-stale badges); one card per agent with its character, phase, the four steps of its attempt (Prepare, Code, Check, Publish), host, model, round, tokens, and level, with *Talk* and *Pause*; *Your move* (stuck and silent leases, changes to review, failed and blocked tasks, firing alerts); and what just happened, from the change log. A card opens the agent's panel: its live output, the messages sent to it, a box to send one, *Pause*, and *Release the task* |
 | Discussions | `g u` | One conversation per agent, with its output in blocks, the messages you sent (queued, delivered, or not delivered), quick replies, and the box that sends one; beside it the task, its steps, *Pause after this task*, and *Release*. Whoever has `io.magentos.attempt.watch` |
-| Tasks | `g t` | A board: To do, In progress, To review, Done, filtered by All, Running, or Needs attention, and searched by title or ID. *New task* (also in the header and the palette) opens a panel that creates a ready task from an open issue of the repository's tracker, linked to it, or from a description typed there: base at the default branch's head or a given commit, an optional task to wait on, `requires.*` tags with the agents that match them, and a priority |
+| Tasks | `g t` | A board: To do, In progress, To review, Done, filtered by All, Running, or Needs attention, and searched by title or ID. *New task*, in the header (also in the palette), opens a panel that creates a ready task from an open issue of the repository's tracker, linked to it, or from a description typed there: base at the default branch's head or a given commit, an optional task to wait on, `requires.*` tags with the agents that match them, and a priority |
 | Task | `↵` on a task | Its description and priority, with *Edit*; properties, the lease timeline read back from the change log, tags, its placement (what it requires, and the agent the [planner](PLACEMENT.md) reserved it for, with the cost term by term), changes with why each one that did not land stopped, history, the diff of the latest change, its evidence, and an *Insights* tab (`4`) with its attempts, typical duration, tokens, and cost beside the project's 30-day average, how its attempts ended, where their time went, and its checks, when [analytics](ANALYTICS.md) runs |
 | Reviews | `g v` | The changes waiting on a decision, oldest first, one card each: the task, the agent, the branch, lines added and removed, its checks; *See the diff*, *Send back* (reject), and *Integrate* (approve) |
-| Capacity | `g y` | The model accounts the agents use, grouped by harness and model, with the month's tokens and spend when analytics runs; the placement strategy (Fastest start, Affinity, Pack, Spread, Balanced), what the planner would do now under each, and *Apply*; the machines with their CPU and memory load, their slots, free capacity, and repositories already cloned. Operator token or an administrator |
+| Agents | `g y`, `g a` | *Capacity and placement*: the model accounts the agents use, grouped by harness and model, with the month's tokens and spend when analytics runs; the placement strategy (Fastest start, Affinity, Pack, Spread, Balanced), what the planner would do now under each, and *Apply*; the machines with their CPU and memory load, their slots, free capacity, and repositories already cloned. *Enrolled agents and tokens* (`g a`): one card per agent with what it is doing, its harness and model, its tags, and how many of its tokens still work; *New token* and *Disable* on each; *Enroll agent* issues a token and shows the files to paste; the runner hosts below. Operator token or an administrator |
 | Insights | `g i` | What is going on now, pushed by analytics' live stream within a second or two: attempts running (each with its phase, duration, tokens, and cost, and *Silent* when its lease went unrenewed), tasks waiting, busy runner slots, the last 15 minutes, and alerts firing; when the stream is refused, it says so and the rest refreshes every minute. Then the last seven days against the seven before: attempt success, typical and long attempt durations, wait before pickup, changes shipped, tokens per change, cost per change. A figure opens (`?kpi=`) into the same figure cut by agent, harness, model, or repository (`?by=`), the worst first, each against the week before; for the success rate it also shows how attempts ended (integrated, expired, released) and the checks that fail. Then the alert rules with where each stands. Without the [analytics service](ANALYTICS.md) it says so and shows nothing else |
-| Settings | sidebar | The hub of the pages below, by theme: Project, Access, Integrations, Advanced |
 
-The Settings hub leads to:
+The sections lead to:
 
 | Page | Keys | What it shows |
 | --- | --- | --- |
+| **Project** · Code | `g r` | A repository's directories and files, read from its Git host at one commit; operator token only |
+| Skills and guardrails | `g e` | The skills agents load and the guardrails that bound them, listed, assigned, and created |
 | Project settings | `g p` | The project's name and lease cap; its repositories' approvals, merge method, and connection; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its tags; and, in the danger zone, moving it to another organization and deleting it. Each write asks first and names its CLI command; operator token only |
-| Code | `g r` | A repository's directories and files, read from its Git host at one commit; operator token only |
-| Members & groups | `g m` | The organization's group tree and its people; *Invite people*, groups, memberships, and *Disable account*. Reading needs a person's or the operator's token, writing an administrator's |
-| Roles and access | `g z` | The authorization center ([AUTHORIZATION.md](AUTHORIZATION.md)): *People* says, for one person, which roles they hold, where, and why (everyone's viewer, an administrator's account, a project they own, a binding, a group's binding), and for each permission the grant that allows it or that none does; *Roles* lists the predefined and custom roles and defines, edits, and deletes the custom ones; *Who holds what* lists the bindings, gives a role, and takes it back. Reading needs a person's or the operator's token, writing `role.manage`. The permissions come from `web/src/gen/permissions.ts`, which `cargo test -p magentos-contracts` writes |
-| Agents | `g a` | One card per agent with what it is doing, its harness and model, its tags, and how many of its tokens still work; *New token* and *Disable* on each; *Enroll agent* issues a token and shows the files to paste; the runner hosts below; operator token only |
-| Account & token | `g s` | The session, the user label, the operations catalog, and the token's capabilities |
-| Organization | `g h` | The organization's home: what needs someone across its projects, its projects, how far its setup went, and the side panels that connect GitHub, create a project, register repositories, enroll an agent, or add secrets |
+| Project settings › Tests and reviews | palette | What a change must pass before it integrates: tests, agent reviewers, containers |
+| **Organization** · Members and roles › Members and groups | `g m` | The organization's group tree and its people; *Invite people*, groups, memberships, and *Disable account*. Reading needs a person's or the operator's token, writing an administrator's |
+| Members and roles › Roles and access | `g z` | The authorization center ([AUTHORIZATION.md](AUTHORIZATION.md)): *People* says, for one person, which roles they hold, where, and why (everyone's viewer, an administrator's account, a project they own, a binding, a group's binding), and for each permission the grant that allows it or that none does; *Roles* lists the predefined and custom roles and defines, edits, and deletes the custom ones; *Who holds what* lists the bindings, gives a role, and takes it back. Reading needs a person's or the operator's token, writing `role.manage`. The permissions come from `web/src/gen/permissions.ts`, which `cargo test -p magentos-contracts` writes |
+| Organization profile | `g h` | The organization's home: what needs someone across its projects, its projects, how far its setup went, and the side panels that connect GitHub, create a project, register repositories, enroll an agent, or add secrets |
 | Connections | `g n` | The accounts Magentos reads Git hosts through; *Connect GitHub*; operator token only |
 | Secrets | `g k` | The organization's, the user's, and each project's secrets, never showing a value; an administrator's (`io.magentos.secret.manage`) |
-| Changes | `g c` | Every change by Open, Stale, Integrated, Rejected, with its pull request, checks, approvals, history, and diff; `a` approves and `x` rejects |
+| **Activity** · History › Every change | `g c` | Every change by Open, Stale, Integrated, Rejected, with its pull request, checks, approvals, history, and diff; `a` approves and `x` rejects |
 | Task graph | `g g` | Repositories, their tasks, and the tasks' changes, laid out by ELK in a Web Worker |
-| Change log | `g l` | Every write with its actor, transaction, and request, filtered, live, and exported as JSONL |
+| History › Change log | `g l` | Every write with its actor, transaction, and request, filtered, live, and exported as JSONL |
 | Dead letters | `g d` | The deliveries the worker gave up on, with *Retry*; an administrator's (`io.magentos.delivery.manage`) |
 | Shell | `g x` | A terminal with the `magentos` command line, where the deployment turns it on ([SHELL.md](SHELL.md)) |
+| Your account | `g s` | The session, the user label, the operations catalog, and the token's capabilities; at the sidebar's foot |
 | Setup | palette | The wizard from nothing to a working agent |
 
 The organization and project switcher, at the top of the sidebar, lists the
@@ -130,7 +138,7 @@ first agents) and *New organization*. The sidebar shows what waits in each
 screen: agents that need you on Discussions, open tasks, changes to review,
 and firing alerts; and, at its foot, the week's deliveries.
 
-`Ctrl K` opens the command palette (every screen and Settings page, *New
+`Ctrl K` opens the command palette (every screen, section page, and tab, *New
 task*, *Enroll agent*, tasks, changes, sign out). Filters and selections are
 in the URL, so a link shows what its sender saw. A caller sees only what its
 token may open.

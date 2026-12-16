@@ -102,7 +102,7 @@ export function AgentsPage() {
 
   if (!canManage) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Listing the agents needs the operator token.</Empty>
       </div>
     );
@@ -111,12 +111,12 @@ export function AgentsPage() {
   return (
     <div className="flex min-h-full flex-col lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[22px] py-4">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[clamp(16px,3vw,40px)] py-4">
           <div>
             <div className="mb-1 text-xs text-muted-foreground">
               {organization?.name ?? "Every project"}
             </div>
-            <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Agents</h1>
+            <h2 className="m-0 text-lg font-semibold tracking-[-0.01em]">Enrolled agents</h2>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs text-muted-foreground">
@@ -151,7 +151,7 @@ export function AgentsPage() {
           </div>
         </header>
 
-        <main className="grid content-start gap-3.5 px-[22px] pt-5 pb-10 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+        <main className="grid content-start gap-3.5 px-[clamp(16px,3vw,40px)] pt-5 pb-10 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
           {projects.length === 0 ? (
             <Empty className="col-span-full">
               No project yet: <Link to="/setup">set one up</Link>, then enroll its agents.
@@ -161,13 +161,9 @@ export function AgentsPage() {
           ) : rows.length === 0 ? (
             <Empty className="col-span-full">
               No agent is enrolled {filter ? "in this project" : "yet"}.{" "}
-              <button
-                type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-link underline-offset-2 hover:underline"
-                onClick={() => openPanel()}
-              >
+              <Button variant="link" onClick={() => openPanel()}>
                 Enroll one
-              </button>
+              </Button>
               .
             </Empty>
           ) : (
@@ -185,7 +181,7 @@ export function AgentsPage() {
           )}
         </main>
 
-        <section className="px-[22px] pb-10">
+        <section className="px-[clamp(16px,3vw,40px)] pb-10">
           <Card aria-label="Runner hosts">
             <CardHeader>
               <CardTitle>Runner hosts</CardTitle>

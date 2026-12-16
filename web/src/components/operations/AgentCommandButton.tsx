@@ -28,10 +28,6 @@ function useCommand(agent: string, command: "drain" | "resume", onDone: () => vo
   });
 }
 
-/** The Atelier's look: a full-width white button that reads Pause or Resume. */
-const LARGE =
-  "min-h-10 flex-1 cursor-pointer rounded-[10px] border border-border bg-surface px-3 font-[inherit] text-[13px] font-semibold text-foreground hover:bg-surface-2 disabled:opacity-60";
-
 export function AgentCommandButton({
   agent,
   name,
@@ -49,21 +45,14 @@ export function AgentCommandButton({
 }) {
   const [asking, setAsking] = useState(false);
   const resume = useCommand(agent, "resume", () => toast.success(`${name} claims tasks again`));
+  const size = large ? "lg" : "sm";
+  const fill = large ? "flex-1" : undefined;
   if (draining) {
-    return large ? (
-      <button
-        type="button"
-        className={LARGE}
-        disabled={resume.isPending}
-        title={resume.error ? describeError(resume.error) : undefined}
-        onClick={() => resume.mutate()}
-      >
-        Resume
-      </button>
-    ) : (
+    return (
       <Button
-        size="sm"
-        disabled={resume.isPending}
+        size={size}
+        className={fill}
+        loading={resume.isPending}
         title={resume.error ? describeError(resume.error) : undefined}
         onClick={() => resume.mutate()}
       >
@@ -73,15 +62,9 @@ export function AgentCommandButton({
   }
   return (
     <>
-      {large ? (
-        <button type="button" className={LARGE} onClick={() => setAsking(true)}>
-          {pauseLabel}
-        </button>
-      ) : (
-        <Button size="sm" onClick={() => setAsking(true)}>
-          Drain
-        </Button>
-      )}
+      <Button size={size} className={fill} onClick={() => setAsking(true)}>
+        {large ? pauseLabel : "Drain"}
+      </Button>
       <OperationDialog open={asking} onOpenChange={setAsking}>
         {(done) => <Drain agent={agent} name={name} onDone={done} />}
       </OperationDialog>

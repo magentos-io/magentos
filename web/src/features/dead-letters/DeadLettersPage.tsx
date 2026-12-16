@@ -38,7 +38,7 @@ export function DeadLettersPage() {
 
   if (!manages) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Dead letters are an administrator's (io.magentos.delivery.manage).</Empty>
       </div>
     );
@@ -48,7 +48,7 @@ export function DeadLettersPage() {
 
   return (
     <div className="flex flex-col">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border px-[22px] pt-[18px] pb-4">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border px-[clamp(16px,3vw,40px)] pt-[18px] pb-4">
         <div className="min-w-0">
           <div className="mb-1 text-xs text-muted-foreground">Audit</div>
           <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Dead letters</h1>
@@ -71,7 +71,7 @@ export function DeadLettersPage() {
         </Button>
       </header>
 
-      <div className="flex flex-col gap-4 px-[22px] pt-6 pb-16">
+      <div className="flex flex-col gap-4 px-[clamp(16px,3vw,40px)] pt-6 pb-16">
         {list.length > 0 && (
           <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="By destination">
             {destinationCounts(list).map(({ destination, count }) => (

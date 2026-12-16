@@ -68,7 +68,7 @@ export function OAuthCallbackPage() {
         : null;
 
   return (
-    <div className="flex max-w-[640px] flex-col gap-4 px-[22px] pt-[18px] pb-8">
+    <div className="flex max-w-[640px] flex-col gap-4 px-[clamp(16px,3vw,40px)] pt-[18px] pb-8">
       <Card aria-label="Finishing the connection">
         <CardHeader>
           <CardTitle>Connecting GitHub</CardTitle>

@@ -75,7 +75,7 @@ export function AccessPage() {
 
   if (!readsCatalog) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Roles and who holds them are read with a person's or the operator's token.</Empty>
       </div>
     );
@@ -160,11 +160,14 @@ export function AccessPage() {
   return (
     <div className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <p className="m-0 max-w-[62ch] text-sm text-muted-foreground">
-          A role is a set of permissions; a binding gives it to a person or a group on an
-          organization, a project, or an agent. Grants only add, so a refused request means no grant
-          allows it.
-        </p>
+        <div>
+          <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Roles and access</h1>
+          <p className="m-0 max-w-[62ch] text-sm text-muted-foreground">
+            A role is a set of permissions; a binding gives it to a person or a group on an
+            organization, a project, or an agent. Grants only add, so a refused request means no
+            grant allows it.
+          </p>
+        </div>
         <div className="flex flex-wrap gap-2">
           {offers(ROLE_DEFINE) && (
             <Button size="lg" onClick={() => setDefining("new")}>

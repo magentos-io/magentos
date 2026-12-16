@@ -15,6 +15,7 @@ import { type AgentView, useAtelier } from "@/components/atelier/AtelierProvider
 import { AgentCommandButton } from "@/components/operations/AgentCommandButton";
 import { MessageBox } from "@/components/operations/MessageBox";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
+import { Button } from "@/components/ui/button";
 import { tokens } from "@/domain/atelier";
 import { AGENT_DRAIN, TASK_MESSAGE, TASK_RELEASE } from "@/gen/ops";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
@@ -129,13 +130,14 @@ function Panel({ view, onClose }: { view: AgentView; onClose: () => void }) {
             <AgentCommandButton agent={agent.id} name={agent.name} draining={view.draining} large />
           )}
           {holds && task && offers(TASK_RELEASE) && (
-            <button
-              type="button"
+            <Button
+              variant="danger"
+              size="lg"
+              className="flex-1"
               onClick={() => setReleasing(true)}
-              className="min-h-11 flex-1 cursor-pointer rounded-[10px] border border-border bg-surface px-3 font-[inherit] text-[13px] font-semibold text-destructive hover:bg-surface-2"
             >
               Release the task
-            </button>
+            </Button>
           )}
         </div>
       </div>

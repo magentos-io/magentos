@@ -406,12 +406,13 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
           <div className="flex gap-2.5">
             <Button
               variant="primary"
-              className="h-8 flex-1 justify-center"
+              size="lg"
+              className="flex-1"
               onClick={() => create.mutate(intentKeys(intent, draft))}
             >
               Retry
             </Button>
-            <Button className="h-8" onClick={() => reset(true)}>
+            <Button size="lg" onClick={() => reset(true)}>
               Discard and edit
             </Button>
           </div>
@@ -419,15 +420,18 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
           <div className="flex gap-2.5">
             <Button
               variant="primary"
-              className="h-8 flex-1 justify-center"
-              disabled={problem !== null || create.isPending}
+              size="lg"
+              className="flex-1"
+              disabled={problem !== null || (create.isPending && another)}
+              loading={create.isPending && !another}
               onClick={() => submit(false)}
             >
               {create.isPending && !another ? "Creating…" : "Create ready task"}
             </Button>
             <Button
-              className="h-8"
-              disabled={problem !== null || create.isPending}
+              size="lg"
+              disabled={problem !== null || (create.isPending && !another)}
+              loading={create.isPending && another}
               onClick={() => submit(true)}
             >
               {create.isPending && another ? "Creating…" : "Create & another"}

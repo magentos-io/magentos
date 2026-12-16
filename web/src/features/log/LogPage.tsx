@@ -203,7 +203,7 @@ export function LogPage() {
   }
 
   return (
-    <div className="flex flex-col gap-3.5 px-[22px] pt-[18px] pb-8">
+    <div className="flex flex-col gap-3.5 px-[clamp(16px,3vw,40px)] pt-[18px] pb-8">
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Change log</h1>
         <span className="text-xs text-muted-foreground">

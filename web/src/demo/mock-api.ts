@@ -697,6 +697,36 @@ const routes: [string, RegExp, Handler][] = [
     /^\/v1\/changes\/([^/]+)\/integration$/,
     (m) => state.integrations[m[1]] ?? failure(404, "NOT_FOUND", "no such change"),
   ],
+  // The demo's projects ask nothing of agents before a change integrates.
+  [
+    "GET",
+    /^\/v1\/changes\/([^/]+)\/verification$/,
+    () => ({
+      settings: {
+        agent_reviewers: 0,
+        quorum: 0,
+        human_approvals: 1,
+        tests: false,
+        container_required: false,
+      },
+      state: "passed",
+      missing: [],
+      findings: [],
+      tests: [],
+      reviews: [],
+    }),
+  ],
+  // What deleting a task takes with it: the task alone, its leases and changes
+  // are counted by the dialog.
+  [
+    "GET",
+    /^\/v1\/tree\/task\/([^/]+)$/,
+    (m) => {
+      const task = state.tasks.find((t) => t.id === m[1]);
+      if (!task) return failure(404, "NOT_FOUND", "no such task");
+      return { root: { resource: "task", id: task.id, name: task.title, children: [] } };
+    },
+  ],
   [
     "GET",
     /^\/v1\/changes\/([^/]+)\/diff$/,

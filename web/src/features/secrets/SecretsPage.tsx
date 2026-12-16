@@ -23,14 +23,14 @@ export function SecretsPage() {
 
   if (!manages) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Secrets are managed by an administrator (io.magentos.secret.manage).</Empty>
       </div>
     );
   }
   if (!organization) {
     return (
-      <div className="flex flex-col items-center gap-3 px-[22px] py-10">
+      <div className="flex flex-col items-center gap-3 px-[clamp(16px,3vw,40px)] py-10">
         <Empty className="py-0">
           {organizations.length === 0
             ? "No organization yet: organization secrets belong to one."
@@ -61,7 +61,7 @@ export function SecretsPage() {
 
   return (
     <div className="flex flex-col">
-      <header className="border-b border-border px-[22px] pt-[18px] pb-4">
+      <header className="border-b border-border px-[clamp(16px,3vw,40px)] pt-[18px] pb-4">
         <div className="mb-1 text-xs text-muted-foreground">{organization.name} / Organization</div>
         <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Secrets</h1>
         <p className="m-0 mt-1 max-w-[720px] text-xs leading-[18px] text-muted-foreground">
@@ -70,7 +70,7 @@ export function SecretsPage() {
         </p>
       </header>
 
-      <div className="flex max-w-[1100px] flex-col gap-8 px-[22px] pt-6 pb-16">
+      <div className="flex max-w-[1100px] flex-col gap-8 px-[clamp(16px,3vw,40px)] pt-6 pb-16">
         <Section
           id="organization"
           title={`${organization.name}`}

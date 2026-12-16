@@ -10,7 +10,8 @@ import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { ChangeVerification } from "@/components/ChangeVerification";
 import { DiffView } from "@/components/DiffView";
 import { ReviewChangeDialog, type Verdict } from "@/components/operations/ReviewChangeDialog";
-import { BUTTON, CARD, PAGE } from "@/components/ui/layout";
+import { Button } from "@/components/ui/button";
+import { CARD, PAGE } from "@/components/ui/layout";
 import { age, changeLabel } from "@/domain/format";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import { CHANGE_APPROVE, CHANGE_REJECT } from "@/gen/ops";
@@ -128,28 +129,24 @@ function ReviewCard({ change, title }: { change: ChangeResponse; title: string |
             })}
           </div>
         </div>
-        <div className="flex flex-[1_1_260px] flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            className={BUTTON}
+        <div className="flex flex-[0_1_auto] flex-wrap justify-end gap-2 self-start">
+          <Button
+            variant="ghost"
+            size="lg"
             aria-expanded={showDiff}
             onClick={() => setShowDiff((shown) => !shown)}
           >
             {showDiff ? "Hide the diff" : "See the diff"}
-          </button>
+          </Button>
           {offers(CHANGE_REJECT) && (
-            <button type="button" className={BUTTON} onClick={() => setVerdict("reject")}>
+            <Button size="lg" onClick={() => setVerdict("reject")}>
               Send back
-            </button>
+            </Button>
           )}
           {offers(CHANGE_APPROVE) && (
-            <button
-              type="button"
-              onClick={() => setVerdict("approve")}
-              className="min-h-11 cursor-pointer rounded-[10px] border-0 bg-[#0e8a7e] px-4 font-[inherit] text-[13px] font-semibold text-white hover:bg-[#0a5e56]"
-            >
+            <Button variant="primary" size="lg" onClick={() => setVerdict("approve")}>
               Integrate
-            </button>
+            </Button>
           )}
         </div>
       </div>

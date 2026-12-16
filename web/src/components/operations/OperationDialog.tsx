@@ -102,7 +102,8 @@ export function OperationFooter({
       <Button
         size="lg"
         variant={variant}
-        disabled={disabled || call.isPending || (call.isError && !retry)}
+        disabled={disabled || (call.isError && !retry)}
+        loading={call.isPending}
         onClick={onConfirm}
       >
         {retry ? retryLabel : label}

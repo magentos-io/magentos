@@ -12,6 +12,7 @@ import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { PhaseChip, StepBar, XpBar } from "@/components/agent/parts";
 import { type AgentView, useAtelier } from "@/components/atelier/AtelierProvider";
 import { AgentCommandButton } from "@/components/operations/AgentCommandButton";
+import { Button } from "@/components/ui/button";
 import { CARD, H2, PAGE } from "@/components/ui/layout";
 import { happenings, isWorking, summary, tokens, weekOf } from "@/domain/atelier";
 import { needsYou } from "@/domain/attention";
@@ -45,18 +46,14 @@ export function AtelierPage() {
           </p>
           <div className="mt-1.5 flex flex-wrap gap-2">
             {helped && (
-              <button
-                type="button"
-                onClick={() => help(helped)}
-                className="min-h-10 cursor-pointer rounded-full border-0 bg-primary px-3.5 font-[inherit] text-[13px] font-semibold text-white"
-              >
+              <Button variant="primary" size="lg" onClick={() => help(helped)}>
                 Help {helped.agent.name}
-              </button>
+              </Button>
             )}
             {openChanges.length > 0 && (
               <Link
                 to="/reviews"
-                className="flex min-h-10 items-center rounded-full border border-[#3a3e4a] px-3.5 text-[13px] font-semibold text-white no-underline hover:text-white"
+                className="flex h-11 items-center rounded-[10px] border border-[#3a3e4a] px-4 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-white/10 hover:text-white active:translate-y-px"
               >
                 Review {openChanges.length} change{openChanges.length === 1 ? "" : "s"}
               </Link>
@@ -200,18 +197,18 @@ function AgentCard({ view }: { view: AgentView }) {
         {meta && <span className="truncate text-xs text-muted-foreground">{meta}</span>}
         <XpBar progress={progress} tint={view.tint} />
         <div className="flex gap-2">
-          <button
-            type="button"
+          <Button
+            size="lg"
+            className="flex-1"
             onClick={() =>
               void navigate({
                 to: "/chat",
                 search: attempt ? { task: attempt.task_id } : { agent: agent.id },
               })
             }
-            className="min-h-10 flex-1 cursor-pointer rounded-[10px] border border-border bg-surface px-3 font-[inherit] text-[13px] font-semibold text-foreground hover:bg-surface-2"
           >
             Talk
-          </button>
+          </Button>
           {offers(AGENT_DRAIN) && !agent.disabled_at && (
             <AgentCommandButton agent={agent.id} name={agent.name} draining={view.draining} large />
           )}

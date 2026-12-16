@@ -83,6 +83,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/tasks/{task_id}/secrets")
             | ("GET", "/tasks/{task_id}/skills")
             | ("POST", "/tasks/{task_id}/changes")
+            | ("POST", "/tasks/{task_id}/verification")
             | ("POST", "/tasks/{task_id}/proposals")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
@@ -301,6 +302,7 @@ mod tests {
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
+            (Method::POST, "/v1/tasks/{task_id}/verification"),
             (Method::POST, "/v1/tasks/{task_id}/proposals"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
             (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),

@@ -6,3 +6,4 @@ pub(crate) mod integration;
 pub(crate) mod list;
 pub(crate) mod propose;
 pub(crate) mod review;
+pub(crate) mod verification;

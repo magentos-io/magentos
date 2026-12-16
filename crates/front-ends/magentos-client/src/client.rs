@@ -33,10 +33,10 @@ use magentos_contracts::{
     RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
     SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
     SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
-    TaskResponse, TaskSecretsResponse, TicketProposal, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
+    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAccountRequest,
+    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -469,6 +469,17 @@ impl ApiClient {
         key: &str,
     ) -> Result<ChangeResponse, ApiError> {
         self.mutate(&format!("tasks/{}/changes", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/verification`: a test's checks or a review.
+    pub async fn submit_verification(
+        &self,
+        task_id: TaskId,
+        request: &SubmitVerificationRequest,
+        key: &str,
+    ) -> Result<ChangeIntegrationResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/verification", task_id.0), request, key)
             .await
     }
 

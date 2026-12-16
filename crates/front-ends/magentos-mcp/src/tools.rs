@@ -1,4 +1,4 @@
-//! The nine MCP tools and the server that exposes them.
+//! The ten MCP tools and the server that exposes them.
 //!
 //! Each tool maps to one agent route of the API and nothing else: there is no
 //! shell, SQL, credential, URL, or ref tool, and no tool takes a token.
@@ -10,9 +10,11 @@
 //! the API does, including for an unknown argument such as a smuggled `token`.
 
 use magentos_contracts::{
-    ChangeId, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse, ListChangesResponse,
-    ListTasksResponse, NextTaskRequest, NextTaskResponse, ProposeChangeRequest, ReleaseTaskRequest,
-    RenewTaskRequest, RepositoryId, TaskDetailResponse, TaskId, TaskResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
+    ListChangesResponse, ListTasksResponse, NextTaskRequest, NextTaskResponse,
+    ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskResponse, VerificationCheck,
+    VerificationSubmission,
 };
 use rmcp::{
     ErrorData as McpError, Json, RoleServer, ServerHandler,
@@ -128,6 +130,55 @@ pub struct TaskReleaseArgs {
     /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
+}
+
+/// Arguments of `verification_submit`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationSubmitArgs {
+    /// The test or review task you hold.
+    pub task_id: TaskId,
+    /// The `lease_epoch` that `task_claim` returned.
+    pub lease_epoch: i64,
+    /// What you did: `test` or `review`.
+    pub role: String,
+    /// Full SHA of the commit you tested or reviewed.
+    pub commit_sha: String,
+    /// A review: whether you approve. A rejection needs `findings`.
+    #[serde(default)]
+    pub approved: Option<bool>,
+    /// A review: what you found, one issue each.
+    #[serde(default)]
+    pub findings: Vec<String>,
+    /// A test: every check, `{name, status, tail, duration_ms}` with status
+    /// `running`, `passed`, `failed`, or `skipped`.
+    #[serde(default)]
+    pub checks: Vec<VerificationCheckArg>,
+    /// A test: whether it ran in a fresh container.
+    #[serde(default)]
+    pub container: bool,
+    /// A test: true on the last report, which ends the task.
+    #[serde(default)]
+    pub done: bool,
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// One check of a test.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationCheckArg {
+    /// The check's name, such as `clippy`.
+    pub name: String,
+    /// `running`, `passed`, `failed`, or `skipped`.
+    pub status: String,
+    /// The end of its output.
+    #[serde(default)]
+    pub tail: String,
+    /// How long it ran, in milliseconds.
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 /// Arguments of `change_propose`.
@@ -424,6 +475,60 @@ impl MagentosTools {
         )
     }
 
+    /// Reports a test or a review you hold the lease of: the checks of a test
+    /// (send `done: true` with the last one) or a review's verdict and
+    /// findings. A review, and a finished test, end the task.
+    #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
+        input_schema = input::<VerificationSubmitArgs>()
+    )]
+    async fn verification_submit(
+        &self,
+        Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<Mutation<ChangeIntegrationResponse>>, CallToolResult> {
+        let api = self.client(&context)?;
+        let args: VerificationSubmitArgs = decode(raw)?;
+        let key = key_for("verification_submit", args.idempotency_key);
+        let submission = match args.role.as_str() {
+            "test" => VerificationSubmission::Test {
+                commit_sha: args.commit_sha,
+                container: args.container,
+                checks: args
+                    .checks
+                    .into_iter()
+                    .map(|check| {
+                        serde_json::from_value(serde_json::json!({
+                            "name": check.name,
+                            "status": check.status,
+                            "tail": check.tail,
+                            "duration_ms": check.duration_ms,
+                        }))
+                        .map_err(|error| schema_error("checks", &error.to_string()))
+                    })
+                    .collect::<Result<Vec<VerificationCheck>, _>>()?,
+                image_digest: None,
+                done: args.done,
+            },
+            "review" => VerificationSubmission::Review {
+                commit_sha: args.commit_sha,
+                approved: args.approved.unwrap_or(false),
+                findings: args.findings,
+            },
+            _ => return Err(schema_error("role", "must be test or review")),
+        };
+        let request = SubmitVerificationRequest {
+            lease_epoch: args.lease_epoch,
+            submission,
+        };
+        mutation(
+            "verification_submit",
+            key.clone(),
+            api.submit_verification(args.task_id, &request, &key).await,
+            |_| Some(Next::find_work()),
+        )
+    }
+
     /// Reads one proposed change and its state. Call this to see whether your
     /// change was accepted.
     #[tool(
@@ -512,6 +617,18 @@ fn decode<T: DeserializeOwned + JsonSchema + 'static>(
             &format!("invalid arguments: {error}"),
         )),
     }
+}
+
+/// A refused argument, named, with why.
+fn schema_error(field: &str, message: &str) -> CallToolResult {
+    refusal(
+        Some(FieldProblem {
+            field: field.to_owned(),
+            expected: message.to_owned(),
+            received: "something else".to_owned(),
+        }),
+        message,
+    )
 }
 
 /// The caller's key, or a fresh `mcp-<tool>-<uuid>` for a first attempt.
@@ -710,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_nine_agent_tools_are_listed() {
+    fn exactly_the_ten_agent_tools_are_listed() {
         let mut names: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
         names.sort();
 
@@ -726,6 +843,7 @@ mod tests {
                 "task_next",
                 "task_release",
                 "task_renew",
+                "verification_submit",
             ]
         );
     }
@@ -758,7 +876,12 @@ mod tests {
 
     #[test]
     fn every_mutation_but_claim_and_next_is_fenced_by_task_and_epoch() {
-        for name in ["task_renew", "task_release", "change_propose"] {
+        for name in [
+            "task_renew",
+            "task_release",
+            "change_propose",
+            "verification_submit",
+        ] {
             let required = required(&tool(name));
             assert!(required.contains(&"task_id".to_owned()), "{name}");
             assert!(required.contains(&"lease_epoch".to_owned()), "{name}");

@@ -39,6 +39,10 @@ use crate::{
 pub const CHANGE_PROPOSED: &str = "io.magentos.change.proposed.v1";
 /// Event queued when an approval completes a validated change's policy.
 pub const CHANGE_APPROVED: &str = "io.magentos.change.approved.v1";
+/// Event queued when a test or a review of a change is final.
+pub const CHANGE_TEST_RECORDED: &str = "io.magentos.change.test_recorded.v1";
+/// Event queued when an agent reviewed a change.
+pub const CHANGE_AGENT_REVIEWED: &str = "io.magentos.change.agent_reviewed.v1";
 /// How long to wait before looking at running checks again.
 const CHECK_POLL: Duration = Duration::from_secs(30);
 /// How long a change may wait for its first check to appear before it is
@@ -48,15 +52,20 @@ const FIRST_CHECK_GRACE: chrono::Duration = chrono::Duration::minutes(2);
 /// The integration handlers, one per event type they serve.
 pub fn integration_handlers(store: Store, git_hosts: GitHostRegistry) -> Vec<Arc<dyn Handler>> {
     let integrator = Arc::new(Integrator { store, git_hosts });
-    [CHANGE_PROPOSED, CHANGE_APPROVED]
-        .into_iter()
-        .map(|event_type| {
-            Arc::new(Integration {
-                event_type,
-                integrator: integrator.clone(),
-            }) as Arc<dyn Handler>
-        })
-        .collect()
+    [
+        CHANGE_PROPOSED,
+        CHANGE_APPROVED,
+        CHANGE_TEST_RECORDED,
+        CHANGE_AGENT_REVIEWED,
+    ]
+    .into_iter()
+    .map(|event_type| {
+        Arc::new(Integration {
+            event_type,
+            integrator: integrator.clone(),
+        }) as Arc<dyn Handler>
+    })
+    .collect()
 }
 
 struct Integration {
@@ -256,6 +265,18 @@ impl Integrator {
                 });
             }
             Evidence::Passed => {}
+        }
+        // The tests and reviews the scopes ask for send a change back when
+        // they fail, with what they found.
+        if let Some(reason) = &standing.verification_failure {
+            return self
+                .end(
+                    change_id,
+                    Ending::Rejected {
+                        reason: format!("verification failed: {reason}"),
+                    },
+                )
+                .await;
         }
         // The guardrails in force judge the change before it merges: a denial
         // rejects it, and a requirement waits for the approvals or checks.

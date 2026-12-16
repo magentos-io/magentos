@@ -90,6 +90,7 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
             | ("GET", "/changes/{change_id}/integration")
+            | ("GET", "/changes/{change_id}/verification")
             | ("GET", "/changes/{change_id}/diff")
     )
 }
@@ -123,6 +124,7 @@ pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
                 | "/changes"
                 | "/changes/{change_id}"
                 | "/changes/{change_id}/integration"
+                | "/changes/{change_id}/verification"
                 | "/changes/{change_id}/diff"
                 | "/dependencies"
                 | "/organizations"
@@ -309,6 +311,7 @@ mod tests {
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
             (Method::GET, "/v1/changes/{change_id}/integration"),
+            (Method::GET, "/v1/changes/{change_id}/verification"),
             (Method::GET, "/v1/changes/{change_id}/diff"),
         ] {
             assert!(agent_may_call(&method, route), "{method} {route}");

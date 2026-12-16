@@ -199,3 +199,75 @@ pub fn validate_submit_verification(
     }
     Ok(())
 }
+
+/// Where a change's verification stands.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum VerificationState {
+    /// More tests or reviews are needed.
+    Pending,
+    /// Every requirement is met.
+    Passed,
+    /// The change must be reworked.
+    Failed,
+    /// It cannot pass as configured.
+    Blocked,
+}
+
+/// A test of a change: its checks so far or at the end.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ChangeTestResponse {
+    /// The test task.
+    pub task_id: crate::TaskId,
+    /// The agent that ran it.
+    pub agent_id: Option<Uuid>,
+    /// The commit that was tested.
+    pub commit_sha: String,
+    /// Whether it ran in a fresh container.
+    pub container: bool,
+    /// Every check.
+    pub checks: Vec<VerificationCheck>,
+    /// When it last reported.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A review of a change, by an operator or an agent.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ChangeAgentReviewResponse {
+    /// `human` or `agent`.
+    pub reviewer_kind: String,
+    /// The agent, or the operator's user when it named one.
+    pub reviewer_id: Option<Uuid>,
+    /// Whether it approves.
+    pub approved: bool,
+    /// The commit reviewed; absent for an operator's, which is of the current one.
+    pub commit_sha: Option<String>,
+    /// What it found.
+    pub findings: Vec<String>,
+    /// The operator's note, when it left one.
+    pub note: Option<String>,
+    /// When.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A change's tests and reviews, the settings that ask for them, and what
+/// they amount to.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ChangeVerificationResponse {
+    /// The settings in force for the change's repository.
+    pub settings: VerificationSettings,
+    /// Where it stands.
+    pub state: VerificationState,
+    /// What is still needed, for people to read.
+    pub missing: Vec<String>,
+    /// Why it failed or is blocked.
+    pub findings: Vec<String>,
+    /// The tests, oldest first.
+    pub tests: Vec<ChangeTestResponse>,
+    /// The reviews, oldest first.
+    pub reviews: Vec<ChangeAgentReviewResponse>,
+}

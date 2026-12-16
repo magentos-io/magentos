@@ -1182,6 +1182,18 @@ async fn agents_alone_test_and_review_a_change_and_the_worker_merges_it(pool: Pg
         assert_eq!(status, StatusCode::OK, "{answer}");
     }
 
+    let (status, verification) = get_as(
+        &fixture.app,
+        &fixture.token,
+        &format!("/v1/changes/{change_id}/verification"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{verification}");
+    assert_eq!(verification["state"], "passed", "{verification}");
+    assert_eq!(verification["settings"]["quorum"], 2);
+    assert_eq!(verification["tests"][0]["container"], true);
+    assert_eq!(verification["tests"][0]["checks"][1]["name"], "clippy");
+    assert_eq!(verification["reviews"].as_array().unwrap().len(), 2);
     fixture.host_opens_pull_requests().await;
     fixture.checks_conclude("success").await;
     Mock::given(method("PUT"))

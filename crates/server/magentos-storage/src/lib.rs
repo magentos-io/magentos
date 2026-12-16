@@ -1880,12 +1880,14 @@ impl Store {
         .bind(task_id.0)
         .fetch_optional(&self.pool)
         .await?
-        .map(|(change_id, commit_sha, branch, proposed_by)| magentos_contracts::VerifiedChange {
-            change_id: magentos_contracts::ChangeId(change_id),
-            commit_sha,
-            branch,
-            proposed_by: AgentId(proposed_by),
-        });
+        .map(
+            |(change_id, commit_sha, branch, proposed_by)| magentos_contracts::VerifiedChange {
+                change_id: magentos_contracts::ChangeId(change_id),
+                commit_sha,
+                branch,
+                proposed_by: AgentId(proposed_by),
+            },
+        );
         Ok(detail)
     }
 

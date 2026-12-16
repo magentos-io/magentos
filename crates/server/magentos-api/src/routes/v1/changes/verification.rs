@@ -5,10 +5,16 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use magentos_contracts::{SubmitVerificationRequest, TaskId, validate_submit_verification};
+use magentos_contracts::{
+    ChangeId, SubmitVerificationRequest, TaskId, validate_submit_verification,
+};
 
 use crate::{
-    auth::AgentCaller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::{AgentCaller, Caller},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
+    state::AppState,
 };
 
 /// Takes the report of a test or a review the caller holds the lease of: the
@@ -27,6 +33,21 @@ pub(crate) async fn handler(
         state
             .store
             .submit_verification(task_id, agent, request, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// `GET /v1/changes/{change_id}/verification`: the tests and reviews of a
+/// change, the settings that ask for them, and what they amount to.
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    Path(change_id): Path<ChangeId>,
+    caller: Caller,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .change_verification(change_id, caller.project_scope())
             .await?,
     ))
 }

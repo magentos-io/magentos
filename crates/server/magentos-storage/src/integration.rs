@@ -606,6 +606,106 @@ impl Store {
         .await
     }
 
+    /// A change's tests and reviews, the settings in force, and what they
+    /// amount to, read as the merge decision reads them.
+    pub async fn change_verification(
+        &self,
+        change_id: ChangeId,
+        project: Option<ProjectId>,
+    ) -> Result<magentos_contracts::ChangeVerificationResponse, StorageError> {
+        let mut transaction = self.begin_read().await?;
+        ensure_change_in_project(&mut transaction, change_id, project).await?;
+        let locked: LockedChange = sqlx::query_as(
+            "SELECT change.task_id, change.status, repository.required_approvals,
+                    task.repository_id, change.proposed_by, change.result_sha
+             FROM changes change
+             JOIN tasks task ON task.id = change.task_id
+             JOIN repositories repository ON repository.id = task.repository_id
+             WHERE change.id = $1",
+        )
+        .bind(change_id.0)
+        .fetch_one(&mut *transaction)
+        .await?;
+        let settings = settings_of(&mut transaction, &locked).await?;
+        let reviews = reviews_of(&mut transaction, change_id, &locked.result_sha).await?;
+        let tests = tests_of(&mut transaction, change_id).await?;
+        let author = locked.proposed_by.to_string();
+        let outcome = verification::judge(
+            settings,
+            Some(&author),
+            &locked.result_sha,
+            &reviews,
+            &tests,
+        );
+        let test_rows: Vec<TestSummaryRow> = sqlx::query_as(
+            "SELECT task_id, agent_id, commit_sha, isolation, checks, updated_at
+             FROM change_tests WHERE change_id = $1 ORDER BY created_at, id",
+        )
+        .bind(change_id.0)
+        .fetch_all(&mut *transaction)
+        .await?;
+        let review_rows: Vec<ReviewSummaryRow> = sqlx::query_as(
+            "SELECT reviewer_kind, agent_id, user_id, verdict, commit_sha, findings, note,
+                    created_at
+             FROM change_reviews WHERE change_id = $1 ORDER BY created_at, id",
+        )
+        .bind(change_id.0)
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        let (state, missing, findings) = match outcome {
+            verification::Outcome::Pending { missing } => (
+                magentos_contracts::VerificationState::Pending,
+                missing,
+                Vec::new(),
+            ),
+            verification::Outcome::Passed => (
+                magentos_contracts::VerificationState::Passed,
+                Vec::new(),
+                Vec::new(),
+            ),
+            verification::Outcome::Failed { findings } => (
+                magentos_contracts::VerificationState::Failed,
+                Vec::new(),
+                findings,
+            ),
+            verification::Outcome::Blocked { reason } => (
+                magentos_contracts::VerificationState::Blocked,
+                Vec::new(),
+                vec![reason],
+            ),
+        };
+        Ok(magentos_contracts::ChangeVerificationResponse {
+            settings: settings.into(),
+            state,
+            missing,
+            findings,
+            tests: test_rows
+                .into_iter()
+                .map(|row| magentos_contracts::ChangeTestResponse {
+                    task_id: TaskId(row.task_id),
+                    agent_id: row.agent_id,
+                    commit_sha: row.commit_sha,
+                    container: row.isolation == "container",
+                    checks: row.checks.0,
+                    updated_at: row.updated_at,
+                })
+                .collect(),
+            reviews: review_rows
+                .into_iter()
+                .map(|row| magentos_contracts::ChangeAgentReviewResponse {
+                    reviewer_id: row.agent_id.or(row.user_id),
+                    reviewer_kind: row.reviewer_kind,
+                    approved: row.verdict == "approved",
+                    commit_sha: row.commit_sha,
+                    findings: row.findings.0,
+                    note: row.note,
+                    created_at: row.created_at,
+                })
+                .collect(),
+        })
+    }
+
     /// Records an operator's rejection of an open change, which ends it at
     /// once and moves its task on as [`Store::end_change`] does.
     pub async fn reject_change(
@@ -1274,4 +1374,26 @@ fn ensure_current_commit(locked: &LockedChange, commit_sha: &str) -> Result<(), 
             "the report is not about the change's commit",
         ))
     }
+}
+
+#[derive(FromRow)]
+struct TestSummaryRow {
+    task_id: Uuid,
+    agent_id: Option<Uuid>,
+    commit_sha: String,
+    isolation: String,
+    checks: sqlx::types::Json<Vec<magentos_contracts::VerificationCheck>>,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct ReviewSummaryRow {
+    reviewer_kind: String,
+    agent_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+    verdict: String,
+    commit_sha: Option<String>,
+    findings: sqlx::types::Json<Vec<String>>,
+    note: Option<String>,
+    created_at: DateTime<Utc>,
 }

@@ -8,17 +8,17 @@ use magentos_contracts::{
     AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
     AttemptMessage, AttemptMessageList, AttemptOutputPage, AttemptOutputQuery,
     CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
-    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest,
-    ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse,
-    DefineMetricRequest, DefinedMetric, DeleteResourceResponse, DeleteSecretResponse,
-    DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate, EstimateName,
-    EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ChangeVerificationResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
+    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest,
+    DeadLetterResponse, DefineMetricRequest, DefinedMetric, DeleteResourceResponse,
+    DeleteSecretResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate,
+    EstimateName, EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
+    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
     ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
     ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
     ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
@@ -470,6 +470,18 @@ impl ApiClient {
     ) -> Result<ChangeResponse, ApiError> {
         self.mutate(&format!("tasks/{}/changes", task_id.0), request, key)
             .await
+    }
+
+    /// `GET /v1/changes/{change_id}/verification`.
+    pub async fn get_change_verification(
+        &self,
+        change_id: ChangeId,
+    ) -> Result<ChangeVerificationResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("changes/{}/verification", change_id.0))),
+        )
+        .await
     }
 
     /// `POST /v1/tasks/{task_id}/verification`: a test's checks or a review.

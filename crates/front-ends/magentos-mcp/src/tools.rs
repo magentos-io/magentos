@@ -1,4 +1,4 @@
-//! The ten MCP tools and the server that exposes them.
+//! The eleven MCP tools and the server that exposes them.
 //!
 //! Each tool maps to one agent route of the API and nothing else: there is no
 //! shell, SQL, credential, URL, or ref tool, and no tool takes a token.
@@ -162,6 +162,34 @@ pub struct VerificationSubmitArgs {
     /// Key of an earlier attempt, to retry it; omit it on a first try.
     #[serde(default)]
     pub idempotency_key: Option<String>,
+}
+
+/// Arguments of `capability_request`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityRequestArgs {
+    /// What you lack, such as `io.magentos.exec.network`.
+    pub capability: String,
+    /// Why, in a sentence. A person reads it.
+    pub reason: String,
+    /// What you need, such as `{"hosts":["pypi.org"]}`.
+    #[serde(default)]
+    pub limits: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The task you work on.
+    #[serde(default)]
+    pub task_id: Option<TaskId>,
+    /// Key of an earlier attempt, to retry it; omit it on a first try.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// A request for a capability, as `capability_request` answers.
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
+pub struct CapabilityRequested {
+    /// The request.
+    pub request_id: String,
+    /// `pending` until a person answers.
+    pub status: String,
 }
 
 /// One check of a test.
@@ -526,6 +554,43 @@ impl MagentosTools {
         )
     }
 
+    /// Asks a person for a capability a command needed, with the reason. A
+    /// person decides; call it once, then go on.
+    #[tool(
+        annotations(destructive_hint = false, open_world_hint = false),
+        input_schema = input::<CapabilityRequestArgs>()
+    )]
+    async fn capability_request(
+        &self,
+        Parameters(raw): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<Mutation<CapabilityRequested>>, CallToolResult> {
+        let api = self.client(&context)?;
+        let args: CapabilityRequestArgs = decode(raw)?;
+        let key = key_for("capability_request", args.idempotency_key);
+        let params: magentos_contracts::Params = match args.limits {
+            Some(limits) => serde_json::from_value(serde_json::Value::Object(limits))
+                .map_err(|error| schema_error("limits", &error.to_string()))?,
+            None => magentos_contracts::Params::none(),
+        };
+        let request = magentos_contracts::CapabilityRequest {
+            capability: args.capability,
+            params,
+            reason: args.reason,
+            task_id: args.task_id,
+            scope: None,
+        };
+        mutation(
+            "capability_request",
+            key.clone(),
+            api.request_capability(&request, &key).await.map(|made| CapabilityRequested {
+                request_id: made.id.to_string(),
+                status: made.status.as_str().to_owned(),
+            }),
+            |_| None,
+        )
+    }
+
     /// Reads one proposed change and its state. Call this to see whether your
     /// change was accepted.
     #[tool(
@@ -824,13 +889,14 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_ten_agent_tools_are_listed() {
+    fn exactly_the_eleven_agent_tools_are_listed() {
         let mut names: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
         names.sort();
 
         assert_eq!(
             names,
             [
+                "capability_request",
                 "change_get",
                 "change_list",
                 "change_propose",

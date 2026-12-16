@@ -236,6 +236,7 @@ live_output = true                  # send redacted output so people can watch
 kind = "host"                       # host | docker
 # image = "ghcr.io/acme/dev:1"      # the default image; optional when kits or `images` give one
 # images = { "io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1" }  # by detected pack
+# pass_env = ["CLAUDE_CODE_OAUTH_TOKEN"]  # host variables copied into the container
 # network = "none"                  # Docker's default network when absent
 # mounts = ["/opt/cache:/opt/cache:ro"]
 stop_timeout = "10s"
@@ -397,6 +398,11 @@ published (a host worktree is mounted from the host; see
   pack's checks run (named `magentos-<task>-p1`, and so on). Each pack starts
   from its own language image, so no single image holds all toolchains. On the
   host executor every check runs on the host.
+- **The harness logs in inside the container**, where the host's login is not:
+  name the host variables to copy in `pass_env`, such as
+  `["CLAUDE_CODE_OAUTH_TOKEN"]` (from `claude setup-token`) or
+  `["ANTHROPIC_API_KEY"]`, and export them before `magentos run`. The home
+  directory is `/tmp/home`.
 - The harness and the checks run through `docker exec`. Their variables, the
   task's secrets among them, reach the `docker` command's environment and are
   passed by name: no value is written to a command line or a file.

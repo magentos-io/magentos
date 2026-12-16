@@ -154,9 +154,14 @@ impl Container {
             }
         };
         let mut extra_env = Vec::new();
-        if hardening.is_some() {
+        if hardening.is_some() || mounts.volume.is_some() {
             // The root is read-only, so programs keep their state in /tmp.
             extra_env.push(("HOME".to_owned(), "/tmp/home".to_owned()));
+        }
+        for name in &config.pass_env {
+            if let Ok(value) = std::env::var(name) {
+                extra_env.push((name.clone(), value));
+            }
         }
         Ok(Self {
             name,

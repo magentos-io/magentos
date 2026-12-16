@@ -185,6 +185,10 @@ pub struct ExecutorConfig {
     /// harness, Git, and that language's toolchain. A kit image the server
     /// verified comes first, and `image` is the default.
     pub images: BTreeMap<String, String>,
+    /// Host environment variables copied into the task containers when they
+    /// are set, such as `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`: the
+    /// harness runs in the container, where the host's login is not.
+    pub pass_env: Vec<String>,
     /// The Docker network of the task containers; Docker's default when
     /// absent. `"none"` cuts them off.
     pub network: Option<String>,
@@ -201,6 +205,7 @@ impl Default for ExecutorConfig {
             kind: ExecutorKind::Host,
             image: None,
             images: BTreeMap::new(),
+            pass_env: Vec::new(),
             network: None,
             mounts: Vec::new(),
             stop_timeout: Span::seconds(10),

@@ -583,10 +583,12 @@ impl MagentosTools {
         mutation(
             "capability_request",
             key.clone(),
-            api.request_capability(&request, &key).await.map(|made| CapabilityRequested {
-                request_id: made.id.to_string(),
-                status: made.status.as_str().to_owned(),
-            }),
+            api.request_capability(&request, &key)
+                .await
+                .map(|made| CapabilityRequested {
+                    request_id: made.id.to_string(),
+                    status: made.status.as_str().to_owned(),
+                }),
             |_| None,
         )
     }

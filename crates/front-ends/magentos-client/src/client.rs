@@ -1688,10 +1688,7 @@ impl ApiClient {
         setting: &magentos_contracts::DelegationSetting,
         key: &str,
     ) -> Result<magentos_contracts::DelegationSetting, ApiError> {
-        let request = self
-            .http
-            .put(self.route("access/delegation"))
-            .json(setting);
+        let request = self.http.put(self.route("access/delegation")).json(setting);
         self.keyed(request, key).await
     }
 
@@ -1708,11 +1705,7 @@ impl ApiClient {
         self.send(self.http.post(self.route("kits/reload"))).await
     }
 
-    fn kit_scope_query(
-        &self,
-        path: &str,
-        scope: magentos_contracts::ScopeRef,
-    ) -> RequestBuilder {
+    fn kit_scope_query(&self, path: &str, scope: magentos_contracts::ScopeRef) -> RequestBuilder {
         let mut request = self
             .http
             .get(self.route(path))
@@ -1728,7 +1721,8 @@ impl ApiClient {
         &self,
         scope: magentos_contracts::ScopeRef,
     ) -> Result<magentos_contracts::KitSettingsResponse, ApiError> {
-        self.send(self.kit_scope_query("kits/settings", scope)).await
+        self.send(self.kit_scope_query("kits/settings", scope))
+            .await
     }
 
     /// `GET /v1/kits/layers`: the settings of a scope and every scope above.

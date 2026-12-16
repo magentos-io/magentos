@@ -18,8 +18,8 @@ use std::{
 
 use magentos_client::ApiClient;
 use magentos_contracts::{
-    CanRequest, CommandsSpec, ExecMode, Params, ProfileRequest, RepositoryId, RunProfile,
-    ScopeRef, ToolSpec, access_capability,
+    CanRequest, CommandsSpec, ExecMode, Params, ProfileRequest, RepositoryId, RunProfile, ScopeRef,
+    ToolSpec, access_capability,
 };
 use magentos_domain::run_profile::{mode_for, permits, plan};
 
@@ -92,7 +92,11 @@ impl KitRun {
             .unwrap_or(false);
         let hosts = match can(access_capability::EXEC_NETWORK).await {
             Ok(answer) if answer.decision.allowed => match answer.decision.params.set("hosts") {
-                Some(granted) => profile.network_hosts.intersection(granted).cloned().collect(),
+                Some(granted) => profile
+                    .network_hosts
+                    .intersection(granted)
+                    .cloned()
+                    .collect(),
                 // A grant without a list is the kit's own hosts.
                 None => profile.network_hosts.clone(),
             },
@@ -239,10 +243,11 @@ impl KitRun {
                 env: environment.clone().into_iter().collect(),
             }
         };
-        let mut checks: Vec<Check> = plan(&self.profile.commands, |file| worktree.join(file).exists())
-            .into_iter()
-            .map(|(phase, argv)| make(phase, argv))
-            .collect();
+        let mut checks: Vec<Check> =
+            plan(&self.profile.commands, |file| worktree.join(file).exists())
+                .into_iter()
+                .map(|(phase, argv)| make(phase, argv))
+                .collect();
         for own in repository {
             let own = match &own.run {
                 CommandLine::Argv(argv) => {
@@ -347,7 +352,10 @@ async fn facts_of(root: &Path) -> (Vec<String>, Vec<String>) {
                 }
             }
         }
-        (files.into_iter().collect(), extensions.into_iter().collect())
+        (
+            files.into_iter().collect(),
+            extensions.into_iter().collect(),
+        )
     })
     .await
     .unwrap_or_default()

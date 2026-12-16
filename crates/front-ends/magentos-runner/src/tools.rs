@@ -161,7 +161,9 @@ fn unpack(
             .map_err(|error| format!("cannot unpack {name}: {error}"))?;
         untar(&decoded, staging)
     } else if path.ends_with(".zip") {
-        Err(format!("{name}: zip archives are not supported; use a .tar.gz"))
+        Err(format!(
+            "{name}: zip archives are not supported; use a .tar.gz"
+        ))
     } else {
         let file = staging.join(bin.unwrap_or(name));
         if let Some(parent) = file.parent() {
@@ -211,7 +213,10 @@ fn octal(field: &[u8]) -> Option<u64> {
 
 fn text(field: &[u8]) -> String {
     String::from_utf8_lossy(
-        &field[..field.iter().position(|byte| *byte == 0).unwrap_or(field.len())],
+        &field[..field
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(field.len())],
     )
     .into_owned()
 }
@@ -282,4 +287,184 @@ pub fn untar(archive: &[u8], destination: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A one-file tar archive, written by hand: a 512-byte header, the body
+    /// padded to 512, and the end marker.
+    fn tar(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+        let mut archive = Vec::new();
+        for (name, body, mode) in entries {
+            let mut header = [0u8; 512];
+            header[..name.len()].copy_from_slice(name.as_bytes());
+            header[100..107].copy_from_slice(format!("{mode:07o}").as_bytes());
+            header[124..135].copy_from_slice(format!("{:011o}", body.len()).as_bytes());
+            header[156] = b'0';
+            archive.extend_from_slice(&header);
+            archive.extend_from_slice(body);
+            archive.resize(archive.len().div_ceil(512) * 512, 0);
+        }
+        archive.extend_from_slice(&[0u8; 1024]);
+        archive
+    }
+
+    fn scratch() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("magentos-tools-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn an_archive_is_unpacked_with_its_modes() {
+        let destination = scratch();
+        let archive = tar(&[
+            ("tool/bin/run", b"#!/bin/sh\n", 0o755),
+            ("tool/README", b"hi", 0o644),
+        ]);
+
+        untar(&archive, &destination).unwrap();
+
+        assert_eq!(
+            std::fs::read(destination.join("tool/README")).unwrap(),
+            b"hi"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(destination.join("tool/bin/run"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_ne!(mode & 0o111, 0, "the program is executable");
+            let mode = std::fs::metadata(destination.join("tool/README"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0);
+        }
+    }
+
+    #[test]
+    fn an_archive_entry_that_climbs_out_or_is_absolute_is_refused() {
+        let destination = scratch();
+
+        assert!(
+            untar(&tar(&[("../escape", b"x", 0o644)]), &destination)
+                .unwrap_err()
+                .contains("unsafe")
+        );
+        assert!(
+            untar(&tar(&[("/etc/escape", b"x", 0o644)]), &destination)
+                .unwrap_err()
+                .contains("unsafe")
+        );
+        assert!(untar(&tar(&[("a/../../escape", b"x", 0o644)]), &destination).is_err());
+        assert!(!destination.parent().unwrap().join("escape").exists());
+    }
+
+    #[test]
+    fn a_cut_archive_is_an_error_and_not_a_panic() {
+        let destination = scratch();
+        let mut archive = tar(&[("a", &[7u8; 2000], 0o644)]);
+        archive.truncate(700);
+
+        assert!(
+            untar(&archive, &destination)
+                .unwrap_err()
+                .contains("cut short")
+        );
+    }
+
+    #[test]
+    fn a_raw_binary_is_written_executable_and_marked_complete() {
+        let root = scratch();
+        let target = root.join("zig/0.13.0-abc");
+        let staging = root.join(".staging");
+
+        unpack(
+            b"binary",
+            "https://example.com/zig",
+            "zig",
+            None,
+            &staging,
+            &target,
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(target.join("zig")).unwrap(), b"binary");
+        assert!(target.join(COMPLETE).exists());
+        assert!(!staging.exists(), "the staging directory was moved");
+    }
+
+    #[test]
+    fn zip_archives_are_refused_with_a_reason() {
+        let root = scratch();
+
+        let error = unpack(
+            b"PK",
+            "https://example.com/tool.zip",
+            "tool",
+            None,
+            &root.join(".s"),
+            &root.join("t"),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("zip"), "{error}");
+        assert!(!root.join("t").exists());
+    }
+
+    #[test]
+    fn the_platform_names_follow_the_registry() {
+        assert!(platform(true).starts_with("linux-"));
+        assert!(["x86_64", "aarch64"].contains(&platform(false).split('-').nth(1).unwrap()));
+        assert_eq!(hex(&[0, 255, 16]), "00ff10");
+    }
+
+    #[tokio::test]
+    async fn a_tool_with_no_download_for_the_platform_is_an_error() {
+        let spec = ToolSpec {
+            name: "zig".to_owned(),
+            version: "1".to_owned(),
+            downloads: Vec::new(),
+        };
+
+        let error = install(&scratch(), &[spec], "linux-x86_64")
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("no download for linux-x86_64"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_installed_tool_is_found_again_without_downloading() {
+        let root = scratch();
+        let sum = "c".repeat(64);
+        let installed = root.join("zig").join(format!("1-{}", &sum[..12]));
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join(COMPLETE), b"").unwrap();
+        let spec = ToolSpec {
+            name: "zig".to_owned(),
+            version: "1".to_owned(),
+            downloads: vec![magentos_contracts::ToolDownload {
+                platform: "linux-x86_64".to_owned(),
+                // Nothing listens here: the cache must answer.
+                url: "https://127.0.0.1:9/zig".to_owned(),
+                sha256: sum,
+                bin: Some("bin/zig".to_owned()),
+            }],
+        };
+
+        let found = install(&root, &[spec], "linux-x86_64").await.unwrap();
+
+        assert_eq!(
+            found[0].bin_dir,
+            Path::new("zig")
+                .join(installed.file_name().unwrap())
+                .join("bin")
+        );
+    }
 }

@@ -69,11 +69,17 @@ impl Egress {
         let address = listener.local_addr()?;
         let mut random = [0u8; 16];
         rand::thread_rng().fill_bytes(&mut random);
-        let credential = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let credential = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         let events = Arc::new(Mutex::new(Vec::new()));
         let (stop, stopped) = oneshot::channel::<()>();
         let allowed = Arc::new(allowed);
-        let expected = format!("Basic {}", STANDARD.encode(format!("magentos:{credential}")));
+        let expected = format!(
+            "Basic {}",
+            STANDARD.encode(format!("magentos:{credential}"))
+        );
         let seen = events.clone();
         tokio::spawn(async move {
             tokio::pin!(stopped);
@@ -316,4 +322,112 @@ async fn connect_public(host: &str, port: u16) -> Result<TcpStream, String> {
 
 fn describe(address: IpAddr) -> String {
     address.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    async fn ask(egress: &Egress, request: String) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", egress.port()))
+            .await
+            .unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer).await;
+        answer
+    }
+
+    fn authorization(egress: &Egress) -> String {
+        format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            STANDARD.encode(format!("magentos:{}", egress.credential()))
+        )
+    }
+
+    #[tokio::test]
+    async fn a_request_without_the_credential_is_refused() {
+        let egress = Egress::start(["pypi.org".to_owned()].into()).await.unwrap();
+
+        let answer = ask(&egress, "CONNECT pypi.org:443 HTTP/1.1\r\n\r\n".to_owned()).await;
+
+        assert!(answer.starts_with("HTTP/1.1 407"), "{answer}");
+        assert!(!egress.events()[0].allowed);
+    }
+
+    #[tokio::test]
+    async fn a_host_that_is_not_allowed_is_refused_and_recorded() {
+        let egress = Egress::start(["pypi.org".to_owned()].into()).await.unwrap();
+        let credential = authorization(&egress);
+
+        let answer = ask(
+            &egress,
+            format!("CONNECT evil.example:443 HTTP/1.1\r\n{credential}\r\n"),
+        )
+        .await;
+
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+        let events = egress.events();
+        assert_eq!(events[0].host, "evil.example");
+        assert!(!events[0].allowed);
+        assert!(events[0].reason.as_deref().unwrap().contains("not allowed"));
+    }
+
+    #[tokio::test]
+    async fn only_ports_80_and_443_are_served() {
+        let egress = Egress::start(["pypi.org".to_owned()].into()).await.unwrap();
+        let credential = authorization(&egress);
+
+        let answer = ask(
+            &egress,
+            format!("CONNECT pypi.org:22 HTTP/1.1\r\n{credential}\r\n"),
+        )
+        .await;
+
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn an_allowed_name_that_resolves_to_a_private_address_is_refused() {
+        let egress = Egress::start(["localhost".to_owned()].into())
+            .await
+            .unwrap();
+        let credential = authorization(&egress);
+
+        let answer = ask(
+            &egress,
+            format!("CONNECT localhost:443 HTTP/1.1\r\n{credential}\r\n"),
+        )
+        .await;
+
+        assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+        assert!(
+            egress.events()[0]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("not a public address")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_request_is_a_bad_request_and_the_environment_carries_the_credential() {
+        let egress = Egress::start(BTreeSet::new()).await.unwrap();
+
+        assert!(
+            ask(&egress, "nonsense\r\n\r\n".to_owned())
+                .await
+                .starts_with("HTTP/1.1 400")
+        );
+        let variables = egress.environment("host.docker.internal");
+        let url = &variables
+            .iter()
+            .find(|(name, _)| name == "HTTPS_PROXY")
+            .unwrap()
+            .1;
+        assert!(url.contains(egress.credential()));
+        assert!(url.ends_with(&format!("host.docker.internal:{}", egress.port())));
+    }
 }

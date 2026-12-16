@@ -485,18 +485,18 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 33] = [
         name: access_capability::KIT_ENABLE,
         module: MODULE_KITS,
         defaults: defaults(true, false, false),
-        scopes: NARROW_SCOPES,
+        scopes: ALL_SCOPES,
         risk: Risk::Low,
         agent_grantable: true,
         requestable: true,
         max_ttl_seconds: DEFAULT_GRANT_TTL_SECONDS,
-        params: &["kits"],
+        params: &[],
     },
     CapabilityDescriptor {
         name: access_capability::KIT_MANAGE,
         module: MODULE_KITS,
         defaults: defaults(true, false, false),
-        scopes: NARROW_SCOPES,
+        scopes: ALL_SCOPES,
         risk: Risk::High,
         agent_grantable: false,
         requestable: false,
@@ -507,13 +507,13 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 33] = [
         name: access_capability::KIT_IMAGE_BUILD,
         module: MODULE_KITS,
         defaults: defaults(true, false, false),
-        scopes: NARROW_SCOPES,
+        scopes: ALL_SCOPES,
         risk: Risk::High,
         agent_grantable: true,
         requestable: false,
         // A builder agent holds it for a working day, not an hour.
         max_ttl_seconds: 24 * 3600,
-        params: &["kits"],
+        params: &[],
     },
     CapabilityDescriptor {
         name: access_capability::PACK_DEFINE,
@@ -987,4 +987,107 @@ pub struct DelegationResponse {
     pub settings: Vec<DelegationSetting>,
     /// Whether agents may ask there, after every wider scope's setting.
     pub enabled: bool,
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    fn set(names: &[&str]) -> ParamValue {
+        ParamValue::Set(names.iter().map(|name| (*name).to_owned()).collect())
+    }
+
+    #[test]
+    fn a_value_is_within_a_limit_when_it_allows_no_more() {
+        assert!(set(&["a"]).within(&set(&["a", "b"])));
+        assert!(!set(&["a", "c"]).within(&set(&["a", "b"])));
+        assert!(ParamValue::Max(5).within(&ParamValue::Max(5)));
+        assert!(!ParamValue::Max(6).within(&ParamValue::Max(5)));
+        assert!(ParamValue::Flag(false).within(&ParamValue::Flag(false)));
+        assert!(!ParamValue::Flag(true).within(&ParamValue::Flag(false)));
+        assert!(
+            !ParamValue::Max(1).within(&set(&["a"])),
+            "different kinds never nest"
+        );
+    }
+
+    #[test]
+    fn limits_are_within_when_every_limit_is_kept_and_no_limits_is_the_widest() {
+        let wide = Params::with("hosts", set(&["a", "b"]));
+        let narrow = Params::with("hosts", set(&["a"]));
+
+        assert!(narrow.within(&wide));
+        assert!(!wide.within(&narrow));
+        assert!(
+            narrow.within(&Params::none()),
+            "anything is within no limit"
+        );
+        assert!(
+            !Params::none().within(&narrow),
+            "no limit is wider than a limit"
+        );
+    }
+
+    #[test]
+    fn narrowing_keeps_the_intersection_and_the_limits_only_one_side_has() {
+        let a = Params::with("hosts", set(&["a", "b"]));
+        let mut b = Params::with("hosts", set(&["b", "c"]));
+        b.0.insert("memory".to_owned(), ParamValue::Max(4));
+
+        let both = a.narrow(&b);
+
+        assert_eq!(both.set("hosts").unwrap().iter().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(both.0.get("memory"), Some(&ParamValue::Max(4)));
+    }
+
+    #[test]
+    fn a_chain_is_well_formed_widest_first() {
+        let (organization, project) = (Uuid::new_v4(), Uuid::new_v4());
+        let chain = ScopeChain::new([
+            ScopeRef::organization(organization),
+            ScopeRef::project(project),
+        ]);
+
+        assert!(chain.is_well_formed());
+        assert_eq!(chain.0[0], ScopeRef::DEPLOYMENT, "the deployment is added");
+        assert_eq!(chain.target(), ScopeRef::project(project));
+        assert!(chain.covers(&ScopeRef::organization(organization)));
+        assert!(!chain.covers(&ScopeRef::repository(Uuid::new_v4())));
+        assert!(
+            !ScopeChain(vec![ScopeRef::project(project), ScopeRef::DEPLOYMENT]).is_well_formed()
+        );
+        assert!(
+            !ScopeRef {
+                scope: AccessScope::Project,
+                id: None
+            }
+            .is_well_formed()
+        );
+    }
+
+    #[test]
+    fn scopes_and_statuses_round_trip_through_their_names() {
+        for scope in AccessScope::ALL {
+            assert_eq!(AccessScope::parse(scope.as_str()), Some(scope));
+        }
+        for status in [
+            RequestStatus::Pending,
+            RequestStatus::Approved,
+            RequestStatus::Denied,
+            RequestStatus::Expired,
+        ] {
+            assert_eq!(RequestStatus::parse(status.as_str()), Some(status));
+        }
+        assert_eq!(
+            "project".parse::<AccessScope>().unwrap(),
+            AccessScope::Project
+        );
+        assert!("galaxy".parse::<AccessScope>().is_err());
+        let json = serde_json::to_string(&Params::with("hosts", set(&["a"]))).unwrap();
+        assert_eq!(json, r#"{"hosts":["a"]}"#);
+        assert_eq!(
+            serde_json::from_str::<Params>(&json).unwrap(),
+            Params::with("hosts", set(&["a"]))
+        );
+    }
 }

@@ -99,11 +99,7 @@ pub async fn build_next(
         },
     };
     let reported = api
-        .report_kit_image(
-            image.id,
-            &report,
-            &idempotency_key(None, "build-report"),
-        )
+        .report_kit_image(image.id, &report, &idempotency_key(None, "build-report"))
         .await
         .map_err(|error| format!("cannot report the build: {error}"))?;
     Ok(Some(Built {
@@ -143,7 +139,13 @@ async fn build(
     if registry.is_some() {
         log.push_str(&docker(&["push", &tag], context).await?);
         let pushed = docker(
-            &["image", "inspect", "--format", "{{index .RepoDigests 0}}", &tag],
+            &[
+                "image",
+                "inspect",
+                "--format",
+                "{{index .RepoDigests 0}}",
+                &tag,
+            ],
             context,
         )
         .await?;

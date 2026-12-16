@@ -104,12 +104,14 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/tasks/{task_id}/skills")
             | ("POST", "/tasks/{task_id}/changes")
             | ("POST", "/tasks/{task_id}/proposals")
+            | ("POST", "/tasks/{task_id}/verification")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
             | ("GET", "/changes/{change_id}/integration")
             | ("GET", "/changes/{change_id}/diff")
+            | ("GET", "/changes/{change_id}/verification")
     )
 }
 
@@ -409,12 +411,16 @@ mod tests {
             (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
             (Method::POST, "/v1/tasks/{task_id}/proposals"),
+            // A tester or a reviewer reports its result here: without it no
+            // agent approval or test can be recorded.
+            (Method::POST, "/v1/tasks/{task_id}/verification"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
             (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
             (Method::GET, "/v1/changes/{change_id}/integration"),
             (Method::GET, "/v1/changes/{change_id}/diff"),
+            (Method::GET, "/v1/changes/{change_id}/verification"),
         ] {
             assert!(agent_may_call(&method, route), "{method} {route}");
         }

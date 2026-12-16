@@ -346,6 +346,14 @@ configuration is read. The built-in template is
 
 A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
+## Sharing work between sessions
+
+Sessions of one runner share a courier: the kit profile of a repository is
+reused for a minute and fetched once when several tasks ask at the same time,
+and a Docker image is pulled once and only when the host lacks it. A profile is
+policy, so it is never served when it is stale. Tools keep their own
+checksum-keyed cache; skills are leased to a task and are fetched each time.
+
 ## Docker executor
 
 With `[runner.executor] kind = "docker"`, each task runs in a container of

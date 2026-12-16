@@ -55,6 +55,7 @@ impl KitRun {
     /// the session reports.
     pub async fn resolve(
         api: &ApiClient,
+        courier: &crate::courier::Courier,
         repository: RepositoryId,
         worktree: &Path,
         kit: &magentos_contracts::RepoKitConfig,
@@ -68,7 +69,7 @@ impl KitRun {
             repo: kit.clone(),
             ..ProfileRequest::default()
         };
-        let response = match api.kit_profile(&request).await {
+        let response = match courier.profile(api, &request).await {
             Ok(response) => response,
             // A server that predates kits has none to give.
             Err(error) if error.http_status == Some(404) => return Ok(None),

@@ -127,6 +127,7 @@ pub async fn run(
 ) -> Result<Vec<(String, Retired)>, ConfigError> {
     let permits = usize::try_from(settings.config.runner.max_parallel_checks).unwrap_or(1);
     let shared = Arc::new(Shared {
+        courier: Default::default(),
         repositories: Repositories::new(settings.cache_dir),
         state_dir: settings.state_dir,
         repository_id: settings.repository_id,
@@ -539,6 +540,7 @@ mod tests {
         std::fs::create_dir_all(cache.join(format!("{}.git", warm.0))).unwrap();
         std::fs::write(cache.join(format!("{}.git/HEAD", warm.0)), "ref").unwrap();
         let shared = Shared {
+            courier: Default::default(),
             repositories: Repositories::new(cache.clone()),
             config: Config::default(),
             state_dir: cache.clone(),

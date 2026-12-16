@@ -100,6 +100,8 @@ const MIN_CREDENTIAL_LENGTH: usize = 12;
 
 /// What every session shares.
 pub struct Shared {
+    /// What sessions fetch or prepare once for all: profiles, images.
+    pub courier: crate::courier::Courier,
     /// The clones of the repositories worked on.
     pub repositories: Repositories,
     /// The host's configuration.
@@ -714,6 +716,7 @@ impl Session {
         let tools_root = self.shared.state_dir.join("tools");
         let mut kit = crate::kit::KitRun::resolve(
             &self.api,
+            &self.shared.courier,
             repository_id,
             &worktree.path,
             &config.kit,
@@ -861,6 +864,12 @@ impl Session {
             .kit
             .as_ref()
             .map(|kit| kit.hardening(Some(&checkout.tools_root), &config.images));
+        if let Some(image) = hardening
+            .as_ref()
+            .and_then(|hardening| hardening.image.as_deref())
+        {
+            self.shared.courier.ensure_image(image).await?;
+        }
         let mut container =
             Container::start(config, &task.slug, &mounts, &reserved, hardening.as_ref()).await?;
         if let Some(kit) = &checkout.kit {
@@ -870,6 +879,12 @@ impl Session {
             for (index, other) in kit.also().iter().enumerate() {
                 let slug = format!("{}-p{}", task.slug, index + 1);
                 let hardening = other.hardening(Some(&checkout.tools_root), &config.images);
+                if let Some(image) = hardening.image.as_deref()
+                    && let Err(error) = self.shared.courier.ensure_image(image).await
+                {
+                    container.stop(config.stop_timeout.0.as_secs()).await;
+                    return Err(error);
+                }
                 let mut sidecar =
                     match Container::start(config, &slug, &mounts, &reserved, Some(&hardening))
                         .await

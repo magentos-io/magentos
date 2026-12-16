@@ -16,6 +16,7 @@ pub mod build;
 pub mod cache;
 pub mod checks;
 pub mod config;
+pub mod courier;
 pub mod discussion;
 pub mod egress;
 pub mod events;

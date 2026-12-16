@@ -1,5 +1,6 @@
 //! Version 1 of the public HTTP API.
 
+mod access;
 mod agents;
 mod attempts;
 mod catalog;
@@ -104,6 +105,29 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
+        )
+        .route("/access/capabilities", get(access::capabilities))
+        .route("/access/can", post(access::can))
+        .route(
+            "/access/grants",
+            get(access::list_grants).post(access::grant),
+        )
+        .route(
+            "/access/grants/{grant_id}",
+            axum::routing::delete(access::revoke),
+        )
+        .route(
+            "/access/requests",
+            get(access::list_requests).post(access::request),
+        )
+        .route("/access/requests/{request_id}", get(access::get_request))
+        .route(
+            "/access/requests/{request_id}/answer",
+            post(access::answer),
+        )
+        .route(
+            "/access/delegation",
+            get(access::get_delegation).put(access::set_delegation),
         )
         .route(
             "/guardrails/{scope}/{id}",

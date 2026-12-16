@@ -1049,6 +1049,24 @@ pub struct TaskDetailResponse {
     /// reservation lasts.
     #[serde(default)]
     pub reservation: Option<TaskReservation>,
+    /// The change a test or a review is about; absent for other tasks.
+    #[serde(default)]
+    pub verifies: Option<VerifiedChange>,
+}
+
+/// The change a verification task is about, and the commit to look at.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct VerifiedChange {
+    /// The change.
+    pub change_id: ChangeId,
+    /// Its result commit, which a test and a review are about.
+    pub commit_sha: String,
+    /// The branch that carries it.
+    pub branch: String,
+    /// The agent that proposed it, who may not review it.
+    pub proposed_by: AgentId,
 }
 
 /// Filters for listing tasks.

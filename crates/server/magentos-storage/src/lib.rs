@@ -1872,6 +1872,20 @@ impl Store {
         .into_iter()
         .collect();
         detail.reservation = placement::reservation_of(&self.pool, task_id).await?;
+        detail.verifies = sqlx::query_as::<_, (Uuid, String, String, Uuid)>(
+            "SELECT change.id, change.result_sha, change.branch, change.proposed_by
+             FROM tasks task JOIN changes change ON change.id = task.verifies_change_id
+             WHERE task.id = $1",
+        )
+        .bind(task_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(|(change_id, commit_sha, branch, proposed_by)| magentos_contracts::VerifiedChange {
+            change_id: magentos_contracts::ChangeId(change_id),
+            commit_sha,
+            branch,
+            proposed_by: AgentId(proposed_by),
+        });
         Ok(detail)
     }
 
@@ -3463,6 +3477,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             history: Vec::new(),
             requirements: std::collections::BTreeMap::new(),
             reservation: None,
+            verifies: None,
         })
     }
 }

@@ -72,7 +72,6 @@ async fn an_operator_grants_the_network_to_an_agent_and_revokes_it(pool: PgPool)
     let scope = ScopeRef::project(project.0);
     let ask = |names: &[&str]| {
         let store = store.clone();
-        let who = who;
         let params = hosts(names);
         async move {
             store

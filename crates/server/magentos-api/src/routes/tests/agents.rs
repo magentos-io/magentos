@@ -636,6 +636,8 @@ async fn me_describes_the_caller_and_what_it_may_do(pool: PgPool) {
             "io.magentos.task.release_own",
             "io.magentos.change.read",
             "io.magentos.change.propose",
+            "io.magentos.access.request",
+            "io.magentos.exec.run",
         ]
     );
 }

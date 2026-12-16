@@ -539,6 +539,7 @@ async fn the_tool_list_is_exactly_the_ten_agent_tools(pool: PgPool) {
     assert_eq!(
         names,
         [
+            "capability_request",
             "change_get",
             "change_list",
             "change_propose",

@@ -43,6 +43,8 @@ pub const CHANGE_APPROVED: &str = "io.magentos.change.approved.v1";
 pub const CHANGE_TEST_RECORDED: &str = "io.magentos.change.test_recorded.v1";
 /// Event queued when an agent reviewed a change.
 pub const CHANGE_AGENT_REVIEWED: &str = "io.magentos.change.agent_reviewed.v1";
+/// How long a verification report waits for the change's pull request.
+const VERIFICATION_WAIT: Duration = Duration::from_secs(5);
 /// How long to wait before looking at running checks again.
 const CHECK_POLL: Duration = Duration::from_secs(30);
 /// How long a change may wait for its first check to appear before it is
@@ -80,8 +82,25 @@ impl Handler for Integration {
     }
 
     async fn handle(&self, delivery: &OutboxDelivery) -> Result<(), HandlerError> {
-        // Both events are filed under the change they concern.
+        // Every event is filed under the change it concerns.
         let change_id = ChangeId(delivery.event.aggregate_id);
+        // A report of verification waits for the pull request the proposal
+        // opens, so the two never open one each.
+        if matches!(
+            self.event_type,
+            CHANGE_TEST_RECORDED | CHANGE_AGENT_REVIEWED
+        ) {
+            match self.integrator.store.integration_target(change_id).await {
+                Ok(target) if is_open(&target) && target.pull_request.is_none() => {
+                    return Err(HandlerError::NotYet {
+                        after: VERIFICATION_WAIT,
+                        reason: "the pull request is not open yet".to_owned(),
+                    });
+                }
+                Ok(_) | Err(StorageError::ChangeNotFound) => {}
+                Err(error) => return Err(retryable(error)),
+            }
+        }
         self.integrator.integrate(change_id).await
     }
 }

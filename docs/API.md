@@ -1073,6 +1073,33 @@ issued, and the server rejects any other epoch.
   `GET .../effective` answers the settings in force: a lower scope may only
   tighten what it inherits. `io.magentos.verification.settings_changed.v1` is
   emitted. See [VERIFICATION.md](VERIFICATION.md).
+- **Access.** `GET /v1/access/capabilities` lists every capability;
+  `POST /v1/access/can` answers whether a subject (the caller, or for an
+  administrator another user or agent) may use a capability at a scope, and
+  what decided. `GET` and `POST /v1/access/grants` and
+  `DELETE /v1/access/grants/{grant_id}` list, make, and revoke grants (a grant
+  never gives more than its granter holds; a grant to an agent ends).
+  `POST /v1/access/requests` is an agent asking for a capability it lacks,
+  `GET /v1/access/requests[/{id}]` reads them (an agent sees its own), and
+  `POST /v1/access/requests/{id}/answer` approves, narrows, or denies.
+  `GET` and `PUT /v1/access/delegation` read and switch whether agents may ask
+  at a scope. Every mutation takes an `Idempotency-Key`. See
+  [CAPABILITIES.md](CAPABILITIES.md) and [DELEGATION.md](DELEGATION.md).
+  `io.magentos.access.grant_created.v1`, `grant_revoked.v1`,
+  `request_created.v1`, `request_answered.v1`, and `delegation_changed.v1` are
+  emitted.
+- **Kits.** `GET /v1/kits/catalog` lists the language packs, presets, and tools;
+  `POST /v1/kits/reload` (administrators) reads the operator's documents again;
+  `GET` and `PUT /v1/kits/settings?scope=&id=` read and set a scope's kit
+  settings (they may only narrow what the scopes above allow);
+  `GET /v1/kits/layers` shows every scope's settings above one;
+  `POST /v1/kits/profile` answers what a run in a repository would be and, with
+  `check`, whether a command would be allowed. `POST` and `GET /v1/kits/images`
+  request and list image builds; `POST /v1/kits/images/claim` and
+  `/{image_id}/report` are an agent that may build claiming a build and
+  reporting what it built. `io.magentos.kit.settings_changed.v1`,
+  `image_requested.v1`, `image_claimed.v1`, and `image_reported.v1` are
+  emitted. See [KITS.md](KITS.md) and [PACKS.md](PACKS.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).

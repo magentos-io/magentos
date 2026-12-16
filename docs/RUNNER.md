@@ -372,6 +372,23 @@ host can. `MAGENTOS_TEST_DOCKER_IMAGE=magentos-shell:latest cargo test -p
 magentos-runner` also runs a task in a container. The executor is the host's
 choice, in `.magentos/runner.toml`.
 
+## Kits
+
+When a scope turns [kits](KITS.md) on for a repository, the runner asks the
+server for the run profile (`POST /v1/kits/profile`) after the checkout and
+works under it: the kit's commands replace the repository's `[[checks]]`
+(its own argv checks that the kit allows are kept; shell lines run only in
+`any` mode), each command is checked against the profile before it starts, the
+container is closed (no capabilities, read-only root, the profile's limits, no
+network unless the agent holds `io.magentos.exec.network`), and the tools the
+image lacks are installed into `<state_dir>/tools`. A repository may add a
+`[kit]` table to its `.magentos.toml` (`pack`, `commands`, `exec_mode`,
+`network_hosts`, `limits`); only what narrows is kept, and the rest is
+reported as ignored.
+
+`magentos kits image build` runs `docker build` for a build the server
+rendered, with no Magentos credential in its environment.
+
 ## Files
 
 ```text

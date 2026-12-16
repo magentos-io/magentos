@@ -22,6 +22,7 @@ mod skills;
 mod tags;
 mod tasks;
 mod users;
+mod verification;
 
 use axum::{
     Router,
@@ -107,6 +108,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/guardrails/{scope}/{id}",
             get(guardrails::get).put(guardrails::set),
+        )
+        .route(
+            "/verification/{scope}/{id}",
+            get(verification::get).put(verification::set),
+        )
+        .route(
+            "/verification/{scope}/{id}/effective",
+            get(verification::effective),
         )
         .route("/guardrails/validate", post(guardrails::validate))
         .route("/guardrails/simulate", post(guardrails::simulate))

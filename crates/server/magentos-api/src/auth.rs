@@ -369,6 +369,9 @@ mod tests {
             (Method::PUT, "/v1/guardrails/{scope}/{id}"),
             (Method::POST, "/v1/guardrails/validate"),
             (Method::POST, "/v1/guardrails/simulate"),
+            (Method::GET, "/v1/verification/{scope}/{id}"),
+            (Method::PUT, "/v1/verification/{scope}/{id}"),
+            (Method::GET, "/v1/verification/{scope}/{id}/effective"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

@@ -1470,7 +1470,34 @@ impl Session {
                 };
             }
         };
-        let waited = keeper.guard(process.wait(), Watch::busy()).await;
+        // A `stream-json` harness waits for more input after its answer: one
+        // review is one turn, so the input closes when the turn ends.
+        let conversation = process.take_input();
+        let waiting = async {
+            match conversation {
+                Some((input, mut turns)) => {
+                    let ended = async {
+                        loop {
+                            if turns.borrow().ended >= 1 {
+                                break;
+                            }
+                            if turns.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        status = process.wait() => status,
+                        () = ended => {
+                            drop(input);
+                            process.wait().await
+                        }
+                    }
+                }
+                None => process.wait().await,
+            }
+        };
+        let waited = keeper.guard(waiting, Watch::busy()).await;
         if waited.is_err() {
             process.terminate(GRACE).await;
         }

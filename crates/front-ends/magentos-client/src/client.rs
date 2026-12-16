@@ -1572,6 +1572,129 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/access/capabilities`: every capability the deployment offers.
+    pub async fn access_capabilities(
+        &self,
+    ) -> Result<magentos_contracts::CapabilityListResponse, ApiError> {
+        self.send(self.http.get(self.route("access/capabilities")))
+            .await
+    }
+
+    /// `POST /v1/access/can`: may a subject use a capability, and why.
+    pub async fn access_can(
+        &self,
+        request: &magentos_contracts::CanRequest,
+    ) -> Result<magentos_contracts::CanResponse, ApiError> {
+        self.send(self.http.post(self.route("access/can")).json(request))
+            .await
+    }
+
+    /// `GET /v1/access/grants`: live grants, of one subject when named.
+    pub async fn access_grants(
+        &self,
+        subject: Option<magentos_contracts::GrantSubject>,
+    ) -> Result<magentos_contracts::GrantListResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/grants"));
+        if let Some(subject) = subject {
+            request = request.query(&[
+                ("subject_kind", subject.kind().to_owned()),
+                ("subject_id", subject.uuid().to_string()),
+            ]);
+        }
+        self.send(request).await
+    }
+
+    /// `POST /v1/access/grants`: grants a capability.
+    pub async fn grant_access(
+        &self,
+        request: &magentos_contracts::GrantRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::Grant, ApiError> {
+        self.mutate("access/grants", request, key).await
+    }
+
+    /// `DELETE /v1/access/grants/{grant_id}`: revokes a grant.
+    pub async fn revoke_grant(
+        &self,
+        grant_id: Uuid,
+        key: &str,
+    ) -> Result<magentos_contracts::Grant, ApiError> {
+        let request = self
+            .http
+            .delete(self.route(&format!("access/grants/{grant_id}")));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/access/requests`: agents' requests, an agent's own.
+    pub async fn access_requests(
+        &self,
+        status: Option<magentos_contracts::RequestStatus>,
+    ) -> Result<magentos_contracts::RequestListResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/requests"));
+        if let Some(status) = status {
+            request = request.query(&[("status", status.as_str())]);
+        }
+        self.send(request).await
+    }
+
+    /// `GET /v1/access/requests/{request_id}`.
+    pub async fn access_request(
+        &self,
+        request_id: Uuid,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("access/requests/{request_id}"))),
+        )
+        .await
+    }
+
+    /// `POST /v1/access/requests`: an agent asks for a capability it lacks.
+    pub async fn request_capability(
+        &self,
+        request: &magentos_contracts::CapabilityRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.mutate("access/requests", request, key).await
+    }
+
+    /// `POST /v1/access/requests/{request_id}/answer`.
+    pub async fn answer_request(
+        &self,
+        request_id: Uuid,
+        answer: &magentos_contracts::RequestAnswer,
+        key: &str,
+    ) -> Result<magentos_contracts::AccessRequest, ApiError> {
+        self.mutate(&format!("access/requests/{request_id}/answer"), answer, key)
+            .await
+    }
+
+    /// `GET /v1/access/delegation`: whether agents may ask at a scope.
+    pub async fn delegation(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::DelegationResponse, ApiError> {
+        let mut request = self.http.get(self.route("access/delegation"));
+        request = request.query(&[("scope", scope.scope.as_str())]);
+        if let Some(id) = scope.id {
+            request = request.query(&[("id", id.to_string())]);
+        }
+        self.send(request).await
+    }
+
+    /// `PUT /v1/access/delegation`: switches agent requests on or off.
+    pub async fn set_delegation(
+        &self,
+        setting: &magentos_contracts::DelegationSetting,
+        key: &str,
+    ) -> Result<magentos_contracts::DelegationSetting, ApiError> {
+        let request = self
+            .http
+            .put(self.route("access/delegation"))
+            .json(setting);
+        self.keyed(request, key).await
+    }
+
     fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",

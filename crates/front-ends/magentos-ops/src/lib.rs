@@ -13,11 +13,12 @@ use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateTaskRequest, GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
-    OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequeueTaskRequest,
-    ResourceKind, ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
+    CreateTaskRequest, DelegationSetting, GrantRequest, GroupId, MoveGroupRequest,
+    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
+    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
+    ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
     SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId, capability,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId, access_capability, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -105,6 +106,40 @@ pub const DELETE_SECRET: Spec = Spec {
     title: "Delete secret",
     capability: capability::SECRET_MANAGE,
     danger: Danger::Destructive,
+    intervention: false,
+};
+
+/// Grants a capability to a user or an agent, at a scope, never beyond what
+/// the granter holds.
+pub const GRANT_ACCESS: Spec = Spec {
+    id: "io.magentos.access.grant",
+    title: "Grant capability",
+    capability: access_capability::ACCESS_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Revokes a grant at once.
+pub const REVOKE_GRANT: Spec = Spec {
+    id: "io.magentos.access.revoke",
+    title: "Revoke grant",
+    capability: access_capability::ACCESS_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Approves, narrows, or denies an agent's request for a capability.
+pub const ANSWER_REQUEST: Spec = Spec {
+    id: "io.magentos.access.answer",
+    title: "Answer request",
+    capability: access_capability::ACCESS_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Lets agents ask for capabilities at a scope, or stops them.
+pub const SET_DELEGATION: Spec = Spec {
+    id: "io.magentos.access.delegation",
+    title: "Switch agent requests",
+    capability: access_capability::DELEGATION_MANAGE,
+    danger: Danger::Confirm,
     intervention: false,
 };
 
@@ -305,7 +340,7 @@ pub const DISABLE_ACCOUNT: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 29] = [
+pub const CATALOG: [&Spec; 33] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -335,6 +370,10 @@ pub const CATALOG: [&Spec; 29] = [
     &ADD_GROUP_MEMBER,
     &REMOVE_GROUP_MEMBER,
     &DISABLE_ACCOUNT,
+    &GRANT_ACCESS,
+    &REVOKE_GRANT,
+    &ANSWER_REQUEST,
+    &SET_DELEGATION,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -372,6 +411,23 @@ pub enum Operation {
     DeleteSecret {
         scope: SecretScope,
         name: SecretName,
+    },
+    /// Grant a capability.
+    GrantAccess {
+        request: GrantRequest,
+    },
+    /// Revoke a grant.
+    RevokeGrant {
+        grant_id: Uuid,
+    },
+    /// Answer an agent's request for a capability.
+    AnswerRequest {
+        request_id: Uuid,
+        answer: RequestAnswer,
+    },
+    /// Switch agent requests on or off at a scope.
+    SetDelegation {
+        setting: DelegationSetting,
     },
     /// Disable an agent and every token it holds.
     DisableAgent {
@@ -571,6 +627,10 @@ impl Operation {
             Self::RemoveTag { .. } => &REMOVE_TAG,
             Self::SetSecret { .. } => &SET_SECRET,
             Self::DeleteSecret { .. } => &DELETE_SECRET,
+            Self::GrantAccess { .. } => &GRANT_ACCESS,
+            Self::RevokeGrant { .. } => &REVOKE_GRANT,
+            Self::AnswerRequest { .. } => &ANSWER_REQUEST,
+            Self::SetDelegation { .. } => &SET_DELEGATION,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
             Self::SendMessage { .. } => &SEND_MESSAGE,
             Self::CommandAgent {
@@ -832,6 +892,10 @@ impl Operation {
             Self::DeleteTask { .. }
             | Self::SetTag { .. }
             | Self::RemoveTag { .. }
+            | Self::GrantAccess { .. }
+            | Self::RevokeGrant { .. }
+            | Self::AnswerRequest { .. }
+            | Self::SetDelegation { .. }
             | Self::SetSecret { .. } => None,
         }
     }
@@ -873,6 +937,12 @@ impl Operation {
                 json(api.set_secret(*scope, name, &request, key).await)
             }
             Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
+            Self::GrantAccess { request } => json(api.grant_access(request, key).await),
+            Self::RevokeGrant { grant_id } => json(api.revoke_grant(*grant_id, key).await),
+            Self::AnswerRequest { request_id, answer } => {
+                json(api.answer_request(*request_id, answer, key).await)
+            }
+            Self::SetDelegation { setting } => json(api.set_delegation(setting, key).await),
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
             Self::SendMessage {
                 task_id,
@@ -1190,6 +1260,30 @@ impl fmt::Display for Operation {
                 "delete secret {name} of {} {}",
                 scope.resource().aggregate_type(),
                 scope.id()
+            ),
+            Self::GrantAccess { request } => write!(
+                formatter,
+                "grant {} to {} {} at the {} scope",
+                request.capability,
+                request.subject.kind(),
+                request.subject.uuid(),
+                request.scope.scope
+            ),
+            Self::RevokeGrant { grant_id } => write!(formatter, "revoke grant {grant_id}"),
+            Self::AnswerRequest { request_id, answer } => write!(
+                formatter,
+                "{} request {request_id}",
+                match answer {
+                    RequestAnswer::Approve { .. } => "approve",
+                    RequestAnswer::Narrow { .. } => "approve, narrowed,",
+                    RequestAnswer::Deny => "deny",
+                }
+            ),
+            Self::SetDelegation { setting } => write!(
+                formatter,
+                "turn agent requests {} at the {} scope",
+                if setting.enabled { "on" } else { "off" },
+                setting.scope.scope
             ),
             Self::RemoveTag { resource, id, key } => write!(
                 formatter,

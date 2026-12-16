@@ -2398,6 +2398,10 @@ impl App {
             Operation::DisableAgent { .. }
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
+            | Operation::GrantAccess { .. }
+            | Operation::RevokeGrant { .. }
+            | Operation::AnswerRequest { .. }
+            | Operation::SetDelegation { .. }
             | Operation::DeleteSecret { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }

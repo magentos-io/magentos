@@ -101,9 +101,9 @@ impl LimitArgs {
     fn params(&self) -> Result<Params, CliError> {
         let mut params = Params::none();
         for limit in &self.limits {
-            let (name, value) = limit.split_once('=').ok_or_else(|| {
-                CliError::Context(format!("--limit {limit:?} is not name=value"))
-            })?;
+            let (name, value) = limit
+                .split_once('=')
+                .ok_or_else(|| CliError::Context(format!("--limit {limit:?} is not name=value")))?;
             let value = match value {
                 "true" => ParamValue::Flag(true),
                 "false" => ParamValue::Flag(false),
@@ -359,7 +359,12 @@ async fn grant(client: &ApiClient, args: GrantArgs) -> Result<(), CliError> {
             .as_ref()
             .map(|key| format!("{key}-{index}"));
         client
-            .run_operation(Operation::GrantAccess { request }, key)
+            .run_operation(
+                Operation::GrantAccess {
+                    request: Box::new(request),
+                },
+                key,
+            )
             .await?;
     }
     Ok(())

@@ -11,9 +11,7 @@ use std::{
 };
 
 use clap::{Args as ClapArgs, Subcommand};
-use magentos_contracts::{
-    ExecMode, KitPolicy, KitSettings, ProfileRequest, SetKitSettingsRequest,
-};
+use magentos_contracts::{ExecMode, KitPolicy, KitSettings, ProfileRequest, SetKitSettingsRequest};
 use magentos_domain::catalog::{Catalog, Origin, RepoFacts, Source};
 use magentos_ops::Operation;
 use uuid::Uuid;
@@ -103,7 +101,7 @@ pub(crate) enum SettingsCommand {
     /// Show a scope's latest settings, or none as version 0.
     Get(ScopeOnly),
     /// Change a scope's settings; what you do not name stays as it is.
-    Set(SetArgs),
+    Set(Box<SetArgs>),
 }
 
 /// Arguments for changing settings.
@@ -290,7 +288,7 @@ impl SettingsCommand {
     async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
             Self::Get(args) => print(&client.api().kit_settings(args.scope.scope()).await?),
-            Self::Set(args) => set(client, args).await,
+            Self::Set(args) => set(client, *args).await,
         }
     }
 }
@@ -308,7 +306,7 @@ async fn set(client: &ApiClient, args: SetArgs) -> Result<(), CliError> {
     client
         .run_operation(
             Operation::SetKitSettings {
-                request: SetKitSettingsRequest { scope, settings },
+                request: Box::new(SetKitSettingsRequest { scope, settings }),
             },
             args.idempotency_key,
         )
@@ -327,7 +325,10 @@ fn apply(settings: &mut KitSettings, args: &SetArgs) -> Result<(), CliError> {
             pack.clone(),
             KitPolicy {
                 enabled: true,
-                presets: settings.kits.get(pack).and_then(|policy| policy.presets.clone()),
+                presets: settings
+                    .kits
+                    .get(pack)
+                    .and_then(|policy| policy.presets.clone()),
             },
         );
     }
@@ -342,7 +343,9 @@ fn apply(settings: &mut KitSettings, args: &SetArgs) -> Result<(), CliError> {
     }
     if let Some(mode) = &args.exec_mode {
         settings.exec_mode = Some(ExecMode::parse(mode).ok_or_else(|| {
-            CliError::Context(format!("exec mode is preset, allowlist, or any, not {mode:?}"))
+            CliError::Context(format!(
+                "exec mode is preset, allowlist, or any, not {mode:?}"
+            ))
         })?);
     }
     if !args.network_host.is_empty() {

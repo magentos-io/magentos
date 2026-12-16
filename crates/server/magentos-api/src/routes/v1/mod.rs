@@ -137,10 +137,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(access::list_requests).post(access::request),
         )
         .route("/access/requests/{request_id}", get(access::get_request))
-        .route(
-            "/access/requests/{request_id}/answer",
-            post(access::answer),
-        )
+        .route("/access/requests/{request_id}/answer", post(access::answer))
         .route(
             "/access/delegation",
             get(access::get_delegation).put(access::set_delegation),

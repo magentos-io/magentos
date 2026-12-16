@@ -46,9 +46,9 @@ impl Store {
             &hash,
             200,
             async |transaction| {
-                let chain = chain_in(&mut **transaction, scope).await?;
+                let chain = chain_in(transaction, scope).await?;
                 let snapshot = snapshot_in(
-                    &mut **transaction,
+                    transaction,
                     &by,
                     magentos_domain::access::Registry::built_in(),
                 )
@@ -77,11 +77,11 @@ impl Store {
                     .copied()
                     .filter(|candidate| *candidate != scope)
                     .collect();
-                let layers = layers_in(&mut **transaction, &parents).await?;
+                let layers = layers_in(transaction, &parents).await?;
                 check_narrowing(catalog, &layers, &settings).map_err(|message| {
                     StorageError::InvalidRequest(ValidationError::InvalidKit(message))
                 })?;
-                if let Some(latest) = latest(&mut **transaction, scope).await?
+                if let Some(latest) = latest(transaction, scope).await?
                     && latest.settings == settings
                 {
                     return Ok(Executed {

@@ -243,20 +243,54 @@ pub struct ToolSpec {
     pub downloads: Vec<ToolDownload>,
 }
 
-/// A catalog file: any mix of a pack, presets, and tools.
+/// A catalog file: any mix of a pack, presets, and tools. The pack's sections
+/// sit beside its `[pack]` table, not inside it.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct CatalogDocument {
-    /// A language pack.
+    /// The language pack's own facts; the sections below belong to it.
     #[serde(default)]
-    pub pack: Option<PackDocument>,
+    pub pack: Option<PackHeader>,
+    /// How to detect it.
+    #[serde(default)]
+    pub detect: Option<DetectSpec>,
+    /// Its commands.
+    #[serde(default)]
+    pub commands: Option<CommandsSpec>,
+    /// The versions of tools it needs, by capability name: `rust = ">=1.85"`.
+    #[serde(default)]
+    pub requires: Option<BTreeMap<String, String>>,
+    /// Its image.
+    #[serde(default)]
+    pub image: Option<ImageSpec>,
+    /// Its package hosts.
+    #[serde(default)]
+    pub network: Option<NetworkSpec>,
+    /// Its results.
+    #[serde(default)]
+    pub results: Option<ResultsSpec>,
     /// Named host lists.
     #[serde(default)]
     pub presets: BTreeMap<String, PresetSpec>,
     /// Tools.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
+}
+
+impl CatalogDocument {
+    /// The pack the document defines, with its sections.
+    pub fn pack_document(&self) -> Option<PackDocument> {
+        self.pack.as_ref().map(|pack| PackDocument {
+            pack: pack.clone(),
+            detect: self.detect.clone(),
+            commands: self.commands.clone(),
+            requires: self.requires.clone(),
+            image: self.image.clone(),
+            network: self.network.clone(),
+            results: self.results.clone(),
+        })
+    }
 }
 
 /// A pack as the API and the front ends list it.

@@ -169,18 +169,20 @@ pub(crate) async fn profile(
     // What `exec.any` the caller really holds decides the check; an agent
     // does not get to claim it.
     let has_any = match caller {
-        Principal::Agent(_) => state
-            .store
-            .decide_access(
-                &caller,
-                access_capability::EXEC_ANY,
-                &Params::none(),
-                scope,
-                state.shell_enabled,
-                state.secrets.is_some(),
-            )
-            .await?
-            .allowed,
+        Principal::Agent(_) => {
+            state
+                .store
+                .decide_access(
+                    &caller,
+                    access_capability::EXEC_ANY,
+                    &Params::none(),
+                    scope,
+                    state.shell_enabled,
+                    state.secrets.is_some(),
+                )
+                .await?
+                .allowed
+        }
         _ => request.exec_any,
     };
     let verdict = request

@@ -16,9 +16,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use magentos_contracts::{
-    CommandsSpec, ExecMode, ExecVerdict, KitSettings, Limits, PackRef, RepoKitConfig,
-    ResolvedTool, RunProfile, ScopeRef, TaskOverrides, ToolRef, ToolSource,
-    access_capability,
+    CommandsSpec, ExecMode, ExecVerdict, KitSettings, Limits, PackRef, RepoKitConfig, ResolvedTool,
+    RunProfile, ScopeRef, TaskOverrides, ToolRef, ToolSource, access_capability,
 };
 use thiserror::Error;
 
@@ -184,7 +183,10 @@ pub fn resolve(input: &ProfileInput<'_>) -> Result<RunProfile, ProfileError> {
         }
         return Ok(profile);
     };
-    provenance.insert("pack".into(), format!("detected by {}", pack.origin.as_str()));
+    provenance.insert(
+        "pack".into(),
+        format!("detected by {}", pack.origin.as_str()),
+    );
 
     // The command mode: the first scope that sets it fixes it, the rest, the
     // repository, and the task only lower it.
@@ -280,7 +282,9 @@ pub fn resolve(input: &ProfileInput<'_>) -> Result<RunProfile, ProfileError> {
         .iter()
         .any(|(asked, allowed)| matches!((asked, allowed), (Some(a), Some(b)) if a > b));
         if raised {
-            ignored.push(format!("{who} asked for higher limits than the scopes allow"));
+            ignored.push(format!(
+                "{who} asked for higher limits than the scopes allow"
+            ));
         }
         if narrowed != limits {
             provenance.insert("limits".into(), who.to_owned());
@@ -437,25 +441,20 @@ pub fn permits(profile: &RunProfile, argv: &[String], has_exec_any: bool) -> Exe
     let allowed = match mode {
         ExecMode::Any => true,
         ExecMode::Allowlist => profile.exec_programs.contains(program(argv)),
-        ExecMode::Preset => profile
-            .commands
-            .all()
-            .any(|command| command == argv),
+        ExecMode::Preset => profile.commands.all().any(|command| command == argv),
     };
     if allowed {
         return ExecVerdict::Allow;
     }
     let wider = match (mode, profile.exec_mode) {
-        (ExecMode::Allowlist, ExecMode::Any) => {
-            Some(access_capability::EXEC_ANY.to_owned())
-        }
+        (ExecMode::Allowlist, ExecMode::Any) => Some(access_capability::EXEC_ANY.to_owned()),
         _ => None,
     };
     ExecVerdict::Deny {
         reason: match mode {
-            ExecMode::Preset => format!(
-                "{first} is not one of the kit's commands; the scopes allow only those"
-            ),
+            ExecMode::Preset => {
+                format!("{first} is not one of the kit's commands; the scopes allow only those")
+            }
             ExecMode::Allowlist => format!(
                 "{first} is not a program the kit allows; the scopes allow {}",
                 profile
@@ -473,12 +472,13 @@ pub fn permits(profile: &RunProfile, argv: &[String], has_exec_any: bool) -> Exe
 
 /// The hosts a sandbox may reach: the profile's, and only those a grant of
 /// `io.magentos.exec.network` names. With no grant, none.
-pub fn network_for(
-    profile: &RunProfile,
-    granted: Option<&BTreeSet<String>>,
-) -> BTreeSet<String> {
+pub fn network_for(profile: &RunProfile, granted: Option<&BTreeSet<String>>) -> BTreeSet<String> {
     match granted {
-        Some(granted) => profile.network_hosts.intersection(granted).cloned().collect(),
+        Some(granted) => profile
+            .network_hosts
+            .intersection(granted)
+            .cloned()
+            .collect(),
         None => BTreeSet::new(),
     }
 }
@@ -535,13 +535,17 @@ pub fn check_narrowing(
             }
         }
         if policy.enabled && blocked {
-            return Err(format!("{id} is off in a scope above, and no scope below turns it on"));
+            return Err(format!(
+                "{id} is off in a scope above, and no scope below turns it on"
+            ));
         }
         if let Some(presets) = &policy.presets {
-            let base: BTreeSet<String> = allowed_presets
-                .unwrap_or_else(|| pack.network.presets.iter().cloned().collect());
+            let base: BTreeSet<String> =
+                allowed_presets.unwrap_or_else(|| pack.network.presets.iter().cloned().collect());
             if let Some(extra) = presets.iter().find(|preset| !base.contains(*preset)) {
-                return Err(format!("{id}: the preset {extra} is not one the scopes above allow"));
+                return Err(format!(
+                    "{id}: the preset {extra} is not one the scopes above allow"
+                ));
             }
         }
     }
@@ -574,9 +578,21 @@ pub fn check_narrowing(
         }
         Ok(())
     };
-    subset("host", &|settings| settings.network_hosts.as_ref(), new.network_hosts.as_ref())?;
-    subset("program", &|settings| settings.exec_allow.as_ref(), new.exec_allow.as_ref())?;
-    subset("tool", &|settings| settings.tools.as_ref(), new.tools.as_ref())?;
+    subset(
+        "host",
+        &|settings| settings.network_hosts.as_ref(),
+        new.network_hosts.as_ref(),
+    )?;
+    subset(
+        "program",
+        &|settings| settings.exec_allow.as_ref(),
+        new.exec_allow.as_ref(),
+    )?;
+    subset(
+        "tool",
+        &|settings| settings.tools.as_ref(),
+        new.tools.as_ref(),
+    )?;
     if let Some(hosts) = &new.network_hosts
         && let Some(bad) = hosts.iter().find(|host| {
             host.is_empty()
@@ -587,24 +603,41 @@ pub fn check_narrowing(
     {
         return Err(format!("{bad:?} is not an exact host name"));
     }
-    let parent_limits = parents
-        .iter()
-        .fold(Limits::default(), |limits, layer| limits.narrow(layer.settings.limits));
+    let parent_limits = parents.iter().fold(Limits::default(), |limits, layer| {
+        limits.narrow(layer.settings.limits)
+    });
     for (name, asked, allowed) in [
-        ("memory_mib", new.limits.memory_mib, parent_limits.memory_mib),
-        ("cpu_millis", new.limits.cpu_millis, parent_limits.cpu_millis),
-        ("timeout_seconds", new.limits.timeout_seconds, parent_limits.timeout_seconds),
+        (
+            "memory_mib",
+            new.limits.memory_mib,
+            parent_limits.memory_mib,
+        ),
+        (
+            "cpu_millis",
+            new.limits.cpu_millis,
+            parent_limits.cpu_millis,
+        ),
+        (
+            "timeout_seconds",
+            new.limits.timeout_seconds,
+            parent_limits.timeout_seconds,
+        ),
         ("processes", new.limits.processes, parent_limits.processes),
     ] {
         if let (Some(asked), Some(allowed)) = (asked, allowed)
             && asked > allowed
         {
-            return Err(format!("{name} {asked} is above the {allowed} the scopes above allow"));
+            return Err(format!(
+                "{name} {asked} is above the {allowed} the scopes above allow"
+            ));
         }
     }
     for tool in &new.image.tools {
         if catalog.tool(&tool.name, &tool.version).is_none() {
-            return Err(format!("the tool {}@{} is not in the registry", tool.name, tool.version));
+            return Err(format!(
+                "the tool {}@{} is not in the registry",
+                tool.name, tool.version
+            ));
         }
     }
     for key in new.image.env.keys() {
@@ -613,4 +646,596 @@ pub fn check_narrowing(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalog::Source;
+    use magentos_contracts::{ImageAdditions, KitPolicy, Limits, ToolRef, ToolSource};
+    use uuid::Uuid;
+
+    use super::*;
+
+    const RUST: &str = "io.magentos.lang.rust";
+
+    fn layer(scope: ScopeRef, settings: KitSettings) -> KitLayer {
+        KitLayer { scope, settings }
+    }
+
+    fn on(pack: &str) -> KitSettings {
+        KitSettings {
+            enabled: Some(true),
+            kits: [(
+                pack.to_owned(),
+                KitPolicy {
+                    enabled: true,
+                    presets: None,
+                },
+            )]
+            .into(),
+            ..KitSettings::default()
+        }
+    }
+
+    fn rust_facts() -> RepoFacts {
+        RepoFacts {
+            files: ["Cargo.toml".to_owned()].into(),
+            extensions: [".rs".to_owned()].into(),
+        }
+    }
+
+    fn profile(
+        layers: &[KitLayer],
+        repo: &RepoKitConfig,
+        task: &TaskOverrides,
+    ) -> Result<RunProfile, ProfileError> {
+        resolve(&ProfileInput {
+            catalog: &Catalog::built_in(),
+            layers,
+            facts: &rust_facts(),
+            repo,
+            task,
+            baked: &BTreeSet::new(),
+        })
+    }
+
+    fn quick(layers: &[KitLayer]) -> RunProfile {
+        profile(layers, &RepoKitConfig::default(), &TaskOverrides::default()).unwrap()
+    }
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn with_kits_off_nothing_is_resolved_and_the_repository_runs_as_before() {
+        let (org, project) = (
+            ScopeRef::organization(Uuid::new_v4()),
+            ScopeRef::project(Uuid::new_v4()),
+        );
+        let off = quick(&[layer(org, KitSettings::default())]);
+        assert!(!off.kits_enabled);
+        assert!(off.pack.is_none());
+
+        let turned_off_below = quick(&[
+            layer(org, on(RUST)),
+            layer(
+                project,
+                KitSettings {
+                    enabled: Some(false),
+                    ..KitSettings::default()
+                },
+            ),
+        ]);
+        assert!(
+            !turned_off_below.kits_enabled,
+            "a narrower scope can turn kits off"
+        );
+
+        let turned_on_below = quick(&[
+            layer(
+                org,
+                KitSettings {
+                    enabled: Some(false),
+                    ..KitSettings::default()
+                },
+            ),
+            layer(project, on(RUST)),
+        ]);
+        assert!(!turned_on_below.kits_enabled, "but not on again");
+
+        let own = RepoKitConfig {
+            commands: Some(CommandsSpec {
+                build: vec![argv(&["make"])],
+                ..CommandsSpec::default()
+            }),
+            ..RepoKitConfig::default()
+        };
+        let kept = profile(&[], &own, &TaskOverrides::default()).unwrap();
+        assert_eq!(kept.commands.build, [argv(&["make"])]);
+    }
+
+    #[test]
+    fn a_pack_is_found_by_detection_and_only_when_a_scope_enabled_it() {
+        let org = ScopeRef::organization(Uuid::new_v4());
+        let resolved = quick(&[layer(org, on(RUST))]);
+        assert_eq!(resolved.pack.as_ref().unwrap().id, RUST);
+        assert!(resolved.commands.test.contains(&argv(&["cargo", "test"])));
+        assert_eq!(
+            resolved.requires.get("rust").map(String::as_str),
+            Some(">=1.85")
+        );
+
+        let other_pack_only = quick(&[layer(org, on("io.magentos.lang.go"))]);
+        assert!(
+            other_pack_only.pack.is_none(),
+            "the repository is Rust and only Go is on"
+        );
+
+        let blocked = quick(&[
+            layer(org, on(RUST)),
+            layer(
+                ScopeRef::project(Uuid::new_v4()),
+                KitSettings {
+                    kits: [(
+                        RUST.to_owned(),
+                        KitPolicy {
+                            enabled: false,
+                            presets: None,
+                        },
+                    )]
+                    .into(),
+                    ..KitSettings::default()
+                },
+            ),
+        ]);
+        assert!(blocked.pack.is_none(), "a project turned the pack off");
+
+        let mut ceiling = on(RUST);
+        ceiling.kits.get_mut(RUST).unwrap().enabled = false;
+        let reenabled = quick(&[
+            layer(org, ceiling),
+            layer(ScopeRef::project(Uuid::new_v4()), on(RUST)),
+        ]);
+        assert!(reenabled.pack.is_none(), "off above is a ceiling");
+    }
+
+    #[test]
+    fn naming_a_pack_that_is_not_on_is_an_error() {
+        let repo = RepoKitConfig {
+            pack: Some("io.magentos.lang.go".to_owned()),
+            ..RepoKitConfig::default()
+        };
+        let layers = [layer(ScopeRef::DEPLOYMENT, on(RUST))];
+
+        assert_eq!(
+            profile(&layers, &repo, &TaskOverrides::default()),
+            Err(ProfileError::PackNotActive(
+                "io.magentos.lang.go".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_command_mode_is_fixed_by_the_first_scope_and_only_lowered_after() {
+        let (org, project) = (
+            ScopeRef::organization(Uuid::new_v4()),
+            ScopeRef::project(Uuid::new_v4()),
+        );
+        let mode = |mode| KitSettings {
+            exec_mode: Some(mode),
+            ..on(RUST)
+        };
+
+        assert_eq!(quick(&[layer(org, on(RUST))]).exec_mode, ExecMode::Preset);
+        assert_eq!(
+            quick(&[layer(org, mode(ExecMode::Any))]).exec_mode,
+            ExecMode::Any
+        );
+        assert_eq!(
+            quick(&[
+                layer(org, mode(ExecMode::Allowlist)),
+                layer(project, mode(ExecMode::Any))
+            ])
+            .exec_mode,
+            ExecMode::Allowlist,
+            "a project cannot widen"
+        );
+        assert_eq!(
+            quick(&[
+                layer(org, mode(ExecMode::Any)),
+                layer(project, mode(ExecMode::Preset))
+            ])
+            .exec_mode,
+            ExecMode::Preset
+        );
+    }
+
+    #[test]
+    fn a_repository_or_task_that_asks_for_more_is_ignored_and_told_so() {
+        let org = ScopeRef::organization(Uuid::new_v4());
+        let layers = [layer(
+            org,
+            KitSettings {
+                exec_mode: Some(ExecMode::Allowlist),
+                limits: Limits {
+                    memory_mib: Some(1024),
+                    ..Limits::default()
+                },
+                ..on(RUST)
+            },
+        )];
+        let repo = RepoKitConfig {
+            exec_mode: Some(ExecMode::Any),
+            network_hosts: Some(["evil.example".to_owned()].into()),
+            limits: Limits {
+                memory_mib: Some(99_999),
+                ..Limits::default()
+            },
+            ..RepoKitConfig::default()
+        };
+        let task = TaskOverrides {
+            exec_mode: Some(ExecMode::Preset),
+            limits: Limits {
+                memory_mib: Some(512),
+                ..Limits::default()
+            },
+            ..TaskOverrides::default()
+        };
+
+        let resolved = profile(&layers, &repo, &task).unwrap();
+
+        assert_eq!(resolved.exec_mode, ExecMode::Preset, "the task narrowed it");
+        assert_eq!(resolved.limits.memory_mib, Some(512));
+        assert!(!resolved.network_hosts.contains("evil.example"));
+        assert_eq!(resolved.ignored.len(), 3, "{:?}", resolved.ignored);
+        assert_eq!(
+            resolved.provenance.get("exec_mode").map(String::as_str),
+            Some("task")
+        );
+    }
+
+    #[test]
+    fn hosts_are_the_presets_narrowed_by_every_scope() {
+        let (org, project) = (
+            ScopeRef::organization(Uuid::new_v4()),
+            ScopeRef::project(Uuid::new_v4()),
+        );
+        let all = quick(&[layer(org, on(RUST))]);
+        assert!(
+            all.network_hosts.contains("crates.io")
+                && all.network_hosts.contains("static.crates.io")
+        );
+
+        let narrowed = quick(&[
+            layer(
+                org,
+                KitSettings {
+                    network_hosts: Some(["crates.io".to_owned(), "other.org".to_owned()].into()),
+                    ..on(RUST)
+                },
+            ),
+            layer(
+                project,
+                KitSettings {
+                    network_hosts: Some(["crates.io".to_owned()].into()),
+                    ..KitSettings::default()
+                },
+            ),
+        ]);
+        assert_eq!(
+            narrowed.network_hosts,
+            ["crates.io".to_owned()].into(),
+            "other.org is not a rust host"
+        );
+
+        let no_presets = quick(&[layer(
+            org,
+            KitSettings {
+                kits: [(
+                    RUST.to_owned(),
+                    KitPolicy {
+                        enabled: true,
+                        presets: Some(BTreeSet::new()),
+                    },
+                )]
+                .into(),
+                ..on(RUST)
+            },
+        )]);
+        assert!(no_presets.network_hosts.is_empty());
+    }
+
+    #[test]
+    fn the_repositorys_own_commands_keep_only_programs_the_kit_allows() {
+        let layers = [layer(ScopeRef::DEPLOYMENT, on(RUST))];
+        let repo = RepoKitConfig {
+            commands: Some(CommandsSpec {
+                test: vec![
+                    argv(&["cargo", "nextest", "run"]),
+                    argv(&["curl", "https://x.example"]),
+                ],
+                ..CommandsSpec::default()
+            }),
+            ..RepoKitConfig::default()
+        };
+
+        let resolved = profile(&layers, &repo, &TaskOverrides::default()).unwrap();
+
+        assert_eq!(resolved.commands.test, [argv(&["cargo", "nextest", "run"])]);
+        assert!(resolved.ignored.iter().any(|note| note.contains("curl")));
+        assert_eq!(
+            resolved.commands.build,
+            [argv(&["cargo", "build", "--all-targets"])],
+            "a phase the repository does not state stays the kit's"
+        );
+    }
+
+    #[test]
+    fn a_command_is_checked_against_the_mode() {
+        let resolved = quick(&[layer(ScopeRef::DEPLOYMENT, on(RUST))]);
+        assert!(permits(&resolved, &argv(&["cargo", "test"]), false).allowed());
+        assert!(
+            !permits(&resolved, &argv(&["cargo", "test", "--release"]), false).allowed(),
+            "preset means as written"
+        );
+        assert!(!permits(&resolved, &argv(&["curl", "x"]), false).allowed());
+        assert!(!permits(&resolved, &[], false).allowed());
+        assert!(!permits(&resolved, &argv(&["cargo", "te\nst"]), false).allowed());
+
+        let allowlist = quick(&[layer(
+            ScopeRef::DEPLOYMENT,
+            KitSettings {
+                exec_mode: Some(ExecMode::Allowlist),
+                ..on(RUST)
+            },
+        )]);
+        assert!(permits(&allowlist, &argv(&["cargo", "tree"]), false).allowed());
+        let refused = permits(&allowlist, &argv(&["curl", "x"]), false);
+        assert!(!refused.allowed());
+
+        let any = quick(&[layer(
+            ScopeRef::DEPLOYMENT,
+            KitSettings {
+                exec_mode: Some(ExecMode::Any),
+                ..on(RUST)
+            },
+        )]);
+        assert!(
+            !permits(&any, &argv(&["curl", "x"]), false).allowed(),
+            "any needs io.magentos.exec.any"
+        );
+        match permits(&any, &argv(&["curl", "x"]), false) {
+            ExecVerdict::Deny { request, .. } => {
+                assert_eq!(request.as_deref(), Some("io.magentos.exec.any"));
+            }
+            ExecVerdict::Allow => panic!("allowed"),
+        }
+        assert!(permits(&any, &argv(&["curl", "x"]), true).allowed());
+        assert_eq!(mode_for(&any, false), ExecMode::Allowlist);
+    }
+
+    #[test]
+    fn the_network_is_what_the_kit_allows_and_a_grant_names() {
+        let resolved = quick(&[layer(ScopeRef::DEPLOYMENT, on(RUST))]);
+        let granted: BTreeSet<String> = ["crates.io".to_owned(), "evil.example".to_owned()].into();
+
+        assert_eq!(
+            network_for(&resolved, None),
+            BTreeSet::new(),
+            "no grant, no network"
+        );
+        assert_eq!(
+            network_for(&resolved, Some(&granted)),
+            ["crates.io".to_owned()].into()
+        );
+    }
+
+    #[test]
+    fn tools_must_be_in_the_registry_and_allowed_and_come_from_the_image_when_baked() {
+        let sum = "b".repeat(64);
+        let doc = format!(
+            "[[tools]]\nname = \"nextest\"\nversion = \"0.9.0\"\n[[tools.downloads]]\nplatform = \"linux-x86_64\"\nurl = \"https://example.com/nextest\"\nsha256 = \"{sum}\"\n"
+        );
+        let catalog = Catalog::built_in()
+            .extend(&[Source {
+                name: "t.toml",
+                text: &doc,
+                origin: crate::catalog::Origin::Operator,
+            }])
+            .unwrap();
+        let tool = ToolRef {
+            name: "nextest".to_owned(),
+            version: "0.9.0".to_owned(),
+        };
+        let settings = |allowed: Option<BTreeSet<String>>| KitSettings {
+            tools: allowed,
+            image: ImageAdditions {
+                tools: [tool.clone()].into(),
+                ..ImageAdditions::default()
+            },
+            ..on(RUST)
+        };
+        let run = |settings: KitSettings, baked: &BTreeSet<ToolRef>| {
+            resolve(&ProfileInput {
+                catalog: &catalog,
+                layers: &[layer(ScopeRef::DEPLOYMENT, settings)],
+                facts: &rust_facts(),
+                repo: &RepoKitConfig::default(),
+                task: &TaskOverrides::default(),
+                baked,
+            })
+        };
+
+        let installed = run(settings(None), &BTreeSet::new()).unwrap();
+        assert_eq!(installed.tools[0].source, ToolSource::Cache);
+        let baked = run(settings(None), &[tool.clone()].into()).unwrap();
+        assert_eq!(baked.tools[0].source, ToolSource::Image);
+        assert_eq!(
+            run(
+                settings(Some(["other".to_owned()].into())),
+                &BTreeSet::new()
+            ),
+            Err(ProfileError::ToolNotAllowed("nextest@0.9.0".to_owned()))
+        );
+        assert!(
+            run(
+                settings(Some(["nextest@0.9.0".to_owned()].into())),
+                &BTreeSet::new()
+            )
+            .is_ok()
+        );
+        let missing = KitSettings {
+            image: ImageAdditions {
+                tools: [ToolRef {
+                    name: "ghost".to_owned(),
+                    version: "1".to_owned(),
+                }]
+                .into(),
+                ..ImageAdditions::default()
+            },
+            ..on(RUST)
+        };
+        assert_eq!(
+            run(missing, &BTreeSet::new()),
+            Err(ProfileError::UnknownTool("ghost@1".to_owned()))
+        );
+    }
+
+    #[test]
+    fn plan_skips_setup_steps_whose_file_is_missing() {
+        let spec = CommandsSpec {
+            setup: vec![
+                magentos_contracts::SetupStep {
+                    when_file: Some("a.txt".to_owned()),
+                    argv: argv(&["one"]),
+                },
+                magentos_contracts::SetupStep {
+                    when_file: None,
+                    argv: argv(&["two"]),
+                },
+            ],
+            build: vec![argv(&["b"])],
+            ..CommandsSpec::default()
+        };
+
+        let steps = plan(&spec, |file| file == "nothing");
+        assert_eq!(
+            steps
+                .iter()
+                .map(|(phase, argv)| (*phase, argv[0].as_str()))
+                .collect::<Vec<_>>(),
+            [("setup", "two"), ("build", "b")]
+        );
+        assert_eq!(plan(&spec, |_| true).len(), 3);
+    }
+
+    #[test]
+    fn a_scope_cannot_set_what_would_widen_the_scopes_above() {
+        let catalog = Catalog::built_in();
+        let above = [layer(
+            ScopeRef::organization(Uuid::new_v4()),
+            KitSettings {
+                exec_mode: Some(ExecMode::Allowlist),
+                network_hosts: Some(["crates.io".to_owned()].into()),
+                limits: Limits {
+                    memory_mib: Some(1024),
+                    ..Limits::default()
+                },
+                ..on(RUST)
+            },
+        )];
+        let check = |new: KitSettings| check_narrowing(&catalog, &above, &new);
+
+        assert!(check(KitSettings::default()).is_ok());
+        assert!(
+            check(KitSettings {
+                exec_mode: Some(ExecMode::Preset),
+                ..KitSettings::default()
+            })
+            .is_ok()
+        );
+        assert!(
+            check(KitSettings {
+                exec_mode: Some(ExecMode::Any),
+                ..KitSettings::default()
+            })
+            .unwrap_err()
+            .contains("wider")
+        );
+        assert!(
+            check(KitSettings {
+                network_hosts: Some(["evil.example".to_owned()].into()),
+                ..KitSettings::default()
+            })
+            .is_err()
+        );
+        assert!(
+            check(KitSettings {
+                limits: Limits {
+                    memory_mib: Some(4096),
+                    ..Limits::default()
+                },
+                ..KitSettings::default()
+            })
+            .is_err()
+        );
+        assert!(
+            check(KitSettings {
+                enabled: Some(true),
+                ..KitSettings::default()
+            })
+            .is_ok()
+        );
+        assert!(
+            check(KitSettings {
+                kits: [(
+                    "io.magentos.lang.nonesuch".to_owned(),
+                    KitPolicy {
+                        enabled: true,
+                        presets: None
+                    }
+                )]
+                .into(),
+                ..KitSettings::default()
+            })
+            .is_err()
+        );
+        assert!(
+            check(KitSettings {
+                kits: [(
+                    RUST.to_owned(),
+                    KitPolicy {
+                        enabled: true,
+                        presets: Some(["python-packages".to_owned()].into())
+                    }
+                )]
+                .into(),
+                ..KitSettings::default()
+            })
+            .is_err()
+        );
+        assert!(
+            check(KitSettings {
+                image: ImageAdditions {
+                    env: [("MAGENTOS_X".to_owned(), "1".to_owned())].into(),
+                    ..ImageAdditions::default()
+                },
+                ..KitSettings::default()
+            })
+            .is_err()
+        );
+
+        let off_above = [layer(
+            ScopeRef::organization(Uuid::new_v4()),
+            KitSettings {
+                enabled: Some(false),
+                ..KitSettings::default()
+            },
+        )];
+        assert!(
+            check_narrowing(&catalog, &off_above, &on(RUST)).is_err(),
+            "kits are off above"
+        );
+    }
 }

@@ -4,9 +4,9 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    AccessRequest, AccessScope, AgentId, CapabilityRequest, DelegationSetting, Grant, GrantRequest,
-    GrantSource, GrantSubject, Params, Principal, RequestAnswer, RequestStatus, ScopeChain,
-    ScopeRef, TaskId, UserId, ValidationError, Decision,
+    AccessRequest, AccessScope, AgentId, CapabilityRequest, Decision, DelegationSetting, Grant,
+    GrantRequest, GrantSource, GrantSubject, Params, Principal, RequestAnswer, RequestStatus,
+    ScopeChain, ScopeRef, TaskId, UserId, ValidationError,
 };
 use magentos_domain::access::{Access, Refusal, Registry};
 use sqlx::{PgConnection, types::Json};
@@ -138,9 +138,9 @@ impl Store {
             &hash,
             201,
             async |transaction| {
-                let chain = chain_in(&mut **transaction, request.scope).await?;
+                let chain = chain_in(transaction, request.scope).await?;
                 if let GrantSubject::Agent(agent) = request.subject {
-                    let project = agent_project(&mut **transaction, agent).await?;
+                    let project = agent_project(transaction, agent).await?;
                     if !chain.covers(&ScopeRef::project(project)) {
                         return Err(StorageError::AccessForbidden(
                             "a grant to an agent applies inside its own project".into(),
@@ -148,7 +148,7 @@ impl Store {
                     }
                 }
                 let snapshot = snapshot_in(
-                    &mut **transaction,
+                    transaction,
                     &by,
                     Registry::built_in()
                         .with_module(magentos_contracts::MODULE_SHELL, true)
@@ -159,7 +159,7 @@ impl Store {
                     .access()
                     .grant(&by, &request, &chain, Uuid::new_v4())
                     .map_err(refused)?;
-                insert_grant(&mut **transaction, &grant).await?;
+                insert_grant(transaction, &grant).await?;
                 let event = NewEvent::new(
                     "access",
                     grant.id,
@@ -195,8 +195,8 @@ impl Store {
                     .fetch_optional(&mut **transaction)
                     .await?;
                 let grant = row.ok_or(StorageError::GrantNotFound)?.into_grant()?;
-                let chain = chain_in(&mut **transaction, grant.scope).await?;
-                let snapshot = snapshot_in(&mut **transaction, &by, Registry::built_in()).await?;
+                let chain = chain_in(transaction, grant.scope).await?;
+                let snapshot = snapshot_in(transaction, &by, Registry::built_in()).await?;
                 snapshot
                     .access()
                     .may_revoke(&by, &grant, &chain)
@@ -266,9 +266,9 @@ impl Store {
                 let scope = request
                     .scope
                     .unwrap_or_else(|| ScopeRef::project(principal.project_id.0));
-                let chain = chain_in(&mut **transaction, scope).await?;
+                let chain = chain_in(transaction, scope).await?;
                 let snapshot = snapshot_in(
-                    &mut **transaction,
+                    transaction,
                     &agent,
                     Registry::built_in().with_module(magentos_contracts::MODULE_SECRETS, true),
                 )
@@ -341,16 +341,17 @@ impl Store {
             &hash,
             200,
             async |transaction| {
-                let row: Option<RequestRow> = sqlx::query_as(&format!(
-                    "{REQUEST_SELECT} WHERE id = $1 FOR UPDATE"
-                ))
-                .bind(request_id)
-                .fetch_optional(&mut **transaction)
-                .await?;
-                let mut request = row.ok_or(StorageError::AccessRequestNotFound)?.into_request()?;
-                let chain = chain_in(&mut **transaction, request.scope).await?;
+                let row: Option<RequestRow> =
+                    sqlx::query_as(&format!("{REQUEST_SELECT} WHERE id = $1 FOR UPDATE"))
+                        .bind(request_id)
+                        .fetch_optional(&mut **transaction)
+                        .await?;
+                let mut request = row
+                    .ok_or(StorageError::AccessRequestNotFound)?
+                    .into_request()?;
+                let chain = chain_in(transaction, request.scope).await?;
                 let snapshot = snapshot_in(
-                    &mut **transaction,
+                    transaction,
                     &by,
                     Registry::built_in().with_module(magentos_contracts::MODULE_SECRETS, true),
                 )
@@ -360,7 +361,7 @@ impl Store {
                     .answer(&by, &request, &answer, &chain, Uuid::new_v4())
                     .map_err(refused)?;
                 if let Some(grant) = &answered.grant {
-                    insert_grant(&mut **transaction, grant).await?;
+                    insert_grant(transaction, grant).await?;
                     request.grant_id = Some(grant.id);
                 }
                 request.status = answered.status;
@@ -431,12 +432,12 @@ impl Store {
 
     /// One request.
     pub async fn get_request(&self, id: Uuid) -> Result<AccessRequest, StorageError> {
-        let row: Option<RequestRow> =
-            sqlx::query_as(&format!("{REQUEST_SELECT} WHERE id = $1"))
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
-        row.ok_or(StorageError::AccessRequestNotFound)?.into_request()
+        let row: Option<RequestRow> = sqlx::query_as(&format!("{REQUEST_SELECT} WHERE id = $1"))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.ok_or(StorageError::AccessRequestNotFound)?
+            .into_request()
     }
 
     /// Switches agent requests on or off at a scope. A narrower scope can only
@@ -455,8 +456,8 @@ impl Store {
             &hash,
             200,
             async |transaction| {
-                let chain = chain_in(&mut **transaction, setting.scope).await?;
-                let snapshot = snapshot_in(&mut **transaction, &by, Registry::built_in()).await?;
+                let chain = chain_in(transaction, setting.scope).await?;
+                let snapshot = snapshot_in(transaction, &by, Registry::built_in()).await?;
                 if !snapshot
                     .access()
                     .decide(
@@ -527,7 +528,10 @@ fn user_of(principal: &Principal) -> Option<UserId> {
     }
 }
 
-async fn agent_project(connection: &mut PgConnection, agent: AgentId) -> Result<Uuid, StorageError> {
+async fn agent_project(
+    connection: &mut PgConnection,
+    agent: AgentId,
+) -> Result<Uuid, StorageError> {
     sqlx::query_scalar("SELECT project_id FROM agents WHERE id = $1")
         .bind(agent.0)
         .fetch_optional(&mut *connection)
@@ -541,9 +545,9 @@ pub(crate) async fn chain_in(
     scope: ScopeRef,
 ) -> Result<ScopeChain, StorageError> {
     if !scope.is_well_formed() {
-        return Err(StorageError::InvalidRequest(ValidationError::InvalidAccess(
-            "the scope is malformed".into(),
-        )));
+        return Err(StorageError::InvalidRequest(
+            ValidationError::InvalidAccess("the scope is malformed".into()),
+        ));
     }
     let mut scopes = vec![ScopeRef::DEPLOYMENT];
     match (scope.scope, scope.id) {
@@ -709,7 +713,9 @@ impl GrantRow {
             },
             expires_at: self.expires_at,
             granted_by: self.granted_by.map(UserId),
-            source: self.request_id.map_or(GrantSource::Manual, GrantSource::Request),
+            source: self
+                .request_id
+                .map_or(GrantSource::Manual, GrantSource::Request),
             granted_at: self.granted_at,
         })
     }

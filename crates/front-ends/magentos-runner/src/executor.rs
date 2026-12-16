@@ -498,6 +498,7 @@ mod tests {
             &reserved,
             &Some("501:20".to_owned()),
             "ghcr.io/acme/dev:1",
+            None,
         )
         .join(" ");
         for expected in [
@@ -536,6 +537,7 @@ mod tests {
             &BTreeMap::new(),
             &None,
             "dev:1",
+            None,
         )
         .join(" ");
         for expected in [

@@ -45,7 +45,8 @@ pub(crate) struct AppState {
     pub(crate) oauth_environment: OAuthEnvironment,
     /// The language packs, presets, and tools: the built-in ones and those an
     /// operator placed in `kits_dir`. Replaced whole on reload.
-    pub(crate) catalog: std::sync::Arc<std::sync::RwLock<std::sync::Arc<magentos_domain::catalog::Catalog>>>,
+    pub(crate) catalog:
+        std::sync::Arc<std::sync::RwLock<std::sync::Arc<magentos_domain::catalog::Catalog>>>,
     /// The directory of the operator's catalog documents, if the deployment
     /// has one (`MAGENTOS_KITS_DIR`).
     pub(crate) kits_dir: Option<std::path::PathBuf>,
@@ -159,14 +160,19 @@ impl AppState {
 
     /// Reads the operator's documents again. The catalog changes only if all
     /// of them load; otherwise the error says why and nothing changes.
-    pub(crate) fn reload_catalog(&self) -> Result<std::sync::Arc<magentos_domain::catalog::Catalog>, String> {
+    pub(crate) fn reload_catalog(
+        &self,
+    ) -> Result<std::sync::Arc<magentos_domain::catalog::Catalog>, String> {
         let mut documents = Vec::new();
         if let Some(dir) = &self.kits_dir {
             let mut paths: Vec<_> = std::fs::read_dir(dir)
                 .map_err(|error| format!("cannot read {}: {error}", dir.display()))?
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "toml")
+                })
                 .collect();
             paths.sort();
             for path in paths {

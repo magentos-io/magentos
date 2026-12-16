@@ -64,9 +64,8 @@ impl Store {
             &hash,
             201,
             async |transaction| {
-                let chain = chain_in(&mut **transaction, request.scope).await?;
-                let snapshot =
-                    snapshot_in(&mut **transaction, &by, Registry::built_in()).await?;
+                let chain = chain_in(transaction, request.scope).await?;
+                let snapshot = snapshot_in(transaction, &by, Registry::built_in()).await?;
                 if !snapshot
                     .access()
                     .decide(
@@ -81,7 +80,7 @@ impl Store {
                         "building an image needs io.magentos.kit.image.build here".into(),
                     ));
                 }
-                let layers = layers_of(&mut **transaction, &chain).await?;
+                let layers = layers_of(transaction, &chain).await?;
                 let repo = RepoKitConfig {
                     pack: Some(request.pack.clone()),
                     ..RepoKitConfig::default()
@@ -119,7 +118,7 @@ impl Store {
                 .bind(by.actor_id())
                 .execute(&mut **transaction)
                 .await?;
-                let image = fetch(&mut **transaction, id).await?;
+                let image = fetch(transaction, id).await?;
                 let event = NewEvent::new(
                     "kit",
                     id,
@@ -156,9 +155,8 @@ impl Store {
             200,
             async |transaction| {
                 let project = ScopeRef::project(principal.project_id.0);
-                let chain = chain_in(&mut **transaction, project).await?;
-                let snapshot =
-                    snapshot_in(&mut **transaction, &agent, Registry::built_in()).await?;
+                let chain = chain_in(transaction, project).await?;
+                let snapshot = snapshot_in(transaction, &agent, Registry::built_in()).await?;
                 if !snapshot
                     .access()
                     .decide(
@@ -182,7 +180,7 @@ impl Store {
                 .await?;
                 for row in waiting {
                     let image = row.into_image()?;
-                    let image_chain = chain_in(&mut **transaction, image.scope).await?;
+                    let image_chain = chain_in(transaction, image.scope).await?;
                     // Its scope contains the agent's project, or is inside it.
                     if !(chain.covers(&image.scope) || image_chain.covers(&project)) {
                         continue;
@@ -194,7 +192,7 @@ impl Store {
                     .bind(principal.agent_id.0)
                     .execute(&mut **transaction)
                     .await?;
-                    let claimed = fetch(&mut **transaction, image.id).await?;
+                    let claimed = fetch(transaction, image.id).await?;
                     let event = NewEvent::new(
                         "kit",
                         claimed.id,
@@ -253,7 +251,15 @@ impl Store {
                         image.status.as_str()
                     )));
                 }
-                let tail: String = report.log.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+                let tail: String = report
+                    .log
+                    .chars()
+                    .rev()
+                    .take(2000)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
                 let (status, reason) = if !report.ok {
                     (ImageStatus::Failed, Some(tail))
                 } else if report.dockerfile_sha256 != image.dockerfile_sha256 {
@@ -264,7 +270,10 @@ impl Store {
                             report.dockerfile_sha256, image.dockerfile_sha256
                         )),
                     )
-                } else if report.digest.as_deref().is_none_or(|digest| !digest_ok(digest))
+                } else if report
+                    .digest
+                    .as_deref()
+                    .is_none_or(|digest| !digest_ok(digest))
                     || report.image_ref.as_deref().is_none_or(str::is_empty)
                 {
                     (
@@ -288,13 +297,9 @@ impl Store {
                 .bind(verified.then(|| report.digest.clone()).flatten())
                 .execute(&mut **transaction)
                 .await?;
-                let updated = fetch(&mut **transaction, id).await?;
-                let event = NewEvent::new(
-                    "kit",
-                    id,
-                    "io.magentos.kit.image_reported.v1",
-                    &updated,
-                )?;
+                let updated = fetch(transaction, id).await?;
+                let event =
+                    NewEvent::new("kit", id, "io.magentos.kit.image_reported.v1", &updated)?;
                 Ok(Executed {
                     response: updated,
                     events: vec![event],
@@ -321,7 +326,7 @@ impl Store {
                 images.push(row.into_image()?);
             }
         }
-        images.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        images.sort_by_key(|image| std::cmp::Reverse(image.requested_at));
         Ok(images)
     }
 

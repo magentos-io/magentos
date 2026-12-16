@@ -18,7 +18,7 @@ use magentos_contracts::{
     ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
     ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
     SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId, access_capability, capability,
+    UpdateRepositoryRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -114,7 +114,7 @@ pub const DELETE_SECRET: Spec = Spec {
 pub const GRANT_ACCESS: Spec = Spec {
     id: "io.magentos.access.grant",
     title: "Grant capability",
-    capability: access_capability::ACCESS_MANAGE,
+    capability: capability::ACCESS_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -122,7 +122,7 @@ pub const GRANT_ACCESS: Spec = Spec {
 pub const REVOKE_GRANT: Spec = Spec {
     id: "io.magentos.access.revoke",
     title: "Revoke grant",
-    capability: access_capability::ACCESS_MANAGE,
+    capability: capability::ACCESS_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -130,7 +130,7 @@ pub const REVOKE_GRANT: Spec = Spec {
 pub const ANSWER_REQUEST: Spec = Spec {
     id: "io.magentos.access.answer",
     title: "Answer request",
-    capability: access_capability::ACCESS_MANAGE,
+    capability: capability::ACCESS_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -138,7 +138,7 @@ pub const ANSWER_REQUEST: Spec = Spec {
 pub const SET_DELEGATION: Spec = Spec {
     id: "io.magentos.access.delegation",
     title: "Switch agent requests",
-    capability: access_capability::DELEGATION_MANAGE,
+    capability: capability::DELEGATION_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -149,7 +149,7 @@ pub const SET_DELEGATION: Spec = Spec {
 pub const SET_KIT_SETTINGS: Spec = Spec {
     id: "io.magentos.kit.settings",
     title: "Set kit settings",
-    capability: access_capability::KIT_MANAGE,
+    capability: capability::KIT_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -426,7 +426,7 @@ pub enum Operation {
     },
     /// Grant a capability.
     GrantAccess {
-        request: GrantRequest,
+        request: Box<GrantRequest>,
     },
     /// Revoke a grant.
     RevokeGrant {
@@ -443,7 +443,7 @@ pub enum Operation {
     },
     /// Set a scope's kit settings.
     SetKitSettings {
-        request: SetKitSettingsRequest,
+        request: Box<SetKitSettingsRequest>,
     },
     /// Disable an agent and every token it holds.
     DisableAgent {
@@ -955,13 +955,15 @@ impl Operation {
                 json(api.set_secret(*scope, name, &request, key).await)
             }
             Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
-            Self::GrantAccess { request } => json(api.grant_access(request, key).await),
+            Self::GrantAccess { request } => json(api.grant_access(request.as_ref(), key).await),
             Self::RevokeGrant { grant_id } => json(api.revoke_grant(*grant_id, key).await),
             Self::AnswerRequest { request_id, answer } => {
                 json(api.answer_request(*request_id, answer, key).await)
             }
             Self::SetDelegation { setting } => json(api.set_delegation(setting, key).await),
-            Self::SetKitSettings { request } => json(api.set_kit_settings(request, key).await),
+            Self::SetKitSettings { request } => {
+                json(api.set_kit_settings(request.as_ref(), key).await)
+            }
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
             Self::SendMessage {
                 task_id,

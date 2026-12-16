@@ -3026,13 +3026,13 @@ fn access_operation(name: &str, argument: &str) -> Result<Operation, String> {
                 .map(|ttl| magentos_client::parse_lifetime(ttl).map(u64::from))
                 .transpose()?;
             Ok(Operation::GrantAccess {
-                request: GrantRequest {
+                request: Box::new(GrantRequest {
                     subject,
                     capability: (*capability).to_owned(),
                     params: Params::none(),
                     scope: ScopeRef::DEPLOYMENT,
                     ttl_seconds,
-                },
+                }),
             })
         }
         ("revoke", [grant]) => Ok(Operation::RevokeGrant {

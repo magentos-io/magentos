@@ -162,10 +162,7 @@ impl ScopeChain {
     pub fn is_well_formed(&self) -> bool {
         self.0.first() == Some(&ScopeRef::DEPLOYMENT)
             && self.0.iter().all(ScopeRef::is_well_formed)
-            && self
-                .0
-                .windows(2)
-                .all(|pair| pair[0].scope < pair[1].scope)
+            && self.0.windows(2).all(|pair| pair[0].scope < pair[1].scope)
     }
 }
 
@@ -228,11 +225,10 @@ impl Params {
     /// Whether these limits allow nothing that `limit` does not: every limit
     /// of `limit` is kept, or tightened, here. No limits at all is the widest.
     pub fn within(&self, limit: &Self) -> bool {
-        limit.0.iter().all(|(name, bound)| {
-            self.0
-                .get(name)
-                .is_some_and(|value| value.within(bound))
-        })
+        limit
+            .0
+            .iter()
+            .all(|(name, bound)| self.0.get(name).is_some_and(|value| value.within(bound)))
     }
 
     /// The limits both allow. A name only one has is kept, because the other
@@ -355,30 +351,13 @@ pub const MODULE_KITS: &str = "kits";
 /// The modules that are on unless a deployment turns them off.
 pub const ALWAYS_ON_MODULES: [&str; 4] = ["core", MODULE_ACCESS, MODULE_EXEC, MODULE_KITS];
 
-/// Names of the capabilities that access, exec, and kits add.
+/// Names of the capabilities that access, exec, and kits add. They are
+/// declared with the others in [`crate::capability`].
 pub mod access_capability {
-    /// Grant and revoke capabilities, and answer agents' requests.
-    pub const ACCESS_MANAGE: &str = "io.magentos.access.manage";
-    /// Ask for a capability or kit the agent lacks.
-    pub const ACCESS_REQUEST: &str = "io.magentos.access.request";
-    /// Run the commands of the kit's presets in a sandbox.
-    pub const EXEC_RUN: &str = "io.magentos.exec.run";
-    /// Run any command, not only the presets, still in a sandbox.
-    pub const EXEC_ANY: &str = "io.magentos.exec.any";
-    /// Reach the network from a sandbox, only to the granted hosts.
-    pub const EXEC_NETWORK: &str = "io.magentos.exec.network";
-    /// Enable an existing kit at a scope.
-    pub const KIT_ENABLE: &str = "io.magentos.kit.enable";
-    /// Define, change, and remove kits and their images.
-    pub const KIT_MANAGE: &str = "io.magentos.kit.manage";
-    /// Build a kit's image.
-    pub const KIT_IMAGE_BUILD: &str = "io.magentos.kit.image.build";
-    /// Define language packs.
-    pub const PACK_DEFINE: &str = "io.magentos.kit.pack.define";
-    /// Edit the registry of tools kits may install.
-    pub const TOOL_REGISTRY_MANAGE: &str = "io.magentos.tool.registry.manage";
-    /// Switch agent requests on and off at a scope.
-    pub const DELEGATION_MANAGE: &str = "io.magentos.delegation.manage";
+    pub use crate::capability::{
+        ACCESS_MANAGE, ACCESS_REQUEST, DELEGATION_MANAGE, EXEC_ANY, EXEC_NETWORK, EXEC_RUN,
+        KIT_ENABLE, KIT_IMAGE_BUILD, KIT_MANAGE, PACK_DEFINE, TOOL_REGISTRY_MANAGE,
+    };
 }
 
 /// Every capability the deployment knows, in the order `GET /v1/me` lists
@@ -874,7 +853,11 @@ impl From<&CapabilityDescriptor> for CapabilityInfo {
             agent_grantable: descriptor.agent_grantable,
             requestable: descriptor.requestable,
             max_ttl_seconds: descriptor.max_ttl_seconds,
-            params: descriptor.params.iter().map(|name| (*name).to_owned()).collect(),
+            params: descriptor
+                .params
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
         }
     }
 }

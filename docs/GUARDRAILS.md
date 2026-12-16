@@ -42,8 +42,21 @@ expression or script:
 A guardrail may only name moments at which all its leaves have their facts;
 validation says which does not.
 
-**Effects.** `deny`, `require_approval {approvals}`, `require_check {name}`,
-`warn`. Several guardrails can apply; a denial beats a requirement, which beats
+**Effects.** `deny`, `require_approval`, `require_check {name}`, `warn`.
+`require_approval` takes three minimums, each 0 to 10 and at least one above 0:
+`humans` approvals from operators, `agents` approvals from agent reviewers, and
+`approvals` of any kind. The change needs the most of `approvals` and of
+`humans` plus `agents`, so `{ humans: 1, agents: 1 }` wants one of each, and
+`{ approvals: 2, humans: 1 }` is met by an operator and any one other
+reviewer. When several guardrails apply, each minimum takes the highest value
+asked, per kind. Only approvals that stand count: those of the change's
+current commit, a reviewer's last review, never the author's own.
+
+```yaml
+then: { type: require_approval, humans: 1, agents: 2 }
+```
+
+A document written with `approvals: 2` alone keeps its meaning. Several guardrails can apply; a denial beats a requirement, which beats
 a warning, so the order of guardrails never matters.
 
 **Moments.** `propose` judges a change before it is recorded; a denial is `403`

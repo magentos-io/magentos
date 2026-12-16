@@ -117,9 +117,17 @@ pub fn decision_response(decision: Decision) -> GuardrailDecisionResponse {
         verdict: match decision.verdict {
             Verdict::Allow => GuardrailVerdict::Allow,
             Verdict::Warn(guardrails) => GuardrailVerdict::Warn { guardrails },
-            Verdict::Require { approvals, checks } => {
-                GuardrailVerdict::Require { approvals, checks }
-            }
+            Verdict::Require {
+                approvals,
+                humans,
+                agents,
+                checks,
+            } => GuardrailVerdict::Require {
+                approvals,
+                humans,
+                agents,
+                checks,
+            },
             Verdict::Deny(guardrails) => GuardrailVerdict::Deny { guardrails },
         },
         rules: decision

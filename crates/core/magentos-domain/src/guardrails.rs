@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::verification::ApprovalCount;
 use magentos_contracts::{
     CheckStatus, Condition, Effect, Guardrail, GuardrailActor, GuardrailSet, Moment,
 };
@@ -74,8 +75,12 @@ pub enum Verdict {
     Warn(Vec<String>),
     /// Held until the approvals and checks are met.
     Require {
-        /// The most approvals any applying guardrail asks for.
+        /// The most approvals of any kind any applying guardrail asks for.
         approvals: u8,
+        /// The most human approvals any applying guardrail asks for.
+        humans: u8,
+        /// The most agent approvals any applying guardrail asks for.
+        agents: u8,
         /// The checks that must pass.
         checks: Vec<String>,
     },
@@ -101,13 +106,21 @@ pub fn evaluate(sets: &[&GuardrailSet], facts: &Facts) -> Decision {
         .collect();
     let mut denied = Vec::new();
     let mut warned = Vec::new();
-    let mut approvals = 0u8;
+    let (mut approvals, mut humans, mut agents) = (0u8, 0u8, 0u8);
     let mut checks: Vec<String> = Vec::new();
     for rule in rules.iter().filter(|rule| rule.applied) {
         match &rule.effect {
             Some(Effect::Deny) => denied.push(rule.name.clone()),
             Some(Effect::Warn) => warned.push(rule.name.clone()),
-            Some(Effect::RequireApproval { approvals: n }) => approvals = approvals.max(*n),
+            Some(Effect::RequireApproval {
+                approvals: any,
+                humans: human,
+                agents: agent,
+            }) => {
+                approvals = approvals.max(*any);
+                humans = humans.max(*human);
+                agents = agents.max(*agent);
+            }
             Some(Effect::RequireCheck { name }) if !checks.contains(name) => {
                 checks.push(name.clone());
             }
@@ -117,14 +130,50 @@ pub fn evaluate(sets: &[&GuardrailSet], facts: &Facts) -> Decision {
     }
     let verdict = if !denied.is_empty() {
         Verdict::Deny(denied)
-    } else if approvals > 0 || !checks.is_empty() {
-        Verdict::Require { approvals, checks }
+    } else if approvals > 0 || humans > 0 || agents > 0 || !checks.is_empty() {
+        Verdict::Require {
+            approvals,
+            humans,
+            agents,
+            checks,
+        }
     } else if !warned.is_empty() {
         Verdict::Warn(warned)
     } else {
         Verdict::Allow
     };
     Decision { verdict, rules }
+}
+
+/// What the approvals of a change lack to satisfy a requirement, said for a
+/// person: `None` when they suffice.
+///
+/// The change needs `humans` approvals from operators, `agents` from agent
+/// reviewers, and `approvals` in all; the total counts both kinds, so
+/// `approvals: 2, humans: 1` is met by one operator and one agent.
+pub fn approval_shortfall(
+    (approvals, humans, agents): (u8, u8, u8),
+    have: ApprovalCount,
+) -> Option<String> {
+    let total = u32::from(approvals).max(u32::from(humans) + u32::from(agents));
+    let mut missing = Vec::new();
+    if have.humans < u32::from(humans) {
+        missing.push(format!("{} human", u32::from(humans) - have.humans));
+    }
+    if have.agents < u32::from(agents) {
+        missing.push(format!("{} agent", u32::from(agents) - have.agents));
+    }
+    if missing.is_empty() && have.total() < total {
+        missing.push(format!("{}", total - have.total()));
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "missing {} approval(s) ({} of {total} given)",
+        missing.join(" and "),
+        have.total()
+    ))
 }
 
 fn evaluate_rule(guardrail: &Guardrail, facts: &Facts) -> RuleOutcome {
@@ -436,6 +485,8 @@ guardrails:
             evaluate(&[&yaml(&["warn", "require"])], &facts).verdict,
             Verdict::Require {
                 approvals: 2,
+                humans: 0,
+                agents: 0,
                 checks: vec![]
             }
         );
@@ -465,5 +516,56 @@ guardrails:
         let messages: Vec<_> = findings.iter().map(|f| f.message).collect();
         assert!(messages.contains(&"holds a condition and its negation: never true"));
         assert!(messages.contains(&"matches everything"));
+    }
+
+    #[test]
+    fn requirements_of_humans_and_agents_take_the_most_of_each_kind() {
+        let doc = set("guardrails:
+  - name: a
+    moments: [propose]
+    when: { type: actor_kind, is: agent }
+    then: { type: require_approval, humans: 1 }
+  - name: b
+    moments: [propose]
+    when: { type: actor_kind, is: agent }
+    then: { type: require_approval, agents: 2, approvals: 1 }
+");
+        let decision = evaluate(
+            &[&doc],
+            &facts(Moment::Propose, &["a"], GuardrailActor::Agent),
+        );
+        assert_eq!(
+            decision.verdict,
+            Verdict::Require {
+                approvals: 1,
+                humans: 1,
+                agents: 2,
+                checks: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn shortfall_names_what_is_missing_by_kind() {
+        let have = |humans, agents| ApprovalCount { humans, agents };
+        assert_eq!(approval_shortfall((0, 1, 1), have(1, 1)), None);
+        assert_eq!(approval_shortfall((0, 0, 0), have(0, 0)), None);
+        // Two agents do not make up for the human that is missing.
+        assert_eq!(
+            approval_shortfall((0, 1, 0), have(0, 2)).unwrap(),
+            "missing 1 human approval(s) (2 of 1 given)"
+        );
+        assert!(
+            approval_shortfall((0, 1, 2), have(1, 1))
+                .unwrap()
+                .contains("1 agent")
+        );
+        // The total counts both kinds.
+        assert_eq!(approval_shortfall((2, 1, 0), have(1, 1)), None);
+        assert!(
+            approval_shortfall((3, 1, 0), have(1, 1))
+                .unwrap()
+                .contains("1 more")
+        );
     }
 }

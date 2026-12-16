@@ -25,6 +25,50 @@ pub enum ReviewerKind {
     Agent,
 }
 
+/// The approvals a change has, by who gave them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ApprovalCount {
+    /// Approvals from operators.
+    pub humans: u32,
+    /// Approvals from agent reviewers.
+    pub agents: u32,
+}
+
+impl ApprovalCount {
+    /// Approvals of both kinds.
+    pub fn total(self) -> u32 {
+        self.humans.saturating_add(self.agents)
+    }
+}
+
+/// Counts the approvals that stand: those of the change's current commit, a
+/// reviewer's last review only, and never the author's own.
+pub fn count_approvals(
+    author: Option<&str>,
+    current_commit: &str,
+    reviews: &[Review],
+) -> ApprovalCount {
+    let mut latest: BTreeMap<&str, &Review> = BTreeMap::new();
+    for review in reviews {
+        if review.commit_sha == current_commit && Some(review.reviewer.as_str()) != author {
+            latest.insert(review.reviewer.as_str(), review);
+        }
+    }
+    let of_kind = |kind| {
+        u32::try_from(
+            latest
+                .values()
+                .filter(|review| review.approved && review.kind == kind)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    };
+    ApprovalCount {
+        humans: of_kind(ReviewerKind::Human),
+        agents: of_kind(ReviewerKind::Agent),
+    }
+}
+
 /// The sizes a scope chooses. Lower scopes may only tighten them, see
 /// [`Settings::tighten`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -320,11 +364,9 @@ pub fn judge(
             latest.insert(review.reviewer.as_str(), review);
         }
     }
-    let approvals = latest.values().filter(|r| r.approved).count();
-    let human_approvals = latest
-        .values()
-        .filter(|r| r.approved && r.kind == ReviewerKind::Human)
-        .count();
+    let counted = count_approvals(author, current_commit, reviews);
+    let approvals = counted.total() as usize;
+    let human_approvals = counted.humans as usize;
 
     let mut findings = Vec::new();
     let mut missing = Vec::new();
@@ -684,5 +726,31 @@ mod tests {
         assert!(effective.tests);
         assert_eq!(effective.quorum, 2);
         assert_eq!(effective.agent_reviewers, 2);
+    }
+
+    #[test]
+    fn counts_approvals_by_kind_skipping_the_author_and_old_commits() {
+        let review = |who: &str, kind, approved, commit: &str| Review {
+            reviewer: who.into(),
+            kind,
+            approved,
+            commit_sha: commit.into(),
+            findings: vec![],
+        };
+        let reviews = [
+            review("op", ReviewerKind::Human, true, "c1"),
+            review("bot", ReviewerKind::Agent, true, "c1"),
+            review("bot", ReviewerKind::Agent, false, "c1"),
+            review("old", ReviewerKind::Agent, true, "c0"),
+            review("author", ReviewerKind::Agent, true, "c1"),
+        ];
+        // The bot's last review asked for changes, so it no longer counts.
+        assert_eq!(
+            count_approvals(Some("author"), "c1", &reviews),
+            ApprovalCount {
+                humans: 1,
+                agents: 0
+            }
+        );
     }
 }

@@ -372,14 +372,26 @@ function judge(
 }
 
 function guardrailVerdict(
-  rules: { name: string; applied: boolean; effect: string; approvals?: number; check?: string }[],
+  rules: {
+    name: string;
+    applied: boolean;
+    effect: string;
+    approvals?: number;
+    humans?: number;
+    agents?: number;
+    check?: string;
+  }[],
 ) {
   const hit = rules.filter((r) => r.applied);
   const deny = hit.filter((r) => r.effect === "deny");
   if (deny.length) return { type: "deny", guardrails: deny.map((r) => r.name) };
   const approvals = Math.max(0, ...hit.map((r) => r.approvals ?? 0));
+  const humans = Math.max(0, ...hit.map((r) => r.humans ?? 0));
+  const agents = Math.max(0, ...hit.map((r) => r.agents ?? 0));
   const checks = hit.flatMap((r) => (r.check ? [r.check] : []));
-  if (approvals || checks.length) return { type: "require", approvals, checks };
+  if (approvals || humans || agents || checks.length) {
+    return { type: "require", approvals, humans, agents, checks };
+  }
   const warn = hit.filter((r) => r.effect === "warn");
   if (warn.length) return { type: "warn", guardrails: warn.map((r) => r.name) };
   return { type: "allow" };
@@ -551,6 +563,8 @@ const routes: [string, RegExp, Handler][] = [
           applied,
           effect: rule.then.type,
           approvals: rule.then.type === "require_approval" ? rule.then.approvals : undefined,
+          humans: rule.then.type === "require_approval" ? rule.then.humans : undefined,
+          agents: rule.then.type === "require_approval" ? rule.then.agents : undefined,
           check: rule.then.type === "require_check" ? rule.then.name : undefined,
           name: rule.name,
         };

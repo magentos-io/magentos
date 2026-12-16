@@ -5,9 +5,18 @@
  */
 export type Effect = { "type": "deny" } | { "type": "require_approval", 
 /**
- * The approvals, 1 to 10.
+ * The approvals of any kind, 0 to 10. The change needs the most of
+ * this and of `humans` plus `agents`.
  */
-approvals: number, } | { "type": "require_check", 
+approvals?: number, 
+/**
+ * The approvals that must come from humans, 0 to 10.
+ */
+humans?: number, 
+/**
+ * The approvals that must come from agent reviewers, 0 to 10.
+ */
+agents?: number, } | { "type": "require_check", 
 /**
  * The check's name.
  */

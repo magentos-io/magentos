@@ -175,6 +175,8 @@ export function verdictSummary(decision: GuardrailDecisionResponse): string {
     case "require": {
       const needs: string[] = [];
       if (verdict.approvals > 0) needs.push(`${verdict.approvals} approval(s)`);
+      if (verdict.humans > 0) needs.push(`${verdict.humans} from humans`);
+      if (verdict.agents > 0) needs.push(`${verdict.agents} from agents`);
       if (verdict.checks.length > 0) needs.push(`the check(s) ${verdict.checks.join(", ")}`);
       return `Held until it has ${needs.join(" and ")}.`;
     }

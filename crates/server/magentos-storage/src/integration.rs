@@ -89,6 +89,10 @@ pub struct ObservedCheck {
 pub struct Standing {
     pub status: ChangeStatus,
     pub approvals: u32,
+    /// Of the approvals that stand (current commit, author excluded), those
+    /// by operators and those by agent reviewers, for guardrails that ask for
+    /// one kind.
+    pub approvals_by_kind: verification::ApprovalCount,
     pub required_approvals: u32,
     /// Whether the tests and reviews the scopes ask for are enough, as
     /// `magentos_domain::verification::judge` reads them.
@@ -899,6 +903,11 @@ async fn standing(
     Ok(Standing {
         status,
         approvals: u32::try_from(approvals).unwrap_or(u32::MAX),
+        approvals_by_kind: verification::count_approvals(
+            Some(&author),
+            &locked.result_sha,
+            &reviews,
+        ),
         required_approvals: count(locked.required_approvals),
         verification_passed: outcome == verification::Outcome::Passed,
         verification_failure: match &outcome {

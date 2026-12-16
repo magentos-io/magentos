@@ -394,19 +394,10 @@ export function GuardrailCard({
           <option value="warn">warn</option>
         </select>
         {guardrail.then.type === "require_approval" && (
-          <input
-            aria-label={`Approvals of ${guardrail.name}`}
-            className={`${FIELD} w-14`}
-            inputMode="numeric"
-            value={guardrail.then.approvals}
-            onChange={(event) =>
-              onChange(
-                withEffect(guardrail, {
-                  type: "require_approval",
-                  approvals: Number(event.target.value) || 1,
-                }),
-              )
-            }
+          <ApprovalFields
+            name={guardrail.name}
+            effect={guardrail.then}
+            onChange={(effect) => onChange(withEffect(guardrail, effect))}
           />
         )}
         {guardrail.then.type === "require_check" && (
@@ -458,12 +449,53 @@ export function GuardrailCard({
   );
 }
 
+type ApprovalEffect = Extract<
+  GuardrailSet["guardrails"][number]["then"],
+  { type: "require_approval" }
+>;
+
+/** The three minimums of a `require_approval` effect: any kind, humans, agents. */
+function ApprovalFields({
+  name,
+  effect,
+  onChange,
+}: {
+  name: string;
+  effect: ApprovalEffect;
+  onChange: (effect: ApprovalEffect) => void;
+}) {
+  const fields = [
+    ["approvals", "Approvals", "any"],
+    ["humans", "Human approvals", "humans"],
+    ["agents", "Agent approvals", "agents"],
+  ] as const;
+  return (
+    <>
+      {fields.map(([key, label, hint]) => (
+        <label key={key} className="flex items-center gap-1 text-xs text-muted-foreground">
+          {hint}
+          <input
+            aria-label={`${label} of ${name}`}
+            className={`${FIELD} w-14`}
+            inputMode="numeric"
+            value={effect[key] ?? 0}
+            onChange={(event) => {
+              const next = Math.min(10, Math.max(0, Number(event.target.value) || 0));
+              onChange({ ...effect, [key]: next });
+            }}
+          />
+        </label>
+      ))}
+    </>
+  );
+}
+
 function effectOf(type: string): GuardrailSet["guardrails"][number]["then"] {
   switch (type) {
     case "deny":
       return { type: "deny" };
     case "require_approval":
-      return { type: "require_approval", approvals: 1 };
+      return { type: "require_approval", humans: 1 };
     case "require_check":
       return { type: "require_check", name: "ci" };
     default:

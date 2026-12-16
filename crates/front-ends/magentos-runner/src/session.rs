@@ -766,6 +766,24 @@ impl Session {
                 ),
             });
         }
+        if config.checks.is_empty() {
+            // Nothing says how to build and test, and the harness may only run
+            // the checks it is given: use what the repository's files suggest
+            // (`mvn verify` for a `pom.xml`), so the work is built and tested.
+            config.checks = verification::preset_checks(&files_dir);
+            if !config.checks.is_empty() {
+                self.emit(SessionEvent::Warning {
+                    message: format!(
+                        "no [[checks]] in {CONFIG_FILE} and no kit: running {} from the repository's files",
+                        config.checks
+                            .iter()
+                            .map(|check| check.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                });
+            }
+        }
         Ok(Checkout {
             identity: identity(repo.root(), &self.credentials).await,
             repo,

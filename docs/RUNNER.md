@@ -359,6 +359,11 @@ no credential: its commits leave as a bundle that the host fetches into the
 cache and pushes. The kit's language detection and the choice of checks read
 the commit in the cache.
 
+A repository with no `[[checks]]` and no kit gets the checks its files suggest
+(`mvn -B -ntp verify` for a `pom.xml`, `cargo test` for a `Cargo.toml`, and so
+on), and the runner says so. The harness may run only the checks it is given
+and Git, so without any it cannot build or test.
+
 ## Sharing work between sessions
 
 Sessions of one runner share a courier: the kit profile of a repository is

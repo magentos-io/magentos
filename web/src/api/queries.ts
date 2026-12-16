@@ -10,8 +10,10 @@ import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { ChangeLogPage } from "@/gen/ChangeLogPage";
+import type { ChangeVerificationResponse } from "@/gen/ChangeVerificationResponse";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
+import type { EffectiveVerificationResponse } from "@/gen/EffectiveVerificationResponse";
 import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
 import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
@@ -43,6 +45,7 @@ import type { TaskListItem } from "@/gen/TaskListItem";
 import type { TrackerContainer } from "@/gen/TrackerContainer";
 import type { TrackerIssue } from "@/gen/TrackerIssue";
 import type { TrackerPage } from "@/gen/TrackerPage";
+import type { VerificationSettingsResponse } from "@/gen/VerificationSettingsResponse";
 import { api } from "./client";
 
 /** Prefixes that match every query of one kind, to invalidate them all at
@@ -93,6 +96,9 @@ export const keys = {
   connections: scopes.connections,
   organizations: scopes.organizations,
   guardrails: (scope: GuardrailScope, id: string) => [...scopes.guardrails, scope, id] as const,
+  verification: (scope: GuardrailScope, id: string) => ["verification", scope, id] as const,
+  /** Under `change`, so whatever marks a change stale marks its verification too. */
+  changeVerification: (id: string | null) => ["change", id, "verification"] as const,
   skills: (organization: string) => [...scopes.skills, organization] as const,
   skillScan: (skill: string) => [...scopes.skills, "scan", skill] as const,
   skillAssignments: (skill: string) => [...scopes.skills, "assignments", skill] as const,
@@ -556,6 +562,38 @@ export function useGuardrails(scope: GuardrailScope, id: string | null) {
       api.get<GuardrailSetResponse>(`/v1/guardrails/${scope}/${id}`, undefined, signal),
     enabled: id !== null,
     retry: false,
+  });
+}
+
+/** A scope's verification settings and what is in force for it. Operators only. */
+export function useVerificationSettings(scope: GuardrailScope, id: string | null) {
+  return useQuery({
+    queryKey: keys.verification(scope, id ?? ""),
+    queryFn: async ({ signal }) => {
+      const [own, effective] = await Promise.all([
+        api.get<VerificationSettingsResponse>(`/v1/verification/${scope}/${id}`, undefined, signal),
+        api.get<EffectiveVerificationResponse>(
+          `/v1/verification/${scope}/${id}/effective`,
+          undefined,
+          signal,
+        ),
+      ]);
+      return { own, effective };
+    },
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/** A change's tests and reviews. They move while agents work, so it asks again
+ * every few seconds until the change is decided. */
+export function useChangeVerification(id: string | null, open: boolean) {
+  return useQuery({
+    queryKey: keys.changeVerification(id),
+    queryFn: ({ signal }) =>
+      api.get<ChangeVerificationResponse>(`/v1/changes/${id}/verification`, undefined, signal),
+    enabled: id !== null,
+    refetchInterval: open ? 3000 : false,
   });
 }
 

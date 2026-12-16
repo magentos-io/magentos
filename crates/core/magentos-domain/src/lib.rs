@@ -18,6 +18,7 @@ pub mod placement;
 pub mod planner;
 mod push;
 mod retry;
+pub mod run_profile;
 pub mod skills;
 pub mod verification;
 

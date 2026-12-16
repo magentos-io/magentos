@@ -15,7 +15,7 @@ use magentos_contracts::{
 };
 use magentos_domain::{
     catalog::RepoFacts,
-    run_profile::{ProfileInput, permits, resolve},
+    run_profile::{ProfileInput, detected_packs, permits, resolve},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -139,33 +139,72 @@ pub(crate) async fn profile(
             .map(|extension| extension.to_ascii_lowercase())
             .collect(),
     };
-    let mut baked: BTreeSet<ToolRef> = BTreeSet::new();
-    let resolve_with = |baked: &BTreeSet<ToolRef>| {
-        resolve(&ProfileInput {
-            catalog: &catalog,
-            layers: &layers,
-            facts: &facts,
-            repo: &request.repo,
-            task: &request.task,
-            baked,
-        })
-        .map_err(|error| {
-            ApiError::validation(magentos_contracts::ValidationError::InvalidKit(
-                error.to_string(),
-            ))
-        })
-    };
-    let mut profile = resolve_with(&baked)?;
-    // A verified image of the kit replaces the base image, and what it bakes
-    // is not installed again.
-    let mut image = None;
-    if let Some(pack) = &profile.pack
-        && let Some((reference, tools)) = state.store.verified_image(&chain, &pack.id).await?
-    {
-        baked = tools.into_iter().collect();
-        profile = resolve_with(&baked)?;
-        image = Some(reference);
+    // The main pack is the repository's own choice or the first detected; a
+    // repository in several languages runs each other pack in its own image,
+    // beside it.
+    let mut repos = vec![request.repo.clone()];
+    if request.repo.pack.is_none() {
+        repos.extend(
+            detected_packs(&catalog, &layers, &facts)
+                .into_iter()
+                .skip(1)
+                .map(|other| magentos_contracts::RepoKitConfig {
+                    pack: Some(other.id.clone()),
+                    ..request.repo.clone()
+                }),
+        );
     }
+    let mut resolved = Vec::new();
+    for repo in &repos {
+        let one = |baked: &BTreeSet<ToolRef>| {
+            resolve(&ProfileInput {
+                catalog: &catalog,
+                layers: &layers,
+                facts: &facts,
+                repo,
+                task: &request.task,
+                baked,
+            })
+            .map_err(|error| {
+                ApiError::validation(magentos_contracts::ValidationError::InvalidKit(
+                    error.to_string(),
+                ))
+            })
+        };
+        let mut profile = one(&BTreeSet::new())?;
+        // A verified image of the kit replaces the base image, and what it
+        // bakes is not installed again.
+        let mut image = None;
+        if let Some(pack) = &profile.pack
+            && let Some((reference, tools)) = state.store.verified_image(&chain, &pack.id).await?
+        {
+            let baked: BTreeSet<ToolRef> = tools.into_iter().collect();
+            profile = one(&baked)?;
+            image = Some(reference);
+        }
+        let tool_specs: Vec<_> = profile
+            .tools
+            .iter()
+            .filter_map(|resolved| catalog.tool(&resolved.tool.name, &resolved.tool.version))
+            .cloned()
+            .collect();
+        resolved.push((profile, tool_specs, image));
+    }
+    let mut resolved = resolved.into_iter();
+    let (profile, tool_specs, image) = resolved.next().expect("the repository itself is first");
+    let also = if profile.pack.is_some() {
+        resolved
+            .map(
+                |(profile, tool_specs, image)| magentos_contracts::PackProfile {
+                    profile,
+                    tool_specs,
+                    image,
+                },
+            )
+            .collect()
+    } else {
+        Vec::new()
+    };
     // What `exec.any` the caller really holds decides the check; an agent
     // does not get to claim it.
     let has_any = match caller {
@@ -189,17 +228,12 @@ pub(crate) async fn profile(
         .check
         .as_ref()
         .map(|argv| permits(&profile, argv, has_any));
-    let tool_specs = profile
-        .tools
-        .iter()
-        .filter_map(|resolved| catalog.tool(&resolved.tool.name, &resolved.tool.version))
-        .cloned()
-        .collect();
     Ok(Json(ProfileResponse {
         profile,
         verdict,
         tool_specs,
         image,
+        also,
     }))
 }
 

@@ -352,6 +352,24 @@ pub struct ProfileResponse {
     /// built; runs use it instead of the pack's base image.
     #[serde(default)]
     pub image: Option<String>,
+    /// The other packs detected in the repository, in priority order, when it
+    /// holds several languages. Each runs in a container of its own image,
+    /// beside the main one, over the same checkout.
+    #[serde(default)]
+    pub also: Vec<PackProfile>,
+}
+
+/// The run of one more pack of a repository in several languages.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PackProfile {
+    /// The pack's own profile.
+    pub profile: RunProfile,
+    /// The registry entries of its tools.
+    pub tool_specs: Vec<crate::ToolSpec>,
+    /// Its verified image, when one was built.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 /// The kits of a scope and the scopes above it, widest first.

@@ -388,7 +388,17 @@ impl Catalog {
     /// identifier. Only packs in `allowed` are considered when it is given.
     /// A pack without detection rules never matches.
     pub fn detect(&self, facts: &RepoFacts, allowed: Option<&BTreeSet<String>>) -> Option<&Pack> {
-        self.packs
+        self.detect_all(facts, allowed).into_iter().next()
+    }
+
+    /// Every pack that matches `facts`, the highest priority first, then by
+    /// identifier: a repository in several languages matches several. Packs
+    /// that are variants of one language, because one extends the other or
+    /// they detect the same extension (C++ with CMake or Make), count once,
+    /// as the highest priority of them.
+    pub fn detect_all(&self, facts: &RepoFacts, allowed: Option<&BTreeSet<String>>) -> Vec<&Pack> {
+        let mut matched: Vec<&Pack> = self
+            .packs
             .values()
             .filter(|pack| allowed.is_none_or(|allowed| allowed.contains(&pack.id)))
             .filter(|pack| {
@@ -402,12 +412,29 @@ impl Catalog {
                         .iter()
                         .any(|extension| facts.extensions.contains(extension))
             })
-            .min_by(|a, b| {
-                b.detect
-                    .priority
-                    .cmp(&a.detect.priority)
-                    .then_with(|| a.id.cmp(&b.id))
-            })
+            .collect();
+        matched.sort_by(|a, b| {
+            b.detect
+                .priority
+                .cmp(&a.detect.priority)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut kept: Vec<&Pack> = Vec::new();
+        for pack in matched {
+            let variant = kept.iter().any(|other| {
+                pack.extends.as_deref() == Some(other.id.as_str())
+                    || other.extends.as_deref() == Some(pack.id.as_str())
+                    || pack
+                        .detect
+                        .extensions
+                        .iter()
+                        .any(|extension| other.detect.extensions.contains(extension))
+            });
+            if !variant {
+                kept.push(pack);
+            }
+        }
+        kept
     }
 }
 
@@ -823,6 +850,31 @@ mod tests {
             Some("io.magentos.lang.cpp-make")
         );
         assert_eq!(detect(&facts(&["README.md"], &[".md"])), None);
+    }
+
+    #[test]
+    fn a_repository_in_several_languages_matches_each_but_variants_count_once() {
+        let catalog = Catalog::built_in();
+        let ids = |facts: &RepoFacts| -> Vec<String> {
+            catalog
+                .detect_all(facts, None)
+                .iter()
+                .map(|pack| pack.id.clone())
+                .collect()
+        };
+
+        let both = ids(&facts(&["Cargo.toml", "Makefile"], &[".rs", ".py", ".c"]));
+
+        assert!(both.contains(&"io.magentos.lang.rust".to_owned()));
+        assert!(both.contains(&"io.magentos.lang.python".to_owned()));
+        let cpp = both.iter().filter(|id| id.contains(".cpp")).count();
+        assert_eq!(cpp, 1, "cpp and cpp-make are variants of one language");
+        assert_eq!(
+            catalog
+                .detect(&facts(&["Cargo.toml"], &[".rs"]), None)
+                .map(|pack| pack.id.as_str()),
+            Some("io.magentos.lang.rust")
+        );
     }
 
     #[test]

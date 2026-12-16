@@ -18,7 +18,7 @@ name = "Elixir"
 [detect]
 files = ["mix.exs"]              # names at the top of the repository
 extensions = [".ex", ".exs"]     # anywhere in it
-priority = 100                   # the highest wins; ties go to the lowest id
+priority = 100                   # the highest is the main pack; ties go to the lowest id
 
 [commands]                       # argv lists, never shell strings
 setup = [{ when_file = "mix.exs", argv = ["mix", "deps.get"] }]
@@ -42,6 +42,15 @@ presets = ["hex-packages"]       # named host lists
 format = "plain"                 # plain | junit | tap | json-lines
 path = "..."                     # for junit
 ```
+
+A repository in several languages matches several packs. The highest priority
+is the main one; each other detected pack comes beside it as `also` in the
+answer of `POST /v1/kits/profile`, with its own profile, tools, and image,
+because each pack starts from its own language image and no single image holds
+both toolchains. Packs that are variants of one language (one extends the
+other, or they detect the same extension, as C++ with CMake or Make) count
+once, as the highest priority of them. Setting `pack` in the repository's
+`.magentos.toml` names the only pack to use.
 
 A document may also define network presets (`[presets.name]` with `hosts`)
 and tools (`[[tools]]` with `name`, `version`, and a `[[tools.downloads]]` per

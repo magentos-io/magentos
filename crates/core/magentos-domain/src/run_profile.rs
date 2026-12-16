@@ -108,6 +108,21 @@ fn pack_active(catalog: &Catalog, layers: &[KitLayer], pack: &Pack) -> bool {
     }
 }
 
+/// Every pack a repository's files match that the scopes keep on, the main
+/// one first: a repository in several languages has several.
+pub fn detected_packs<'a>(
+    catalog: &'a Catalog,
+    layers: &[KitLayer],
+    facts: &RepoFacts,
+) -> Vec<&'a Pack> {
+    let active: BTreeSet<String> = catalog
+        .packs()
+        .filter(|pack| pack_active(catalog, layers, pack))
+        .map(|pack| pack.id.clone())
+        .collect();
+    catalog.detect_all(facts, Some(&active))
+}
+
 /// A value that scopes narrow: the first scope that sets it fixes it, each
 /// later one can only take away.
 fn first_then_narrow<T: Clone>(

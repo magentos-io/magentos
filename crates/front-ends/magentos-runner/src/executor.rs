@@ -429,7 +429,9 @@ fn run_args(
     args.extend([
         "--workdir".to_owned(),
         match &mounts.volume {
-            Some(_) => WORKSPACE.to_owned(),
+            // Docker creates a workdir as root over the volume: every exec
+            // names its own directory instead.
+            Some(_) => "/".to_owned(),
             None => container_path(&mounts.worktree.to_string_lossy()),
         },
     ]);

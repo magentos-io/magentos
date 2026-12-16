@@ -1181,14 +1181,14 @@ async fn a_member_only_reads(pool: PgPool) {
         .iter()
         .map(|name| name.as_str().unwrap())
         .collect();
+    // Watching and steering need a role on a project: this member has none.
     assert_eq!(
         capabilities,
         [
             "io.magentos.task.read",
             "io.magentos.change.read",
             "io.magentos.code.read",
-            "io.magentos.attempt.watch",
-            "io.magentos.attempt.steer"
+            "io.magentos.catalog.read"
         ]
     );
 }

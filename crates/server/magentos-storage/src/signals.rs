@@ -4,10 +4,12 @@ use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentDrain, AgentId, AgentPrincipal, AgentSignals,
     HeldLease, PendingMessage, TaskId, UserId,
 };
+use magentos_domain::authorization::AgentReach;
 use uuid::Uuid;
 
 use crate::{
     StorageError, Store, TASK_LEASE_RESOURCE_TYPE,
+    authorization::{AgentReachParameters, agent_reach_condition},
     command::{Audited, Executed, NewEvent, request_hash},
 };
 
@@ -138,43 +140,30 @@ impl Store {
         .await
     }
 
-    /// The agents asked to drain: all of them, or those of the projects
-    /// `owner` owns.
+    /// The agents asked to drain, of those `reach` covers.
     pub async fn list_draining_agents(
         &self,
-        owner: Option<UserId>,
+        reach: &AgentReach,
     ) -> Result<Vec<AgentId>, StorageError> {
+        let reach = AgentReachParameters::new(reach);
         let mut transaction = self.begin_read().await?;
-        let agents: Vec<Uuid> = sqlx::query_scalar(
+        let agents: Vec<Uuid> = sqlx::query_scalar(&format!(
             "SELECT drain.agent_id FROM agent_drains drain
              JOIN agents agent ON agent.id = drain.agent_id
              JOIN projects project ON project.id = agent.project_id
-             WHERE $1::uuid IS NULL OR project.user_id = $1
+             WHERE {}
              ORDER BY drain.requested_at",
-        )
-        .bind(owner.map(|user| user.0))
+            agent_reach_condition(1)
+        ))
+        .bind(reach.shared.0)
+        .bind(reach.shared.1)
+        .bind(reach.shared.2)
+        .bind(reach.others.0)
+        .bind(reach.others.1)
+        .bind(reach.others.2)
+        .bind(reach.own)
         .fetch_all(&mut *transaction)
         .await?;
         Ok(agents.into_iter().map(AgentId).collect())
-    }
-
-    /// Whether `user` owns the project of `agent_id`.
-    pub async fn owns_agent_project(
-        &self,
-        user: UserId,
-        agent_id: AgentId,
-    ) -> Result<bool, StorageError> {
-        let mut transaction = self.begin_read().await?;
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM agents agent
-                 JOIN projects project ON project.id = agent.project_id
-                 WHERE agent.id = $1 AND project.user_id = $2
-             )",
-        )
-        .bind(agent_id.0)
-        .bind(user.0)
-        .fetch_one(&mut *transaction)
-        .await?)
     }
 }

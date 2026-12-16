@@ -2423,7 +2423,12 @@ impl App {
             | Operation::CreateTask { .. }
             | Operation::AddGroupMember { .. }
             | Operation::RemoveGroupMember { .. }
-            | Operation::DisableAccount { .. } => None,
+            | Operation::DisableAccount { .. }
+            | Operation::DefineRole(_)
+            | Operation::EditRole { .. }
+            | Operation::DeleteRole { .. }
+            | Operation::GiveRole(_)
+            | Operation::TakeBackRole { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
                 self.store
@@ -3646,6 +3651,7 @@ mod tests {
             created_at: Utc.with_ymd_and_hms(2026, 11, 10, 9, 0, 0).unwrap(),
             disabled_at: None,
             host_id: None,
+            owner_id: None,
         }
     }
 

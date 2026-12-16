@@ -53,6 +53,7 @@ export function ProjectForm({
   organization,
   project,
   returnTo,
+  onLeave,
   onDone,
 }: {
   organization: { id: string; name: string };
@@ -60,6 +61,8 @@ export function ProjectForm({
   project: ProjectResponse | null;
   /** Where GitHub sends the browser back when a connection is made here. */
   returnTo: OAuthReturn;
+  /** Runs just before the browser leaves for GitHub. */
+  onLeave?: () => void;
   onDone: (project: ProjectResponse) => void;
 }) {
   const queryClient = useQueryClient();
@@ -222,6 +225,7 @@ export function ProjectForm({
               id="project-form-connect"
               organizationId={organization.id}
               returnTo={returnTo}
+              onLeave={onLeave}
             />
           </div>
         )}

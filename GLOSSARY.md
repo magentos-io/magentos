@@ -136,9 +136,9 @@ _Avoid_: Prediction, forecast, guess
 One thing a caller may do, named in the `io.magentos` namespace. A module declares its own; one decision function answers for every caller.
 _Avoid_: Permission, scope (a scope is where a capability applies)
 
-**Grant**:
+**Capability grant**:
 A capability given to one user or agent at a scope, with limits and an expiry, never beyond what its granter holds.
-_Avoid_: Role (a role is a named bundle of grants)
+_Avoid_: Role (a role is a named set of permissions)
 
 **Ceiling**:
 What a scope above allows and no scope below can lift: the capabilities no agent may hold, a kit switched off, the widest command mode.
@@ -158,3 +158,23 @@ _Avoid_: Toolchain, profile (a profile is what a kit resolves to for one run)
 
 **Run profile**:
 What one run may be and do, resolved from every scope, the task, and the repository's own file; each level only narrows the one above.
+
+## Access
+
+**Permission**:
+One thing a caller may do, named in the `io.magentos` namespace, such as `io.magentos.task.create`; `GET /v1/me` lists them as capabilities.
+_Avoid_: Right, privilege
+
+**Role**:
+A named set of permissions: a predefined one (`viewer`, `member`, `admin`, `owner`), or a custom role defined for the deployment.
+
+**Role binding**:
+A role given to a person, or to a group and its members, on an organization, a project, or an agent someone registered. Whoever gives it must hold every permission it gives there.
+_Avoid_: Assignment, ACL entry
+
+**Grant**:
+A role a caller holds on a scope, from a binding or without one (everyone, an administrator of the deployment, a project's owner, an agent's owner).
+
+**Agent owner**:
+The person who registered an agent. They alone watch and steer its work, unless they share it with a role binding on it; others need the `*_any` permissions on its project. An agent the operator registered has none.
+_Avoid_: Agent user

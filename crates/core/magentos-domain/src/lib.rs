@@ -7,6 +7,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 pub mod access;
+pub mod authorization;
 mod base_url;
 pub mod catalog;
 mod change_delta;

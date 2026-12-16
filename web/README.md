@@ -36,8 +36,7 @@ src/
 │   ├── projects/       ProjectSettingsPage and its sections: general, repositories, secrets, danger zone
 │   ├── shell/          ShellPage: the terminal of the web shell, a service of its own
 │   ├── graph/          GraphPage
-│   ├── account/        AccountPage: the session and the operations catalog
-│   └── settings/       SettingsPage: the hub of every page set once
+│   └── account/        AccountPage: the session and the operations catalog
 ├── components/         Parts shared by several screens
 │   ├── operations/     The catalog's actions: ReleaseLeaseDialog, ReviewChangeDialog, RequeueTaskDialog, DisableAgentDialog, DeleteTaskDialog, TagEditor; OperationDialog holds what they share (frame, error line, footer with the retry rule, notices)
 │   ├── ui/             Generic primitives (shadcn/ui style), one per file, no Magentos knowledge

@@ -101,15 +101,6 @@ export function TasksPage() {
               className="box-border h-9 w-56 rounded-full border border-border bg-surface px-3.5 font-[inherit] text-[13px] text-foreground"
             />
           </label>
-          {canCreate && !creating && (
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="min-h-9 cursor-pointer rounded-full border-0 bg-primary px-3.5 font-[inherit] text-[13px] font-semibold text-white"
-            >
-              New task
-            </button>
-          )}
         </div>
 
         {projectId === null ? (

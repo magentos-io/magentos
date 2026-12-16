@@ -111,13 +111,13 @@ export function GuardrailsList({
             {rules.map((rule) => (
               <tr key={rule.name} className="border-t border-border">
                 <td className="py-1.5">
-                  <button
-                    type="button"
+                  <Button
+                    variant="link"
                     onClick={onOpen}
-                    className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] font-semibold text-foreground underline"
+                    className="font-semibold text-foreground underline"
                   >
                     {rule.name}
-                  </button>
+                  </Button>
                 </td>
                 <td className="py-1.5">{rule.moments.join(", ")}</td>
                 <td className="py-1.5">{rule.then.type.replace("_", " ")}</td>

@@ -10,6 +10,7 @@ import type { ChangeLogCommit } from "@/gen/ChangeLogCommit";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailRuleResult } from "@/gen/GuardrailRuleResult";
+import { USER_PERMISSIONS } from "@/gen/permissions";
 import { DemoAnalytics } from "./analytics";
 import { contentHash, type DemoState, seed, uuid } from "./data";
 
@@ -696,6 +697,36 @@ const routes: [string, RegExp, Handler][] = [
     /^\/v1\/changes\/([^/]+)\/integration$/,
     (m) => state.integrations[m[1]] ?? failure(404, "NOT_FOUND", "no such change"),
   ],
+  // The demo's projects ask nothing of agents before a change integrates.
+  [
+    "GET",
+    /^\/v1\/changes\/([^/]+)\/verification$/,
+    () => ({
+      settings: {
+        agent_reviewers: 0,
+        quorum: 0,
+        human_approvals: 1,
+        tests: false,
+        container_required: false,
+      },
+      state: "passed",
+      missing: [],
+      findings: [],
+      tests: [],
+      reviews: [],
+    }),
+  ],
+  // What deleting a task takes with it: the task alone, its leases and changes
+  // are counted by the dialog.
+  [
+    "GET",
+    /^\/v1\/tree\/task\/([^/]+)$/,
+    (m) => {
+      const task = state.tasks.find((t) => t.id === m[1]);
+      if (!task) return failure(404, "NOT_FOUND", "no such task");
+      return { root: { resource: "task", id: task.id, name: task.title, children: [] } };
+    },
+  ],
   [
     "GET",
     /^\/v1\/changes\/([^/]+)\/diff$/,
@@ -786,6 +817,21 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/logs(\/.*)?$/, () => ({ entries: state.log.slice(0, 100), next_before: null })],
   ["GET", /^\/v1\/[a-z]+\/[^/]+\/secrets$/, () => ({ secrets: [] })],
   ["GET", /^\/v1\/groups$/, () => ({ groups: [] })],
+  [
+    "GET",
+    /^\/v1\/roles$/,
+    () => ({
+      roles: (["viewer", "member", "admin", "owner"] as const).map((name, tier) => ({
+        role: name,
+        name,
+        description: `Predefined, tier ${tier + 1} of 4.`,
+        permissions: USER_PERMISSIONS.slice(0, 2 + tier * 2),
+        predefined: true,
+        created_at: null,
+      })),
+    }),
+  ],
+  ["GET", /^\/v1\/role-bindings$/, () => ({ bindings: [] })],
   ["GET", /^\/v1\/users$/, () => ({ users: [] })],
   ["GET", /^\/identity\/v1\/.*/, () => ({ users: [], accounts: [], tokens: [] })],
   ["GET", /^\/analytics\/v1\/alerts$/, () => analytics.alerts()],

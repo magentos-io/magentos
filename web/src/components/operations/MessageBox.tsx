@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, describeError } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { keys } from "@/api/queries";
+import { Button } from "@/components/ui/button";
 import { TASK_MESSAGE } from "@/gen/ops";
 import { cn } from "@/lib/utils";
 
@@ -56,7 +57,7 @@ export function MessageBox({
               key={text}
               type="button"
               onClick={() => write(text)}
-              className="min-h-8 cursor-pointer rounded-full border border-border bg-surface px-3 font-[inherit] text-xs text-soft hover:bg-surface-2"
+              className="min-h-8 cursor-pointer rounded-full border border-border bg-surface px-3 font-[inherit] text-xs text-soft transition-colors hover:border-border-strong hover:bg-surface-2 active:translate-y-px active:bg-pressed"
             >
               {text}
             </button>
@@ -75,16 +76,16 @@ export function MessageBox({
             large ? "h-12 rounded-xl" : "h-11 rounded-[10px]",
           )}
         />
-        <button
+        <Button
           type="submit"
-          disabled={send.isPending || !body.trim()}
-          className={cn(
-            "cursor-pointer border-0 bg-primary px-[18px] font-[inherit] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60",
-            large ? "h-12 rounded-xl" : "h-11 rounded-[10px]",
-          )}
+          variant="primary"
+          size="lg"
+          disabled={!body.trim()}
+          loading={send.isPending}
+          className={cn(large && "h-12 rounded-xl")}
         >
           Send
-        </button>
+        </Button>
       </div>
       {send.error ? (
         <p role="alert" className="m-0 text-xs text-destructive">

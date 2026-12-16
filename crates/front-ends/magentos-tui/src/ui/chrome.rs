@@ -905,6 +905,19 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("account"),
             Span::raw("stays; memberships of other groups stay too"),
         ])],
+        Operation::DefineRole(_) | Operation::GiveRole(_) => Vec::new(),
+        Operation::EditRole { .. } => vec![Line::from(vec![
+            label("holders"),
+            Span::raw("everyone who holds the role gets the new permissions at their next request"),
+        ])],
+        Operation::DeleteRole { .. } => vec![Line::from(vec![
+            label("holders"),
+            Span::raw("none: a role still given cannot be deleted"),
+        ])],
+        Operation::TakeBackRole { .. } => vec![Line::from(vec![
+            label("holder"),
+            Span::raw("loses it from their next request; other roles still allow what they allow"),
+        ])],
         Operation::DisableAccount { .. } => vec![Line::from(vec![
             label("sign-in"),
             Span::raw("stops for good; the history they wrote stays"),

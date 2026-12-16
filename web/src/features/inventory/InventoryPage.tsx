@@ -44,7 +44,7 @@ export function InventoryPage() {
     <div className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="m-0 font-display text-2xl font-semibold">Inventory</h1>
+          <h1 className="m-0 font-display text-2xl font-semibold">Skills and guardrails</h1>
           <p className="m-0 max-w-[720px] text-xs text-muted-foreground">{BLURB[search.kind]}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

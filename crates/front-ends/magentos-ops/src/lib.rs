@@ -13,12 +13,13 @@ use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateTaskRequest, DelegationSetting, GrantRequest, GroupId, MoveGroupRequest,
-    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
-    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
-    SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateTaskRequest, UserId, capability,
+    CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
+    GrantRequest, GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
+    OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequestAnswer,
+    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
+    SecretExposure, SecretName, SecretScope, SendMessageRequest, SetKitSettingsRequest,
+    SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -167,7 +168,7 @@ pub const DISABLE_AGENT: Spec = Spec {
 pub const DRAIN_AGENT: Spec = Spec {
     id: "io.magentos.agent.drain",
     title: "Drain agent",
-    capability: capability::ATTEMPT_STEER,
+    capability: capability::AGENT_STOP,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -176,7 +177,7 @@ pub const DRAIN_AGENT: Spec = Spec {
 pub const RESUME_AGENT: Spec = Spec {
     id: "io.magentos.agent.resume",
     title: "Resume agent",
-    capability: capability::ATTEMPT_STEER,
+    capability: capability::AGENT_STOP,
     danger: Danger::Safe,
     intervention: false,
 };
@@ -349,9 +350,50 @@ pub const DISABLE_ACCOUNT: Spec = Spec {
     danger: Danger::Destructive,
     intervention: false,
 };
+/// Defines a custom role for the whole deployment.
+pub const DEFINE_ROLE: Spec = Spec {
+    id: "io.magentos.role.define",
+    title: "Define role",
+    capability: capability::ROLE_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Renames a custom role or changes what it allows, for every binding of it.
+pub const EDIT_ROLE: Spec = Spec {
+    id: "io.magentos.role.edit",
+    title: "Edit role",
+    capability: capability::ROLE_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes a custom role no binding gives.
+pub const DELETE_ROLE: Spec = Spec {
+    id: "io.magentos.role.delete",
+    title: "Delete role",
+    capability: capability::ROLE_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Gives a person or a group a role on an organization, a project, or an
+/// agent of one's own.
+pub const GIVE_ROLE: Spec = Spec {
+    id: "io.magentos.role.give",
+    title: "Give role",
+    capability: capability::ROLE_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Takes back a role someone was given.
+pub const TAKE_BACK_ROLE: Spec = Spec {
+    id: "io.magentos.role.take_back",
+    title: "Take back role",
+    capability: capability::ROLE_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 34] = [
+pub const CATALOG: [&Spec; 39] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -386,6 +428,11 @@ pub const CATALOG: [&Spec; 34] = [
     &ANSWER_REQUEST,
     &SET_DELEGATION,
     &SET_KIT_SETTINGS,
+    &DEFINE_ROLE,
+    &EDIT_ROLE,
+    &DELETE_ROLE,
+    &GIVE_ROLE,
+    &TAKE_BACK_ROLE,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -569,6 +616,24 @@ pub enum Operation {
     DisableAccount {
         user_id: UserId,
     },
+    /// Define a custom role.
+    DefineRole(CreateRoleRequest),
+    /// Change what of a custom role `request` names.
+    EditRole {
+        role_id: RoleId,
+        request: UpdateRoleRequest,
+    },
+    /// Delete the custom role `role_id`, named `name`.
+    DeleteRole {
+        role_id: RoleId,
+        name: String,
+    },
+    /// Give a role.
+    GiveRole(CreateRoleBindingRequest),
+    /// Take back the role binding `binding_id`.
+    TakeBackRole {
+        binding_id: RoleBindingId,
+    },
 }
 
 /// A resource to create, with what it needs.
@@ -674,6 +739,11 @@ impl Operation {
             Self::AddGroupMember { .. } => &ADD_GROUP_MEMBER,
             Self::RemoveGroupMember { .. } => &REMOVE_GROUP_MEMBER,
             Self::DisableAccount { .. } => &DISABLE_ACCOUNT,
+            Self::DefineRole(_) => &DEFINE_ROLE,
+            Self::EditRole { .. } => &EDIT_ROLE,
+            Self::DeleteRole { .. } => &DELETE_ROLE,
+            Self::GiveRole(_) => &GIVE_ROLE,
+            Self::TakeBackRole { .. } => &TAKE_BACK_ROLE,
         }
     }
 
@@ -900,6 +970,52 @@ impl Operation {
             Self::DisableAccount { user_id } => {
                 Some(format!("magentos users disable --user-id {}", user_id.0))
             }
+            Self::DefineRole(request) => {
+                let mut command = format!("magentos roles define --name {}", quoted(&request.name));
+                if !request.description.is_empty() {
+                    command.push_str(&format!(" --description {}", quoted(&request.description)));
+                }
+                for permission in &request.permissions {
+                    command.push_str(&format!(" --permission {permission}"));
+                }
+                Some(command)
+            }
+            Self::EditRole { role_id, request } => {
+                let mut command = format!("magentos roles edit --role-id {}", role_id.0);
+                if let Some(name) = &request.name {
+                    command.push_str(&format!(" --name {}", quoted(name)));
+                }
+                if let Some(description) = &request.description {
+                    command.push_str(&format!(" --description {}", quoted(description)));
+                }
+                for permission in request.permissions.iter().flatten() {
+                    command.push_str(&format!(" --permission {permission}"));
+                }
+                Some(command)
+            }
+            Self::DeleteRole { role_id, .. } => {
+                Some(format!("magentos roles delete --role-id {}", role_id.0))
+            }
+            Self::GiveRole(request) => {
+                let mut command = format!("magentos roles give --role {}", role_name(request.role));
+                let flags = [
+                    ("user-id", request.user_id.map(|id| id.0)),
+                    ("group-id", request.group_id.map(|id| id.0)),
+                    ("organization-id", request.organization_id.map(|id| id.0)),
+                    ("project-id", request.project_id.map(|id| id.0)),
+                    ("agent-id", request.agent_id.map(|id| id.0)),
+                ];
+                for (flag, id) in flags {
+                    if let Some(id) = id {
+                        command.push_str(&format!(" --{flag} {id}"));
+                    }
+                }
+                Some(command)
+            }
+            Self::TakeBackRole { binding_id } => Some(format!(
+                "magentos roles take-back --binding-id {}",
+                binding_id.0
+            )),
             Self::DeleteSecret { scope, name } => Some(format!(
                 "magentos secrets delete {name} --{} {}",
                 scope.resource().aggregate_type(),
@@ -1117,6 +1233,15 @@ impl Operation {
                 json(api.remove_group_member(*group_id, *user_id, key).await)
             }
             Self::DisableAccount { user_id } => json(api.disable_account(*user_id, key).await),
+            Self::DefineRole(request) => json(api.create_role(request, key).await),
+            Self::EditRole { role_id, request } => {
+                json(api.update_role(*role_id, request, key).await)
+            }
+            Self::DeleteRole { role_id, .. } => json(api.delete_role(*role_id, key).await),
+            Self::GiveRole(request) => json(api.create_role_binding(request, key).await),
+            Self::TakeBackRole { binding_id } => {
+                json(api.delete_role_binding(*binding_id, key).await)
+            }
         }
     }
 }
@@ -1451,6 +1576,43 @@ impl fmt::Display for Operation {
                 "disable the account of user {}; they can no longer sign in",
                 user_id.0
             ),
+            Self::DefineRole(request) => write!(
+                formatter,
+                "define role {:?} with {} permission(s)",
+                request.name,
+                request.permissions.len()
+            ),
+            Self::EditRole { role_id, .. } => write!(
+                formatter,
+                "change role {}; every binding of it changes too",
+                role_id.0
+            ),
+            Self::DeleteRole { name, .. } => write!(formatter, "delete role {name:?}"),
+            Self::GiveRole(request) => {
+                let subject = match (request.user_id, request.group_id) {
+                    (Some(user), _) => format!("user {}", user.0),
+                    (None, Some(group)) => format!("group {}", group.0),
+                    (None, None) => "no one".to_owned(),
+                };
+                let scope = match (
+                    request.organization_id,
+                    request.project_id,
+                    request.agent_id,
+                ) {
+                    (Some(organization), _, _) => format!("organization {}", organization.0),
+                    (None, Some(project), _) => format!("project {}", project.0),
+                    (None, None, Some(agent)) => format!("agent {}", agent.0),
+                    (None, None, None) => "nothing".to_owned(),
+                };
+                write!(
+                    formatter,
+                    "give {subject} the role {} on {scope}",
+                    role_name(request.role)
+                )
+            }
+            Self::TakeBackRole { binding_id } => {
+                write!(formatter, "take back role binding {}", binding_id.0)
+            }
         }
     }
 }
@@ -1520,6 +1682,15 @@ pub fn catalog_typescript() -> String {
         names.join(", ")
     ));
     out
+}
+
+/// How the CLI names `role`: a predefined role's name, or a custom role's
+/// identifier.
+fn role_name(role: RoleRef) -> String {
+    match role {
+        RoleRef::Predefined(role) => role.as_str().to_owned(),
+        RoleRef::Custom(id) => id.0.to_string(),
+    }
 }
 
 fn json<T: serde::Serialize>(result: Result<T, ApiError>) -> Result<Value, ApiError> {
@@ -1743,5 +1914,30 @@ mod tests {
         assert!(command.contains("--title 'Fix the login'"), "{command}");
         assert!(command.contains("--external-id 'acme/app#42'"), "{command}");
         assert!(!create.spec().intervention);
+    }
+
+    #[test]
+    fn giving_a_role_names_the_command_that_gives_it() {
+        use magentos_contracts::{CreateRoleBindingRequest, PredefinedRole, RoleRef};
+
+        let id = Uuid::nil();
+        let give = Operation::GiveRole(CreateRoleBindingRequest {
+            role: RoleRef::Predefined(PredefinedRole::Member),
+            user_id: Some(UserId(id)),
+            group_id: None,
+            organization_id: None,
+            project_id: Some(ProjectId(id)),
+            agent_id: None,
+        });
+
+        assert_eq!(give.spec().capability, capability::ROLE_MANAGE);
+        assert_eq!(
+            give.command().unwrap(),
+            format!("magentos roles give --role member --user-id {id} --project-id {id}")
+        );
+        assert_eq!(
+            give.to_string(),
+            format!("give user {id} the role member on project {id}")
+        );
     }
 }

@@ -6,6 +6,10 @@ use magentos_contracts::{CreateRepositoryRequest, validate_required};
 use crate::{error::ApiError, idempotency::IdempotencyKey, state::AppState};
 
 /// Registers a Git repository under an existing project.
+///
+/// The policy keeps this with the deployment: the API fetches the remote
+/// itself, so whoever names it chooses where the server connects, with the
+/// credentials of any connection.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     IdempotencyKey(idempotency_key): IdempotencyKey,

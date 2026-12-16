@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { ApiError, api, describeError } from "@/api/client";
 import { uuid } from "@/api/idempotency";
 import { keys, scopes, useRepositoryHead } from "@/api/queries";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { taskLabel } from "@/domain/format";
 import { issueConflictHint } from "@/domain/new-task";
@@ -226,24 +227,23 @@ export function ProposalCard({
             </label>
             <span className="flex-1" />
             {create.isError && (
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   create.reset();
                   setIntent(uuid());
                 }}
-                className="min-h-9 cursor-pointer rounded-[10px] border border-border bg-surface px-3 font-[inherit] text-[13px] text-foreground hover:bg-surface-2"
               >
                 Discard
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="submit"
-              disabled={create.isPending || Boolean(problem)}
-              className="h-9 cursor-pointer rounded-[10px] border-0 bg-primary px-3.5 font-[inherit] text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+              variant="primary"
+              disabled={Boolean(problem)}
+              loading={create.isPending}
             >
               {create.isPending ? "Creating…" : create.isError ? "Try again" : "Create ticket"}
-            </button>
+            </Button>
           </div>
           {failure ? (
             <p role="alert" className="m-0 text-xs text-destructive">

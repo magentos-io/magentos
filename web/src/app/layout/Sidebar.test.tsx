@@ -119,7 +119,7 @@ function Shell() {
 function renderAt(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute({ component: Shell });
-  const paths = ["/", "/tasks", "/reviews", "/capacity", "/insights", "/settings", "/graph"];
+  const paths = ["/", "/tasks", "/reviews", "/capacity", "/agents", "/insights", "/graph"];
   const router = createRouter({
     routeTree: root.addChildren(
       paths.map((pagePath) =>
@@ -154,8 +154,19 @@ describe("sidebar", () => {
     const names = within(sidebar)
       .getAllByRole("link")
       .map((link) => link.textContent?.replace(/\d+$/, ""));
-    // No Discussions: this operator may not watch attempts.
-    expect(names).toEqual(["Atelier", "Tasks", "Reviews", "Capacity", "Insights", "Inventory"]);
+    // No Discussions: this operator may not watch attempts. Activity is folded.
+    expect(names).toEqual([
+      "Atelier",
+      "Tasks",
+      "Reviews",
+      "Agents",
+      "Insights",
+      "Skills and guardrails",
+      "Project settings",
+      "Members and roles",
+      "Connections",
+      "Organization profile",
+    ]);
     expect(within(sidebar).getByRole("link", { name: /Atelier/, current: "page" })).toBeTruthy();
   });
 
@@ -178,10 +189,11 @@ describe("sidebar", () => {
   it.each([
     ["/", /Atelier/],
     ["/reviews", /Reviews/],
-    ["/capacity", /Capacity/],
-    ["/settings", /Settings/],
-    // A page of the hub belongs to Settings.
-    ["/graph", /Settings/],
+    ["/capacity", /Agents/],
+    // A tab belongs to its entry.
+    ["/agents", /Agents/],
+    // A page of a folded section opens it.
+    ["/graph", /Task graph/],
   ])("marks one entry only on %s", async (path, name) => {
     vi.stubGlobal("fetch", vi.fn(fakeApi({ analytics: true })));
     renderAt(path);
@@ -189,6 +201,21 @@ describe("sidebar", () => {
     const marked = await screen.findAllByRole("link", { current: "page" });
     expect(marked).toHaveLength(1);
     expect(marked[0]?.textContent).toMatch(name);
+  });
+
+  it("folds a section and remembers it", async () => {
+    vi.stubGlobal("fetch", vi.fn(fakeApi({ analytics: true })));
+    const user = userEvent.setup();
+    renderAt("/");
+    const sidebar = await nav();
+    expect(within(sidebar).queryByRole("link", { name: /Task graph/ })).toBeNull();
+    await user.click(within(sidebar).getByRole("button", { name: /Activity/ }));
+    expect(within(sidebar).getByRole("link", { name: /Task graph/ })).toBeTruthy();
+    await user.click(within(sidebar).getByRole("button", { name: /Organization/ }));
+    expect(within(sidebar).queryByRole("link", { name: /Connections/ })).toBeNull();
+    expect(JSON.parse(localStorage.getItem("magentos.nav.folded") ?? "[]")).toEqual([
+      "organization",
+    ]);
   });
 
   it("switches the project from the switcher", async () => {

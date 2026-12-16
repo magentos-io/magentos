@@ -129,7 +129,7 @@ export function SetupPage() {
 
   if (!allowed) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>
           Setting up an organization needs the operator token or an administrator: it creates the
           organization, its connection and project, and an agent.
@@ -167,7 +167,7 @@ export function SetupPage() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[22px] pt-[18px] pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[clamp(16px,3vw,40px)] pt-[18px] pb-4">
         <div className="min-w-0">
           <div className="mb-1 text-xs text-muted-foreground">Set up your workspace</div>
           <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">
@@ -189,7 +189,7 @@ export function SetupPage() {
       <div className="flex flex-1 flex-wrap">
         <nav
           aria-label="Setup steps"
-          className="w-full border-border px-[22px] py-6 lg:w-[260px] lg:flex-none lg:border-r"
+          className="w-full border-border px-[clamp(16px,3vw,40px)] py-6 lg:w-[260px] lg:flex-none lg:border-r"
         >
           <ol className="m-0 flex list-none flex-col gap-1 p-0">
             {SETUP_STEPS.map((meta, index) => {
@@ -242,7 +242,7 @@ export function SetupPage() {
           </p>
         </nav>
 
-        <main className="min-w-0 flex-[999_1_480px] px-[22px] py-6 lg:px-10">
+        <main className="min-w-0 flex-[999_1_480px] px-[clamp(16px,3vw,40px)] py-6 lg:px-10">
           <div className="flex max-w-[620px] flex-col">
             {step === 0 && (
               <OrganizationStep
@@ -329,7 +329,7 @@ export function SetupPage() {
 
         <aside
           aria-label="What the setup creates"
-          className="w-full border-border bg-panel px-[22px] py-6 xl:w-[300px] xl:flex-none xl:border-l"
+          className="w-full border-border bg-panel px-[clamp(16px,3vw,40px)] py-6 xl:w-[300px] xl:flex-none xl:border-l"
         >
           <p className="mt-0 mb-3 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
             {step === SETUP_DONE ? "Created" : "Will be created"}

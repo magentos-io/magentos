@@ -394,11 +394,11 @@ export function EnrollAgentPanel({
             )}
             {enroll.isError ? (
               <div className="flex gap-2.5">
-                <Button variant="primary" className="h-8 flex-1 justify-center" onClick={submit}>
+                <Button variant="primary" size="lg" className="flex-1" onClick={submit}>
                   Retry enrolment
                 </Button>
                 <Button
-                  className="h-8"
+                  size="lg"
                   onClick={() => {
                     enroll.reset();
                     setIntent(uuid());
@@ -410,8 +410,9 @@ export function EnrollAgentPanel({
             ) : (
               <Button
                 variant="primary"
-                className="h-8 justify-center"
-                disabled={problem !== null || enroll.isPending}
+                size="lg"
+                disabled={problem !== null}
+                loading={enroll.isPending}
                 onClick={submit}
               >
                 {enroll.isPending
@@ -443,7 +444,7 @@ function EnrolledFiles({
           Token {token.prefix}… was issued to {agent.name}, but its answer did not arrive, and
           Magentos shows a secret only once. Revoke it, then enroll again.
         </p>
-        <Button className="h-8 justify-center" onClick={onDone}>
+        <Button size="lg" onClick={onDone}>
           Close
         </Button>
       </>
@@ -466,10 +467,10 @@ function EnrolledFiles({
       <FileTabs files={files} />
       <Help>{runHint(connection)}</Help>
       <div className="mt-auto flex gap-2.5 pt-2">
-        <Button variant="primary" className="h-8 flex-1 justify-center" onClick={onDone}>
+        <Button variant="primary" size="lg" className="flex-1" onClick={onDone}>
           Done
         </Button>
-        <Button className="h-8" onClick={onAnother}>
+        <Button size="lg" onClick={onAnother}>
           Enroll another
         </Button>
       </div>

@@ -236,6 +236,53 @@ magentos groups add-member --group-id <group-id> --user-id <user-id>
 magentos groups members --group-id <group-id> --include-descendants
 ```
 
+## Roles
+
+Who may do what is decided from roles (see [Authorization](AUTHORIZATION.md)).
+A role is predefined (`viewer`, `member`, `admin`, `owner`) or custom: a named
+set of the permissions people can be given, defined for the whole deployment.
+A **role binding** gives one role to a user or a group on one organization, one
+project, or one agent someone registered.
+
+| Method and path | Purpose | Who may call it |
+| --- | --- | --- |
+| `GET /v1/roles` | Every role, predefined first, then custom roles by name, each with its `permissions` | Everyone |
+| `GET /v1/roles/{role_id}` | One custom role | Everyone |
+| `POST /v1/roles` | Define a custom role: `name` (lower-case letters, digits, `-`, `_`; not a predefined name), optional `description`, `permissions` | `role.manage` on the whole deployment |
+| `PATCH /v1/roles/{role_id}` | Change what of `name`, `description`, `permissions` is given; new permissions apply to every binding of the role at once | `role.manage` on the whole deployment |
+| `DELETE /v1/roles/{role_id}` | Delete a custom role; `409 CONFLICT` while a binding gives it | `role.manage` on the whole deployment |
+| `GET /v1/role-bindings` | Bindings, filtered by `user_id`, `group_id`, `organization_id`, `project_id`, `agent_id`, `role_id`, `limit`. Bindings on an agent show only to whoever holds a role on it or `agent.read_any` where it sits | Everyone |
+| `POST /v1/role-bindings` | Give a role: `role` (a predefined name or a custom role's id), exactly one of `user_id` and `group_id`, exactly one of `organization_id`, `project_id`, `agent_id` | `role.manage` on that scope, and every permission the role gives there |
+| `DELETE /v1/role-bindings/{binding_id}` | Take back a role | `role.manage` on the binding's scope |
+
+The mutations take an `Idempotency-Key`. Giving answers `201` with the
+binding:
+
+```json
+{
+  "id": "…", "role": "member", "role_name": "member",
+  "user_id": "…", "group_id": null,
+  "organization_id": null, "project_id": "…", "agent_id": null,
+  "created_by": "…", "created_at": "2026-12-15T12:00:00Z"
+}
+```
+
+| Failure | Answer |
+| --- | --- |
+| The caller lacks `role.manage` on the scope, or a permission of the role there (the message names it) | `403 FORBIDDEN` |
+| An unknown scope, for a caller who could not give roles everywhere | `403 FORBIDDEN`, so a refusal never tells whether it exists |
+| An unknown user, group, scope, role, or binding | `404 NOT_FOUND` |
+| The subject already holds the role there; an agent no one owns; a custom role still given | `409 CONFLICT` |
+
+```bash
+magentos roles list
+magentos roles define --name reviewer --permission io.magentos.change.review --permission io.magentos.task.read
+magentos roles give --role member --user-id <user-id> --project-id <project-id>
+magentos roles give --role <role-id> --group-id <group-id> --organization-id <organization-id>
+magentos roles bindings --project-id <project-id>
+magentos roles take-back --binding-id <binding-id>
+```
+
 ## Tags
 
 Projects, repositories, tasks, and agents carry key/value tags. A key is unique on its resource, and setting it again replaces its value. Keys are at most 63 lower-case letters, digits, `_`, `.`, or `-`, starting with a letter or digit. Values are at most 255 characters without control characters, and may be empty for a bare tag.
@@ -334,11 +381,12 @@ There are two kinds of credential:
 
 A **user** signed in through an identity provider sends the access token the
 identity service gave them (see [Identity](IDENTITY.md)). What they change is
-recorded under their own id, as actor kind `user`. Until organization roles
-arrive, a user whose token carries `instance_role: admin` may do everything the
-operator token may, including releasing any lease and using the web shell;
-any other user is a **member**, who reads tasks, changes, code, and the
-catalog (`GET` routes only) and changes nothing.
+recorded under their own id, as actor kind `user`. A user whose token carries
+`instance_role: admin` may do everything the operator token may, including
+releasing any lease and using the web shell. Any other user may do what the
+roles they hold allow (see [Authorization](AUTHORIZATION.md)): everyone reads
+tasks, changes, code, and the catalog, and the owner of a project, or whoever
+holds a role on it or its organization, watches and steers its agents.
 
 The agent is the token: next, claim, renew, release, and propose take no `agent_id`,
 and a body that still sends one is refused with `400 VALIDATION_FAILED`, so an
@@ -352,7 +400,7 @@ the exception: the operator may release a stuck lease (see
 |---|---|
 | No `Authorization` header, a header that is not `Bearer <token>`, an access token that is expired or not signed by the identity service, or a credential it refuses (unknown, revoked, or expired, or of a disabled agent) | `401 UNAUTHENTICATED` |
 | An agent token on any other route | `403 FORBIDDEN` |
-| A member's access token on a route that changes something, or on the change log, dead letters, reports, or connections | `403 FORBIDDEN` |
+| A user's access token on a route that none of their roles allows | `403 FORBIDDEN` |
 | A credential the identity service could not be asked about | `503 IDENTITY_UNAVAILABLE`, retryable, with `Retry-After` |
 
 A revoked key or a disabled agent can no longer be exchanged, but an access
@@ -372,13 +420,19 @@ the operations it would be allowed, instead of finding out from a `403`:
 }
 ```
 
-| Capability | Operator or administrator | Agent | Member |
+| Capability | Operator or administrator | Agent | Other user |
 |---|---|---|---|
 | `io.magentos.task.read`, `io.magentos.change.read` | yes | its project | yes |
-| `io.magentos.code.read` | yes | no | yes |
+| `io.magentos.code.read`, `io.magentos.catalog.read` | yes | no | yes |
+| `io.magentos.attempt.watch`, `io.magentos.attempt.steer`, `io.magentos.agent.stop` | yes | no | with a role that holds it on a project or an organization, or owning an agent |
+| `io.magentos.agent.read_any`, `io.magentos.agent.stop_any` | yes | no | with a role that holds it on a project or an organization |
+| `io.magentos.attempt.watch_any`, `io.magentos.attempt.steer_any` | no | no | with a custom role that holds them; no predefined role does |
+| `io.magentos.role.manage` | yes | no | as `owner` of a project or an organization, or owning an agent |
 | `io.magentos.task.create`, `io.magentos.task.delete`, `io.magentos.tag.write`, `io.magentos.agent.manage`, `io.magentos.log.read`, `io.magentos.events.export` | yes | no | no |
 | `io.magentos.task.lease`, `io.magentos.task.release_own`, `io.magentos.change.propose` | no | yes | no |
 | `io.magentos.task.release_any`, `io.magentos.change.review`, `io.magentos.task.requeue`, `io.magentos.delivery.manage`, `io.magentos.catalog.manage` | yes | no | no |
+
+[Authorization](AUTHORIZATION.md) says which role holds which capability.
 
 A user's `principal` is `{"kind": "user", "user_id": "…", "admin": true}`.
 
@@ -393,8 +447,8 @@ from the API's events, and which the API forwards `/identity` to.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project, with an optional `harness` and `model` (see [Agent profile](#agent-profile)) |
-| `GET /v1/projects/{project_id}/agents` | List a project's agents |
+| `POST /v1/projects/{project_id}/agents` | Register an agent: `{"name": "claude-code-1"}`, unique within the project, with an optional `harness` and `model` (see [Agent profile](#agent-profile)). It belongs to the person who registers it (`owner_id`); the operator's belongs to no one (`null`) |
+| `GET /v1/projects/{project_id}/agents` | List a project's agents the caller sees: those no one owns, their own, and other people's where they hold `io.magentos.agent.read_any` ([Agents of one's own](AUTHORIZATION.md#agents-of-ones-own)) |
 | `PATCH /v1/agents/{agent_id}` | Change an agent's `harness` and `model` |
 | `POST /v1/agents/{agent_id}/disable` | Disable an agent; its keys can no longer be exchanged |
 | `POST /identity/v1/agents/{agent_id}/tokens` | Issue a key: `{}` or `{"expires_in_seconds": 86400}` |
@@ -1222,8 +1276,12 @@ retention (see [the decision](adr/0007-live-attempt-data-over-sse-and-post.md)).
 | `GET /v1/attempts` | What the attempts reporting in the last minute are doing |
 | `GET /v1/attempts/stream` | `io.magentos.attempt.activity.v1`: that list, again whenever it changes |
 
-The operator and administrators watch everything; another user only the
-projects they own (`io.magentos.attempt.watch`); agents nothing. Output event
+A user watches the work of agents no one owns in the projects where they hold
+`io.magentos.attempt.watch`: those they own, and those of a role binding;
+the operator and administrators everywhere. The work of an agent someone
+owns is theirs: others list it only with `io.magentos.agent.read_any` and
+read its output only with `io.magentos.attempt.watch_any` (see [Agents of
+one's own](AUTHORIZATION.md#agents-of-ones-own)). Agents watch nothing. Output event
 IDs are `<epoch>:<line>`, so a client that reconnects with `Last-Event-ID`
 misses nothing; without `epoch` the stream moves on to later attempts. The API
 ends each stream after five minutes, so access is checked again: reconnect.
@@ -1251,9 +1309,10 @@ claiming and renewing keep every rule. The stream ends after five minutes.
 | `POST /v1/agents/{agent_id}/commands` | `{"command": "drain"}` or `"resume"` | `{"agent_id": "…", "draining": true}` |
 | `GET /v1/agent-drains` | | `{"agents": ["…"]}` |
 
-The command takes an `Idempotency-Key`. The operator and administrators may
-command any agent, a user those of projects they own
-(`io.magentos.attempt.steer`).
+The command takes an `Idempotency-Key`. It needs `io.magentos.agent.stop` on
+the agent's project or, for an agent someone owns, its owner or
+`io.magentos.agent.stop_any` there: administrators hold it. The list of
+drains holds the agents the caller sees, as `GET /v1/attempts` does.
 
 ## Messages to an attempt
 
@@ -1262,8 +1321,12 @@ command any agent, a user those of projects they own
 | `POST /v1/tasks/{task_id}/messages` | `{"lease_epoch": 3, "body": "…"}` | 201 with the message |
 | `GET /v1/tasks/{task_id}/messages` | | `{"messages": [...]}`, the latest 100, oldest first |
 
-Whoever may watch the attempt may send (an `Idempotency-Key` is required);
-agents may not. `lease_epoch` must name the task's live lease, so a message
+Whoever holds `io.magentos.attempt.steer` on the task's project may send (an
+`Idempotency-Key` is required); agents may not. When someone owns the agent
+of the task's latest attempt, only they may, and whoever holds
+`io.magentos.attempt.steer_any` there; reading needs
+`io.magentos.attempt.watch_any` the same way ([Agents of one's
+own](AUTHORIZATION.md#agents-of-ones-own)). `lease_epoch` must name the task's live lease, so a message
 cannot reach a later agent (`STALE_LEASE`). A body holds 1 to 4000
 characters; put no credential in it, since it is stored and shown. `state` is
 `queued`, `delivered`, or `undelivered` when the attempt ended first.

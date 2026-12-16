@@ -3,6 +3,7 @@ import type { AgentId } from "./AgentId";
 import type { Mrn } from "./Mrn";
 import type { ProjectId } from "./ProjectId";
 import type { RunnerHostId } from "./RunnerHostId";
+import type { UserId } from "./UserId";
 
 /**
  * A registered agent.
@@ -43,4 +44,10 @@ disabled_at: string | null,
 /**
  * The runner host the agent last said it runs on.
  */
-host_id: RunnerHostId | null, };
+host_id: RunnerHostId | null, 
+/**
+ * The person who registered the agent and alone watches and steers its
+ * work; `None` when the operator registered it, and its project's
+ * members do (`docs/AUTHORIZATION.md`).
+ */
+owner_id: UserId | null, };

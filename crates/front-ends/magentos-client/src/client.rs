@@ -12,31 +12,34 @@ use magentos_contracts::{
     ChangeVerificationResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
     CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
     CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest, CreateTrackerIssueRequest,
-    DeadLetterResponse, DefineMetricRequest, DefinedMetric, DeleteResourceResponse,
-    DeleteSecretResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse, Estimate,
-    EstimateName, EstimateQuery, Freshness, GroupId, GroupMemberResponse, GroupResponse,
-    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
-    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery,
-    ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
-    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListSecretsResponse, ListTagsResponse, ListTasksResponse,
-    ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog, MetricQuery,
-    MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest,
-    NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
-    PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
-    ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest, ProposeTicketRequest,
-    RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest, RenewTaskRequest,
-    ReportAttemptRequest, ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest,
-    ReportEventsResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
-    RequeueTaskRequest, ResourceKind, ResourceTreeResponse, ReviewChangeRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
+    CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest,
+    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
+    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
+    GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
+    IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
+    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
+    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
+    ListProjectsResponse, ListRepositoriesResponse, ListRoleBindingsQuery,
+    ListRoleBindingsResponse, ListRolesResponse, ListSecretsResponse, ListTagsResponse,
+    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog,
+    MetricQuery, MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport,
+    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan,
+    PlacementPolicy, PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price,
+    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
+    ProposeTicketRequest, RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest,
+    RenewTaskRequest, ReportAttemptRequest, ReportAttemptResponse, ReportAvailabilityRequest,
+    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
+    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId, RoleResponse,
     RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
     SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
     SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
     StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
     TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
     TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAccountRequest,
-    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UpdateTaskRequest, UserId,
+    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UpdateRoleRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -1322,6 +1325,72 @@ impl ApiClient {
         key: &str,
     ) -> Result<GroupMemberResponse, ApiError> {
         let path = format!("groups/{}/members/{}", group_id.0, user_id.0);
+        self.keyed(self.http.delete(self.route(&path)), key).await
+    }
+
+    /// `GET /v1/roles`: every role, predefined first, with its permissions.
+    pub async fn list_roles(&self) -> Result<ListRolesResponse, ApiError> {
+        self.send(self.http.get(self.route("roles"))).await
+    }
+
+    /// `POST /v1/roles`: defines a custom role for the whole deployment.
+    pub async fn create_role(
+        &self,
+        request: &CreateRoleRequest,
+        key: &str,
+    ) -> Result<RoleResponse, ApiError> {
+        self.mutate("roles", request, key).await
+    }
+
+    /// `PATCH /v1/roles/{role_id}`: renames a custom role or changes what it
+    /// allows, for every binding of it.
+    pub async fn update_role(
+        &self,
+        role_id: RoleId,
+        request: &UpdateRoleRequest,
+        key: &str,
+    ) -> Result<RoleResponse, ApiError> {
+        let request = self
+            .http
+            .patch(self.route(&format!("roles/{}", role_id.0)))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `DELETE /v1/roles/{role_id}`: deletes a custom role no binding gives.
+    pub async fn delete_role(&self, role_id: RoleId, key: &str) -> Result<RoleResponse, ApiError> {
+        let path = format!("roles/{}", role_id.0);
+        self.keyed(self.http.delete(self.route(&path)), key).await
+    }
+
+    /// `GET /v1/role-bindings`: the bindings the caller may see, narrowed by
+    /// `query`.
+    pub async fn list_role_bindings(
+        &self,
+        query: &ListRoleBindingsQuery,
+    ) -> Result<ListRoleBindingsResponse, ApiError> {
+        self.send(self.http.get(self.route("role-bindings")).query(query))
+            .await
+    }
+
+    /// `POST /v1/role-bindings`: gives a role on an organization, a project,
+    /// or an agent of one's own. The caller must hold every permission it
+    /// gives there.
+    pub async fn create_role_binding(
+        &self,
+        request: &CreateRoleBindingRequest,
+        key: &str,
+    ) -> Result<RoleBindingResponse, ApiError> {
+        self.mutate("role-bindings", request, key).await
+    }
+
+    /// `DELETE /v1/role-bindings/{binding_id}`: takes back a role.
+    pub async fn delete_role_binding(
+        &self,
+        binding_id: RoleBindingId,
+        key: &str,
+    ) -> Result<RoleBindingResponse, ApiError> {
+        let path = format!("role-bindings/{}", binding_id.0);
         self.keyed(self.http.delete(self.route(&path)), key).await
     }
 

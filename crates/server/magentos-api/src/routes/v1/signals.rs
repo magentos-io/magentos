@@ -10,10 +10,10 @@ use axum::{
         sse::{KeepAlive, Sse},
     },
 };
-use magentos_contracts::{AgentCommandRequest, AgentDrainList, AgentId, Principal};
+use magentos_contracts::{AgentCommandRequest, AgentDrainList, AgentId, Principal, capability};
 
 use crate::{
-    auth::{ActingUser, AgentCaller, Caller},
+    auth::{ActingUser, AgentCaller, Caller, CallerGrants},
     error::ApiError,
     idempotency::IdempotencyKey,
     json::ApiJson,
@@ -37,32 +37,20 @@ pub(crate) async fn stream(
     ))
 }
 
-/// `POST /v1/agents/{agent_id}/commands`: drains or resumes an agent. The
-/// operator and administrators for any agent, a user for their projects'.
+/// `POST /v1/agents/{agent_id}/commands`: drains or resumes an agent, for
+/// whoever holds `io.magentos.agent.stop` on its project, or, when someone
+/// owns the agent, for them and whoever holds `io.magentos.agent.stop_any`
+/// there.
 pub(crate) async fn command(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
-    Caller(principal): Caller,
+    grants: CallerGrants,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<AgentCommandRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    if !principal.administers() {
-        let owns = match principal {
-            Principal::User(user) => {
-                state
-                    .store
-                    .owns_agent_project(user.user_id, agent_id)
-                    .await?
-            }
-            _ => false,
-        };
-        if !owns {
-            return Err(ApiError::Forbidden(
-                "only the project's owner or an administrator commands its agents".into(),
-            ));
-        }
-    }
+    let location = state.store.agent_location(agent_id).await?;
+    grants.require(capability::AGENT_STOP, location)?;
     Ok(Json(
         state
             .store
@@ -75,13 +63,17 @@ pub(crate) async fn command(
 pub(crate) async fn drains(
     State(state): State<AppState>,
     Caller(principal): Caller,
+    CallerGrants(grants): CallerGrants,
 ) -> Result<impl IntoResponse, ApiError> {
-    let owner = match principal {
-        _ if principal.administers() => None,
-        Principal::User(user) => Some(user.user_id),
-        _ => return Err(ApiError::Forbidden("only people read drains".into())),
-    };
+    if matches!(principal, Principal::Agent(_)) {
+        return Err(ApiError::Forbidden("only people read drains".into()));
+    }
     Ok(Json(AgentDrainList {
-        agents: state.store.list_draining_agents(owner).await?,
+        agents: state
+            .store
+            .list_draining_agents(
+                &grants.agent_reach(capability::ATTEMPT_WATCH, capability::AGENT_READ_ANY),
+            )
+            .await?,
     }))
 }

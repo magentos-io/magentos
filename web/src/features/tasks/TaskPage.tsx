@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { Copy } from "lucide-react";
+import { Copy, ExternalLink, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/client";
@@ -14,6 +14,13 @@ import { RequeueTaskDialog } from "@/components/operations/RequeueTaskDialog";
 import { TagEditor } from "@/components/operations/TagEditor";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty } from "@/components/ui/empty";
 import { Kbd } from "@/components/ui/kbd";
 import { Planned } from "@/components/ui/planned";
@@ -24,6 +31,7 @@ import { attemptReason } from "@/domain/attempts";
 import { age, changeLabel, countdown, dateTime, shortSha, taskLabel } from "@/domain/format";
 import { costTerms, costTotal, minutes, requirementName } from "@/domain/placement";
 import {
+  changeStatusIsOpen,
   changeStatusLabel,
   changeTone,
   leaseIsLive,
@@ -32,11 +40,19 @@ import {
   taskStatusLabel,
   taskTone,
 } from "@/domain/status";
-import { TASK_DELETE, TASK_RELEASE, TASK_REQUEUE, TASK_UPDATE } from "@/gen/ops";
+import { rankTaskActions } from "@/domain/task-actions";
+import {
+  CHANGE_APPROVE,
+  CHANGE_REJECT,
+  TASK_DELETE,
+  TASK_RELEASE,
+  TASK_REQUEUE,
+  TASK_UPDATE,
+} from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useNow } from "@/hooks/use-now";
 import { copy } from "@/lib/clipboard";
-import { LOG_READ } from "@/workspace/capabilities";
+import { ATTEMPT_WATCH, LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { LeaseTimeline } from "./LeaseTimeline";
 import type { TaskTab } from "./search-params";
@@ -80,7 +96,7 @@ export function TaskPage() {
   if (task.isError) {
     const missing = task.error instanceof ApiError && task.error.code === "NOT_FOUND";
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>
           {missing ? "This task does not exist, or it was deleted." : "The task could not be read."}{" "}
           <Link to="/tasks">Back to tasks</Link>
@@ -93,10 +109,24 @@ export function TaskPage() {
   const changeList = changes.data?.changes ?? [];
   const latest = changeList.at(-1);
   const tone = taskTone({ ...detail, lease }, now);
+  const actions = rankTaskActions({
+    stuck,
+    live,
+    changeOpen: latest !== undefined && changeStatusIsOpen(latest.status),
+    requeueable: taskIsRequeueable(detail.status),
+    may: {
+      release: offers(TASK_RELEASE),
+      review: offers(CHANGE_APPROVE) || offers(CHANGE_REJECT),
+      requeue: offers(TASK_REQUEUE),
+      talk: can(ATTEMPT_WATCH),
+      edit: offers(TASK_UPDATE),
+      delete: offers(TASK_DELETE),
+    },
+  });
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex min-w-0 flex-col">
-      <header className="flex flex-col gap-2 border-b border-border px-[22px] pt-3.5">
+      <header className="flex flex-col gap-2 border-b border-border px-[clamp(16px,3vw,40px)] pt-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <StatusDot tone={tone} label={taskStatusLabel(detail.status)} />
           <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">{detail.title}</h1>
@@ -110,49 +140,97 @@ export function TaskPage() {
           </button>
           <span className="flex-1" />
           {detail.external_link?.url && (
-            <Button asChild>
+            <Button asChild variant="ghost">
               <a href={detail.external_link.url} target="_blank" rel="noreferrer noopener">
-                Open {detail.external_link.external_id}
+                {detail.external_link.external_id} <ExternalLink aria-hidden />
               </a>
             </Button>
           )}
-          {offers(TASK_UPDATE) && <Button onClick={() => setDialog("edit")}>Edit</Button>}
-          {canRelease && (
-            <Button onClick={() => setDialog("release")}>
-              Release lease <Kbd>R</Kbd>
+          {actions.shown.includes("edit") && (
+            <Button onClick={() => setDialog("edit")}>Edit</Button>
+          )}
+          {actions.more.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" aria-label="More actions" title="More actions">
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {actions.more.includes("release") && (
+                  <DropdownMenuItem onSelect={() => setDialog("release")}>
+                    <span className="flex-1">Release the lease</span>
+                    <Kbd>R</Kbd>
+                  </DropdownMenuItem>
+                )}
+                {actions.more.includes("requeue") && (
+                  <DropdownMenuItem onSelect={() => setDialog("requeue")}>
+                    <span className="flex-1">Requeue</span>
+                    <Kbd>E</Kbd>
+                  </DropdownMenuItem>
+                )}
+                {actions.more.includes("delete") && (
+                  <>
+                    {actions.more.length > 1 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      className="text-destructive data-[highlighted]:bg-destructive/10"
+                      onSelect={() => setDialog("delete")}
+                    >
+                      Delete the task…
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {actions.primary === "release" && (
+            <Button variant="primary" title="Shortcut: R" onClick={() => setDialog("release")}>
+              Release the stuck lease
             </Button>
           )}
-          {canRequeue && (
-            <Button onClick={() => setDialog("requeue")}>
-              Requeue <Kbd>E</Kbd>
+          {actions.primary === "review" && latest && (
+            <Button asChild variant="primary">
+              <Link to="/changes" search={{ change: latest.id }}>
+                Review the change
+              </Link>
             </Button>
           )}
-          {offers(TASK_DELETE) && (
-            <Button variant="danger" onClick={() => setDialog("delete")}>
-              Delete task
+          {actions.primary === "requeue" && (
+            <Button variant="primary" title="Shortcut: E" onClick={() => setDialog("requeue")}>
+              Requeue
+            </Button>
+          )}
+          {actions.primary === "talk" && (
+            <Button asChild variant="primary">
+              <Link to="/chat" search={{ task: detail.id }}>
+                Talk to the agent
+              </Link>
             </Button>
           )}
         </div>
         <TabsList aria-label="Task sections">
-          <TabsTrigger value="changes">
-            Changes <span className="text-xs text-muted-foreground">{changeList.length}</span>
+          <TabsTrigger value="changes" title="Shortcut: 1">
+            Changes{" "}
+            <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-soft">
+              {changeList.length}
+            </span>
           </TabsTrigger>
-          <TabsTrigger value="history">
-            History <Kbd>2</Kbd>
+          <TabsTrigger value="history" title="Shortcut: 2">
+            History
           </TabsTrigger>
-          <TabsTrigger value="diff">
-            Diff <Kbd>3</Kbd>
+          <TabsTrigger value="diff" title="Shortcut: 3">
+            Diff
           </TabsTrigger>
-          <TabsTrigger value="insights">
-            Insights <Kbd>4</Kbd>
+          <TabsTrigger value="insights" title="Shortcut: 4">
+            Insights
           </TabsTrigger>
-          <TabsTrigger value="logs">
-            Agent log <Kbd>5</Kbd>
+          <TabsTrigger value="logs" title="Shortcut: 5">
+            Agent log
           </TabsTrigger>
         </TabsList>
       </header>
 
-      <div className="flex flex-wrap items-start gap-3 px-[22px] pt-3.5 pb-6">
+      <div className="flex flex-wrap items-start gap-3 px-[clamp(16px,3vw,40px)] pt-3.5 pb-6">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
           <Card aria-label="Description">
             <CardHeader>

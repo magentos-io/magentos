@@ -247,7 +247,7 @@ function Graph() {
   );
 
   return (
-    <div className="flex flex-col gap-3 px-[22px] pt-3.5 pb-6">
+    <div className="flex flex-col gap-3 px-[clamp(16px,3vw,40px)] pt-3.5 pb-6">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="m-0 mr-1.5 text-lg font-semibold">Task graph</h1>
         <span className="text-xs text-muted-foreground">

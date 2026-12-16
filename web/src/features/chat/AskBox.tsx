@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { ApiError, api, describeError } from "@/api/client";
 import { uuid } from "@/api/idempotency";
 import { scopes, useRepositories, useRepositoryHead } from "@/api/queries";
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import {
   type AskDraft,
@@ -222,21 +223,22 @@ export function AskBox({
         )}
         <span className="flex-1" />
         {ask.isError && (
-          <button
-            type="button"
+          <Button
+            size="lg"
             onClick={() => {
               ask.reset();
               setIntent(uuid());
             }}
-            className="min-h-11 cursor-pointer rounded-xl border border-border bg-surface px-3.5 font-[inherit] text-sm text-foreground hover:bg-surface-2"
           >
             Discard
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="submit"
-          disabled={ask.isPending || Boolean(problem) || Boolean(headProblem)}
-          className="h-11 cursor-pointer rounded-xl border-0 bg-primary px-[18px] font-[inherit] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+          variant="primary"
+          size="lg"
+          disabled={Boolean(problem) || Boolean(headProblem)}
+          loading={ask.isPending}
         >
           {ask.isPending
             ? "Sending…"
@@ -245,7 +247,7 @@ export function AskBox({
               : mode === "discuss"
                 ? "Send"
                 : `Ask ${agentName}`}
-        </button>
+        </Button>
       </div>
       {failure ? (
         <p role="alert" className="m-0 text-xs text-destructive">

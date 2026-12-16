@@ -35,12 +35,25 @@ pub mod capability {
     pub const AGENT_MANAGE: &str = "io.magentos.agent.manage";
     /// Read the change log and follow its stream, and the reports made from it.
     pub const LOG_READ: &str = "io.magentos.log.read";
-    /// Watch attempts: their output and activity. A user who does not
-    /// administer the deployment sees only the projects they own.
+    /// Watch attempts: their output, messages, and activity. Someone else's
+    /// agent needs [`ATTEMPT_WATCH_ANY`] or, in lists, [`AGENT_READ_ANY`].
     pub const ATTEMPT_WATCH: &str = "io.magentos.attempt.watch";
-    /// Act on attempts and agents: drain, resume, and send messages. A user
-    /// who does not administer the deployment only in the projects they own.
+    /// Send messages to the agent working on a task. Someone else's agent
+    /// needs [`ATTEMPT_STEER_ANY`].
     pub const ATTEMPT_STEER: &str = "io.magentos.attempt.steer";
+    /// Read what someone else's agent does and is told: its output,
+    /// messages, and proposals.
+    pub const ATTEMPT_WATCH_ANY: &str = "io.magentos.attempt.watch_any";
+    /// Send messages to someone else's agent.
+    pub const ATTEMPT_STEER_ANY: &str = "io.magentos.attempt.steer_any";
+    /// Drain and resume agents. Someone else's agent needs
+    /// [`AGENT_STOP_ANY`].
+    pub const AGENT_STOP: &str = "io.magentos.agent.stop";
+    /// See someone else's agents, what they are doing, and whether they drain,
+    /// without reading their work.
+    pub const AGENT_READ_ANY: &str = "io.magentos.agent.read_any";
+    /// Drain and resume someone else's agents.
+    pub const AGENT_STOP_ANY: &str = "io.magentos.agent.stop_any";
     /// Read the whole event history, to rebuild what the bus no longer retains.
     pub const EVENTS_EXPORT: &str = "io.magentos.events.export";
     /// Query the analytics service's metrics and estimates.
@@ -59,6 +72,9 @@ pub mod capability {
     /// Create, rename, edit, move, and delete organisations, users, groups,
     /// projects, repositories, and connections.
     pub const CATALOG_MANAGE: &str = "io.magentos.catalog.manage";
+    /// Read organisations, users, groups, projects, repositories, agents,
+    /// tags, dependencies, and placement policies.
+    pub const CATALOG_READ: &str = "io.magentos.catalog.read";
     /// Open a terminal in the web shell, where the command line runs under the
     /// caller's token. Listed only when the API is built with its `shell`
     /// feature and `MAGENTOS_SHELL_ENABLED` turns it on.
@@ -91,6 +107,10 @@ pub mod capability {
     /// Read the secrets of a task whose lease the caller holds. Listed only
     /// when the API has a secret store.
     pub const TASK_SECRETS: &str = "io.magentos.task.secrets";
+    /// Give and take back roles where the caller holds it, and, held on the
+    /// whole deployment, define custom roles. A person gives only the
+    /// permissions they hold there themselves.
+    pub const ROLE_MANAGE: &str = "io.magentos.role.manage";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

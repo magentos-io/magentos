@@ -40,7 +40,7 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const { can, offers, projectId } = useWorkspace();
-  // The sidebar's and the Settings hub's pages: all offer the same ones to the same caller.
+  // The sidebar's pages, tabs included: both offer the same ones to the same caller.
   const pages = [...navPages(useNavAccess()), ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : [])];
   const go = (action: () => void) => {
     onOpenChange(false);
@@ -69,15 +69,7 @@ export function CommandPalette({
                     key={page.id}
                     value={`page ${page.label}`}
                     className={item}
-                    onSelect={() =>
-                      go(
-                        () =>
-                          void navigate({
-                            to: page.to,
-                            hash: "hash" in page ? page.hash : undefined,
-                          }),
-                      )
-                    }
+                    onSelect={() => go(() => void navigate({ to: page.to }))}
                   >
                     {page.label}
                     <span className="ml-auto font-mono text-[11px] text-faint">{page.keys}</span>

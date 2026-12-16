@@ -10,6 +10,7 @@ mod error;
 mod git;
 mod idempotency;
 mod json;
+mod policy;
 mod proxy;
 mod routes;
 mod state;

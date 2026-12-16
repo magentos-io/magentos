@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentScreen, type NavAccess, pages, screens, settingsGroups } from "./navigation";
+import { currentEntry, type NavAccess, pages, placeOf, screens, sections } from "./navigation";
 
 const operator: NavAccess = {
   readsCatalog: true,
@@ -38,9 +38,8 @@ describe("screens", () => {
       "chat",
       "tasks",
       "reviews",
-      "capacity",
+      "agents",
       "insights",
-      "inventory",
     ]);
   });
 
@@ -48,49 +47,68 @@ describe("screens", () => {
     expect(ids(screens(agent))).toEqual(["atelier", "tasks", "reviews", "insights"]);
   });
 
-  it("offers the inventory to whoever manages skills or guardrails", () => {
-    expect(ids(screens({ ...agent, managesSkills: true }))).toContain("inventory");
-    expect(ids(screens({ ...agent, managesGuardrails: true }))).toContain("inventory");
-    expect(ids(screens(agent))).not.toContain("inventory");
+  it("keeps capacity and the enrolled agents under one entry", () => {
+    const agents = screens(operator).find((entry) => entry.id === "agents");
+    expect(agents?.tabs?.map((tab) => tab.to)).toEqual(["/capacity", "/agents"]);
   });
 });
 
-describe("settingsGroups", () => {
-  it("keeps every page set once in the hub, by theme", () => {
-    expect(settingsGroups(operator).map((group) => [group.id, ids(group.items)])).toEqual([
-      [
-        "project",
-        ["project-settings", "project-repositories", "placement", "verification", "code"],
-      ],
-      ["access", ["members", "agents", "account"]],
-      ["integrations", ["organization", "connections", "secrets"]],
-      ["advanced", ["changes", "graph", "log", "dead-letters", "shell"]],
+describe("sections", () => {
+  it("lists every other page once, by what it is about", () => {
+    expect(sections(operator).map((section) => [section.id, ids(section.items)])).toEqual([
+      ["project", ["code", "inventory", "project-settings"]],
+      ["organization", ["members", "connections", "secrets", "organization"]],
+      ["activity", ["history", "graph", "dead-letters", "shell"]],
     ]);
   });
 
-  it("drops a group with nothing to open", () => {
-    expect(settingsGroups(agent).map((group) => group.id)).toEqual(["access", "advanced"]);
+  it("offers skills and guardrails to whoever manages either", () => {
+    const project = (access: NavAccess) =>
+      ids(sections(access).find((section) => section.id === "project")?.items ?? []);
+    expect(project({ ...agent, managesSkills: true })).toContain("inventory");
+    expect(project({ ...agent, managesGuardrails: true })).toContain("inventory");
+  });
+
+  it("drops a section with nothing to open, and a tab row of one", () => {
+    expect(sections(agent).map((section) => section.id)).toEqual(["activity"]);
+    const history = sections(agent)[0]?.items[0];
+    expect(history?.id).toBe("history");
+    // Without the change log, History is one page: no tabs.
+    expect(history?.tabs).toBeUndefined();
   });
 });
 
-describe("currentScreen", () => {
+describe("placeOf", () => {
   it("matches the Atelier on the root only", () => {
-    expect(currentScreen("/", operator)).toBe("atelier");
-    expect(currentScreen("/tasks", operator)).toBe("tasks");
+    expect(currentEntry("/", operator)).toBe("atelier");
+    expect(currentEntry("/tasks", operator)).toBe("tasks");
   });
 
-  it("keeps a task's page on the board, and hub pages on Settings", () => {
-    expect(currentScreen("/tasks/0198", operator)).toBe("tasks");
-    expect(currentScreen("/tasksx", operator)).toBe("settings");
-    expect(currentScreen("/members", operator)).toBe("settings");
+  it("keeps a task's page on the board, and a tab on its entry", () => {
+    expect(currentEntry("/tasks/0198", operator)).toBe("tasks");
+    expect(currentEntry("/tasksx", operator)).toBeNull();
+    expect(currentEntry("/agents", operator)).toBe("agents");
+    expect(currentEntry("/log", operator)).toBe("history");
+    expect(currentEntry("/access", operator)).toBe("members");
+    expect(currentEntry("/verification", operator)).toBe("project-settings");
+  });
+
+  it("names the section and the tab of the page", () => {
+    const place = placeOf("/access", operator);
+    expect(place?.section?.title).toBe("Organization");
+    expect(place?.tab?.label).toBe("Roles and access");
+    expect(placeOf("/account", operator)?.entry.id).toBe("account");
   });
 });
 
 describe("pages", () => {
-  it("names hub pages after Settings", () => {
+  it("lists each tab as a page, under its entry's name", () => {
     const labels = pages(operator).map((page) => page.label);
     expect(labels).toContain("Atelier");
-    expect(labels).toContain("Settings · Members and groups");
-    expect(labels).toContain("Settings · Task graph");
+    expect(labels).toContain("Members and roles · Members and groups");
+    expect(labels).toContain("Members and roles · Roles and access");
+    expect(labels).toContain("History · Change log");
+    expect(labels).toContain("Task graph");
+    expect(labels).toContain("Your account");
   });
 });

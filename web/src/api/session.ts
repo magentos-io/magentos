@@ -113,3 +113,16 @@ export function getOAuthReturn(): string | null {
 export function setOAuthReturn(path: string | null) {
   write(session, OAUTH_RETURN_KEY, path);
 }
+
+const REOPEN_KEY = "magentos.oauth-reopen";
+
+/** Set when a panel with a half-filled form sends the browser to GitHub, so
+ * the screen it returns to can open that panel again. Read it, then clear it
+ * (`setOAuthReopen(false)`): reading twice must give the same answer. */
+export function getOAuthReopen(): boolean {
+  return read(session, REOPEN_KEY) === "1";
+}
+
+export function setOAuthReopen(reopen: boolean) {
+  write(session, REOPEN_KEY, reopen ? "1" : null);
+}

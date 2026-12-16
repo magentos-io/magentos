@@ -59,6 +59,9 @@ pub struct Container {
     /// Variables of every command: where a read-only container may write,
     /// and the tools' directories on its `PATH`.
     extra_env: Vec<(String, String)>,
+    /// The containers of the other packs of a repository in several
+    /// languages, each of its own image over the same worktree.
+    sidecars: Vec<Container>,
 }
 
 /// What a task container mounts.
@@ -113,7 +116,27 @@ impl Container {
             paths,
             git_env,
             extra_env,
+            sidecars: Vec::new(),
         })
+    }
+
+    /// Adds the container of another pack, which runs the checks marked for
+    /// it.
+    pub fn add_sidecar(&mut self, sidecar: Container) {
+        self.sidecars.push(sidecar);
+    }
+
+    /// The container that runs `check`: its pack's sidecar, else this one.
+    pub fn for_check(&self, check: &crate::config::Check) -> &Container {
+        check
+            .sidecar
+            .and_then(|index| self.sidecars.get(index))
+            .unwrap_or(self)
+    }
+
+    /// The names of the sidecars.
+    pub fn sidecar_names(&self) -> Vec<&str> {
+        self.sidecars.iter().map(Container::name).collect()
     }
 
     /// Puts `directories`, given relative to the tool cache, in front of the
@@ -159,6 +182,10 @@ impl Container {
     /// Stops the container, giving its processes `timeout` seconds, and
     /// removes it.
     pub async fn stop(&self, timeout: u64) {
+        for sidecar in &self.sidecars {
+            let _ = docker(&["stop", "--time", &timeout.to_string(), &sidecar.name]).await;
+            let _ = docker(&["rm", "--force", &sidecar.name]).await;
+        }
         let _ = docker(&["stop", "--time", &timeout.to_string(), &self.name]).await;
         let _ = docker(&["rm", "--force", &self.name]).await;
     }

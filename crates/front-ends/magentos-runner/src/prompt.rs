@@ -226,6 +226,7 @@ mod tests {
             run: CommandLine::Shell("cargo test".to_owned()),
             timeout: crate::config::Span::seconds(60),
             env: BTreeMap::new(),
+            sidecar: None,
         }];
         let values = values(&task(), "magentos/x-e1", &checks, None, None);
 

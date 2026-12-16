@@ -168,6 +168,7 @@ mod tests {
             run: CommandLine::Argv(vec!["cargo".into(), "test".into()]),
             timeout: Span::seconds(60),
             env: BTreeMap::new(),
+            sidecar: None,
         }];
 
         let spec = spec(
@@ -199,6 +200,7 @@ mod tests {
             run: CommandLine::Argv(vec!["cargo".into(), "test".into()]),
             timeout: Span::seconds(60),
             env: BTreeMap::new(),
+            sidecar: None,
         }];
 
         let spec = spec(

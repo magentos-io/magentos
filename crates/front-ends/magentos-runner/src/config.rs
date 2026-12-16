@@ -399,6 +399,10 @@ pub struct Check {
     /// Variables added to the check's environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Which sidecar container runs it: the extra packs of a repository in
+    /// several languages each have one. Set by the kit, never by a file.
+    #[serde(skip)]
+    pub sidecar: Option<usize>,
 }
 
 fn check_timeout() -> Span {

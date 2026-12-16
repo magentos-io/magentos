@@ -721,8 +721,8 @@ impl Session {
         )
         .await?;
         if let Some(kit) = kit.as_mut() {
-            kit.prepare(&tools_root).await?;
-            config.checks = kit.checks(&worktree.path, &config.checks, &tools_root);
+            kit.prepare_all(&tools_root).await?;
+            config.checks = kit.all_checks(&worktree.path, &config.checks, &tools_root);
             self.emit(SessionEvent::Warning {
                 message: format!(
                     "the kit {} runs this task in {} mode{}",
@@ -865,10 +865,33 @@ impl Session {
             Container::start(config, &task.slug, &mounts, &reserved, hardening.as_ref()).await?;
         if let Some(kit) = &checkout.kit {
             container.add_tools(&kit.tool_dirs()).await;
+            // Each other pack of a repository in several languages runs in
+            // a container of its own image, over the same worktree.
+            for (index, other) in kit.also().iter().enumerate() {
+                let slug = format!("{}-p{}", task.slug, index + 1);
+                let hardening = other.hardening(Some(&checkout.tools_root), &config.images);
+                let mut sidecar =
+                    match Container::start(config, &slug, &mounts, &reserved, Some(&hardening))
+                        .await
+                    {
+                        Ok(sidecar) => sidecar,
+                        Err(error) => {
+                            container.stop(config.stop_timeout.0.as_secs()).await;
+                            return Err(error);
+                        }
+                    };
+                sidecar.add_tools(&other.tool_dirs()).await;
+                container.add_sidecar(sidecar);
+            }
         }
         self.emit(SessionEvent::ContainerStarted {
             name: container.name().to_owned(),
         });
+        for name in container.sidecar_names() {
+            self.emit(SessionEvent::ContainerStarted {
+                name: name.to_owned(),
+            });
+        }
         Ok(Some(container))
     }
 

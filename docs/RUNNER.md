@@ -364,6 +364,12 @@ the runner publishes:
   enforces.
 - **The image** is the kit's verified image when the server gave one, else the
   `images` entry of the detected pack, else `image`. `--check` verifies each.
+- **A repository in several languages** matches several [packs](PACKS.md): the
+  main pack's container runs the harness and its checks, and each other pack
+  gets a sidecar container of its own image over the same worktree, where that
+  pack's checks run (named `magentos-<task>-p1`, and so on). Each pack starts
+  from its own language image, so no single image holds all toolchains. On the
+  host executor every check runs on the host.
 - The harness and the checks run through `docker exec`. Their variables, the
   task's secrets among them, reach the `docker` command's environment and are
   passed by name: no value is written to a command line or a file.

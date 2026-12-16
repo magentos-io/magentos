@@ -105,7 +105,7 @@ async fn run_check(
         live: live.map(|live| (live.clone(), OutputSource::Check)),
     };
     let spec = match container {
-        Some(container) => container.wrap(spec),
+        Some(container) => container.for_check(check).wrap(spec),
         None => spec,
     };
     let outcome = |passed, tail| CheckOutcome {
@@ -146,6 +146,7 @@ mod tests {
             run: CommandLine::Shell(line.to_owned()),
             timeout: Span::seconds(timeout),
             env: BTreeMap::new(),
+            sidecar: None,
         }
     }
 

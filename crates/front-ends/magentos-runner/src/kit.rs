@@ -44,6 +44,9 @@ pub struct KitRun {
     egress: Option<Egress>,
     installed: Vec<Installed>,
     in_container: bool,
+    /// The other packs of a repository in several languages, each with its
+    /// own image, container, tools, and proxy.
+    also: Vec<KitRun>,
 }
 
 impl KitRun {
@@ -75,6 +78,42 @@ impl KitRun {
         if !profile.kits_enabled || profile.pack.is_none() {
             return Ok(None);
         }
+        let mut also = Vec::new();
+        for other in response.also {
+            also.push(
+                Self::from_profile(
+                    api,
+                    repository,
+                    other.profile,
+                    other.tool_specs,
+                    other.image,
+                    in_container,
+                )
+                .await,
+            );
+        }
+        let mut primary = Self::from_profile(
+            api,
+            repository,
+            profile,
+            response.tool_specs,
+            response.image,
+            in_container,
+        )
+        .await;
+        primary.also = also;
+        Ok(Some(primary))
+    }
+
+    /// The kit of one pack: what the agent may do under its profile.
+    async fn from_profile(
+        api: &ApiClient,
+        repository: RepositoryId,
+        profile: magentos_contracts::RunProfile,
+        tool_specs: Vec<ToolSpec>,
+        image: Option<String>,
+        in_container: bool,
+    ) -> Self {
         let scope = ScopeRef::repository(repository.0);
         let can = |capability: &str| {
             let request = CanRequest {
@@ -102,16 +141,52 @@ impl KitRun {
             },
             _ => BTreeSet::new(),
         };
-        Ok(Some(Self {
+        Self {
             profile,
-            tool_specs: response.tool_specs,
-            image: response.image,
+            tool_specs,
+            image,
             has_exec_any,
             hosts,
             egress: None,
             installed: Vec::new(),
             in_container,
-        }))
+            also: Vec::new(),
+        }
+    }
+
+    /// The kits of the other packs, in the order of their containers.
+    pub fn also(&self) -> &[KitRun] {
+        &self.also
+    }
+
+    /// Prepares the other packs' kits too.
+    pub async fn prepare_all(&mut self, tools_root: &Path) -> Result<(), String> {
+        self.prepare(tools_root).await?;
+        for other in &mut self.also {
+            other.prepare(tools_root).await?;
+        }
+        Ok(())
+    }
+
+    /// The checks of every pack: the main pack's, then each other pack's,
+    /// which run in the sidecar container of their pack, or on the host when
+    /// there is none.
+    pub fn all_checks(
+        &self,
+        worktree: &Path,
+        repository: &[Check],
+        tools_root: &Path,
+    ) -> Vec<Check> {
+        let mut checks = self.checks(worktree, repository, tools_root);
+        for (index, other) in self.also.iter().enumerate() {
+            // The repository's own checks run once, in the main container.
+            for mut check in other.checks(worktree, &[], tools_root) {
+                check.sidecar = self.in_container.then_some(index);
+                check.name = format!("{} ({})", check.name, other.pack());
+                checks.push(check);
+            }
+        }
+        checks
     }
 
     /// The pack in use, for messages.
@@ -254,6 +329,7 @@ impl KitRun {
                 run,
                 timeout,
                 env: environment.clone().into_iter().collect(),
+                sidecar: None,
             }
         };
         let mut checks: Vec<Check> =
@@ -289,6 +365,7 @@ impl KitRun {
                     )),
                     timeout,
                     env: BTreeMap::new(),
+                    sidecar: None,
                 },
                 CommandLine::Refused(_) => own.clone(),
             };
@@ -305,9 +382,10 @@ impl KitRun {
     /// Secrets the runner must keep out of output: the proxy's credential.
     pub fn credentials(&self) -> Vec<(&'static str, String)> {
         self.egress
-            .as_ref()
-            .map(|egress| vec![("MAGENTOS_EGRESS", egress.credential().to_owned())])
-            .unwrap_or_default()
+            .iter()
+            .chain(self.also.iter().filter_map(|other| other.egress.as_ref()))
+            .map(|egress| ("MAGENTOS_EGRESS", egress.credential().to_owned()))
+            .collect()
     }
 
     /// A summary of the proxy's refusals, for a check's output.

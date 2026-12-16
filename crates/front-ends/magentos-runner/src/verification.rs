@@ -104,6 +104,7 @@ fn shell(name: &str, line: &str) -> Check {
         run: CommandLine::Shell(line.to_owned()),
         timeout: Span::seconds(30 * 60),
         env: Default::default(),
+        sidecar: None,
     }
 }
 

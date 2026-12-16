@@ -20,90 +20,31 @@ use crate::{
 pub const REVIEW_FENCE: &str = "magentos-review";
 
 /// A test's checks when the repository's `.magentos.toml` names none: what a
-/// project of that stack always runs, found by its manifests in `dir`. A
-/// repository with several stacks gets each one's checks, named after it
-/// (`rust:test`, `python:test`).
+/// project of that stack always runs, found by its manifest in `dir`.
 pub fn preset_checks(dir: &Path) -> Vec<Check> {
-    let has = |name: &str| dir.join(name).exists();
-    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
-    let mut stacks: Vec<(&str, Vec<Check>)> = Vec::new();
-
-    if has("Cargo.toml") {
-        stacks.push((
-            "rust",
-            vec![
-                shell("fmt", "cargo fmt --all --check"),
-                shell(
-                    "clippy",
-                    "cargo clippy --workspace --all-targets -- -D warnings",
-                ),
-                shell("test", "cargo test --workspace"),
-            ],
-        ));
-    }
-    if has("go.mod") {
-        stacks.push((
-            "go",
-            vec![
-                shell("fmt", "test -z \"$(gofmt -l .)\""),
-                shell("vet", "go vet ./..."),
-                shell("test", "go test ./..."),
-            ],
-        ));
-    }
-    if has("pyproject.toml") || has("requirements.txt") || has("setup.py") {
-        let config = read("pyproject.toml");
-        let mut checks = Vec::new();
-        if config.contains("[tool.ruff") || has("ruff.toml") || has(".ruff.toml") {
-            checks.push(shell("lint", "python -m ruff check ."));
-        }
-        if config.contains("[tool.mypy") || has("mypy.ini") {
-            checks.push(shell("types", "python -m mypy ."));
-        }
-        checks.push(shell("test", "python -m pytest"));
-        stacks.push(("python", checks));
-    }
-    if has("pom.xml") {
-        let build = if has("mvnw") { "./mvnw" } else { "mvn" };
-        stacks.push((
-            "java",
-            vec![shell("verify", &format!("{build} -B -ntp verify"))],
-        ));
-    } else if has("build.gradle") || has("build.gradle.kts") {
-        let build = if has("gradlew") {
-            "./gradlew"
-        } else {
-            "gradle"
-        };
-        stacks.push((
-            "java",
-            vec![shell("check", &format!("{build} check --no-daemon"))],
-        ));
-    }
-    if has("package.json") {
-        stacks.push(("node", vec![shell("test", "npm ci && npm test")]));
-    }
-
-    let several = stacks.len() > 1;
-    stacks
-        .into_iter()
-        .flat_map(|(stack, checks)| {
-            checks.into_iter().map(move |mut check| {
-                if several {
-                    check.name = format!("{stack}:{}", check.name);
-                }
-                check
-            })
-        })
-        .collect()
-}
-
-fn shell(name: &str, line: &str) -> Check {
-    Check {
+    let check = |name: &str, line: &str| Check {
         name: name.to_owned(),
         run: CommandLine::Shell(line.to_owned()),
         timeout: Span::seconds(30 * 60),
         env: Default::default(),
+    };
+    if dir.join("Cargo.toml").exists() {
+        vec![
+            check("fmt", "cargo fmt --check"),
+            check(
+                "clippy",
+                "cargo clippy --workspace --all-targets -- -D warnings",
+            ),
+            check("test", "cargo test --workspace"),
+        ]
+    } else if dir.join("package.json").exists() {
+        vec![check("test", "npm ci && npm test")]
+    } else if dir.join("go.mod").exists() {
+        vec![check("vet", "go vet ./..."), check("test", "go test ./...")]
+    } else if dir.join("pyproject.toml").exists() || dir.join("requirements.txt").exists() {
+        vec![check("test", "python -m pytest")]
+    } else {
+        Vec::new()
     }
 }
 
@@ -213,67 +154,15 @@ mod tests {
 
     use super::*;
 
-    /// A directory holding the named files, for one test.
-    fn project(files: &[(&str, &str)]) -> std::path::PathBuf {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "magentos-preset-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+    #[test]
+    fn a_rust_project_gets_fmt_clippy_and_test() {
+        let dir = std::env::temp_dir().join(format!("magentos-preset-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, content) in files {
-            std::fs::write(dir.join(name), content).unwrap();
-        }
-        dir
-    }
-
-    fn names(dir: &Path) -> Vec<String> {
-        let names = preset_checks(dir).into_iter().map(|c| c.name).collect();
-        std::fs::remove_dir_all(dir).unwrap();
-        names
-    }
-
-    #[test]
-    fn each_stack_gets_the_checks_its_toolchain_has() {
-        assert_eq!(
-            names(&project(&[("Cargo.toml", "")])),
-            ["fmt", "clippy", "test"]
-        );
-        assert_eq!(names(&project(&[("go.mod", "")])), ["fmt", "vet", "test"]);
-        assert_eq!(names(&project(&[("pom.xml", "")])), ["verify"]);
-        assert_eq!(names(&project(&[("build.gradle.kts", "")])), ["check"]);
-        assert_eq!(names(&project(&[("requirements.txt", "")])), ["test"]);
-        assert!(names(&project(&[])).is_empty());
-    }
-
-    #[test]
-    fn python_lints_and_types_only_where_the_project_configured_them() {
-        let dir = project(&[(
-            "pyproject.toml",
-            "[tool.ruff]
-[tool.mypy]
-",
-        )]);
-        assert_eq!(names(&dir), ["lint", "types", "test"]);
-    }
-
-    #[test]
-    fn a_wrapper_is_used_when_the_repository_ships_one() {
-        let dir = project(&[("pom.xml", ""), ("mvnw", "")]);
-        let checks = preset_checks(&dir);
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        let names: Vec<_> = preset_checks(&dir).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["fmt", "clippy", "test"]);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(checks[0].run.to_string(), "./mvnw -B -ntp verify");
-    }
-
-    #[test]
-    fn a_repository_with_several_stacks_names_each_check_after_its_stack() {
-        let dir = project(&[("Cargo.toml", ""), ("package.json", "")]);
-        assert_eq!(
-            names(&dir),
-            ["rust:fmt", "rust:clippy", "rust:test", "node:test"]
-        );
+        assert!(preset_checks(&dir).is_empty());
     }
 
     #[test]

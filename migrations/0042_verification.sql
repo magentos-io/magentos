@@ -51,3 +51,6 @@ CREATE INDEX change_tests_change_idx ON change_tests (change_id, created_at);
 
 CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON change_tests
     FOR EACH ROW EXECUTE FUNCTION record_change('id', 'change_id,task_id');
+
+-- A task reports one result per commit, replaced as the test progresses.
+CREATE UNIQUE INDEX change_tests_task_commit_idx ON change_tests (task_id, commit_sha);

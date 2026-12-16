@@ -6,7 +6,7 @@
  */
 import { useMutation } from "@tanstack/react-query";
 import { Plug } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { describeError, request } from "@/api/client";
 import { setOAuthReturn } from "@/api/session";
@@ -51,22 +51,29 @@ export function useConnectGithub(organizationId: string | null, beforeLeave: () 
 export function ConnectGithubForm({
   organizationId,
   returnTo,
+  onLeave,
   id = "connection-name",
 }: {
   organizationId: string | null;
   /** The screen the callback comes back to. */
   returnTo: OAuthReturn;
+  /** Runs just before the browser leaves, to remember what to reopen. */
+  onLeave?: () => void;
   id?: string;
 }) {
   const [name, setName] = useState("github");
-  const start = useConnectGithub(organizationId, () => setOAuthReturn(returnTo));
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (name.trim()) start.mutate(name.trim());
+  const start = useConnectGithub(organizationId, () => {
+    setOAuthReturn(returnTo);
+    onLeave?.();
+  });
+  const submit = () => {
+    if (name.trim() && !start.isPending && !start.isSuccess) start.mutate(name.trim());
   };
 
+  // Not a <form>: this sits inside other forms (project settings, dialogs),
+  // and nested forms are invalid HTML.
   return (
-    <form className="flex flex-wrap items-center gap-2" onSubmit={submit}>
+    <div className="flex flex-wrap items-center gap-2">
       <label className="sr-only" htmlFor={id}>
         Connection name
       </label>
@@ -74,12 +81,19 @@ export function ConnectGithubForm({
         id={id}
         value={name}
         onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            submit();
+          }
+        }}
         maxLength={100}
         autoComplete="off"
         className="w-[240px] max-w-full"
       />
       <Button
-        type="submit"
+        type="button"
+        onClick={submit}
         variant="primary"
         size="lg"
         disabled={start.isPending || start.isSuccess || !name.trim() || organizationId === null}
@@ -92,6 +106,6 @@ export function ConnectGithubForm({
           {describeError(start.error)}
         </p>
       )}
-    </form>
+    </div>
   );
 }

@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useOrganizations } from "@/api/queries";
+import { getOAuthReopen, setOAuthReopen } from "@/api/session";
 import { ProjectForm } from "@/components/operations/ProjectForm";
 import { TagEditor } from "@/components/operations/TagEditor";
 import { Section } from "@/components/Section";
@@ -92,7 +93,13 @@ export function ProjectSettingsPage() {
 /** No project to show: create one here, or the organization first. */
 function NoProject() {
   const { organization, setProject } = useWorkspace();
-  const [creating, setCreating] = useState(false);
+  // Back from GitHub, the panel the connection was started from opens again.
+  // The flag stays until the panel is closed, so reading it has no side effect.
+  const [creating, setCreatingState] = useState(getOAuthReopen);
+  const setCreating = (open: boolean) => {
+    if (!open) setOAuthReopen(false);
+    setCreatingState(open);
+  };
   return (
     <div className="flex flex-col items-center gap-3 px-[clamp(16px,3vw,40px)] py-10">
       <Empty className="py-0">
@@ -114,6 +121,7 @@ function NoProject() {
               organization={organization}
               project={null}
               returnTo="/project"
+              onLeave={() => setOAuthReopen(true)}
               onDone={(created) => {
                 setProject(created.id);
                 setCreating(false);

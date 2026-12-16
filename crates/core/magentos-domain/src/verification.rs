@@ -55,6 +55,30 @@ impl Default for Settings {
     }
 }
 
+impl From<magentos_contracts::VerificationSettings> for Settings {
+    fn from(settings: magentos_contracts::VerificationSettings) -> Self {
+        Self {
+            agent_reviewers: settings.agent_reviewers,
+            quorum: settings.quorum,
+            human_approvals: settings.human_approvals,
+            tests: settings.tests,
+            container_required: settings.container_required,
+        }
+    }
+}
+
+impl From<Settings> for magentos_contracts::VerificationSettings {
+    fn from(settings: Settings) -> Self {
+        Self {
+            agent_reviewers: settings.agent_reviewers,
+            quorum: settings.quorum,
+            human_approvals: settings.human_approvals,
+            tests: settings.tests,
+            container_required: settings.container_required,
+        }
+    }
+}
+
 impl Settings {
     /// Settings that keep every requirement of `self` and of `lower`: a lower
     /// scope adds requirements and never removes one it inherits.

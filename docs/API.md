@@ -1063,6 +1063,16 @@ issued, and the server rejects any other epoch.
   the guardrails in force, or a `draft` in place of the scope's own, and writes
   nothing. A denial at proposal is `403 FORBIDDEN`. See
   [GUARDRAILS.md](GUARDRAILS.md).
+- **Verification settings.** `GET` and `PUT /v1/verification/{scope}/{id}`
+  (`scope` is `organization`, `project`, or `repository`; operators, `PUT`
+  with an `Idempotency-Key`) read and set how many tests and reviews a change
+  needs: `agent_reviewers`, `quorum`, `human_approvals`, `tests`, and
+  `container_required`. Settings that no reviewers could satisfy are a `400`.
+  Each different body is a new `version`; a scope that never set any answers
+  the defaults (one operator approval, no tests) as version 0.
+  `GET .../effective` answers the settings in force: a lower scope may only
+  tighten what it inherits. `io.magentos.verification.settings_changed.v1` is
+  emitted. See [ADR 0009](adr/0009-agents-review-and-test-changes.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).

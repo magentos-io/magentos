@@ -182,7 +182,7 @@ impl Store {
         Ok(())
     }
 
-    async fn ensure_guardrail_scope(
+    pub(crate) async fn ensure_guardrail_scope(
         &self,
         scope: GuardrailScope,
         scope_id: Uuid,

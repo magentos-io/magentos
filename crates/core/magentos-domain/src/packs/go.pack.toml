@@ -1,0 +1,26 @@
+[pack]
+id = "io.magentos.lang.go"
+version = "1.0.0"
+name = "Go"
+
+[detect]
+files = ["go.mod", "go.work"]
+extensions = [".go"]
+priority = 100
+
+[commands]
+build = [["go", "build", "./..."]]
+test = [["go", "test", "./..."]]
+lint = [["go", "vet", "./..."]]
+
+[requires]
+go = ">=1.22"
+
+[image]
+base = "docker.io/library/golang:1.23-bookworm"
+
+[network]
+presets = ["go-modules"]
+
+[results]
+format = "json-lines"

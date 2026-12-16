@@ -8,6 +8,7 @@ use thiserror::Error;
 
 pub mod access;
 mod base_url;
+pub mod catalog;
 mod change_delta;
 mod change_status;
 mod eligibility;

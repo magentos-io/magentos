@@ -1,0 +1,26 @@
+[pack]
+id = "io.magentos.lang.java-gradle"
+version = "1.0.0"
+name = "Java (Gradle)"
+
+[detect]
+files = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+extensions = [".java", ".kt"]
+priority = 95
+
+[commands]
+build = [["gradle", "--no-daemon", "assemble"]]
+test = [["gradle", "--no-daemon", "test"]]
+
+[requires]
+java = ">=17"
+
+[image]
+base = "docker.io/library/gradle:8-jdk21"
+
+[network]
+presets = ["maven-central", "gradle-plugins"]
+
+[results]
+format = "junit"
+path = "build/test-results/test/*.xml"

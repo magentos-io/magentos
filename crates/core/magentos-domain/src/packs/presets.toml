@@ -1,0 +1,26 @@
+# Named lists of package hosts. A kit enables presets; a sandbox reaches only
+# the hosts that its presets, the scopes above it, and the grant allow.
+
+[presets.python-packages]
+description = "PyPI and its file host"
+hosts = ["pypi.org", "files.pythonhosted.org"]
+
+[presets.rust-packages]
+description = "crates.io, its index, and its downloads"
+hosts = ["crates.io", "index.crates.io", "static.crates.io"]
+
+[presets.go-modules]
+description = "The Go module proxy and checksum database"
+hosts = ["proxy.golang.org", "sum.golang.org"]
+
+[presets.maven-central]
+description = "Maven Central"
+hosts = ["repo.maven.apache.org", "repo1.maven.org"]
+
+[presets.gradle-plugins]
+description = "The Gradle plugin portal and distributions"
+hosts = ["plugins.gradle.org", "services.gradle.org", "downloads.gradle.org"]
+
+[presets.hex-packages]
+description = "Hex, the Elixir and Erlang package manager"
+hosts = ["hex.pm", "repo.hex.pm", "builds.hex.pm"]

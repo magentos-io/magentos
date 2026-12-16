@@ -1,0 +1,30 @@
+# An example language pack: Elixir. Copy it into the directory the server
+# watches (see docs/PACKS.md) and run `magentos kits packs reload`.
+
+[pack]
+id = "io.magentos.lang.elixir"
+version = "1.0.0"
+name = "Elixir"
+
+[detect]
+files = ["mix.exs"]
+extensions = [".ex", ".exs"]
+priority = 100
+
+[commands]
+setup = [{ argv = ["mix", "local.hex", "--force"] }, { argv = ["mix", "deps.get"] }]
+build = [["mix", "compile", "--warnings-as-errors"]]
+test = [["mix", "test"]]
+lint = [["mix", "format", "--check-formatted"]]
+
+[requires]
+elixir = ">=1.17"
+
+[image]
+base = "docker.io/library/elixir:1.17"
+
+[network]
+presets = ["hex-packages"]
+
+[results]
+format = "plain"

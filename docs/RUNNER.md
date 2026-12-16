@@ -480,8 +480,8 @@ with `POST /v1/tasks/{id}/verification` instead of proposing.
   `magentos-review` block: `{"approved": false, "findings": ["..."]}`. A
   reply with no valid block releases the task.
 
-Output of both streams like any attempt's, so `magentos watch` and the
-console's live view follow them.
+Their output streams like any attempt's (see *Watching attempts*), so the
+console follows a test or a review while it runs.
 
 ## Messages
 

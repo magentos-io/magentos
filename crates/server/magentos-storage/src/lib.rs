@@ -2524,6 +2524,7 @@ pub(crate) async fn claim_locked(
     {
         return Err(StorageError::TaskAssignedElsewhere);
     }
+    next::ensure_verification_matches(transaction, task_id, agent).await?;
     if dependencies::waits(transaction, task_id).await? {
         return Err(StorageError::TaskWaitsOnDependencies);
     }
@@ -2936,6 +2937,10 @@ pub enum StorageError {
     /// The task is assigned to another agent, the only one that may claim it.
     #[error("task is assigned to another agent")]
     TaskAssignedElsewhere,
+    /// The task verifies a change, and the agent does not match it: it did not
+    /// opt in to the role, lacks what the task requires, or wrote the change.
+    #[error("the agent does not match the verification task")]
+    VerificationNotMatched,
     /// The agent named for a task is not an enabled agent of its project.
     #[error("the assigned agent must be an enabled agent of the task's project")]
     AgentNotAssignable,

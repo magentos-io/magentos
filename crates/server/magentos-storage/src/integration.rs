@@ -781,7 +781,16 @@ async fn settings_of(
     transaction: &mut Transaction<'_, Postgres>,
     locked: &LockedChange,
 ) -> Result<verification::Settings, StorageError> {
-    let approvals = u8::try_from(locked.required_approvals.clamp(0, 10)).unwrap_or(10);
+    repository_settings(transaction, locked.repository_id, locked.required_approvals).await
+}
+
+/// [`settings_of`] for a repository and its `required_approvals`.
+pub(crate) async fn repository_settings(
+    transaction: &mut Transaction<'_, Postgres>,
+    repository_id: Uuid,
+    required_approvals: i32,
+) -> Result<verification::Settings, StorageError> {
+    let approvals = u8::try_from(required_approvals.clamp(0, 10)).unwrap_or(10);
     let mut settings = verification::Settings {
         agent_reviewers: 0,
         quorum: approvals,
@@ -801,7 +810,7 @@ async fn settings_of(
                      WHERE repository.id = $1))
              ORDER BY scope, scope_id, version DESC",
     )
-    .bind(locked.repository_id)
+    .bind(repository_id)
     .fetch_all(&mut **transaction)
     .await?;
     for (found,) in rows {
@@ -1165,4 +1174,73 @@ async fn read_integration(
         merge_sha,
         outcome,
     })
+}
+
+/// Creates the tests and reviews a just-proposed change needs, as tasks in the
+/// proposal's own transaction, and returns their creation events.
+///
+/// What is asked for is `magentos_domain::verification::plan` of the
+/// repository's effective settings, which asks for nothing until a scope sets
+/// some. Each task carries tags that matching reads like any requirement: the
+/// role to offer, the container to need or prefer, the author to exclude.
+pub(crate) async fn spawn_verification(
+    transaction: &mut Transaction<'_, Postgres>,
+    change: &magentos_contracts::ChangeResponse,
+    author: Uuid,
+) -> Result<Vec<NewEvent>, StorageError> {
+    let (repository_id, required_approvals, priority): (Uuid, i32, i32) = sqlx::query_as(
+        "SELECT task.repository_id, repository.required_approvals, task.priority
+         FROM tasks task JOIN repositories repository ON repository.id = task.repository_id
+         WHERE task.id = $1",
+    )
+    .bind(change.task_id.0)
+    .fetch_one(&mut **transaction)
+    .await?;
+    let settings = repository_settings(transaction, repository_id, required_approvals).await?;
+    let mut events = Vec::new();
+    for spec in verification::plan(settings) {
+        let kind = match spec.role {
+            verification::Role::Test => magentos_contracts::TaskKind::Test,
+            verification::Role::Review => magentos_contracts::TaskKind::Review,
+        };
+        let verb = match spec.role {
+            verification::Role::Test => "Test",
+            verification::Role::Review => "Review",
+        };
+        let (task, event) = crate::insert_task(
+            transaction,
+            magentos_contracts::CreateTaskRequest {
+                repository_id: magentos_contracts::RepositoryId(repository_id),
+                title: format!("{verb} change {}", change.id.0),
+                base_sha: change.base_sha.clone(),
+                description: Some(format!(
+                    "{verb} commit {} of branch {} (change {}), against base {}.",
+                    change.result_sha, change.branch, change.id.0, change.base_sha
+                )),
+                priority: Some(priority),
+                external_link: None,
+                assigned_agent_id: None,
+                kind: Some(kind),
+            },
+        )
+        .await?;
+        sqlx::query("UPDATE tasks SET verifies_change_id = $2 WHERE id = $1")
+            .bind(task.id.0)
+            .bind(change.id.0)
+            .execute(&mut **transaction)
+            .await?;
+        for (key, value) in verification::task_tags(spec, &author.to_string()) {
+            sqlx::query(
+                "INSERT INTO resource_tags (id, task_id, key, value) VALUES ($1, $2, $3, $4)",
+            )
+            .bind(Uuid::new_v4())
+            .bind(task.id.0)
+            .bind(key)
+            .bind(value)
+            .execute(&mut **transaction)
+            .await?;
+        }
+        events.push(event);
+    }
+    Ok(events)
 }

@@ -39,6 +39,12 @@ pub enum TaskKind {
     /// Talk with a person to understand a problem, read-only, and propose a
     /// ticket. Nothing is pushed, and the task stays off the board.
     Discussion,
+    /// Run every check of a repository on a change's commit and report each
+    /// one. Only agents that offer the `test` role take it.
+    Test,
+    /// Read a change and approve or reject it. Only agents that offer the
+    /// `review` role take it, and never the change's author.
+    Review,
 }
 
 impl TaskKind {
@@ -47,12 +53,19 @@ impl TaskKind {
         match self {
             Self::Work => "work",
             Self::Discussion => "discussion",
+            Self::Test => "test",
+            Self::Review => "review",
         }
+    }
+
+    /// Whether the task verifies a change another task proposed.
+    pub fn is_verification(self) -> bool {
+        matches!(self, Self::Test | Self::Review)
     }
 
     /// The kind stored as `value`.
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Work, Self::Discussion]
+        [Self::Work, Self::Discussion, Self::Test, Self::Review]
             .into_iter()
             .find(|kind| kind.as_str() == value)
     }
@@ -352,7 +365,12 @@ mod tests {
 
     #[test]
     fn a_kind_reads_back_what_it_stores_and_defaults_to_work() {
-        for kind in [TaskKind::Work, TaskKind::Discussion] {
+        for kind in [
+            TaskKind::Work,
+            TaskKind::Discussion,
+            TaskKind::Test,
+            TaskKind::Review,
+        ] {
             assert_eq!(TaskKind::parse(kind.as_str()), Some(kind));
             assert_eq!(
                 serde_json::to_string(&kind).unwrap(),

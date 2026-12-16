@@ -286,6 +286,7 @@ const PROXIED_REPOSITORY: &str = "repository.connection_id IS NOT NULL \
 
 /// A task tag that is a requirement, in SQL over `tag`.
 const REQUIREMENT_TAG: &str = "starts_with(tag.key, 'io.magentos.task.requires.') \
+                               OR starts_with(tag.key, 'io.magentos.task.excludes.') \
                                OR starts_with(tag.key, 'requires.')";
 
 /// What `agent` offers: its capability tags over its runner host's facts,
@@ -346,7 +347,8 @@ async fn offer(
             .collect::<Vec<_>>(),
         &facts,
         &in_use,
-    );
+    )
+    .with_agent(agent.agent_id.0.to_string());
     Ok((offer, offered))
 }
 
@@ -385,5 +387,42 @@ impl HostRow {
             capacity: self.capacity.0,
             software: self.software.0,
         }
+    }
+}
+
+/// Refuses a claim of a verification task by an agent that does not match it.
+///
+/// Matching reads the task's tags with the same [`requirements_met`] that
+/// `task_next` and the planner use, so claiming by id cannot take a test or a
+/// review that picking the next task would have kept from the agent: only an
+/// agent that opted in to the role takes it, on a host that has what it
+/// requires, and never the change's author. Other tasks are left as they are.
+pub(crate) async fn ensure_verification_matches(
+    transaction: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    agent: AgentPrincipal,
+) -> Result<(), StorageError> {
+    let verifies: Option<Uuid> =
+        sqlx::query_scalar("SELECT verifies_change_id FROM tasks WHERE id = $1")
+            .bind(task_id.0)
+            .fetch_one(&mut **transaction)
+            .await?;
+    if verifies.is_none() {
+        return Ok(());
+    }
+    let (offer, _) = offer(transaction, agent).await?;
+    let tags: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, value FROM resource_tags WHERE task_id = $1")
+            .bind(task_id.0)
+            .fetch_all(&mut **transaction)
+            .await?;
+    let tags: Vec<(&str, &str)> = tags
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    if requirements_met(&tags, &offer) {
+        Ok(())
+    } else {
+        Err(StorageError::VerificationNotMatched)
     }
 }

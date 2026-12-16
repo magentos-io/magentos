@@ -123,6 +123,74 @@ async fn a_project_role_changes_that_project_only(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_project_role_names_no_remote_the_api_fetches(pool: PgPool) {
+    let world = world(pool.clone()).await;
+    let app = &world.app;
+    let (admin, admin_token) = person(&pool, "ada").await;
+    bind(
+        app,
+        "admin",
+        json!({"role": "admin", "user_id": admin, "project_id": world.project_id}),
+    )
+    .await;
+    let repository = format!("/v1/repositories/{}", world.repository_id);
+
+    let status = call(
+        app,
+        Method::PATCH,
+        &repository,
+        &admin_token,
+        "r1",
+        Some(json!({"required_approvals": 2})),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "the policy is the project's");
+    let status = call(
+        app,
+        Method::PATCH,
+        &repository,
+        &admin_token,
+        "r2",
+        Some(json!({"git_remote_url": "https://attacker.example/x.git"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the remote is fetched with the connection's credentials"
+    );
+    let status = call(
+        app,
+        Method::POST,
+        "/v1/repositories",
+        &admin_token,
+        "r3",
+        Some(json!({
+            "project_id": world.project_id,
+            "name": "inner",
+            "git_remote_url": "file:///etc/",
+            "default_ref": "main",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the API would fetch it");
+    let status = call(
+        app,
+        Method::POST,
+        &format!("/v1/organizations/{}/skills/import", Uuid::nil()),
+        &admin_token,
+        "s1",
+        Some(json!({"connection_id": Uuid::new_v4(), "repository": "o/r"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "imports read through a connection"
+    );
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn an_organization_role_creates_its_projects(pool: PgPool) {
     let world = world(pool.clone()).await;
     let app = &world.app;

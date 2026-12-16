@@ -141,10 +141,9 @@ allows.
      the permission there, so that a role on its project or organization is
      enough, such as `POST /v1/tasks/{task_id}/messages` and
      `attempt.steer`. It is also how a route that names its resource in the
-     body is checked: `POST /v1/tasks` (the repository), `POST
-     /v1/repositories` (the project), and `POST /v1/projects` (the
-     organization; a project a user owns belongs to none, so only the
-     deployment places it);
+     body is checked: `POST /v1/tasks` (the repository) and `POST
+     /v1/projects` (the organization; a project a user owns belongs to
+     none, so only the deployment places it);
    - **listed**: a list filtered to where the permission reaches, such as
      `GET /v1/attempts`, which answers an empty list rather than `403`.
 
@@ -170,9 +169,14 @@ skill assignments and the guardrails. An unknown resource in an
 **on the path's resource** route is refused unless the caller holds the
 permission everywhere.
 
-Naming a connection (creating a repository with one, or `PUT
-/v1/repositories/{id}/connection`) needs `catalog.manage` on the whole
-deployment, because connections hold credentials and have no project scope.
+Connections hold credentials and have no project scope, and the API fetches
+a repository's remote itself, with its connection. So `catalog.manage` on the
+whole deployment is needed to name a remote or a connection: registering a
+repository (`POST /v1/repositories`), changing its `git_remote_url`, `PUT
+/v1/repositories/{id}/connection`, and importing a skill through a connection
+(`POST /v1/organizations/{id}/skills/import`). A project's administrator
+still changes the rest of its repositories, such as their approvals and merge
+method.
 
 Not covered yet: a member registering their own agent (`agent.manage` is
 held by administrators), and moving a project to an organization the caller

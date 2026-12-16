@@ -178,7 +178,10 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         // The catalog. Creating the first things in a place, and moving them
         // between places, stay with the deployment; changing what sits in a
         // place is checked on that place.
-        ("POST", "/projects" | "/repositories") => per_resource(CATALOG_MANAGE),
+        ("POST", "/projects") => per_resource(CATALOG_MANAGE),
+        // The API fetches a repository's remote itself, so naming one chooses
+        // where the server connects: it stays with the deployment.
+        ("POST", "/repositories") => everywhere(CATALOG_MANAGE),
         ("PATCH" | "DELETE", "/organizations/{organization_id}") => {
             on(CATALOG_MANAGE, Target::Organization)
         }
@@ -219,11 +222,12 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
 
         // Skills of an organization belong to it; what a skill is assigned to
         // and the guardrails and verification settings stay with the deployment.
-        (
-            "GET" | "POST",
-            "/organizations/{organization_id}/skills"
-            | "/organizations/{organization_id}/skills/import",
-        ) => on(CATALOG_MANAGE, Target::Organization),
+        ("GET" | "POST", "/organizations/{organization_id}/skills") => {
+            on(CATALOG_MANAGE, Target::Organization)
+        }
+        // Importing reads through a connection, which holds credentials and
+        // is not scoped to an organization: it stays with the deployment.
+        ("POST", "/organizations/{organization_id}/skills/import") => everywhere(CATALOG_MANAGE),
         ("GET" | "PUT" | "DELETE", "/skills/{skill_id}")
         | ("GET", "/skills/{skill_id}/scan")
         | ("POST", "/skills/{skill_id}/approve")

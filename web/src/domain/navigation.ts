@@ -25,6 +25,7 @@ export type NavPath =
   | "/secrets"
   | "/inventory"
   | "/verification"
+  | "/kits"
   | "/log"
   | "/dead-letters"
   | "/shell"
@@ -125,6 +126,11 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
           id: "verification",
           to: "/verification",
           label: "Tests and reviews",
+        } satisfies NavLeaf),
+        ...when(access.managesCatalog, {
+          id: "kits",
+          to: "/kits",
+          label: "Kits and access",
         } satisfies NavLeaf),
         ...when(access.readsCode, {
           id: "code",

@@ -337,6 +337,12 @@ const verificationRoute = createRoute({
   ),
 });
 
+const kitsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/kits",
+  component: lazyRouteComponent(() => import("@/features/kits/KitsPage"), "KitsPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -382,6 +388,7 @@ const routeTree = rootRoute.addChildren([
   deadLettersRoute,
   setupRoute,
   verificationRoute,
+  kitsRoute,
   settingsRoute,
   accountRoute,
   shellRoute,

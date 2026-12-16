@@ -6,6 +6,7 @@
  */
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { isCommitSha } from "@/domain/code";
+import type { CapabilityListResponse } from "@/gen/CapabilityListResponse";
 import type { ChangeDiffResponse } from "@/gen/ChangeDiffResponse";
 import type { ChangeIntegrationResponse } from "@/gen/ChangeIntegrationResponse";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
@@ -13,9 +14,14 @@ import type { ChangeLogPage } from "@/gen/ChangeLogPage";
 import type { ChangeVerificationResponse } from "@/gen/ChangeVerificationResponse";
 import type { CodeFileResponse } from "@/gen/CodeFileResponse";
 import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
+import type { DelegationResponse } from "@/gen/DelegationResponse";
 import type { EffectiveVerificationResponse } from "@/gen/EffectiveVerificationResponse";
+import type { GrantListResponse } from "@/gen/GrantListResponse";
 import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
+import type { KitCatalogResponse } from "@/gen/KitCatalogResponse";
+import type { KitImageList } from "@/gen/KitImageList";
+import type { KitLayersResponse } from "@/gen/KitLayersResponse";
 import type { ListAccountsResponse } from "@/gen/ListAccountsResponse";
 import type { ListAgentsResponse } from "@/gen/ListAgentsResponse";
 import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
@@ -36,9 +42,11 @@ import type { ListUsersResponse } from "@/gen/ListUsersResponse";
 import type { MeResponse } from "@/gen/MeResponse";
 import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { RepositoryHeadResponse } from "@/gen/RepositoryHeadResponse";
+import type { RequestListResponse } from "@/gen/RequestListResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { RunnerHostList } from "@/gen/RunnerHostList";
+import type { ScopeRef } from "@/gen/ScopeRef";
 import type { SkillScanResponse } from "@/gen/SkillScanResponse";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
 import type { TaskListItem } from "@/gen/TaskListItem";
@@ -97,6 +105,13 @@ export const keys = {
   organizations: scopes.organizations,
   guardrails: (scope: GuardrailScope, id: string) => [...scopes.guardrails, scope, id] as const,
   verification: (scope: GuardrailScope, id: string) => ["verification", scope, id] as const,
+  kitCatalog: () => ["kits", "catalog"] as const,
+  kitLayers: (scope: ScopeRef) => ["kits", "layers", scope.scope, scope.id ?? ""] as const,
+  kitImages: (scope: ScopeRef) => ["kits", "images", scope.scope, scope.id ?? ""] as const,
+  accessCapabilities: () => ["access", "capabilities"] as const,
+  accessGrants: () => ["access", "grants"] as const,
+  accessRequests: (status: string) => ["access", "requests", status] as const,
+  delegation: (scope: ScopeRef) => ["access", "delegation", scope.scope, scope.id ?? ""] as const,
   /** Under `change`, so whatever marks a change stale marks its verification too. */
   changeVerification: (id: string | null) => ["change", id, "verification"] as const,
   skills: (organization: string) => [...scopes.skills, organization] as const,
@@ -709,6 +724,86 @@ export function useAccounts(enabled: boolean) {
     queryKey: keys.accounts,
     queryFn: ({ signal }) => api.get<ListAccountsResponse>("/identity/v1/users", undefined, signal),
     enabled,
+    retry: false,
+  });
+}
+
+/** The language packs, presets, and tools the deployment knows. */
+export function useKitCatalog() {
+  return useQuery({
+    queryKey: keys.kitCatalog(),
+    queryFn: ({ signal }) => api.get<KitCatalogResponse>("/v1/kits/catalog", undefined, signal),
+    retry: false,
+  });
+}
+
+const scopeQuery = (scope: ScopeRef) =>
+  scope.id === null ? { scope: scope.scope } : { scope: scope.scope, id: scope.id };
+
+/** The kit settings of a scope and of every scope above it, widest first. */
+export function useKitLayers(scope: ScopeRef | null) {
+  return useQuery({
+    queryKey: keys.kitLayers(scope ?? { scope: "deployment", id: null }),
+    queryFn: ({ signal }) =>
+      api.get<KitLayersResponse>("/v1/kits/layers", scope ? scopeQuery(scope) : undefined, signal),
+    enabled: scope !== null,
+    retry: false,
+  });
+}
+
+/** The images of a scope's kits, newest first. They change while a runner builds. */
+export function useKitImages(scope: ScopeRef | null) {
+  return useQuery({
+    queryKey: keys.kitImages(scope ?? { scope: "deployment", id: null }),
+    queryFn: ({ signal }) =>
+      api.get<KitImageList>("/v1/kits/images", scope ? scopeQuery(scope) : undefined, signal),
+    enabled: scope !== null,
+    refetchInterval: 5000,
+    retry: false,
+  });
+}
+
+/** Every capability the deployment offers. */
+export function useAccessCapabilities() {
+  return useQuery({
+    queryKey: keys.accessCapabilities(),
+    queryFn: ({ signal }) =>
+      api.get<CapabilityListResponse>("/v1/access/capabilities", undefined, signal),
+    retry: false,
+  });
+}
+
+/** The live grants. Administrators only. */
+export function useAccessGrants() {
+  return useQuery({
+    queryKey: keys.accessGrants(),
+    queryFn: ({ signal }) => api.get<GrantListResponse>("/v1/access/grants", undefined, signal),
+    retry: false,
+  });
+}
+
+/** Agents' requests for capabilities, which wait for a person; asked again while open. */
+export function useAccessRequests(status: string) {
+  return useQuery({
+    queryKey: keys.accessRequests(status),
+    queryFn: ({ signal }) =>
+      api.get<RequestListResponse>("/v1/access/requests", { status }, signal),
+    refetchInterval: 5000,
+    retry: false,
+  });
+}
+
+/** Whether agents may ask for capabilities at a scope. */
+export function useDelegation(scope: ScopeRef | null) {
+  return useQuery({
+    queryKey: keys.delegation(scope ?? { scope: "deployment", id: null }),
+    queryFn: ({ signal }) =>
+      api.get<DelegationResponse>(
+        "/v1/access/delegation",
+        scope ? scopeQuery(scope) : undefined,
+        signal,
+      ),
+    enabled: scope !== null,
     retry: false,
   });
 }

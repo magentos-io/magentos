@@ -15,7 +15,7 @@ CREATE TABLE kit_settings (
     defined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (scope, scope_id, version),
     CONSTRAINT kit_settings_deployment_check
-        CHECK (scope <> 'deployment' OR scope_id = '00000000-0000-0000-0000-000000000000'::uuid)
+        CHECK ((scope = 'deployment') = (scope_id = '00000000-0000-0000-0000-000000000000'::uuid))
 );
 
 CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON kit_settings

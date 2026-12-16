@@ -65,6 +65,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "/changes"
             | "/changes/{change_id}"
             | "/changes/{change_id}/integration"
+            | "/changes/{change_id}/verification"
             | "/changes/{change_id}/diff",
         ) => everywhere(CHANGE_READ),
         (
@@ -171,6 +172,24 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "/projects/{project_id}/placement-policy" | "/repositories/{repository_id}/connection",
         ) => everywhere(CATALOG_MANAGE),
 
+        // Skills and guardrails stay with the deployment.
+        (
+            "GET" | "POST",
+            "/organizations/{organization_id}/skills"
+            | "/organizations/{organization_id}/skills/import",
+        )
+        | ("GET" | "PUT" | "DELETE", "/skills/{skill_id}")
+        | ("GET", "/skills/{skill_id}/scan")
+        | ("POST", "/skills/{skill_id}/approve")
+        | ("GET" | "POST", "/skills/{skill_id}/assignments")
+        | ("DELETE", "/skills/{skill_id}/assignments/{scope}/{scope_id}")
+        | ("GET" | "PUT", "/guardrails/{scope}/{id}")
+        | ("POST", "/guardrails/validate" | "/guardrails/simulate") => everywhere(CATALOG_MANAGE),
+
+        // How many tests and reviews a change needs.
+        ("GET" | "PUT", "/verification/{scope}/{id}")
+        | ("GET", "/verification/{scope}/{id}/effective") => everywhere(CATALOG_MANAGE),
+
         // Roles: defining them is the deployment's; giving and taking them
         // back is checked on the binding's scope.
         ("POST", "/roles") | ("PATCH" | "DELETE", "/roles/{role_id}") => everywhere(ROLE_MANAGE),
@@ -257,7 +276,9 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/reports")
                 | ("POST", "/tasks/{task_id}/changes")
                 | ("POST", "/tasks/{task_id}/proposals")
+                | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
+                | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/agents/me/signals")
                 | ("PUT", "/runner-hosts/{host_id}")
                 | ("PUT", "/runner-hosts/{host_id}/availability")

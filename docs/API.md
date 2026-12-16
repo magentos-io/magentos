@@ -1072,7 +1072,7 @@ issued, and the server rejects any other epoch.
   the defaults (one operator approval, no tests) as version 0.
   `GET .../effective` answers the settings in force: a lower scope may only
   tighten what it inherits. `io.magentos.verification.settings_changed.v1` is
-  emitted. See [ADR 0009](adr/0009-agents-review-and-test-changes.md).
+  emitted. See [VERIFICATION.md](VERIFICATION.md).
 - **Changing the cap.** `PATCH /v1/projects/{project_id}` with `{"max_lease_seconds": 900}` (and, to rename the project too, `"name"`) and an `Idempotency-Key`, with the operator token; an agent token gets `403`. The new cap applies to the next claim or renewal: a lease already granted keeps its expiry. `GET /v1/projects/{project_id}` and the project list show the value, and `io.magentos.project.updated.v1` is emitted. The CLI is `magentos projects update --project-id <id> --max-lease-seconds 900`.
 - **Retry budget.** Each claim consumes one of the task's `max_attempts` (default 3). A task with no attempts left fails with `409 CONFLICT`. Release does not refund an attempt.
 - **Dependencies.** A task that depends on a task not yet `completed` fails to be claimed with `409 CONFLICT` ("task waits on dependencies that have not completed"), and no attempt is used. See [Task dependencies](#task-dependencies).

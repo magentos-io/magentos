@@ -163,6 +163,53 @@ pub fn plan(settings: Settings) -> Vec<TaskSpec> {
     tests.into_iter().chain(reviews).collect()
 }
 
+impl Role {
+    /// The role's name, as agents and tasks tag it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Test => "test",
+            Self::Review => "review",
+        }
+    }
+}
+
+/// The tag an agent carries to offer a role: it opts in by being given it,
+/// and without it never takes a verification task.
+pub fn role_offer_tag(role: Role) -> String {
+    format!("io.magentos.agent.label.role.{}", role.as_str())
+}
+
+/// The tags a verification task carries, which the matching and the planner
+/// read like any task's: the role the agent must offer, the container it must
+/// or prefers to run in, and the author it must not be.
+pub fn task_tags(spec: TaskSpec, author: &str) -> Vec<(String, String)> {
+    let mut tags = vec![(
+        format!(
+            "io.magentos.task.requires.label.role.{}",
+            spec.role.as_str()
+        ),
+        String::new(),
+    )];
+    if spec.require_container {
+        tags.push((
+            "io.magentos.task.requires.software.docker".to_owned(),
+            String::new(),
+        ));
+    } else if spec.prefer_container {
+        tags.push((
+            "io.magentos.task.prefers.software.docker".to_owned(),
+            String::new(),
+        ));
+    }
+    if spec.exclude_author {
+        tags.push((
+            crate::eligibility::EXCLUDES_AGENT_TAG.to_owned(),
+            author.to_owned(),
+        ));
+    }
+    tags
+}
+
 /// One review of a change, in the order given (a later review of the same
 /// reviewer replaces an earlier one).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -405,6 +452,47 @@ mod tests {
             judge(settings, None, SHA, &[], &[]),
             Outcome::Pending { .. }
         ));
+    }
+
+    #[test]
+    fn a_review_task_asks_for_its_role_and_not_the_author() {
+        let spec = plan(consensus())[1];
+        let tags = task_tags(spec, "author");
+        assert!(tags.contains(&(
+            "io.magentos.task.requires.label.role.review".to_owned(),
+            String::new()
+        )));
+        assert!(tags.contains(&(
+            crate::eligibility::EXCLUDES_AGENT_TAG.to_owned(),
+            "author".to_owned()
+        )));
+        assert_eq!(
+            role_offer_tag(Role::Review),
+            "io.magentos.agent.label.role.review"
+        );
+    }
+
+    #[test]
+    fn a_test_prefers_docker_unless_it_requires_it() {
+        let preferred = task_tags(plan(consensus())[0], "author");
+        assert!(
+            preferred
+                .iter()
+                .any(|(k, _)| k.contains("prefers.software.docker"))
+        );
+        let required = task_tags(
+            plan(Settings {
+                container_required: true,
+                ..consensus()
+            })[0],
+            "a",
+        );
+        assert!(
+            required
+                .iter()
+                .any(|(k, _)| k.contains("requires.software.docker"))
+        );
+        assert!(!required.iter().any(|(k, _)| k.contains("prefers")));
     }
 
     #[test]

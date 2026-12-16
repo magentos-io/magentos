@@ -156,6 +156,7 @@ impl IntoResponse for ApiError {
                 StorageError::TaskAlreadyClaimed
                 | StorageError::TaskNotClaimable
                 | StorageError::TaskAssignedElsewhere
+                | StorageError::VerificationNotMatched
                 | StorageError::ConnectionNotUsable
                 | StorageError::ConnectionNotActive
                 | StorageError::LeaseNotHeld

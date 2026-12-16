@@ -54,3 +54,13 @@ CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON change_tests
 
 -- A task reports one result per commit, replaced as the test progresses.
 CREATE UNIQUE INDEX change_tests_task_commit_idx ON change_tests (task_id, commit_sha);
+
+-- Verification tasks are tasks: a test or a review of one change. They carry
+-- the change they verify, and matching reads their role and author exclusion
+-- from tags like any other requirement.
+ALTER TABLE tasks DROP CONSTRAINT tasks_kind_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_kind_check
+    CHECK (kind IN ('work', 'discussion', 'test', 'review'));
+ALTER TABLE tasks ADD COLUMN verifies_change_id UUID REFERENCES changes(id) ON DELETE CASCADE;
+CREATE INDEX tasks_verifies_change_idx ON tasks (verifies_change_id)
+    WHERE verifies_change_id IS NOT NULL;

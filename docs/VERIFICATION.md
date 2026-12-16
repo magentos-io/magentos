@@ -1,0 +1,46 @@
+# Verification
+
+Before a change is validated, Magentos can ask its own agents to **test** it
+and to **review** it. What is asked is set per organisation, project, and
+repository (`GET`/`PUT /v1/verification/{scope}/{id}`, see
+[API.md](API.md)); a lower scope can only tighten what it inherits. With no
+settings, a repository behaves as it always did: `required_approvals`
+operator approvals and no agent work. The reasons are in
+[ADR 0009](adr/0009-agents-review-and-test-changes.md).
+
+| Setting | Meaning |
+|---|---|
+| `agent_reviewers` | review tasks to create |
+| `quorum` | approving reviews needed, agents and operators together |
+| `human_approvals` | of those, how many must be operators |
+| `tests` | whether a passing test is needed |
+| `container_required` | whether the test must run in a container |
+
+## Who takes a verification task
+
+Matching decides, as it does for every task: a proposal creates the tasks in
+its own transaction, tagged, and `task_next`, the placement planner, and a
+claim by id all read the same tags with `requirements_met`.
+
+- **Opt in.** An agent takes tests and reviews only when an operator gave it
+  the tag `io.magentos.agent.label.role.test` or
+  `io.magentos.agent.label.role.review`. An agent without one never takes a
+  verification task, so existing agents are unaffected.
+- **Never the author.** A task carries `io.magentos.task.excludes.agent` with
+  the agent that proposed the change; that agent's offer does not meet it.
+- **Containers.** A test that needs one carries
+  `io.magentos.task.requires.software.docker`, which only hosts reporting
+  Docker meet. Otherwise it carries `io.magentos.task.prefers.software.docker`:
+  the planner costs a Docker host 10 minutes less (`PREFERS_PREFIX` in
+  `magentos_domain::placement`), and any other free agent still takes it.
+
+A reviewer counts once per change, so a quorum needs that many different
+reviewers; a project with fewer opted-in agents waits.
+
+## What decides
+
+`magentos_domain::verification::judge` reads the reviews and test results of
+the change's current commit. The merge worker may merge a `validated` change
+once it passes. `change_tests` keeps every check of a test (`fmt`, `clippy`,
+`test`, and so on), each with its status, so a test can be followed while it
+runs.

@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 11] = [
+pub const SOURCES: [Source; 12] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -213,6 +213,27 @@ pub const SOURCES: [Source; 11] = [
             ("task", "task_id"),
         ],
         measures: &[],
+        rollup: None,
+    },
+    // What agents found when they tested and reviewed a change, one row per
+    // report (docs/VERIFICATION.md).
+    Source {
+        name: "verifications",
+        view: "verifications",
+        times: &["reported_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("kind", "kind"),
+            ("outcome", "outcome"),
+            ("container", "container"),
+            ("change", "change_id"),
+            ("task", "task_id"),
+        ],
+        measures: &["checks", "failed_checks", "findings"],
         rollup: None,
     },
     // What each node of each tree found, one row per node and judgement.

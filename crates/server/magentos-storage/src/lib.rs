@@ -36,7 +36,9 @@ pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_con
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, append_event, request_hash};
-pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};
+pub use integration::{
+    AgentReview, Ending, IntegrationTarget, ObservedCheck, Standing, StoredCheck, TestReport,
+};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
     ACCOUNT_DISABLED_EVENT, ACCOUNT_PROVISIONED_EVENT, ACCOUNT_UPDATED_EVENT, AccountResponse,

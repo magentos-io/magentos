@@ -15,7 +15,7 @@ use magentos_contracts::{
     TaskRequeued, UpdateRepositoryRequest, UserId, validate_review_change,
     validate_update_repository,
 };
-use magentos_domain::{ChangeStatus, TaskStatus};
+use magentos_domain::{ChangeStatus, TaskStatus, verification};
 use serde::Serialize;
 use sqlx::{FromRow, Postgres, Transaction};
 use url::Url;
@@ -31,6 +31,8 @@ use crate::{
 
 const CHANGE_APPROVE_SCOPE: &str = "changes.approve";
 const CHANGE_REJECT_SCOPE: &str = "changes.reject";
+const CHANGE_TEST_SCOPE: &str = "changes.record_test";
+const CHANGE_AGENT_REVIEW_SCOPE: &str = "changes.agent_review";
 const REPOSITORY_UPDATE_SCOPE: &str = "repositories.update";
 /// Longest outcome kept, in characters, as the schema allows.
 const MAX_OUTCOME_LENGTH: usize = 500;
@@ -88,12 +90,15 @@ pub struct Standing {
     pub status: ChangeStatus,
     pub approvals: u32,
     pub required_approvals: u32,
+    /// Whether the tests and reviews the scopes ask for are enough, as
+    /// `magentos_domain::verification::judge` reads them.
+    pub verification_passed: bool,
 }
 
 impl Standing {
     /// Whether the worker may merge it now.
     pub fn may_merge(self) -> bool {
-        self.status == ChangeStatus::Validated && self.approvals >= self.required_approvals
+        self.status == ChangeStatus::Validated && self.verification_passed
     }
 }
 
@@ -148,6 +153,9 @@ struct LockedChange {
     task_id: Uuid,
     status: String,
     required_approvals: i32,
+    repository_id: Uuid,
+    proposed_by: Uuid,
+    result_sha: String,
 }
 
 /// Payload of the events that move a change.
@@ -417,6 +425,157 @@ impl Store {
         .await
     }
 
+    /// Records the result of a test of an open change: every check of one
+    /// commit and where it ran. The same task reporting again replaces its
+    /// result, so a test can be followed while it runs. When the result is
+    /// final and the change is validated, the worker is asked to merge.
+    pub async fn record_test_result(
+        &self,
+        change_id: ChangeId,
+        report: TestReport,
+        idempotency_key: &str,
+    ) -> Result<ChangeIntegrationResponse, StorageError> {
+        let hash = request_hash(CHANGE_TEST_SCOPE, &(change_id, &report))?;
+        let TestReport {
+            task_id,
+            agent_id,
+            commit_sha,
+            container,
+            checks,
+        } = report;
+        let commit_sha = commit_sha.as_str();
+        self.run_command(
+            CHANGE_TEST_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let locked = lock_change(transaction, change_id).await?;
+                let status = parse_status(&locked.status)?;
+                if !status.is_open() {
+                    return Err(StorageError::ChangeNotOpen);
+                }
+                sqlx::query(
+                    "INSERT INTO change_tests
+                         (id, change_id, task_id, agent_id, commit_sha, isolation, checks)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
+                     ON CONFLICT (task_id, commit_sha) DO UPDATE
+                         SET checks = EXCLUDED.checks, isolation = EXCLUDED.isolation,
+                             updated_at = now()",
+                )
+                .bind(Uuid::new_v4())
+                .bind(change_id.0)
+                .bind(task_id.0)
+                .bind(agent_id)
+                .bind(commit_sha)
+                .bind(if container { "container" } else { "worktree" })
+                .bind(sqlx::types::Json(&checks))
+                .execute(&mut **transaction)
+                .await?;
+                let standing = standing(transaction, change_id, status, &locked).await?;
+                let mut event = NewEvent::new(
+                    "change",
+                    change_id.0,
+                    "io.magentos.change.test_recorded.v1",
+                    &serde_json::json!({
+                        "change_id": change_id,
+                        "task_id": task_id,
+                        "commit_sha": commit_sha,
+                        "isolation": if container { "container" } else { "worktree" },
+                        "checks": checks,
+                    }),
+                )?;
+                if standing.may_merge() {
+                    event = event.also_to(OutboxDestination::Integration);
+                }
+                let response = read_integration(transaction, change_id).await?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// Records an agent's review of an open change's commit. An agent that
+    /// proposed the change cannot review it. A rejection ends nothing by
+    /// itself: the verdicts are read together by the verification rules.
+    pub async fn record_agent_review(
+        &self,
+        change_id: ChangeId,
+        review: AgentReview,
+        idempotency_key: &str,
+    ) -> Result<ChangeIntegrationResponse, StorageError> {
+        let hash = request_hash(CHANGE_AGENT_REVIEW_SCOPE, &(change_id, &review))?;
+        let AgentReview {
+            task_id,
+            agent_id,
+            commit_sha,
+            approved,
+            findings,
+        } = review;
+        let commit_sha = commit_sha.as_str();
+        self.run_command(
+            CHANGE_AGENT_REVIEW_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let locked = lock_change(transaction, change_id).await?;
+                let status = parse_status(&locked.status)?;
+                if !status.is_open() {
+                    return Err(StorageError::ChangeNotOpen);
+                }
+                if locked.proposed_by == agent_id {
+                    return Err(StorageError::InvalidRequest(
+                        magentos_contracts::ValidationError::InvalidVerification(
+                            "an agent cannot review its own change".to_owned(),
+                        ),
+                    ));
+                }
+                sqlx::query(
+                    "INSERT INTO change_reviews
+                         (id, change_id, task_id, verdict, note, reviewer_kind, agent_id,
+                          commit_sha, findings)
+                     VALUES ($1, $2, $3, $4, NULL, 'agent', $5, $6, $7)",
+                )
+                .bind(Uuid::new_v4())
+                .bind(change_id.0)
+                .bind(task_id.0)
+                .bind(if approved { "approved" } else { "rejected" })
+                .bind(agent_id)
+                .bind(commit_sha)
+                .bind(sqlx::types::Json(&findings))
+                .execute(&mut **transaction)
+                .await?;
+                let standing = standing(transaction, change_id, status, &locked).await?;
+                let mut event = NewEvent::new(
+                    "change",
+                    change_id.0,
+                    "io.magentos.change.agent_reviewed.v1",
+                    &serde_json::json!({
+                        "change_id": change_id,
+                        "task_id": task_id,
+                        "agent_id": agent_id,
+                        "commit_sha": commit_sha,
+                        "approved": approved,
+                        "findings": findings,
+                    }),
+                )?;
+                if standing.may_merge() {
+                    event = event.also_to(OutboxDestination::Integration);
+                }
+                let response = read_integration(transaction, change_id).await?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
     /// Records an operator's rejection of an open change, which ends it at
     /// once and moves its task on as [`Store::end_change`] does.
     pub async fn reject_change(
@@ -557,7 +716,8 @@ async fn lock_change(
     change_id: ChangeId,
 ) -> Result<LockedChange, StorageError> {
     sqlx::query_as::<_, LockedChange>(
-        "SELECT change.task_id, change.status, repository.required_approvals
+        "SELECT change.task_id, change.status, repository.required_approvals,
+                task.repository_id, change.proposed_by, change.result_sha
          FROM changes change
          JOIN tasks task ON task.id = change.task_id
          JOIN repositories repository ON repository.id = task.repository_id
@@ -594,17 +754,179 @@ async fn standing(
     status: ChangeStatus,
     locked: &LockedChange,
 ) -> Result<Standing, StorageError> {
-    let approvals: i32 = sqlx::query_scalar(
-        "SELECT count(*)::int FROM change_reviews WHERE change_id = $1 AND verdict = 'approved'",
-    )
-    .bind(change_id.0)
-    .fetch_one(&mut **transaction)
-    .await?;
+    let reviews = reviews_of(transaction, change_id, &locked.result_sha).await?;
+    let approvals = reviews.iter().filter(|review| review.approved).count();
+    let tests = tests_of(transaction, change_id).await?;
+    let settings = settings_of(transaction, locked).await?;
+    let author = locked.proposed_by.to_string();
+    let outcome = verification::judge(
+        settings,
+        Some(&author),
+        &locked.result_sha,
+        &reviews,
+        &tests,
+    );
     Ok(Standing {
         status,
-        approvals: count(approvals),
+        approvals: u32::try_from(approvals).unwrap_or(u32::MAX),
         required_approvals: count(locked.required_approvals),
+        verification_passed: outcome == verification::Outcome::Passed,
     })
+}
+
+/// What a repository's scopes ask for: the repository's own `required_approvals`
+/// as operator approvals, tightened by the settings of its organisation,
+/// project, and repository.
+async fn settings_of(
+    transaction: &mut Transaction<'_, Postgres>,
+    locked: &LockedChange,
+) -> Result<verification::Settings, StorageError> {
+    let approvals = u8::try_from(locked.required_approvals.clamp(0, 10)).unwrap_or(10);
+    let mut settings = verification::Settings {
+        agent_reviewers: 0,
+        quorum: approvals,
+        human_approvals: approvals,
+        tests: false,
+        container_required: false,
+    };
+    let rows: Vec<(sqlx::types::Json<magentos_contracts::VerificationSettings>,)> = sqlx::query_as(
+        "SELECT DISTINCT ON (scope, scope_id) settings
+             FROM verification_settings
+             WHERE (scope = 'repository' AND scope_id = $1)
+                OR (scope = 'project' AND scope_id =
+                    (SELECT project_id FROM repositories WHERE id = $1))
+                OR (scope = 'organization' AND scope_id =
+                    (SELECT project.organization_id FROM repositories repository
+                     JOIN projects project ON project.id = repository.project_id
+                     WHERE repository.id = $1))
+             ORDER BY scope, scope_id, version DESC",
+    )
+    .bind(locked.repository_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    for (found,) in rows {
+        settings = settings.tighten(found.0.into());
+    }
+    Ok(settings)
+}
+
+#[derive(sqlx::FromRow)]
+struct VerdictRow {
+    reviewer: String,
+    reviewer_kind: String,
+    verdict: String,
+    commit_sha: String,
+    findings: sqlx::types::Json<Vec<String>>,
+}
+
+async fn reviews_of(
+    transaction: &mut Transaction<'_, Postgres>,
+    change_id: ChangeId,
+    current_commit: &str,
+) -> Result<Vec<verification::Review>, StorageError> {
+    // An operator's review names no commit, and a change's commit never
+    // moves, so it is a review of the current one. A reviewer that names no
+    // identity counts once per review, as approvals always did.
+    let rows: Vec<VerdictRow> = sqlx::query_as(
+        "SELECT COALESCE(agent_id::text, user_id::text, id::text) AS reviewer,
+                reviewer_kind, verdict, COALESCE(commit_sha, $2) AS commit_sha, findings
+         FROM change_reviews WHERE change_id = $1 ORDER BY created_at, id",
+    )
+    .bind(change_id.0)
+    .bind(current_commit)
+    .fetch_all(&mut **transaction)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| verification::Review {
+            reviewer: row.reviewer,
+            kind: if row.reviewer_kind == "agent" {
+                verification::ReviewerKind::Agent
+            } else {
+                verification::ReviewerKind::Human
+            },
+            approved: row.verdict == "approved",
+            commit_sha: row.commit_sha,
+            findings: row.findings.0,
+        })
+        .collect())
+}
+
+#[derive(sqlx::FromRow)]
+struct TestRow {
+    commit_sha: String,
+    isolation: String,
+    checks: sqlx::types::Json<Vec<StoredCheck>>,
+}
+
+/// A test's report: where it ran and every check so far.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct TestReport {
+    pub task_id: TaskId,
+    pub agent_id: Option<Uuid>,
+    pub commit_sha: String,
+    pub container: bool,
+    pub checks: Vec<StoredCheck>,
+}
+
+/// An agent's review of one commit.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AgentReview {
+    pub task_id: TaskId,
+    pub agent_id: Uuid,
+    pub commit_sha: String,
+    pub approved: bool,
+    pub findings: Vec<String>,
+}
+
+/// One check of a test as `change_tests.checks` keeps it.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct StoredCheck {
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub tail: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+async fn tests_of(
+    transaction: &mut Transaction<'_, Postgres>,
+    change_id: ChangeId,
+) -> Result<Vec<verification::TestResult>, StorageError> {
+    let rows: Vec<TestRow> = sqlx::query_as(
+        "SELECT commit_sha, isolation, checks FROM change_tests
+         WHERE change_id = $1 ORDER BY created_at, id",
+    )
+    .bind(change_id.0)
+    .fetch_all(&mut **transaction)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| verification::TestResult {
+            commit_sha: row.commit_sha,
+            isolation: if row.isolation == "container" {
+                verification::Isolation::Container
+            } else {
+                verification::Isolation::Worktree
+            },
+            checks: row
+                .checks
+                .0
+                .into_iter()
+                .map(|check| verification::CheckOutcome {
+                    name: check.name,
+                    status: match check.status.as_str() {
+                        "passed" => verification::CheckStatus::Passed,
+                        "failed" => verification::CheckStatus::Failed,
+                        "skipped" => verification::CheckStatus::Skipped,
+                        _ => verification::CheckStatus::Running,
+                    },
+                    tail: check.tail,
+                })
+                .collect(),
+        })
+        .collect())
 }
 
 async fn insert_review(

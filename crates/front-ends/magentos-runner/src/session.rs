@@ -709,12 +709,41 @@ impl Session {
             )
             .await
             .map_err(|error| failed("cannot create the worktree", &error))?;
+        let mut config = project.config;
+        let in_container = self.shared.config.runner.executor.kind != ExecutorKind::Host;
+        let tools_root = self.shared.state_dir.join("tools");
+        let mut kit = crate::kit::KitRun::resolve(
+            &self.api,
+            repository_id,
+            &worktree.path,
+            &config.kit,
+            in_container,
+        )
+        .await?;
+        if let Some(kit) = kit.as_mut() {
+            kit.prepare(&tools_root).await?;
+            config.checks = kit.checks(&worktree.path, &config.checks, &tools_root);
+            self.emit(SessionEvent::Warning {
+                message: format!(
+                    "the kit {} runs this task in {} mode{}",
+                    kit.pack(),
+                    kit.mode().as_str(),
+                    if kit.ignored().is_empty() {
+                        String::new()
+                    } else {
+                        format!("; ignored: {}", kit.ignored().join("; "))
+                    }
+                ),
+            });
+        }
         Ok(Checkout {
             identity: identity(repo.root(), &self.credentials).await,
             repo,
             worktree,
-            config: project.config,
+            config,
             template: project.template,
+            kit,
+            tools_root,
         })
     }
 
@@ -828,7 +857,15 @@ impl Session {
             run_dir: task.run_dir.clone(),
         };
         let reserved = reservation(&task.detail.requirements);
-        let container = Container::start(config, &task.slug, &mounts, &reserved).await?;
+        let hardening = checkout
+            .kit
+            .as_ref()
+            .map(|kit| kit.hardening(Some(&checkout.tools_root)));
+        let mut container =
+            Container::start(config, &task.slug, &mounts, &reserved, hardening.as_ref()).await?;
+        if let Some(kit) = &checkout.kit {
+            container.add_tools(&kit.tool_dirs()).await;
+        }
         self.emit(SessionEvent::ContainerStarted {
             name: container.name().to_owned(),
         });
@@ -1950,6 +1987,10 @@ struct Checkout {
     template: String,
     /// Who the task's commits are by.
     identity: Identity,
+    /// The task's kit, when the repository has kits on.
+    kit: Option<crate::kit::KitRun>,
+    /// Where installed tools are kept.
+    tools_root: PathBuf,
 }
 
 /// What to do once the work stopped.

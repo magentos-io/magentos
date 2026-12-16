@@ -68,12 +68,21 @@ async fn run_check(
     live: Option<&Live>,
 ) -> CheckOutcome {
     let started = Instant::now();
+    if let CommandLine::Refused(reason) = &check.run {
+        return CheckOutcome {
+            name: check.name.clone(),
+            passed: false,
+            duration: started.elapsed(),
+            tail: reason.clone(),
+        };
+    }
     let (program, args) = match &check.run {
         CommandLine::Shell(line) if cfg!(windows) => {
             ("cmd".to_owned(), vec!["/C".to_owned(), line.clone()])
         }
         CommandLine::Shell(line) => ("sh".to_owned(), vec!["-c".to_owned(), line.clone()]),
         CommandLine::Argv(argv) => (argv[0].clone(), argv[1..].to_vec()),
+        CommandLine::Refused(_) => unreachable!("a refused check returned above"),
     };
     let spec = Spec {
         program,

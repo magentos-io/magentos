@@ -48,6 +48,9 @@ pub struct Config {
     /// The prompt the model reads.
     #[serde(default)]
     pub prompt: PromptConfig,
+    /// What the repository says of its kit; only what narrows is kept.
+    #[serde(default)]
+    pub kit: magentos_contracts::RepoKitConfig,
 }
 
 fn config_version() -> u32 {
@@ -63,6 +66,7 @@ impl Default for Config {
             harness: BTreeMap::new(),
             checks: Vec::new(),
             prompt: PromptConfig::default(),
+            kit: magentos_contracts::RepoKitConfig::default(),
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct RepositoryConfig {
     pub checks: Vec<Check>,
     /// The prompt the model reads.
     pub prompt: PromptConfig,
+    /// What the repository says of its kit: a pack, commands, and limits.
+    pub kit: magentos_contracts::RepoKitConfig,
     /// The host's to decide: read, then ignored.
     runner: Option<toml::Value>,
     /// The host's to decide: read, then ignored.
@@ -393,6 +399,10 @@ pub enum CommandLine {
     Shell(String),
     /// Run directly.
     Argv(Vec<String>),
+    /// Not run: the kit's policy refused it, with this reason. Never read
+    /// from a file.
+    #[serde(skip_deserializing)]
+    Refused(String),
 }
 
 impl fmt::Display for CommandLine {
@@ -400,6 +410,7 @@ impl fmt::Display for CommandLine {
         match self {
             Self::Shell(line) => formatter.write_str(line),
             Self::Argv(argv) => formatter.write_str(&argv.join(" ")),
+            Self::Refused(reason) => write!(formatter, "refused: {reason}"),
         }
     }
 }
@@ -545,6 +556,7 @@ impl Config {
             let empty = match &check.run {
                 CommandLine::Shell(line) => line.trim().is_empty(),
                 CommandLine::Argv(argv) => argv.is_empty(),
+                CommandLine::Refused(_) => false,
             };
             if empty {
                 return Err(ConfigError::Invalid(format!(
@@ -598,6 +610,7 @@ impl Config {
         let mut config = self.clone();
         config.checks = repository.checks;
         config.prompt = repository.prompt;
+        config.kit = repository.kit;
         if let Some(mut lease) = repository.lease {
             lease.max_duration = lease.max_duration.min(self.lease.max_duration);
             lease.idle_timeout = lease.idle_timeout.min(lease.max_duration);

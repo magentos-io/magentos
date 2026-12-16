@@ -28,12 +28,35 @@ use tokio::process::Command;
 
 use crate::{config::ExecutorConfig, process::Spec};
 
+/// Where a kit's tool cache is mounted in a container.
+pub const TOOLS_MOUNT: &str = "/opt/magentos/tools";
+
+/// What a kit adds to a task container: the closed sandbox its profile
+/// describes. Without it the container is as before.
+#[derive(Clone, Debug, Default)]
+pub struct Hardening {
+    /// Memory limit in mebibytes, when the task reserves none.
+    pub memory_mib: Option<u64>,
+    /// CPU limit in thousandths of a core, when the task reserves none.
+    pub cpu_millis: Option<u64>,
+    /// The most processes the container may have.
+    pub processes: Option<u64>,
+    /// Whether the container may reach the egress proxy. Without, it has no
+    /// network at all.
+    pub network: bool,
+    /// The tool cache, mounted read-only at [`TOOLS_MOUNT`].
+    pub tools_root: Option<PathBuf>,
+}
+
 /// A running task container.
 #[derive(Clone, Debug)]
 pub struct Container {
     name: String,
     paths: PathMap,
     git_env: Vec<(String, String)>,
+    /// Variables of every command: where a read-only container may write,
+    /// and the tools' directories on its `PATH`.
+    extra_env: Vec<(String, String)>,
 }
 
 /// What a task container mounts.
@@ -54,6 +77,7 @@ impl Container {
         slug: &str,
         mounts: &Mounts,
         reserved: &BTreeMap<String, Quantity>,
+        hardening: Option<&Hardening>,
     ) -> Result<Self, String> {
         let name = format!("magentos-{slug}");
         // A container left by a crashed run of the same lease.
@@ -62,18 +86,57 @@ impl Container {
             .image
             .as_deref()
             .ok_or("runner.executor.image is not set")?;
-        let args = run_args(config, &name, mounts, reserved, &user().await, image);
+        let args = run_args(
+            config,
+            &name,
+            mounts,
+            reserved,
+            &user().await,
+            image,
+            hardening,
+        );
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         docker(&args)
             .await
             .map_err(|error| format!("cannot start the task container: {error}"))?;
         let paths = PathMap::new(&[&mounts.worktree, &mounts.git_dir, &mounts.run_dir]);
         let git_env = git_env(mounts, &paths);
+        let mut extra_env = Vec::new();
+        if hardening.is_some() {
+            // The root is read-only, so programs keep their state in /tmp.
+            extra_env.push(("HOME".to_owned(), "/tmp/home".to_owned()));
+        }
         Ok(Self {
             name,
             paths,
             git_env,
+            extra_env,
         })
+    }
+
+    /// Puts `directories`, given relative to the tool cache, in front of the
+    /// container's `PATH` for every command.
+    pub async fn add_tools(&mut self, directories: &[PathBuf]) {
+        if directories.is_empty() {
+            return;
+        }
+        let base = docker(&["exec", &self.name, "printenv", "PATH"])
+            .await
+            .map(|path| path.trim().to_owned())
+            .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_owned());
+        let tools: Vec<String> = directories
+            .iter()
+            .map(|directory| {
+                let relative = directory
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                format!("{TOOLS_MOUNT}/{relative}")
+            })
+            .collect();
+        self.extra_env
+            .push(("PATH".to_owned(), format!("{}:{base}", tools.join(":"))));
     }
 
     /// The container's name.
@@ -82,7 +145,12 @@ impl Container {
     }
 
     /// `spec`, run in the container through `docker exec`.
-    pub fn wrap(&self, spec: Spec) -> Spec {
+    pub fn wrap(&self, mut spec: Spec) -> Spec {
+        for (name, value) in &self.extra_env {
+            if !spec.env.iter().any(|(set, _)| set == name) {
+                spec.env.push((name.clone(), value.clone()));
+            }
+        }
         exec_spec(&self.name, &self.paths, &self.git_env, spec)
     }
 
@@ -102,6 +170,7 @@ fn run_args(
     reserved: &BTreeMap<String, Quantity>,
     user: &Option<String>,
     image: &str,
+    hardening: Option<&Hardening>,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["run", "--detach", "--init", "--name", name]
         .map(str::to_owned)
@@ -131,10 +200,27 @@ fn run_args(
     for mount in &config.mounts {
         args.extend(["--volume".to_owned(), mount.clone()]);
     }
-    if let Some(network) = &config.network {
-        args.extend(["--network".to_owned(), network.clone()]);
+    match hardening {
+        Some(hardening) if !hardening.network => {
+            args.extend(["--network".to_owned(), "none".to_owned()]);
+        }
+        _ => {
+            if let Some(network) = &config.network {
+                args.extend(["--network".to_owned(), network.clone()]);
+            }
+            if hardening.is_some() {
+                // How the container names the proxy on the host.
+                args.extend([
+                    "--add-host".to_owned(),
+                    "host.docker.internal:host-gateway".to_owned(),
+                ]);
+            }
+        }
     }
     args.extend(limits(reserved));
+    if let Some(hardening) = hardening {
+        args.extend(hardening_args(hardening, reserved));
+    }
     args.extend([
         "--workdir".to_owned(),
         container_path(&mounts.worktree.to_string_lossy()),
@@ -142,6 +228,40 @@ fn run_args(
     // Whatever the image's entrypoint, the container only waits for `exec`.
     args.extend(["--entrypoint".to_owned(), "sleep".to_owned()]);
     args.extend([image.to_owned(), "infinity".to_owned()]);
+    args
+}
+
+/// The arguments that close a container for a kit: no capabilities, no new
+/// privileges, a read-only root with a scratch directory, and the profile's
+/// limits where the task reserved none.
+fn hardening_args(hardening: &Hardening, reserved: &BTreeMap<String, Quantity>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--read-only",
+        "--tmpfs=/tmp:rw,exec,mode=1777,size=2g",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(processes) = hardening.processes {
+        args.push(format!("--pids-limit={processes}"));
+    }
+    if !reserved.contains_key("memory")
+        && let Some(memory) = hardening.memory_mib
+    {
+        args.push(format!("--memory={memory}m"));
+    }
+    if !reserved.contains_key("cpu")
+        && let Some(cpu) = hardening.cpu_millis.filter(|cpu| *cpu > 0)
+    {
+        args.push(format!("--cpus={}.{:03}", cpu / 1000, cpu % 1000));
+    }
+    if let Some(root) = &hardening.tools_root {
+        args.extend([
+            "--volume".to_owned(),
+            format!("{}:{TOOLS_MOUNT}:ro", root.to_string_lossy()),
+        ]);
+    }
     args
 }
 

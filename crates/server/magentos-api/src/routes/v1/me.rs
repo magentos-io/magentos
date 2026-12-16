@@ -1,119 +1,229 @@
 //! `GET /v1/me` handler.
 
 use axum::{Json, extract::State, response::IntoResponse};
-use magentos_contracts::{MeResponse, Principal, capability};
+use magentos_contracts::{AGENT_PERMISSIONS, MeResponse, Principal, USER_PERMISSIONS, capability};
+use magentos_domain::authorization::Grants;
 
-use crate::{auth::Caller, state::AppState};
-
-/// Each capability and whether the operator (or an administrator), an agent,
-/// and a member have it. It mirrors the route policy and the handlers' own
-/// checks.
-const CAPABILITIES: [(&str, bool, bool, bool); 19] = [
-    (capability::TASK_READ, true, true, true),
-    (capability::TASK_CREATE, true, false, false),
-    (capability::TASK_DELETE, true, false, false),
-    (capability::TASK_LEASE, false, true, false),
-    (capability::TASK_RELEASE_OWN, false, true, false),
-    (capability::TASK_RELEASE_ANY, true, false, false),
-    (capability::CHANGE_READ, true, true, true),
-    (capability::CODE_READ, true, false, true),
-    (capability::CHANGE_PROPOSE, false, true, false),
-    (capability::CHANGE_REVIEW, true, false, false),
-    (capability::TAG_WRITE, true, false, false),
-    (capability::AGENT_MANAGE, true, false, false),
-    (capability::LOG_READ, true, false, false),
-    (capability::ATTEMPT_WATCH, true, false, true),
-    (capability::ATTEMPT_STEER, true, false, true),
-    (capability::EVENTS_EXPORT, true, false, false),
-    (capability::TASK_REQUEUE, true, false, false),
-    (capability::DELIVERY_MANAGE, true, false, false),
-    (capability::CATALOG_MANAGE, true, false, false),
-];
+use crate::{
+    auth::{Caller, CallerGrants},
+    policy::PER_RESOURCE,
+    state::AppState,
+};
 
 /// Describes the caller, so a client can adapt to what it may do.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Caller(principal): Caller,
+    CallerGrants(grants): CallerGrants,
 ) -> impl IntoResponse {
     Json(MeResponse {
         principal,
         server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        capabilities: capabilities(&principal, state.shell_enabled, state.secrets.is_some()),
+        capabilities: capabilities(
+            &principal,
+            &grants,
+            state.shell_enabled,
+            state.secrets.is_some(),
+        ),
     })
 }
 
-/// The web shell is the operator's and administrators', and only when the
-/// deployment offers it: agents are untrusted and never get a shell. Secrets
-/// are offered only when the deployment has a secret store: their management
-/// to the operator and administrators, their values to agents.
-fn capabilities(principal: &Principal, shell_enabled: bool, secrets_enabled: bool) -> Vec<String> {
-    let shell = (shell_enabled && principal.administers()).then_some(capability::SHELL_USE);
-    let secrets = secrets_enabled
-        .then(|| match principal {
-            Principal::Agent(_) => Some(capability::TASK_SECRETS),
-            _ if principal.administers() => Some(capability::SECRET_MANAGE),
-            _ => None,
-        })
-        .flatten();
-    CAPABILITIES
-        .iter()
-        .filter(|(_, operator, agent, member)| match principal {
-            Principal::Agent(_) => *agent,
-            Principal::Worker => false,
-            Principal::User(user) if !user.admin => *member,
-            Principal::Operator | Principal::User(_) => *operator,
-        })
-        .map(|(name, _, _, _)| *name)
-        .chain(shell)
-        .chain(secrets)
+/// What the route policy lets the caller do: for a person, a permission held
+/// everywhere, or held anywhere when handlers check it per resource; for an
+/// agent, its fixed permissions. The web shell and secrets are offered only
+/// when the deployment has them, and the shell only to whoever holds it on
+/// the whole deployment.
+fn capabilities(
+    principal: &Principal,
+    grants: &Grants,
+    shell_enabled: bool,
+    secrets_enabled: bool,
+) -> Vec<String> {
+    let offered = |permission: &str| match permission {
+        capability::SHELL_USE => shell_enabled,
+        capability::SECRET_MANAGE | capability::TASK_SECRETS => secrets_enabled,
+        _ => true,
+    };
+    let permissions: Vec<&str> = match principal {
+        Principal::Agent(_) => AGENT_PERMISSIONS.to_vec(),
+        Principal::Worker => Vec::new(),
+        Principal::Operator | Principal::User(_) => USER_PERMISSIONS
+            .into_iter()
+            .filter(|permission| {
+                if PER_RESOURCE.contains(permission) {
+                    grants.allows_somewhere(permission)
+                } else {
+                    grants.allows_everywhere(permission)
+                }
+            })
+            .collect(),
+    };
+    permissions
+        .into_iter()
+        .filter(|permission| offered(permission))
         .map(ToOwned::to_owned)
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use magentos_contracts::{AgentId, AgentPrincipal, Principal, ProjectId, capability};
+    use magentos_contracts::{
+        AgentId, AgentPrincipal, PredefinedRole, Principal, ProjectId, UserId, UserPrincipal,
+        capability,
+    };
+    use magentos_domain::authorization::{Grant, GrantSource, Grants, Scope};
     use uuid::Uuid;
 
     use super::capabilities;
 
-    #[test]
-    fn offers_the_shell_to_operators_only_when_enabled() {
-        let operator = Principal::Operator;
-        let agent = Principal::Agent(AgentPrincipal {
+    fn agent() -> Principal {
+        Principal::Agent(AgentPrincipal {
             agent_id: AgentId(Uuid::new_v4()),
             project_id: ProjectId(Uuid::new_v4()),
-        });
-        let has_shell = |principal, enabled| {
-            capabilities(&principal, enabled, false)
+        })
+    }
+
+    fn person() -> Principal {
+        Principal::User(UserPrincipal {
+            user_id: UserId(Uuid::new_v4()),
+            admin: false,
+        })
+    }
+
+    #[test]
+    fn offers_the_shell_to_operators_only_when_enabled() {
+        let has_shell = |principal, grants: &Grants, enabled| {
+            capabilities(&principal, grants, enabled, false)
                 .iter()
                 .any(|name| name == capability::SHELL_USE)
         };
 
-        assert!(has_shell(operator, true));
-        assert!(!has_shell(operator, false));
-        assert!(!has_shell(agent, true));
-        assert!(!has_shell(Principal::Worker, true));
+        assert!(has_shell(Principal::Operator, &Grants::operator(), true));
+        assert!(!has_shell(Principal::Operator, &Grants::operator(), false));
+        assert!(!has_shell(agent(), &Grants::default(), true));
+        assert!(!has_shell(Principal::Worker, &Grants::default(), true));
+        assert!(!has_shell(person(), &Grants::person(false, vec![]), true));
     }
 
     #[test]
     fn offers_secrets_only_with_a_secret_store() {
-        let agent = Principal::Agent(AgentPrincipal {
-            agent_id: AgentId(Uuid::new_v4()),
-            project_id: ProjectId(Uuid::new_v4()),
-        });
-        let has = |principal, enabled, name: &str| {
-            capabilities(&principal, false, enabled)
+        let has = |principal, grants: &Grants, enabled, name: &str| {
+            capabilities(&principal, grants, false, enabled)
                 .iter()
                 .any(|capability| capability == name)
         };
+        let operator = Grants::operator();
+        let none = Grants::default();
 
-        assert!(has(Principal::Operator, true, capability::SECRET_MANAGE));
-        assert!(!has(Principal::Operator, true, capability::TASK_SECRETS));
-        assert!(!has(Principal::Operator, false, capability::SECRET_MANAGE));
-        assert!(has(agent, true, capability::TASK_SECRETS));
-        assert!(!has(agent, true, capability::SECRET_MANAGE));
-        assert!(!has(agent, false, capability::TASK_SECRETS));
-        assert!(!has(Principal::Worker, true, capability::SECRET_MANAGE));
+        assert!(has(
+            Principal::Operator,
+            &operator,
+            true,
+            capability::SECRET_MANAGE
+        ));
+        assert!(!has(
+            Principal::Operator,
+            &operator,
+            true,
+            capability::TASK_SECRETS
+        ));
+        assert!(!has(
+            Principal::Operator,
+            &operator,
+            false,
+            capability::SECRET_MANAGE
+        ));
+        assert!(has(agent(), &none, true, capability::TASK_SECRETS));
+        assert!(!has(agent(), &none, true, capability::SECRET_MANAGE));
+        assert!(!has(agent(), &none, false, capability::TASK_SECRETS));
+        assert!(!has(
+            Principal::Worker,
+            &none,
+            true,
+            capability::SECRET_MANAGE
+        ));
+    }
+
+    #[test]
+    fn a_person_is_offered_reading_and_steering_where_they_own_a_project() {
+        let reader = capabilities(&person(), &Grants::person(false, vec![]), true, true);
+        let owner = capabilities(
+            &person(),
+            &Grants::person(
+                false,
+                vec![Grant {
+                    role: PredefinedRole::Owner.into(),
+                    scope: Scope::Project(ProjectId(Uuid::new_v4())),
+                    source: GrantSource::ProjectOwner,
+                }],
+            ),
+            true,
+            true,
+        );
+
+        assert_eq!(
+            reader,
+            [
+                capability::TASK_READ,
+                capability::CHANGE_READ,
+                capability::CODE_READ,
+                capability::CATALOG_READ,
+            ]
+        );
+        assert_eq!(
+            owner,
+            [
+                capability::TASK_READ,
+                capability::TASK_CREATE,
+                capability::TASK_DELETE,
+                capability::TASK_RELEASE_ANY,
+                capability::CHANGE_READ,
+                capability::CODE_READ,
+                capability::CHANGE_REVIEW,
+                capability::TAG_WRITE,
+                capability::AGENT_MANAGE,
+                capability::ATTEMPT_WATCH,
+                capability::ATTEMPT_STEER,
+                capability::AGENT_STOP,
+                capability::AGENT_READ_ANY,
+                capability::AGENT_STOP_ANY,
+                capability::TASK_REQUEUE,
+                capability::CATALOG_MANAGE,
+                capability::CATALOG_READ,
+                capability::SECRET_MANAGE,
+                capability::ROLE_MANAGE,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_person_who_owns_an_agent_is_offered_watching_steering_and_sharing_it() {
+        let owner = capabilities(
+            &person(),
+            &Grants::person(
+                false,
+                vec![Grant {
+                    role: PredefinedRole::Owner.into(),
+                    scope: Scope::Agent(AgentId(Uuid::new_v4())),
+                    source: GrantSource::AgentOwner,
+                }],
+            ),
+            true,
+            true,
+        );
+
+        assert_eq!(
+            owner,
+            [
+                capability::TASK_READ,
+                capability::CHANGE_READ,
+                capability::CODE_READ,
+                capability::ATTEMPT_WATCH,
+                capability::ATTEMPT_STEER,
+                capability::AGENT_STOP,
+                capability::CATALOG_READ,
+                capability::ROLE_MANAGE,
+            ]
+        );
     }
 }

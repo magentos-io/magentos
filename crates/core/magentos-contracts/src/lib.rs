@@ -11,6 +11,7 @@ mod accounts;
 mod agents;
 mod analytics;
 mod attempts;
+mod authorization;
 mod capabilities;
 mod catalog;
 mod change_log;
@@ -42,6 +43,7 @@ pub use accounts::*;
 pub use agents::*;
 pub use analytics::*;
 pub use attempts::*;
+pub use authorization::*;
 pub use capabilities::*;
 pub use catalog::*;
 pub use change_log::*;
@@ -99,6 +101,8 @@ id_type!(ConnectionId);
 id_type!(GroupId);
 id_type!(ChangeId);
 id_type!(ProposalId);
+id_type!(RoleBindingId);
+id_type!(RoleId);
 
 /// Public resource kinds supported by destructive and context operations.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -1399,6 +1403,9 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// A role or a role binding was malformed.
+    #[error("{0}")]
+    InvalidRole(&'static str),
     /// A field exceeded its maximum length.
     #[error("{field} must be at most {max} characters")]
     TooLong {

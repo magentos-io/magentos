@@ -58,7 +58,9 @@ subjects each reads, from the code.
 
 **Trust.** The identity service alone holds credentials and signs access
 tokens; every other service verifies them against its cached keys. See
-[Identity](IDENTITY.md).
+[Identity](IDENTITY.md). The control plane decides what a caller may do, from
+the roles they hold on organizations and projects. See
+[Authorization](AUTHORIZATION.md).
 
 More: [API](API.md), [Analytics](ANALYTICS.md), [Secrets](SECRETS.md),
 [Runner](RUNNER.md), [Placement](PLACEMENT.md), [Git proxy](GIT_PROXY.md),

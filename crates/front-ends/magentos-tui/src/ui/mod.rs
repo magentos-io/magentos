@@ -655,6 +655,7 @@ mod tests {
                 created_at: app.now,
                 disabled_at: None,
                 host_id: None,
+                owner_id: None,
             }]),
         );
         let at = |minutes: i64| (app.now - chrono::Duration::minutes(minutes)).to_rfc3339();

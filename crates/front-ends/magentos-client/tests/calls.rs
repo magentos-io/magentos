@@ -10,6 +10,7 @@ use magentos_contracts::{
     SecretExposure, SecretName, SecretScope, SetSecretRequest, TaskId, UpdateProjectRequest,
     UpdateTaskRequest,
 };
+use magentos_contracts::{CreateRoleBindingRequest, PredefinedRole, RoleRef, UserId};
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -737,4 +738,54 @@ async fn opening_an_issue_posts_it_under_a_key() {
         .unwrap();
 
     assert_eq!(issue.external_id, "acme/app#12");
+}
+
+#[tokio::test]
+async fn giving_a_role_posts_the_binding_under_a_key() {
+    let server = MockServer::start().await;
+    let (binding, user, project) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path("/v1/role-bindings"))
+        .and(header("idempotency-key", "give-1"))
+        .and(body_json(json!({
+            "role": "member",
+            "user_id": user,
+            "group_id": null,
+            "organization_id": null,
+            "project_id": project,
+            "agent_id": null,
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": binding,
+            "role": "member",
+            "role_name": "member",
+            "user_id": user,
+            "group_id": null,
+            "organization_id": null,
+            "project_id": project,
+            "agent_id": null,
+            "created_by": null,
+            "created_at": "2026-12-15T12:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let given = client(&server.uri())
+        .create_role_binding(
+            &CreateRoleBindingRequest {
+                role: RoleRef::Predefined(PredefinedRole::Member),
+                user_id: Some(UserId(user)),
+                group_id: None,
+                organization_id: None,
+                project_id: Some(ProjectId(project)),
+                agent_id: None,
+            },
+            "give-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(given.id.0, binding);
+    assert_eq!(given.role, RoleRef::Predefined(PredefinedRole::Member));
 }

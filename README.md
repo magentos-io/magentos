@@ -17,6 +17,7 @@ The initial foundation provides:
 - the same console in a browser, a React app the API serves from its own origin ([Web console](docs/WEB.md));
 - a worker that drains the PostgreSQL outbox with fenced claims, backoff, and dead letters, as its own process or inside the API, and publishes every event to NATS JetStream ([Worker](docs/LOCAL_DEVELOPMENT.md#worker));
 - an identity service with its own database that signs the short-lived access tokens every other service verifies, the foundation for SSO sign-in ([Identity](docs/IDENTITY.md));
+- roles held on organizations and projects, one decision behind every route ([Authorization](docs/AUTHORIZATION.md));
 - secrets scoped to an organisation, a user, or a project, kept in OpenBao and handed to the runner holding a task's lease, with checks-only or harness exposure and redacted logs ([Secrets](docs/SECRETS.md));
 - resource names (`mrn:io.magentos:<resource>:<uuid>`), event types, and queues all live in the `io.magentos` namespace;
 - Docker Compose services for PostgreSQL, NATS JetStream, MinIO, OpenBao, the API, and the worker.

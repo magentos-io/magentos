@@ -107,6 +107,10 @@ export function invalidationsFor(commit: ChangeLogCommit): QueryKey[] {
       case "group_members":
         add(scopes.groups);
         break;
+      case "roles":
+      case "role_bindings":
+        add(scopes.roles);
+        break;
       case "users":
         // An account's event rewrote the control plane's copy.
         add(scopes.users);

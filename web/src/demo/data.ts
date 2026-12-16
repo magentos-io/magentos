@@ -150,6 +150,7 @@ export function seed(): DemoState {
       created_at: ago(60 * 24 * 20),
       disabled_at: null,
       host_id: null,
+      owner_id: null,
     };
   });
 

@@ -131,3 +131,23 @@ _Avoid_: KPI, stat, indicator
 **Estimate**:
 A distribution predicting a quantity, such as an attempt's duration, with its sample count and scope.
 _Avoid_: Prediction, forecast, guess
+
+## Access
+
+**Permission**:
+One thing a caller may do, named in the `io.magentos` namespace, such as `io.magentos.task.create`; `GET /v1/me` lists them as capabilities.
+_Avoid_: Right, privilege
+
+**Role**:
+A named set of permissions: a predefined one (`viewer`, `member`, `admin`, `owner`), or a custom role defined for the deployment.
+
+**Role binding**:
+A role given to a person, or to a group and its members, on an organization, a project, or an agent someone registered. Whoever gives it must hold every permission it gives there.
+_Avoid_: Assignment, ACL entry
+
+**Grant**:
+A role a caller holds on a scope, from a binding or without one (everyone, an administrator of the deployment, a project's owner, an agent's owner).
+
+**Agent owner**:
+The person who registered an agent. They alone watch and steer its work, unless they share it with a role binding on it; others need the `*_any` permissions on its project. An agent the operator registered has none.
+_Avoid_: Agent user

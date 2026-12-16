@@ -6,6 +6,8 @@
 //! service exchanges for one (see [`Authenticator`]). The API never stores or
 //! checks a credential itself. An agent may only call the routes in
 //! [`agent_may_call`], and only on its own project, which storage enforces.
+//! A person may call a route when their [`Grants`] hold the permission that
+//! [`policy::rule`] names for it (`docs/AUTHORIZATION.md`).
 //!
 //! Who acts comes from the token alone: no header names a user.
 
@@ -16,10 +18,19 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
-use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId, UserPrincipal};
+use magentos_contracts::{
+    AgentId, AgentPrincipal, ChangeId, OrganizationId, Principal, ProjectId, RepositoryId, TaskId,
+    UserId, UserPrincipal,
+};
+use magentos_domain::authorization::{Grants, Location};
 use magentos_storage::{ChangeContext, with_change_context};
+use uuid::Uuid;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    policy::{self, Rule, Target},
+    state::AppState,
+};
 
 pub use magentos_auth_token::Authenticator;
 
@@ -83,70 +94,14 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/tasks/{task_id}/secrets")
             | ("GET", "/tasks/{task_id}/skills")
             | ("POST", "/tasks/{task_id}/changes")
-            | ("POST", "/tasks/{task_id}/verification")
             | ("POST", "/tasks/{task_id}/proposals")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
             | ("GET", "/changes")
             | ("GET", "/changes/{change_id}")
             | ("GET", "/changes/{change_id}/integration")
-            | ("GET", "/changes/{change_id}/verification")
             | ("GET", "/changes/{change_id}/diff")
     )
-}
-
-/// Routes a user who does not administer the deployment may call: reading
-/// tasks, changes, code, and the catalog. The change log, dead letters,
-/// reports, and connections stay with administrators, as does every change.
-/// Organization roles will widen this.
-pub(crate) fn member_may_call(method: &Method, route: &str) -> bool {
-    let route = route.strip_prefix("/v1").unwrap_or(route);
-    // What a user may steer in projects they own; the handler checks it.
-    if method == Method::POST {
-        return matches!(
-            route,
-            "/agents/{agent_id}/commands" | "/tasks/{task_id}/messages"
-        );
-    }
-    method == Method::GET
-        && matches!(
-            route,
-            "/me"
-                | "/agent-drains"
-                | "/attempts"
-                | "/attempts/stream"
-                | "/tasks/{task_id}/messages"
-                | "/tasks/{task_id}/proposals"
-                | "/tasks/{task_id}/output"
-                | "/tasks/{task_id}/output/stream"
-                | "/tasks"
-                | "/tasks/{task_id}"
-                | "/changes"
-                | "/changes/{change_id}"
-                | "/changes/{change_id}/integration"
-                | "/changes/{change_id}/verification"
-                | "/changes/{change_id}/diff"
-                | "/dependencies"
-                | "/organizations"
-                | "/organizations/{organization_id}"
-                | "/users"
-                | "/users/{user_id}"
-                | "/groups"
-                | "/groups/{group_id}"
-                | "/groups/{group_id}/members"
-                | "/projects"
-                | "/projects/{project_id}"
-                | "/projects/{project_id}/agents"
-                | "/projects/{project_id}/placement-policy"
-                | "/projects/{project_id}/placement/simulate"
-                | "/repositories"
-                | "/repositories/{repository_id}"
-                | "/repositories/{repository_id}/head"
-                | "/repositories/{repository_id}/tree"
-                | "/repositories/{repository_id}/file"
-                | "/tree/{resource}/{id}"
-                | "/tags/{resource}/{id}"
-        )
 }
 
 /// Authenticates the request, applies the route policy, and runs the handler
@@ -180,14 +135,38 @@ async fn authorize(
         .extensions
         .get::<MatchedPath>()
         .map_or("", MatchedPath::as_str);
+    let grants = match principal {
+        Principal::Operator => Grants::operator(),
+        // An administrator's own agents are theirs too: administering the
+        // deployment does not read other people's.
+        Principal::User(user) => {
+            Grants::person(user.admin, state.store.held_grants(user.user_id).await?)
+        }
+        Principal::Agent(_) | Principal::Worker => Grants::default(),
+    };
     let allowed = match principal {
         Principal::Agent(_) => agent_may_call(&parts.method, route),
-        Principal::User(user) if !user.admin => member_may_call(&parts.method, route),
+        Principal::User(user) if !user.admin => match policy::rule(&parts.method, route) {
+            None => false,
+            Some(Rule::Anyone | Rule::Listed(_)) => true,
+            Some(Rule::Everywhere(permission)) => grants.allows_everywhere(permission),
+            Some(Rule::PerResource(permission)) => grants.allows_somewhere(permission),
+            Some(Rule::On(permission, target)) => {
+                // Nothing to look up when no role could allow it anywhere.
+                grants.allows_somewhere(permission) && {
+                    let params = path_parameters(route, parts.uri.path());
+                    let location = locate(state, target, &params).await?;
+                    CallerGrants(grants.clone())
+                        .require(permission, location)
+                        .is_ok()
+                }
+            }
+        },
         Principal::Operator | Principal::User(_) | Principal::Worker => true,
     };
     if !allowed {
         return Err(ApiError::Forbidden(
-            "this operation requires the operator or an administrator".into(),
+            "no role you hold allows this operation".into(),
         ));
     }
 
@@ -199,11 +178,87 @@ async fn authorize(
         .filter(|value| value.len() <= MAX_REQUEST_ID_LENGTH)
         .map(str::to_owned);
     parts.extensions.insert(principal);
+    parts.extensions.insert(grants.clone());
     let context = ChangeContext {
         principal: Some(principal),
         request_id,
     };
     Ok((context, Request::from_parts(parts, body)))
+}
+
+/// The parameters of `path` that the route `template` names: its `{name}`
+/// segments, with what the request holds there.
+fn path_parameters<'a>(template: &'a str, path: &'a str) -> Vec<(&'a str, &'a str)> {
+    // From the end: the matched template may leave out a prefix the router
+    // nests it under, which the path still holds.
+    template
+        .rsplit('/')
+        .zip(path.rsplit('/'))
+        .filter_map(|(segment, value)| {
+            let name = segment.strip_prefix('{')?.strip_suffix('}')?;
+            Some((name, value))
+        })
+        .collect()
+}
+
+/// Where the resource that `parameters` name for `target` sits, or `None`
+/// when there is no such resource or the parameter is not an identifier.
+async fn locate(
+    state: &AppState,
+    target: Target,
+    parameters: &[(&str, &str)],
+) -> Result<Option<Location>, ApiError> {
+    let find = |name: &str| -> Option<Uuid> {
+        parameters
+            .iter()
+            .find(|(parameter, _)| *parameter == name)
+            .and_then(|(_, value)| value.parse().ok())
+    };
+    let store = &state.store;
+    Ok(match target {
+        Target::Task => match find("task_id") {
+            Some(id) => store.task_location(TaskId(id)).await?,
+            None => None,
+        },
+        Target::Change => match find("change_id") {
+            Some(id) => store.change_location(ChangeId(id)).await?,
+            None => None,
+        },
+        Target::Repository => match find("repository_id") {
+            Some(id) => store.repository_location(RepositoryId(id)).await?,
+            None => None,
+        },
+        Target::Project => match find("project_id") {
+            Some(id) => store.project_location(ProjectId(id)).await?,
+            None => None,
+        },
+        Target::Organization => match find("organization_id") {
+            Some(id) => store.organization_location(OrganizationId(id)).await?,
+            None => None,
+        },
+        Target::Agent => match find("agent_id") {
+            Some(id) => store.agent_location(AgentId(id)).await?,
+            None => None,
+        },
+        Target::Tagged => {
+            let kind = parameters
+                .iter()
+                .find(|(parameter, _)| *parameter == "resource")
+                .map(|(_, value)| *value);
+            let Some(id) = find("id") else {
+                return Ok(None);
+            };
+            match kind {
+                Some("task" | "tasks") => store.task_location(TaskId(id)).await?,
+                Some("repository" | "repositories") => {
+                    store.repository_location(RepositoryId(id)).await?
+                }
+                Some("project" | "projects") => store.project_location(ProjectId(id)).await?,
+                Some("agent" | "agents") => store.agent_location(AgentId(id)).await?,
+                _ => None,
+            }
+        }
+    })
 }
 
 fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
@@ -230,6 +285,46 @@ impl Caller {
         match self.0 {
             Principal::Agent(agent) => Some(agent.project_id),
             Principal::Operator | Principal::User(_) | Principal::Worker => None,
+        }
+    }
+}
+
+/// The grants of the request's caller: what a person may do and where.
+/// Empty for agents, whose routes are fixed.
+pub(crate) struct CallerGrants(pub(crate) Grants);
+
+impl<S: Send + Sync> FromRequestParts<S> for CallerGrants {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Grants>()
+            .cloned()
+            .map(Self)
+            .ok_or_else(|| ApiError::Unauthenticated("the request is not authenticated".into()))
+    }
+}
+
+impl CallerGrants {
+    /// Refuses unless the caller may do `permission` on a resource at
+    /// `location`. An unknown resource (`None`) is refused unless the caller
+    /// may do it everywhere, so a refusal never tells whether it exists.
+    pub(crate) fn require(
+        &self,
+        permission: &str,
+        location: Option<Location>,
+    ) -> Result<(), ApiError> {
+        let allowed = match location {
+            Some(location) => self.0.allowing(permission, location).is_some(),
+            None => self.0.allows_everywhere(permission),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(format!(
+                "no role you hold allows {permission} here"
+            )))
         }
     }
 }
@@ -304,14 +399,12 @@ mod tests {
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
             (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
-            (Method::POST, "/v1/tasks/{task_id}/verification"),
             (Method::POST, "/v1/tasks/{task_id}/proposals"),
             (Method::PUT, "/v1/runner-hosts/{host_id}"),
             (Method::PUT, "/v1/runner-hosts/{host_id}/availability"),
             (Method::GET, "/v1/changes"),
             (Method::GET, "/v1/changes/{change_id}"),
             (Method::GET, "/v1/changes/{change_id}/integration"),
-            (Method::GET, "/v1/changes/{change_id}/verification"),
             (Method::GET, "/v1/changes/{change_id}/diff"),
         ] {
             assert!(agent_may_call(&method, route), "{method} {route}");
@@ -374,9 +467,6 @@ mod tests {
             (Method::PUT, "/v1/guardrails/{scope}/{id}"),
             (Method::POST, "/v1/guardrails/validate"),
             (Method::POST, "/v1/guardrails/simulate"),
-            (Method::GET, "/v1/verification/{scope}/{id}"),
-            (Method::PUT, "/v1/verification/{scope}/{id}"),
-            (Method::GET, "/v1/verification/{scope}/{id}/effective"),
             (Method::GET, ""),
         ] {
             assert!(!agent_may_call(&method, route), "{method} {route}");

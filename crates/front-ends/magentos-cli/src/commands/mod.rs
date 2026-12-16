@@ -23,6 +23,7 @@ pub(crate) mod projects;
 pub(crate) mod rename;
 pub(crate) mod report;
 pub(crate) mod repositories;
+pub(crate) mod roles;
 #[cfg(feature = "runner")]
 pub(crate) mod run;
 pub(crate) mod runner_hosts;
@@ -90,6 +91,9 @@ pub(crate) enum Command {
     /// Manage nested groups and their members.
     #[command(subcommand)]
     Groups(groups::Command),
+    /// Define custom roles, and give and take back roles.
+    #[command(subcommand)]
+    Roles(roles::Command),
     /// Manage projects.
     #[command(subcommand)]
     Projects(projects::Command),
@@ -180,6 +184,7 @@ impl Command {
             Self::Organizations(command) => command.run(client).await,
             Self::Users(command) => command.run(client).await,
             Self::Groups(command) => command.run(client).await,
+            Self::Roles(command) => command.run(client).await,
             Self::Projects(command) => command.run(client).await,
             Self::Repositories(command) => command.run(client).await,
             Self::Tasks(command) => command.run(client).await,

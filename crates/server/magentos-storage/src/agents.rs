@@ -23,10 +23,12 @@ const AGENT_UPDATE_SCOPE: &str = "agents.update";
 const AGENT_DISABLE_SCOPE: &str = "agents.disable";
 const AGENT_NAME_CONSTRAINT: &str = "agents_project_id_name_key";
 const AGENT_COLUMNS: &str =
-    "id, project_id, name, harness, model, created_at, disabled_at, host_id";
+    "id, project_id, name, harness, model, created_at, disabled_at, host_id, owner_id";
 
 impl Store {
     /// Registers an agent in a project. Names are unique within a project.
+    /// The person `actor` who registers it owns it; an agent the operator
+    /// registers (`None`) belongs to no one.
     pub async fn create_agent(
         &self,
         project_id: ProjectId,
@@ -38,7 +40,7 @@ impl Store {
         if !project_exists(&self.pool, project_id.0).await? {
             return Err(StorageError::ProjectNotFound);
         }
-        let hash = request_hash(AGENT_CREATE_SCOPE, &(project_id, &request))?;
+        let hash = request_hash(AGENT_CREATE_SCOPE, &(project_id, &request, actor))?;
         self.run_command(
             AGENT_CREATE_SCOPE,
             idempotency_key,
@@ -46,8 +48,8 @@ impl Store {
             201,
             async |transaction| {
                 let row = sqlx::query_as::<_, AgentRow>(&format!(
-                    "INSERT INTO agents (id, project_id, name, harness, model)
-                     VALUES ($1, $2, $3, $4, $5)
+                    "INSERT INTO agents (id, project_id, name, harness, model, owner_id)
+                     VALUES ($1, $2, $3, $4, $5, $6)
                      RETURNING {AGENT_COLUMNS}"
                 ))
                 .bind(Uuid::new_v4())
@@ -55,6 +57,7 @@ impl Store {
                 .bind(&request.name)
                 .bind(&request.harness)
                 .bind(&request.model)
+                .bind(actor.map(|user| user.0))
                 .fetch_one(&mut **transaction)
                 .await
                 .map_err(|error| match error {
@@ -203,6 +206,7 @@ struct AgentRow {
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
     host_id: Option<Uuid>,
+    owner_id: Option<Uuid>,
 }
 
 impl From<AgentRow> for AgentResponse {
@@ -217,6 +221,7 @@ impl From<AgentRow> for AgentResponse {
             created_at: row.created_at,
             disabled_at: row.disabled_at,
             host_id: row.host_id.map(magentos_contracts::RunnerHostId),
+            owner_id: row.owner_id.map(UserId),
         }
     }
 }

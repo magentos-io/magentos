@@ -1,5 +1,8 @@
-//! Agents. Operator-only: the route policy refuses agent tokens. Their keys
-//! are the identity service's (`/identity/v1/agents/{agent_id}/tokens`).
+//! Agents. The route policy refuses agent tokens. Their keys are the
+//! identity service's (`/identity/v1/agents/{agent_id}/tokens`).
+//!
+//! The person who registers an agent owns it; others see it only with
+//! `io.magentos.agent.read_any` on its project (`docs/AUTHORIZATION.md`).
 
 use axum::{
     Json,
@@ -8,15 +11,22 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AgentId, CreateAgentRequest, ListAgentsResponse, ProjectId, UpdateAgentRequest,
+    AgentId, CreateAgentRequest, ListAgentsResponse, ProjectId, UpdateAgentRequest, capability,
     validate_create_agent, validate_update_agent,
 };
+use magentos_domain::authorization::Location;
 
 use crate::{
-    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::{ActingUser, CallerGrants},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
+    state::AppState,
 };
 
-/// `POST /v1/projects/{project_id}/agents`: registers an agent in a project.
+/// `POST /v1/projects/{project_id}/agents`: registers an agent in a project,
+/// which belongs to the person who registers it; the operator's belongs to
+/// no one.
 pub(crate) async fn create(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
@@ -32,14 +42,29 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, Json(agent)))
 }
 
-/// `GET /v1/projects/{project_id}/agents`: lists a project's agents.
+/// `GET /v1/projects/{project_id}/agents`: lists a project's agents that
+/// the caller sees: those no one owns, their own, and other people's where
+/// they hold `io.magentos.agent.read_any`.
 pub(crate) async fn list(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
+    CallerGrants(grants): CallerGrants,
 ) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(ListAgentsResponse {
-        agents: state.store.list_agents(project_id).await?,
-    }))
+    let mut agents = state.store.list_agents(project_id).await?;
+    let project = state
+        .store
+        .project_location(project_id)
+        .await?
+        .unwrap_or_default();
+    let reach = grants.agent_reach(capability::CATALOG_READ, capability::AGENT_READ_ANY);
+    agents.retain(|agent| {
+        let location = Location {
+            agent: agent.owner_id.map(|_| agent.id),
+            ..project
+        };
+        reach.covers(agent.id, agent.owner_id.is_some(), location)
+    });
+    Ok(Json(ListAgentsResponse { agents }))
 }
 
 /// `PATCH /v1/agents/{agent_id}`: records the harness and model an agent runs on.

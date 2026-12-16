@@ -20,6 +20,7 @@ import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
 import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
+import { accessSearch } from "@/domain/access";
 import { inventorySearch } from "@/domain/inventory";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
@@ -270,6 +271,13 @@ const membersRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/members/MembersPage"), "MembersPage"),
 });
 
+const accessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/access",
+  validateSearch: accessSearch,
+  component: lazyRouteComponent(() => import("@/features/access/AccessPage"), "AccessPage"),
+});
+
 const projectSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/project",
@@ -374,6 +382,7 @@ const routeTree = rootRoute.addChildren([
   oauthCallbackRoute,
   organizationRoute,
   membersRoute,
+  accessRoute,
   projectSettingsRoute,
   secretsRoute,
   inventoryRoute,

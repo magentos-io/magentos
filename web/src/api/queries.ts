@@ -27,6 +27,8 @@ import type { ListGroupsResponse } from "@/gen/ListGroupsResponse";
 import type { ListOrganizationsResponse } from "@/gen/ListOrganizationsResponse";
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
+import type { ListRoleBindingsResponse } from "@/gen/ListRoleBindingsResponse";
+import type { ListRolesResponse } from "@/gen/ListRolesResponse";
 import type { ListSecretsResponse } from "@/gen/ListSecretsResponse";
 import type { ListSkillAssignmentsResponse } from "@/gen/ListSkillAssignmentsResponse";
 import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
@@ -65,6 +67,8 @@ export const scopes = {
   skills: ["skills"],
   guardrails: ["guardrails"],
   groups: ["groups"],
+  /** Roles and the bindings that give them. */
+  roles: ["roles"],
   /** Users, and the identity service's accounts behind them. */
   users: ["users"],
   deadLetters: ["dead-letters"],
@@ -108,6 +112,8 @@ export const keys = {
   groupMembers: (group: string) => [...scopes.groups, "members", group] as const,
   users: scopes.users,
   deadLetters: scopes.deadLetters,
+  roles: [...scopes.roles, "list"] as const,
+  roleBindings: [...scopes.roles, "bindings"] as const,
   accounts: [...scopes.users, "accounts"] as const,
   /** Under `connections`, so a new connection refreshes what it can reach. */
   discover: (connection: string) => [...scopes.connections, "discover", connection] as const,
@@ -710,5 +716,41 @@ export function useAccounts(enabled: boolean) {
     queryFn: ({ signal }) => api.get<ListAccountsResponse>("/identity/v1/users", undefined, signal),
     enabled,
     retry: false,
+  });
+}
+
+/** Every role, predefined first, with what it allows. */
+export function useRoles(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.roles,
+    queryFn: ({ signal }) => api.get<ListRolesResponse>("/v1/roles", undefined, signal),
+    enabled,
+  });
+}
+
+/** The role bindings the caller may see. */
+export function useRoleBindings(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.roleBindings,
+    queryFn: ({ signal }) =>
+      api.get<ListRoleBindingsResponse>("/v1/role-bindings", { limit: PAGE }, signal),
+    enabled,
+  });
+}
+
+/** The groups of each organization, in the order of `organizations`; they
+ * share a key with `useGroups`, so one change refreshes both. */
+export function useOrganizationsGroups(organizations: readonly string[], enabled: boolean) {
+  return useQueries({
+    queries: organizations.map((organization) => ({
+      queryKey: keys.groups(organization),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.get<ListGroupsResponse>(
+          "/v1/groups",
+          { organization_id: organization, limit: PAGE },
+          signal,
+        ),
+      enabled,
+    })),
   });
 }

@@ -7,6 +7,7 @@ use aes_gcm::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod agents;
 mod attempts;
+mod authorization;
 mod catalog;
 mod change_log;
 mod changes;
@@ -23,6 +24,7 @@ mod messages;
 mod next;
 mod outbox;
 mod placement;
+mod roles;
 mod runner_hosts;
 mod secrets;
 mod signals;
@@ -2308,7 +2310,7 @@ async fn has_dependents(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
         }
         ResourceKind::User => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1 UNION ALL SELECT 1 FROM agents WHERE owner_id=$1)"
         }
         ResourceKind::Project => {
             "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
@@ -2419,8 +2421,15 @@ async fn remove_dependents(
             .bind(id)
             .execute(&mut **transaction)
             .await?;
+            // A person's own agents go with them: no one else may see their
+            // work, so they cannot be left to their projects.
+            let owned_agents = if resource == ResourceKind::User {
+                " OR owner_id=$1"
+            } else {
+                ""
+            };
             let agent_ids = format!(
-                "SELECT id FROM agents WHERE project_id IN (SELECT id FROM projects WHERE {project_filter})"
+                "SELECT id FROM agents WHERE project_id IN (SELECT id FROM projects WHERE {project_filter}){owned_agents}"
             );
             sqlx::query(&format!(
                 "DELETE FROM agent_tokens WHERE agent_id IN ({agent_ids})"
@@ -2891,6 +2900,24 @@ pub enum StorageError {
     /// A persisted attempt row violates the attempt contract.
     #[error("stored attempt is invalid")]
     InvalidAttempt,
+    /// A persisted role binding names an unknown role or no single scope.
+    #[error("stored role binding is invalid")]
+    InvalidRoleBinding,
+    /// The custom role does not exist.
+    #[error("role does not exist")]
+    RoleNotFound,
+    /// A binding still gives the custom role.
+    #[error("the role is still given; take back its bindings first")]
+    RoleInUse,
+    /// The role binding does not exist.
+    #[error("role binding does not exist")]
+    RoleBindingNotFound,
+    /// The subject already holds the role there.
+    #[error("the subject already holds this role there")]
+    RoleBindingExists,
+    /// The agent belongs to no one, so its project's roles reach it.
+    #[error("no one owns this agent: give a role on its project instead")]
+    AgentNotOwned,
     /// The requested change log entry is absent.
     #[error("change log entry does not exist")]
     ChangeLogEntryNotFound,

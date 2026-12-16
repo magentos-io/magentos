@@ -11,12 +11,21 @@ use chrono::Utc;
 use common::{agent, project, store, task, user};
 use magentos_contracts::{
     ActivityReport, ClaimTaskRequest, LivePhase, MAX_OUTPUT_LINE_BYTES, MessageState, OutputLine,
-    OutputSource, ReleaseTaskRequest, ReportAttemptRequest, SendMessageRequest,
+    OutputSource, ReleaseTaskRequest, ReportAttemptRequest, SendMessageRequest, capability,
 };
+use magentos_domain::authorization::{AgentReach, Grants, Reach};
 use magentos_storage::StorageError;
 use sqlx::PgPool;
 
 const HOUR: Duration = Duration::from_secs(3600);
+
+fn everywhere() -> AgentReach {
+    AgentReach {
+        shared: Reach::Everywhere,
+        own: Vec::new(),
+        others: Reach::Everywhere,
+    }
+}
 
 fn report(epoch: i64, lines: impl IntoIterator<Item = (i64, String)>) -> ReportAttemptRequest {
     ReportAttemptRequest {
@@ -146,17 +155,19 @@ async fn output_is_limited_owned_and_pruned(pool: PgPool) {
         .unwrap();
     assert!(answer.truncated);
 
-    let live = store.list_live_attempts(None, HOUR).await.unwrap();
+    let live = store.list_live_attempts(&everywhere(), HOUR).await.unwrap();
     assert_eq!(live.len(), 1);
     assert!(live[0].truncated);
     assert_eq!(live[0].project_id, project);
 
     // The project belongs to an organization, so no user owns it.
     let someone = user(&store, "someone").await;
-    assert!(!store.owns_task_project(someone.id, task).await.unwrap());
+    let reach = Grants::person(false, store.held_grants(someone.id).await.unwrap())
+        .agent_reach(capability::ATTEMPT_WATCH, capability::AGENT_READ_ANY);
+    assert!(reach.shared.is_nowhere());
     assert!(
         store
-            .list_live_attempts(Some(someone.id), HOUR)
+            .list_live_attempts(&reach, HOUR)
             .await
             .unwrap()
             .is_empty()
@@ -166,7 +177,7 @@ async fn output_is_limited_owned_and_pruned(pool: PgPool) {
     assert_eq!(store.prune_attempts(Duration::ZERO).await.unwrap(), 1);
     assert!(
         store
-            .list_live_attempts(None, HOUR)
+            .list_live_attempts(&everywhere(), HOUR)
             .await
             .unwrap()
             .is_empty()

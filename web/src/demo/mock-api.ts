@@ -10,6 +10,7 @@ import type { ChangeLogCommit } from "@/gen/ChangeLogCommit";
 import type { ChangeLogEntry } from "@/gen/ChangeLogEntry";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailRuleResult } from "@/gen/GuardrailRuleResult";
+import { USER_PERMISSIONS } from "@/gen/permissions";
 import { DemoAnalytics } from "./analytics";
 import { contentHash, type DemoState, seed, uuid } from "./data";
 
@@ -786,6 +787,21 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/logs(\/.*)?$/, () => ({ entries: state.log.slice(0, 100), next_before: null })],
   ["GET", /^\/v1\/[a-z]+\/[^/]+\/secrets$/, () => ({ secrets: [] })],
   ["GET", /^\/v1\/groups$/, () => ({ groups: [] })],
+  [
+    "GET",
+    /^\/v1\/roles$/,
+    () => ({
+      roles: (["viewer", "member", "admin", "owner"] as const).map((name, tier) => ({
+        role: name,
+        name,
+        description: `Predefined, tier ${tier + 1} of 4.`,
+        permissions: USER_PERMISSIONS.slice(0, 2 + tier * 2),
+        predefined: true,
+        created_at: null,
+      })),
+    }),
+  ],
+  ["GET", /^\/v1\/role-bindings$/, () => ({ bindings: [] })],
   ["GET", /^\/v1\/users$/, () => ({ users: [] })],
   ["GET", /^\/identity\/v1\/.*/, () => ({ users: [], accounts: [], tokens: [] })],
   ["GET", /^\/analytics\/v1\/alerts$/, () => analytics.alerts()],

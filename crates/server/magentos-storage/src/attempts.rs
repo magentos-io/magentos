@@ -10,8 +10,9 @@ use chrono::{DateTime, Utc};
 use magentos_contracts::{
     ActivityReport, AgentId, AgentPrincipal, AttemptActivity, AttemptOutputPage, LivePhase,
     MAX_ATTEMPT_OUTPUT_BYTES, MAX_OUTPUT_PAGE, OutputLine, OutputSource, ProjectId,
-    ReportAttemptRequest, ReportAttemptResponse, TaskId, UserId, validate_report_attempt,
+    ReportAttemptRequest, ReportAttemptResponse, TaskId, validate_report_attempt,
 };
+use magentos_domain::authorization::AgentReach;
 use sqlx::{
     FromRow, PgPool,
     postgres::{PgListener, PgPoolOptions},
@@ -19,7 +20,9 @@ use sqlx::{
 use uuid::Uuid;
 
 use crate::{
-    StorageError, Store, current_lease, database_now, ensure_task_in_project, verify_lease_holder,
+    StorageError, Store,
+    authorization::{AgentReachParameters, agent_reach_condition},
+    current_lease, database_now, ensure_task_in_project, verify_lease_holder,
 };
 
 /// The channel notified, with the task's id, when a report commits.
@@ -272,46 +275,34 @@ impl Store {
         })
     }
 
-    /// What attempts reported within `within`, newest first: all of them, or
-    /// those of the projects `owner` owns.
+    /// What attempts reported within `within`, newest first, of the agents
+    /// `reach` covers.
     pub async fn list_live_attempts(
         &self,
-        owner: Option<UserId>,
+        reach: &AgentReach,
         within: Duration,
     ) -> Result<Vec<AttemptActivity>, StorageError> {
+        let reach = AgentReachParameters::new(reach);
         let mut transaction = self.begin_read().await?;
         let rows: Vec<ActivityRow> = sqlx::query_as(&format!(
             "SELECT {ACTIVITY_COLUMNS} FROM {ACTIVITY_FROM}
+             JOIN agents agent ON agent.id = activity.agent_id
              WHERE activity.updated_at > now() - make_interval(secs => $1)
-               AND ($2::uuid IS NULL OR project.user_id = $2)
-             ORDER BY activity.updated_at DESC LIMIT 500"
+               AND {}
+             ORDER BY activity.updated_at DESC LIMIT 500",
+            agent_reach_condition(2)
         ))
         .bind(within.as_secs_f64())
-        .bind(owner.map(|user| user.0))
+        .bind(reach.shared.0)
+        .bind(reach.shared.1)
+        .bind(reach.shared.2)
+        .bind(reach.others.0)
+        .bind(reach.others.1)
+        .bind(reach.others.2)
+        .bind(reach.own)
         .fetch_all(&mut *transaction)
         .await?;
         rows.into_iter().map(ActivityRow::into_activity).collect()
-    }
-
-    /// Whether `user` owns the project of `task_id`.
-    pub async fn owns_task_project(
-        &self,
-        user: UserId,
-        task_id: TaskId,
-    ) -> Result<bool, StorageError> {
-        let mut transaction = self.begin_read().await?;
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM tasks task
-                 JOIN repositories repository ON repository.id = task.repository_id
-                 JOIN projects project ON project.id = repository.project_id
-                 WHERE task.id = $1 AND project.user_id = $2
-             )",
-        )
-        .bind(task_id.0)
-        .bind(user.0)
-        .fetch_one(&mut *transaction)
-        .await?)
     }
 
     /// Deletes output and activity received more than `retention` ago, and

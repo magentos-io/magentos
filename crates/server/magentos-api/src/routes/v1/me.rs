@@ -174,14 +174,23 @@ mod tests {
             owner,
             [
                 capability::TASK_READ,
+                capability::TASK_CREATE,
+                capability::TASK_DELETE,
+                capability::TASK_RELEASE_ANY,
                 capability::CHANGE_READ,
                 capability::CODE_READ,
+                capability::CHANGE_REVIEW,
+                capability::TAG_WRITE,
+                capability::AGENT_MANAGE,
                 capability::ATTEMPT_WATCH,
                 capability::ATTEMPT_STEER,
                 capability::AGENT_STOP,
                 capability::AGENT_READ_ANY,
                 capability::AGENT_STOP_ANY,
+                capability::TASK_REQUEUE,
+                capability::CATALOG_MANAGE,
                 capability::CATALOG_READ,
+                capability::SECRET_MANAGE,
                 capability::ROLE_MANAGE,
             ]
         );

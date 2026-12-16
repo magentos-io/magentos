@@ -52,6 +52,21 @@ pub const USER_PERMISSIONS: [&str; 25] = [
     capability::ROLE_MANAGE,
 ];
 
+/// [`USER_PERMISSIONS`] as a TypeScript module, for the web console, which
+/// cannot link this crate. Its tests write it to `web/src/gen/permissions.ts`.
+pub fn permissions_typescript() -> String {
+    let names: Vec<String> = USER_PERMISSIONS
+        .iter()
+        .map(|permission| format!("  \"{permission}\","))
+        .collect();
+    format!(
+        "// Generated from magentos_contracts::USER_PERMISSIONS by `cargo test -p magentos-contracts`. Do not edit.\n\n\
+         /** Every permission a person can be given, in the order `GET /v1/me` lists them. */\n\
+         export const USER_PERMISSIONS: readonly string[] = [\n{}\n];\n",
+        names.join("\n")
+    )
+}
+
 /// What an agent token may do, wherever its project is: work the tasks it
 /// leases. It is not a role and cannot be widened.
 pub const AGENT_PERMISSIONS: [&str; 6] = [
@@ -432,6 +447,24 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    /// Writes the permissions for the web console, which cannot link this
+    /// crate. CI fails when the committed file differs from what this writes.
+    #[test]
+    fn export_permissions_for_the_web_console() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../web/src/gen/permissions.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, permissions_typescript()).unwrap();
+    }
+
+    #[test]
+    fn the_exported_permissions_name_every_permission_once() {
+        let typescript = permissions_typescript();
+        for permission in USER_PERMISSIONS {
+            assert_eq!(typescript.matches(&format!("\"{permission}\"")).count(), 1);
+        }
+    }
 
     #[test]
     fn a_role_is_named_by_its_name_or_its_identifier() {

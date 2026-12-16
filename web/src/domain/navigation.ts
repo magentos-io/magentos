@@ -21,6 +21,7 @@ export type NavPath =
   | "/connections"
   | "/organization"
   | "/members"
+  | "/access"
   | "/project"
   | "/secrets"
   | "/inventory"
@@ -143,6 +144,12 @@ export function settingsGroups(access: NavAccess): SettingsGroup[] {
           to: "/members",
           label: "Members and groups",
           keys: "G M",
+        } satisfies NavLeaf),
+        ...when(access.readsCatalog, {
+          id: "access",
+          to: "/access",
+          label: "Roles and access",
+          keys: "G Z",
         } satisfies NavLeaf),
         ...when(access.managesAgents, {
           id: "agents",

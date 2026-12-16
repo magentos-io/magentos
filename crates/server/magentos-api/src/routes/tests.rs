@@ -32,6 +32,7 @@ mod catalog;
 mod changes;
 mod oauth;
 mod roles;
+mod scoped_roles;
 mod secrets;
 
 /// Base64 of 32 zero bytes: a throwaway root key for tests only.

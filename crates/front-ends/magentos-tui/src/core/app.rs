@@ -2406,7 +2406,12 @@ impl App {
             | Operation::CreateTask { .. }
             | Operation::AddGroupMember { .. }
             | Operation::RemoveGroupMember { .. }
-            | Operation::DisableAccount { .. } => None,
+            | Operation::DisableAccount { .. }
+            | Operation::DefineRole(_)
+            | Operation::EditRole { .. }
+            | Operation::DeleteRole { .. }
+            | Operation::GiveRole(_)
+            | Operation::TakeBackRole { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
                 self.store

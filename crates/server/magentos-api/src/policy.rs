@@ -12,7 +12,7 @@ use magentos_contracts::capability;
 /// on one project is enough to reach their routes.
 /// The `*_any` permissions are checked on other people's agents, which are
 /// resources too.
-pub(crate) const PER_RESOURCE: [&str; 8] = [
+pub(crate) const PER_RESOURCE: [&str; 17] = [
     capability::ATTEMPT_WATCH,
     capability::ATTEMPT_STEER,
     capability::AGENT_STOP,
@@ -21,6 +21,15 @@ pub(crate) const PER_RESOURCE: [&str; 8] = [
     capability::ATTEMPT_WATCH_ANY,
     capability::ATTEMPT_STEER_ANY,
     capability::ROLE_MANAGE,
+    capability::TASK_CREATE,
+    capability::TASK_DELETE,
+    capability::TASK_REQUEUE,
+    capability::TASK_RELEASE_ANY,
+    capability::TAG_WRITE,
+    capability::CHANGE_REVIEW,
+    capability::AGENT_MANAGE,
+    capability::CATALOG_MANAGE,
+    capability::SECRET_MANAGE,
 ];
 
 /// What a route needs of its caller.
@@ -35,6 +44,29 @@ pub(crate) enum Rule {
     PerResource(&'static str),
     /// A list, which the handler filters to where the permission reaches.
     Listed(&'static str),
+    /// The permission on the resource the route's path names, which the
+    /// middleware looks up before the handler runs.
+    On(&'static str, Target),
+}
+
+/// The resource a path names, for [`Rule::On`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Target {
+    /// `{task_id}`.
+    Task,
+    /// `{change_id}`.
+    Change,
+    /// `{repository_id}`.
+    Repository,
+    /// `{project_id}`.
+    Project,
+    /// `{organization_id}`.
+    Organization,
+    /// `{agent_id}`.
+    Agent,
+    /// `{resource}` and `{id}` of the tag routes: a task, repository,
+    /// project, or agent.
+    Tagged,
 }
 
 fn everywhere(permission: &'static str) -> Option<Rule> {
@@ -43,6 +75,10 @@ fn everywhere(permission: &'static str) -> Option<Rule> {
 
 fn per_resource(permission: &'static str) -> Option<Rule> {
     Some(Rule::PerResource(permission))
+}
+
+fn on(permission: &'static str, target: Target) -> Option<Rule> {
+    Some(Rule::On(permission, target))
 }
 
 fn listed(permission: &'static str) -> Option<Rule> {
@@ -111,38 +147,51 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ("POST", "/agents/{agent_id}/commands") => per_resource(AGENT_STOP),
 
         // Tasks.
-        ("POST", "/tasks" | "/tasks/{task_id}/proposals/{proposal_id}/accept")
+        // A new task names its repository in the body: the handler checks it.
+        ("POST", "/tasks") => per_resource(TASK_CREATE),
+        ("POST", "/tasks/{task_id}/proposals/{proposal_id}/accept")
         | ("PATCH", "/tasks/{task_id}")
-        | ("PUT" | "DELETE", "/tasks/{task_id}/dependencies/{depends_on_task_id}")
-        | (
+        | ("PUT" | "DELETE", "/tasks/{task_id}/dependencies/{depends_on_task_id}") => {
+            on(TASK_CREATE, Target::Task)
+        }
+        (
             "GET" | "POST",
             "/connections/{connection_id}/issues" | "/connections/{connection_id}/issue",
         ) => everywhere(TASK_CREATE),
-        ("DELETE", "/tasks/{task_id}") => everywhere(TASK_DELETE),
-        ("POST", "/tasks/{task_id}/requeue") => everywhere(TASK_REQUEUE),
-        ("POST", "/tasks/{task_id}/release") => everywhere(TASK_RELEASE_ANY),
-        ("PUT" | "DELETE", "/tags/{resource}/{id}/{key}") => everywhere(TAG_WRITE),
+        ("DELETE", "/tasks/{task_id}") => on(TASK_DELETE, Target::Task),
+        ("POST", "/tasks/{task_id}/requeue") => on(TASK_REQUEUE, Target::Task),
+        ("POST", "/tasks/{task_id}/release") => on(TASK_RELEASE_ANY, Target::Task),
+        ("PUT" | "DELETE", "/tags/{resource}/{id}/{key}") => on(TAG_WRITE, Target::Tagged),
 
         // Changes.
         ("POST", "/changes/{change_id}/approve" | "/changes/{change_id}/reject") => {
-            everywhere(CHANGE_REVIEW)
+            on(CHANGE_REVIEW, Target::Change)
         }
 
         // Agents and the machines they run on.
-        ("POST", "/projects/{project_id}/agents" | "/agents/{agent_id}/disable")
-        | ("PATCH", "/agents/{agent_id}")
-        | ("GET", "/runner-hosts" | "/runner-hosts/{host_id}") => everywhere(AGENT_MANAGE),
+        ("POST", "/projects/{project_id}/agents") => on(AGENT_MANAGE, Target::Project),
+        ("POST", "/agents/{agent_id}/disable") | ("PATCH", "/agents/{agent_id}") => {
+            on(AGENT_MANAGE, Target::Agent)
+        }
+        ("GET", "/runner-hosts" | "/runner-hosts/{host_id}") => everywhere(AGENT_MANAGE),
 
-        // The catalog.
-        ("POST", "/organizations" | "/groups" | "/projects" | "/repositories")
-        | (
-            "PATCH" | "DELETE",
-            "/organizations/{organization_id}"
-            | "/groups/{group_id}"
-            | "/projects/{project_id}"
-            | "/repositories/{repository_id}"
-            | "/connections/{connection_id}",
-        )
+        // The catalog. Creating the first things in a place, and moving them
+        // between places, stay with the deployment; changing what sits in a
+        // place is checked on that place.
+        ("POST", "/projects" | "/repositories") => per_resource(CATALOG_MANAGE),
+        ("PATCH" | "DELETE", "/organizations/{organization_id}") => {
+            on(CATALOG_MANAGE, Target::Organization)
+        }
+        ("PATCH" | "DELETE", "/projects/{project_id}")
+        | ("PUT", "/projects/{project_id}/placement-policy") => on(CATALOG_MANAGE, Target::Project),
+        ("PATCH" | "DELETE", "/repositories/{repository_id}") => {
+            on(CATALOG_MANAGE, Target::Repository)
+        }
+        // A connection holds credentials and is not scoped to a project yet:
+        // naming one stays with the deployment.
+        ("PUT", "/repositories/{repository_id}/connection") => everywhere(CATALOG_MANAGE),
+        ("POST", "/organizations" | "/groups")
+        | ("PATCH" | "DELETE", "/groups/{group_id}" | "/connections/{connection_id}")
         | ("DELETE", "/users/{user_id}")
         | ("PUT" | "DELETE", "/groups/{group_id}/members/{user_id}")
         | (
@@ -166,29 +215,24 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             | "/connections/oauth/complete"
             | "/connections/oauth/device"
             | "/connections/oauth/device/poll",
-        )
-        | (
-            "PUT",
-            "/projects/{project_id}/placement-policy" | "/repositories/{repository_id}/connection",
         ) => everywhere(CATALOG_MANAGE),
 
-        // Skills and guardrails stay with the deployment.
+        // Skills of an organization belong to it; what a skill is assigned to
+        // and the guardrails and verification settings stay with the deployment.
         (
             "GET" | "POST",
             "/organizations/{organization_id}/skills"
             | "/organizations/{organization_id}/skills/import",
-        )
-        | ("GET" | "PUT" | "DELETE", "/skills/{skill_id}")
+        ) => on(CATALOG_MANAGE, Target::Organization),
+        ("GET" | "PUT" | "DELETE", "/skills/{skill_id}")
         | ("GET", "/skills/{skill_id}/scan")
         | ("POST", "/skills/{skill_id}/approve")
         | ("GET" | "POST", "/skills/{skill_id}/assignments")
         | ("DELETE", "/skills/{skill_id}/assignments/{scope}/{scope_id}")
         | ("GET" | "PUT", "/guardrails/{scope}/{id}")
+        | ("GET" | "PUT", "/verification/{scope}/{id}")
+        | ("GET", "/verification/{scope}/{id}/effective")
         | ("POST", "/guardrails/validate" | "/guardrails/simulate") => everywhere(CATALOG_MANAGE),
-
-        // How many tests and reviews a change needs.
-        ("GET" | "PUT", "/verification/{scope}/{id}")
-        | ("GET", "/verification/{scope}/{id}/effective") => everywhere(CATALOG_MANAGE),
 
         // Roles: defining them is the deployment's; giving and taking them
         // back is checked on the binding's scope.
@@ -198,18 +242,16 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         }
 
         // Secrets.
-        (
-            "GET",
-            "/organizations/{organization_id}/secrets"
-            | "/users/{user_id}/secrets"
-            | "/projects/{project_id}/secrets",
-        )
-        | (
-            "PUT" | "DELETE",
-            "/organizations/{organization_id}/secrets/{name}"
-            | "/users/{user_id}/secrets/{name}"
-            | "/projects/{project_id}/secrets/{name}",
-        ) => everywhere(SECRET_MANAGE),
+        ("GET", "/organizations/{organization_id}/secrets")
+        | ("PUT" | "DELETE", "/organizations/{organization_id}/secrets/{name}") => {
+            on(SECRET_MANAGE, Target::Organization)
+        }
+        ("GET", "/projects/{project_id}/secrets")
+        | ("PUT" | "DELETE", "/projects/{project_id}/secrets/{name}") => {
+            on(SECRET_MANAGE, Target::Project)
+        }
+        ("GET", "/users/{user_id}/secrets")
+        | ("PUT" | "DELETE", "/users/{user_id}/secrets/{name}") => everywhere(SECRET_MANAGE),
 
         // The deployment.
         (
@@ -300,8 +342,9 @@ mod tests {
     #[test]
     fn handlers_check_per_resource_only_the_permissions_listed() {
         for (method, route) in registered_routes() {
-            if let Some(Rule::PerResource(permission) | Rule::Listed(permission)) =
-                rule(&method, &route)
+            if let Some(
+                Rule::PerResource(permission) | Rule::Listed(permission) | Rule::On(permission, _),
+            ) = rule(&method, &route)
             {
                 assert!(PER_RESOURCE.contains(&permission), "{method} {route}");
             }

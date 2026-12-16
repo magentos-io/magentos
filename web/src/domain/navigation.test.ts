@@ -62,7 +62,7 @@ describe("settingsGroups", () => {
         "project",
         ["project-settings", "project-repositories", "placement", "verification", "code"],
       ],
-      ["access", ["members", "agents", "account"]],
+      ["access", ["members", "access", "agents", "account"]],
       ["integrations", ["organization", "connections", "secrets"]],
       ["advanced", ["changes", "graph", "log", "dead-letters", "shell"]],
     ]);
@@ -92,5 +92,6 @@ describe("pages", () => {
     expect(labels).toContain("Atelier");
     expect(labels).toContain("Settings · Members and groups");
     expect(labels).toContain("Settings · Task graph");
+    expect(labels).toContain("Settings · Roles and access");
   });
 });

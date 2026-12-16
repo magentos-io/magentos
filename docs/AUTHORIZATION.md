@@ -8,12 +8,12 @@ do, from the roles they hold. This page describes that decision.
 
 In place: permissions, predefined and custom roles, role bindings on
 organizations, projects, and agents of one's own, the routes and CLI commands
-that manage them, one decision behind every route, and agents of one's own.
-Coming next, in this order:
+that manage them, one decision behind every route, agents of one's own, and
+the console's *Roles and access* screen (see [WEB.md](WEB.md)), which manages
+them and shows what a person may do and why.
+Coming next:
 
-1. The console screen that manages roles and bindings and shows what a person
-   may do and why.
-2. The routes that still need a role on the whole deployment (creating a
+1. The routes that still need a role on the whole deployment (creating a
    task, reviewing a change, registering an agent, and so on) checking it on
    their resource instead, so that a role on a project reaches them.
 
@@ -130,11 +130,21 @@ allows.
 2. The route policy (`crates/server/magentos-api/src/policy.rs`) names the
    permission each route needs, and how it is checked:
    - **everywhere**: the caller needs the permission on the whole
-     deployment, such as `POST /v1/tasks` and `task.create`;
+     deployment, such as `POST /v1/organizations` and `catalog.manage`;
+   - **on the path's resource**: the middleware finds where the task,
+     change, repository, project, organization, or agent that the path names
+     sits, and checks the permission there, such as
+     `DELETE /v1/tasks/{task_id}` and `task.delete`, or
+     `PUT /v1/projects/{project_id}/secrets/{name}` and `secret.manage`
+     (`Rule::On`, with its `Target`);
    - **per resource**: the handler finds where the resource sits and checks
      the permission there, so that a role on its project or organization is
      enough, such as `POST /v1/tasks/{task_id}/messages` and
-     `attempt.steer`;
+     `attempt.steer`. It is also how a route that names its resource in the
+     body is checked: `POST /v1/tasks` (the repository), `POST
+     /v1/repositories` (the project), and `POST /v1/projects` (the
+     organization; a project a user owns belongs to none, so only the
+     deployment places it);
    - **listed**: a list filtered to where the permission reaches, such as
      `GET /v1/attempts`, which answers an empty list rather than `403`.
 
@@ -152,11 +162,28 @@ deployment, or one that handlers check per resource and that the caller holds
 on at least one scope. The web shell and secret management are listed only
 when the deployment offers them.
 
+Some routes stay with the deployment, as they place things between
+organizations or concern no project: creating organizations and groups,
+moving a group, project, or repository, connections, users and their
+secrets, runner hosts, the change log, events, dead letters, the
+skill assignments and the guardrails. An unknown resource in an
+**on the path's resource** route is refused unless the caller holds the
+permission everywhere.
+
+Naming a connection (creating a repository with one, or `PUT
+/v1/repositories/{id}/connection`) needs `catalog.manage` on the whole
+deployment, because connections hold credentials and have no project scope.
+
+Not covered yet: a member registering their own agent (`agent.manage` is
+held by administrators), and moving a project to an organization the caller
+administers.
+
 ## Adding a route
 
-Give it a rule in `policy::rule`. Prefer **per resource** when the route names
-a resource: find its location in storage (`task_location`, `attempt_location`
-for an agent's work, `agent_location`, `project_location`) and call
+Give it a rule in `policy::rule`. Prefer `Rule::On` when the path names the
+resource, then **per resource** when the body does: find its location in storage (`task_location`, `attempt_location`
+for an agent's work, `agent_location`, `project_location`, `repository_location`,
+`change_location`, `organization_location`) and call
 `CallerGrants::require`; never skip the check for a caller who holds the
 permission on the whole deployment, which does not reach other people's
 agents. Add the permission to `policy::PER_RESOURCE`

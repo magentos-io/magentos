@@ -54,6 +54,7 @@ function Shell({ children }: { children: ReactNode }) {
     "g p": () => void navigate({ to: "/project" }),
     "g h": () => void navigate({ to: "/organization" }),
     "g m": () => void navigate({ to: "/members" }),
+    "g z": () => void navigate({ to: "/access", search: { tab: "people" } }),
     "g k": () => void navigate({ to: "/secrets" }),
     "g d": () => void navigate({ to: "/dead-letters" }),
     "g l": () => void navigate({ to: "/log" }),

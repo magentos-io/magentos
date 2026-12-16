@@ -2,7 +2,8 @@
 //! resource sits. The decision itself is `magentos_domain::authorization`.
 
 use magentos_contracts::{
-    AgentId, OrganizationId, PredefinedRole, ProjectId, RoleBindingId, TaskId, UserId,
+    AgentId, ChangeId, OrganizationId, PredefinedRole, ProjectId, RepositoryId, RoleBindingId,
+    TaskId, UserId,
 };
 use std::collections::HashMap;
 
@@ -244,6 +245,66 @@ impl Store {
              WHERE task.id = $1",
         )
         .bind(task.0)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        Ok(row.map(Location::from))
+    }
+
+    /// Where `organization` sits: it has no project, so only a role held on
+    /// the organization or the whole deployment covers it. `None` when there
+    /// is no such organization.
+    pub async fn organization_location(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Option<Location>, StorageError> {
+        let mut transaction = self.begin_read().await?;
+        let found: Option<Uuid> = sqlx::query_scalar("SELECT id FROM organizations WHERE id = $1")
+            .bind(organization.0)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        Ok(found.map(|id| Location {
+            organization: Some(OrganizationId(id)),
+            project: None,
+            agent: None,
+        }))
+    }
+
+    /// Where `repository` sits, or `None` when there is no such repository.
+    pub async fn repository_location(
+        &self,
+        repository: RepositoryId,
+    ) -> Result<Option<Location>, StorageError> {
+        let mut transaction = self.begin_read().await?;
+        let row: Option<LocationRow> = sqlx::query_as(
+            "SELECT project.organization_id, project.id AS project_id,
+                    NULL::UUID AS private_agent_id
+             FROM repositories repository
+             JOIN projects project ON project.id = repository.project_id
+             WHERE repository.id = $1",
+        )
+        .bind(repository.0)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        Ok(row.map(Location::from))
+    }
+
+    /// Where `change` sits (that of its task), or `None` when there is no
+    /// such change.
+    pub async fn change_location(
+        &self,
+        change: ChangeId,
+    ) -> Result<Option<Location>, StorageError> {
+        let mut transaction = self.begin_read().await?;
+        let row: Option<LocationRow> = sqlx::query_as(
+            "SELECT project.organization_id, project.id AS project_id,
+                    NULL::UUID AS private_agent_id
+             FROM changes change
+             JOIN tasks task ON task.id = change.task_id
+             JOIN repositories repository ON repository.id = task.repository_id
+             JOIN projects project ON project.id = repository.project_id
+             WHERE change.id = $1",
+        )
+        .bind(change.0)
         .fetch_optional(&mut *transaction)
         .await?;
         Ok(row.map(Location::from))

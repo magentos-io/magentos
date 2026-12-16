@@ -1,0 +1,30 @@
+// Generated from magentos_contracts::USER_PERMISSIONS by `cargo test -p magentos-contracts`. Do not edit.
+
+/** Every permission a person can be given, in the order `GET /v1/me` lists them. */
+export const USER_PERMISSIONS: readonly string[] = [
+  "io.magentos.task.read",
+  "io.magentos.task.create",
+  "io.magentos.task.delete",
+  "io.magentos.task.release_any",
+  "io.magentos.change.read",
+  "io.magentos.code.read",
+  "io.magentos.change.review",
+  "io.magentos.tag.write",
+  "io.magentos.agent.manage",
+  "io.magentos.log.read",
+  "io.magentos.attempt.watch",
+  "io.magentos.attempt.steer",
+  "io.magentos.agent.stop",
+  "io.magentos.agent.read_any",
+  "io.magentos.agent.stop_any",
+  "io.magentos.attempt.watch_any",
+  "io.magentos.attempt.steer_any",
+  "io.magentos.events.export",
+  "io.magentos.task.requeue",
+  "io.magentos.delivery.manage",
+  "io.magentos.catalog.manage",
+  "io.magentos.catalog.read",
+  "io.magentos.shell.use",
+  "io.magentos.secret.manage",
+  "io.magentos.role.manage",
+];

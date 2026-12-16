@@ -49,6 +49,38 @@ export const deleteGroupCommand = (groupId: string, force: boolean) =>
 export const groupMemberCommand = (verb: "add" | "remove", groupId: string, userId: string) =>
   `magentos groups ${verb}-member --group-id ${groupId} --user-id ${userId}`;
 
+export const defineRoleCommand = (name: string, description: string, permissions: string[]) =>
+  [
+    `magentos roles define --name ${quoted(name)}`,
+    description && `--description ${quoted(description)}`,
+    ...permissions.map((permission) => `--permission ${permission}`),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+export const editRoleCommand = (
+  roleId: string,
+  change: { name: string; description: string; permissions: string[] },
+) =>
+  [
+    `magentos roles edit --role-id ${roleId}`,
+    `--name ${quoted(change.name)}`,
+    `--description ${quoted(change.description)}`,
+    ...change.permissions.map((permission) => `--permission ${permission}`),
+  ].join(" ");
+
+export const deleteRoleCommand = (roleId: string) => `magentos roles delete --role-id ${roleId}`;
+
+export const giveRoleCommand = (give: {
+  role: string;
+  holder: { kind: "user" | "group"; id: string };
+  scope: { kind: "organization" | "project" | "agent"; id: string };
+}) =>
+  `magentos roles give --role ${give.role} --${give.holder.kind}-id ${give.holder.id} --${give.scope.kind}-id ${give.scope.id}`;
+
+export const takeBackRoleCommand = (bindingId: string) =>
+  `magentos roles take-back --binding-id ${bindingId}`;
+
 export const inviteCommand = (email: string, displayName: string) =>
   `magentos users create --email ${quoted(email)} --name ${quoted(displayName)}`;
 

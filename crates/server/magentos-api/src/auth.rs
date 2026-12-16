@@ -18,13 +18,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
-use magentos_contracts::{AgentId, AgentPrincipal, Principal, UserId, UserPrincipal};
+use magentos_contracts::{
+    AgentId, AgentPrincipal, ChangeId, OrganizationId, Principal, ProjectId, RepositoryId, TaskId,
+    UserId, UserPrincipal,
+};
 use magentos_domain::authorization::{Grants, Location};
 use magentos_storage::{ChangeContext, with_change_context};
+use uuid::Uuid;
 
 use crate::{
     error::ApiError,
-    policy::{self, Rule},
+    policy::{self, Rule, Target},
     state::AppState,
 };
 
@@ -147,6 +151,16 @@ async fn authorize(
             Some(Rule::Anyone | Rule::Listed(_)) => true,
             Some(Rule::Everywhere(permission)) => grants.allows_everywhere(permission),
             Some(Rule::PerResource(permission)) => grants.allows_somewhere(permission),
+            Some(Rule::On(permission, target)) => {
+                // Nothing to look up when no role could allow it anywhere.
+                grants.allows_somewhere(permission) && {
+                    let params = path_parameters(route, parts.uri.path());
+                    let location = locate(state, target, &params).await?;
+                    CallerGrants(grants.clone())
+                        .require(permission, location)
+                        .is_ok()
+                }
+            }
         },
         Principal::Operator | Principal::User(_) | Principal::Worker => true,
     };
@@ -170,6 +184,81 @@ async fn authorize(
         request_id,
     };
     Ok((context, Request::from_parts(parts, body)))
+}
+
+/// The parameters of `path` that the route `template` names: its `{name}`
+/// segments, with what the request holds there.
+fn path_parameters<'a>(template: &'a str, path: &'a str) -> Vec<(&'a str, &'a str)> {
+    // From the end: the matched template may leave out a prefix the router
+    // nests it under, which the path still holds.
+    template
+        .rsplit('/')
+        .zip(path.rsplit('/'))
+        .filter_map(|(segment, value)| {
+            let name = segment.strip_prefix('{')?.strip_suffix('}')?;
+            Some((name, value))
+        })
+        .collect()
+}
+
+/// Where the resource that `parameters` name for `target` sits, or `None`
+/// when there is no such resource or the parameter is not an identifier.
+async fn locate(
+    state: &AppState,
+    target: Target,
+    parameters: &[(&str, &str)],
+) -> Result<Option<Location>, ApiError> {
+    let find = |name: &str| -> Option<Uuid> {
+        parameters
+            .iter()
+            .find(|(parameter, _)| *parameter == name)
+            .and_then(|(_, value)| value.parse().ok())
+    };
+    let store = &state.store;
+    Ok(match target {
+        Target::Task => match find("task_id") {
+            Some(id) => store.task_location(TaskId(id)).await?,
+            None => None,
+        },
+        Target::Change => match find("change_id") {
+            Some(id) => store.change_location(ChangeId(id)).await?,
+            None => None,
+        },
+        Target::Repository => match find("repository_id") {
+            Some(id) => store.repository_location(RepositoryId(id)).await?,
+            None => None,
+        },
+        Target::Project => match find("project_id") {
+            Some(id) => store.project_location(ProjectId(id)).await?,
+            None => None,
+        },
+        Target::Organization => match find("organization_id") {
+            Some(id) => store.organization_location(OrganizationId(id)).await?,
+            None => None,
+        },
+        Target::Agent => match find("agent_id") {
+            Some(id) => store.agent_location(AgentId(id)).await?,
+            None => None,
+        },
+        Target::Tagged => {
+            let kind = parameters
+                .iter()
+                .find(|(parameter, _)| *parameter == "resource")
+                .map(|(_, value)| *value);
+            let Some(id) = find("id") else {
+                return Ok(None);
+            };
+            match kind {
+                Some("task" | "tasks") => store.task_location(TaskId(id)).await?,
+                Some("repository" | "repositories") => {
+                    store.repository_location(RepositoryId(id)).await?
+                }
+                Some("project" | "projects") => store.project_location(ProjectId(id)).await?,
+                Some("agent" | "agents") => store.agent_location(AgentId(id)).await?,
+                _ => None,
+            }
+        }
+    })
 }
 
 fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {

@@ -28,6 +28,7 @@ use magentos_contracts::{
     MAX_REQUEST_REASON, Params, Principal, Provenance, REQUEST_EXPIRY_SECONDS, RequestAnswer,
     RequestStatus, ScopeChain, ScopeRef, access_capability,
 };
+pub use magentos_contracts::Role;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -501,6 +502,11 @@ impl<'a> Access<'a> {
         if !scope.is_well_formed() || at.target() != scope || !at.is_well_formed() {
             return Err(invalid("the scope is malformed"));
         }
+        if !at.covers(&ScopeRef::project(principal.project_id.0)) {
+            return Err(forbidden(
+                "an agent asks only for its own project, or a repository of it",
+            ));
+        }
         if !descriptor.scopes.contains(&scope.scope) {
             return Err(invalid(format!(
                 "{} does not apply at the {} scope",
@@ -649,69 +655,6 @@ pub struct Answered {
     pub status: RequestStatus,
     /// The grant to store, for an approval.
     pub grant: Option<Grant>,
-}
-
-/// A named bundle of capabilities, granted together.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Role {
-    /// Reviews changes.
-    Reviewer,
-    /// Defines kits, packs, and images.
-    KitAuthor,
-    /// Lets agents run any command in a sandbox, with the network it names.
-    ExecOperator,
-}
-
-impl Role {
-    /// Every role.
-    pub const ALL: [Self; 3] = [Self::Reviewer, Self::KitAuthor, Self::ExecOperator];
-
-    /// Its name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Reviewer => "reviewer",
-            Self::KitAuthor => "kit-author",
-            Self::ExecOperator => "exec-operator",
-        }
-    }
-
-    /// Parses a role's name.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.as_str() == name)
-    }
-
-    /// The capabilities it bundles.
-    pub fn capabilities(self) -> &'static [&'static str] {
-        match self {
-            Self::Reviewer => &[magentos_contracts::capability::CHANGE_REVIEW],
-            Self::KitAuthor => &[
-                access_capability::KIT_MANAGE,
-                access_capability::KIT_ENABLE,
-                access_capability::PACK_DEFINE,
-                access_capability::KIT_IMAGE_BUILD,
-            ],
-            Self::ExecOperator => &[
-                access_capability::EXEC_RUN,
-                access_capability::EXEC_ANY,
-                access_capability::EXEC_NETWORK,
-            ],
-        }
-    }
-
-    /// The grants of this role for `subject` at `scope`. Limits that a
-    /// capability declares are left out, so the caller adds them.
-    pub fn grants(self, subject: GrantSubject, scope: ScopeRef) -> Vec<GrantRequest> {
-        self.capabilities()
-            .iter()
-            .map(|capability| GrantRequest {
-                subject,
-                capability: (*capability).to_owned(),
-                params: Params::none(),
-                scope,
-                ttl_seconds: None,
-            })
-            .collect()
-    }
 }
 
 /// The scope chain of a resource: the deployment, then each parent that is

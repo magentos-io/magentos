@@ -877,3 +877,130 @@ impl From<&CapabilityDescriptor> for CapabilityInfo {
         }
     }
 }
+
+/// A named bundle of capabilities, granted together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Role {
+    /// Reviews changes.
+    Reviewer,
+    /// Defines kits, packs, and images.
+    KitAuthor,
+    /// Lets agents run any command in a sandbox, with the network it names.
+    ExecOperator,
+}
+
+impl Role {
+    /// Every role.
+    pub const ALL: [Self; 3] = [Self::Reviewer, Self::KitAuthor, Self::ExecOperator];
+
+    /// Its name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reviewer => "reviewer",
+            Self::KitAuthor => "kit-author",
+            Self::ExecOperator => "exec-operator",
+        }
+    }
+
+    /// Parses a role's name.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.as_str() == name)
+    }
+
+    /// The capabilities it bundles.
+    pub fn capabilities(self) -> &'static [&'static str] {
+        match self {
+            Self::Reviewer => &[capability::CHANGE_REVIEW],
+            Self::KitAuthor => &[
+                access_capability::KIT_MANAGE,
+                access_capability::KIT_ENABLE,
+                access_capability::PACK_DEFINE,
+                access_capability::KIT_IMAGE_BUILD,
+            ],
+            Self::ExecOperator => &[
+                access_capability::EXEC_RUN,
+                access_capability::EXEC_ANY,
+                access_capability::EXEC_NETWORK,
+            ],
+        }
+    }
+
+    /// The grants of this role for `subject` at `scope`. Limits that a
+    /// capability declares are left out, so the caller adds them.
+    pub fn grants(self, subject: GrantSubject, scope: ScopeRef) -> Vec<GrantRequest> {
+        self.capabilities()
+            .iter()
+            .map(|capability| GrantRequest {
+                subject,
+                capability: (*capability).to_owned(),
+                params: Params::none(),
+                scope,
+                ttl_seconds: None,
+            })
+            .collect()
+    }
+}
+
+/// `GET /v1/access/capabilities`: every capability the deployment declares.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CapabilityListResponse {
+    /// The capabilities, in the order `GET /v1/me` lists them.
+    pub capabilities: Vec<CapabilityInfo>,
+}
+
+/// `GET /v1/access/grants`: live grants.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct GrantListResponse {
+    /// The grants, newest first.
+    pub grants: Vec<Grant>,
+}
+
+/// `GET /v1/access/requests`: agents' requests.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct RequestListResponse {
+    /// The requests, newest first.
+    pub requests: Vec<AccessRequest>,
+}
+
+/// `POST /v1/access/can`: may a subject use a capability here, and why?
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CanRequest {
+    /// The capability.
+    pub capability: String,
+    /// The limits wanted.
+    #[serde(default)]
+    pub params: Params,
+    /// Where; the deployment when absent.
+    pub scope: Option<ScopeRef>,
+    /// Whose capability; the caller's own when absent. Only an administrator
+    /// asks about someone else.
+    pub subject: Option<GrantSubject>,
+    /// Whether the subject, a user, administers the deployment.
+    #[serde(default)]
+    pub admin: bool,
+}
+
+/// What `POST /v1/access/can` answers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CanResponse {
+    /// The decision and what decided it.
+    pub decision: Decision,
+    /// The scopes from the deployment down to where it was decided.
+    pub chain: ScopeChain,
+}
+
+/// `GET /v1/access/delegation`: whether agents may ask, and where that is set.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct DelegationResponse {
+    /// The settings that apply at the scope, widest first.
+    pub settings: Vec<DelegationSetting>,
+    /// Whether agents may ask there, after every wider scope's setting.
+    pub enabled: bool,
+}

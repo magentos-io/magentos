@@ -36,6 +36,7 @@ mod tags;
 mod task_events;
 mod tasks;
 mod tracker;
+mod verification;
 
 pub use accounts::*;
 pub use agents::*;
@@ -73,6 +74,7 @@ pub use tracker::{
     TrackerState, validate_create_tracker_issue, validate_new_tracker_issue,
     validate_tracker_external_id, validate_tracker_page, validate_tracker_target,
 };
+pub use verification::*;
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -1218,6 +1220,9 @@ pub enum ValidationError {
     /// A guardrail or its document was malformed or over a limit.
     #[error("{0}")]
     InvalidGuardrail(String),
+    /// Verification settings could not be satisfied.
+    #[error("{0}")]
+    InvalidVerification(String),
     /// A service key request was refused.
     #[error("{0}")]
     InvalidServiceKey(&'static str),

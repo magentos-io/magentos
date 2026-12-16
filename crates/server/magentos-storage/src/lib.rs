@@ -30,6 +30,7 @@ mod skills;
 mod tags;
 mod tasks;
 mod tracker_issues;
+mod verification;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};

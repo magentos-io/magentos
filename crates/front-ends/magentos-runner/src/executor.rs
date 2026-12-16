@@ -519,7 +519,13 @@ fn exec_spec(
     Spec {
         program: "docker".to_owned(),
         args,
-        // The `docker` command runs on the host; the worktree is there too.
+        // The `docker` command runs on the host, in the worktree when it is
+        // there; a clone made in the container has no host directory.
+        cwd: if spec.cwd.is_dir() {
+            spec.cwd
+        } else {
+            std::env::temp_dir()
+        },
         ..spec
     }
 }

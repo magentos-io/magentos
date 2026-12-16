@@ -346,6 +346,15 @@ configuration is read. The built-in template is
 
 A template without `{{check_failure}}` gets the failure appended in fix rounds.
 
+## No checkout needed
+
+`magentos run` works from any directory. A task's repository is cloned on
+demand, through the Git proxy, into the cache directory (the system's
+temporary directory with the Docker executor), the task gets a worktree there,
+and the worktree is removed after the task unless `keep_worktree` says
+otherwise. The container mounts that worktree; nothing of the directory you
+started the runner in is read or mounted.
+
 ## Sharing work between sessions
 
 Sessions of one runner share a courier: the kit profile of a repository is

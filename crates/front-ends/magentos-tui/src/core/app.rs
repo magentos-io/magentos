@@ -2402,6 +2402,7 @@ impl App {
             | Operation::RevokeGrant { .. }
             | Operation::AnswerRequest { .. }
             | Operation::SetDelegation { .. }
+            | Operation::SetKitSettings { .. }
             | Operation::DeleteSecret { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }

@@ -887,6 +887,10 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agent"),
             Span::raw("an approval makes a grant that ends; the agent's next command uses it"),
         ])],
+        Operation::SetKitSettings { .. } => vec![Line::from(vec![
+            label("runs"),
+            Span::raw("the next command of every run below this scope follows the new settings"),
+        ])],
         Operation::SetDelegation { .. } => vec![Line::from(vec![
             label("agents"),
             Span::raw("their requests here are accepted, or refused, from now on"),

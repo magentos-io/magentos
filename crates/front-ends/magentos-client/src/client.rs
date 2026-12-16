@@ -1695,6 +1695,69 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
+    /// `GET /v1/kits/catalog`: the packs, presets, and tools the deployment
+    /// knows.
+    pub async fn kit_catalog(&self) -> Result<magentos_contracts::KitCatalogResponse, ApiError> {
+        self.send(self.http.get(self.route("kits/catalog"))).await
+    }
+
+    /// `POST /v1/kits/reload`: reads the operator's catalog documents again.
+    pub async fn reload_kit_catalog(
+        &self,
+    ) -> Result<magentos_contracts::KitCatalogResponse, ApiError> {
+        self.send(self.http.post(self.route("kits/reload"))).await
+    }
+
+    fn kit_scope_query(
+        &self,
+        path: &str,
+        scope: magentos_contracts::ScopeRef,
+    ) -> RequestBuilder {
+        let mut request = self
+            .http
+            .get(self.route(path))
+            .query(&[("scope", scope.scope.as_str())]);
+        if let Some(id) = scope.id {
+            request = request.query(&[("id", id.to_string())]);
+        }
+        request
+    }
+
+    /// `GET /v1/kits/settings`: a scope's latest kit settings.
+    pub async fn kit_settings(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitSettingsResponse, ApiError> {
+        self.send(self.kit_scope_query("kits/settings", scope)).await
+    }
+
+    /// `GET /v1/kits/layers`: the settings of a scope and every scope above.
+    pub async fn kit_layers(
+        &self,
+        scope: magentos_contracts::ScopeRef,
+    ) -> Result<magentos_contracts::KitLayersResponse, ApiError> {
+        self.send(self.kit_scope_query("kits/layers", scope)).await
+    }
+
+    /// `PUT /v1/kits/settings`: sets a scope's kit settings.
+    pub async fn set_kit_settings(
+        &self,
+        request: &magentos_contracts::SetKitSettingsRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::KitSettingsResponse, ApiError> {
+        let request = self.http.put(self.route("kits/settings")).json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `POST /v1/kits/profile`: what a run in a repository would be.
+    pub async fn kit_profile(
+        &self,
+        request: &magentos_contracts::ProfileRequest,
+    ) -> Result<magentos_contracts::ProfileResponse, ApiError> {
+        self.send(self.http.post(self.route("kits/profile")).json(request))
+            .await
+    }
+
     fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",

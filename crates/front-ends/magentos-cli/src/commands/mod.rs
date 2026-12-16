@@ -17,6 +17,7 @@ pub(crate) mod health;
 pub(crate) mod init;
 pub(crate) mod inspect;
 pub(crate) mod issues;
+pub(crate) mod kits;
 pub(crate) mod logs;
 pub(crate) mod moves;
 pub(crate) mod organizations;
@@ -116,6 +117,9 @@ pub(crate) enum Command {
     /// Capabilities, grants, and agents' requests for them.
     #[command(subcommand)]
     Access(access::Command),
+    /// Language packs, and what each scope allows of them.
+    #[command(subcommand)]
+    Kits(kits::Command),
     /// Manage the rules enforced on what agents may do: set, validate, and
     /// try them on a change (operator token required).
     #[command(subcommand)]
@@ -192,6 +196,7 @@ impl Command {
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
             Self::Access(command) => command.run(client).await,
+            Self::Kits(command) => command.run(client).await,
             Self::Skills(command) => command.run(client).await,
             Self::Guardrails(command) => command.run(client).await,
             Self::Verification(command) => command.run(client).await,

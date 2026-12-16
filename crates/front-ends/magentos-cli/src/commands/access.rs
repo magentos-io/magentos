@@ -57,7 +57,7 @@ pub(crate) struct ScopeArgs {
 }
 
 impl ScopeArgs {
-    fn scope(&self) -> ScopeRef {
+    pub(crate) fn scope(&self) -> ScopeRef {
         match (self.organization, self.project, self.repository) {
             (Some(id), _, _) => ScopeRef::organization(id),
             (_, Some(id), _) => ScopeRef::project(id),

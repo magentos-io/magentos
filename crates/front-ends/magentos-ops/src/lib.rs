@@ -17,7 +17,7 @@ use magentos_contracts::{
     MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
     ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
     ReviewChangeRequest, SecretExposure, SecretName, SecretScope, SendMessageRequest,
-    SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
     UpdateRepositoryRequest, UpdateTaskRequest, UserId, access_capability, capability,
 };
 use serde_json::Value;
@@ -139,6 +139,17 @@ pub const SET_DELEGATION: Spec = Spec {
     id: "io.magentos.access.delegation",
     title: "Switch agent requests",
     capability: access_capability::DELEGATION_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+
+/// Sets a scope's kit settings: which kits are on, and the limits of the
+/// sandboxes that run them. A scope can only narrow what the scopes above it
+/// allow.
+pub const SET_KIT_SETTINGS: Spec = Spec {
+    id: "io.magentos.kit.settings",
+    title: "Set kit settings",
+    capability: access_capability::KIT_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -340,7 +351,7 @@ pub const DISABLE_ACCOUNT: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 33] = [
+pub const CATALOG: [&Spec; 34] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -374,6 +385,7 @@ pub const CATALOG: [&Spec; 33] = [
     &REVOKE_GRANT,
     &ANSWER_REQUEST,
     &SET_DELEGATION,
+    &SET_KIT_SETTINGS,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -428,6 +440,10 @@ pub enum Operation {
     /// Switch agent requests on or off at a scope.
     SetDelegation {
         setting: DelegationSetting,
+    },
+    /// Set a scope's kit settings.
+    SetKitSettings {
+        request: SetKitSettingsRequest,
     },
     /// Disable an agent and every token it holds.
     DisableAgent {
@@ -631,6 +647,7 @@ impl Operation {
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
             Self::SetDelegation { .. } => &SET_DELEGATION,
+            Self::SetKitSettings { .. } => &SET_KIT_SETTINGS,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
             Self::SendMessage { .. } => &SEND_MESSAGE,
             Self::CommandAgent {
@@ -896,6 +913,7 @@ impl Operation {
             | Self::RevokeGrant { .. }
             | Self::AnswerRequest { .. }
             | Self::SetDelegation { .. }
+            | Self::SetKitSettings { .. }
             | Self::SetSecret { .. } => None,
         }
     }
@@ -943,6 +961,7 @@ impl Operation {
                 json(api.answer_request(*request_id, answer, key).await)
             }
             Self::SetDelegation { setting } => json(api.set_delegation(setting, key).await),
+            Self::SetKitSettings { request } => json(api.set_kit_settings(request, key).await),
             Self::DisableAgent { agent_id } => json(api.disable_agent(*agent_id, key).await),
             Self::SendMessage {
                 task_id,
@@ -1284,6 +1303,11 @@ impl fmt::Display for Operation {
                 "turn agent requests {} at the {} scope",
                 if setting.enabled { "on" } else { "off" },
                 setting.scope.scope
+            ),
+            Self::SetKitSettings { request } => write!(
+                formatter,
+                "set the kit settings of the {} scope",
+                request.scope.scope
             ),
             Self::RemoveTag { resource, id, key } => write!(
                 formatter,

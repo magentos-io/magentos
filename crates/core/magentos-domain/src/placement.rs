@@ -13,6 +13,11 @@ use magentos_contracts::{
     SlotMatch, TaskMatch,
 };
 
+/// Start of a task tag that prefers a fact of the slot's host, such as
+/// `io.magentos.task.prefers.software.docker`: a slot that has it costs
+/// [`RULE_MINUTES`] less, and one without it is still allowed.
+pub const PREFERS_PREFIX: &str = "io.magentos.task.prefers.";
+
 /// A full host's load, in minutes.
 pub const LOAD_MINUTES: f64 = 10.0;
 /// A dollar, in minutes.
@@ -136,6 +141,16 @@ pub fn evaluate(
             RuleEffect::Prefer | RuleEffect::Avoid => {}
         }
     }
+    for (key, value) in &task.tags {
+        if let Some(fact) = key.strip_prefix(PREFERS_PREFIX)
+            && slot
+                .facts
+                .get(fact)
+                .is_some_and(|actual| value.is_empty() || actual == value)
+        {
+            rules -= RULE_MINUTES;
+        }
+    }
     let PlacementWeights {
         start_delay,
         cold_start,
@@ -231,6 +246,25 @@ mod tests {
         evaluate(policy, &TaskView::default(), slot, &estimates())
             .unwrap()
             .total()
+    }
+
+    #[test]
+    fn a_task_prefers_a_slot_whose_host_has_a_fact() {
+        let task = TaskView {
+            tags: BTreeMap::from([(
+                "io.magentos.task.prefers.software.docker".to_owned(),
+                String::new(),
+            )]),
+            ..TaskView::default()
+        };
+        let with = SlotView {
+            facts: BTreeMap::from([("software.docker".to_owned(), "27".to_owned())]),
+            ..idle()
+        };
+        let policy = policy(PlacementStrategy::Balanced);
+        let cost = |slot: &SlotView| evaluate(&policy, &task, slot, &estimates()).unwrap();
+        assert_eq!(cost(&with).rules, -RULE_MINUTES);
+        assert_eq!(cost(&idle()).rules, 0.0);
     }
 
     #[test]

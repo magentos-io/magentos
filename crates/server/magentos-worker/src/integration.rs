@@ -342,14 +342,19 @@ impl Integrator {
                     )
                     .await;
             }
-            Some(GuardrailVerdict::Require { approvals, checks }) => {
-                if u32::from(approvals) > standing.approvals {
+            Some(GuardrailVerdict::Require {
+                approvals,
+                humans,
+                agents,
+                checks,
+            }) => {
+                if let Some(shortfall) = magentos_domain::guardrails::approval_shortfall(
+                    (approvals, humans, agents),
+                    standing.approvals_by_kind,
+                ) {
                     return Err(HandlerError::NotYet {
                         after: CHECK_POLL,
-                        reason: format!(
-                            "a guardrail requires {approvals} approval(s), {} given",
-                            standing.approvals
-                        ),
+                        reason: format!("a guardrail requires approvals: {shortfall}"),
                     });
                 }
                 let missing: Vec<&String> = checks

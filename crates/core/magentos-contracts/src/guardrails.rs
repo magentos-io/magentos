@@ -122,10 +122,19 @@ pub enum Condition {
 pub enum Effect {
     /// Refuse.
     Deny,
-    /// Hold until this many approvals.
+    /// Hold until enough approvals are in: `approvals` of any kind, and at
+    /// least `humans` from operators and `agents` from agent reviewers.
     RequireApproval {
-        /// The approvals, 1 to 10.
+        /// The approvals of any kind, 0 to 10. The change needs the most of
+        /// this and of `humans` plus `agents`.
+        #[serde(default, skip_serializing_if = "is_zero")]
         approvals: u8,
+        /// The approvals that must come from humans, 0 to 10.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        humans: u8,
+        /// The approvals that must come from agent reviewers, 0 to 10.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        agents: u8,
     },
     /// Hold until a check passes.
     RequireCheck {
@@ -314,8 +323,14 @@ pub enum GuardrailVerdict {
     },
     /// Held until the approvals and checks are met.
     Require {
-        /// The most approvals any guardrail asks for.
+        /// The most approvals of any kind any guardrail asks for.
         approvals: u8,
+        /// The most human approvals any guardrail asks for.
+        #[serde(default)]
+        humans: u8,
+        /// The most agent approvals any guardrail asks for.
+        #[serde(default)]
+        agents: u8,
         /// The checks that must pass.
         checks: Vec<String>,
     },
@@ -484,8 +499,20 @@ impl Guardrail {
             }
         }
         match &self.then {
-            Effect::RequireApproval { approvals } if !(1..=10).contains(approvals) => {
-                Err(at("approvals must be between 1 and 10".into()))
+            Effect::RequireApproval {
+                approvals,
+                humans,
+                agents,
+            } => {
+                if [approvals, humans, agents].iter().any(|n| **n > 10) {
+                    Err(at("approvals, humans, and agents are at most 10".into()))
+                } else if approvals.max(&humans.saturating_add(*agents)) == &0 {
+                    Err(at(
+                        "require_approval needs approvals, humans, or agents above 0".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
             }
             Effect::RequireCheck { name } => {
                 validate_text(name).map_err(|m| at(format!("check name {m}")))
@@ -526,6 +553,11 @@ impl GuardrailSet {
         set.validate()?;
         Ok(set)
     }
+}
+
+/// Whether a count is zero, so serialization omits it.
+fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 #[cfg(test)]
@@ -608,5 +640,25 @@ guardrails:
                 .to_string()
                 .contains("used twice")
         );
+    }
+
+    #[test]
+    fn approval_requirements_name_humans_and_agents() {
+        let with = |then: &str| GuardrailSet::parse(&YAML.replace("{ type: deny }", then));
+        // The older form, a total, still reads and writes back unchanged.
+        let total = with("{ type: require_approval, approvals: 2 }").unwrap();
+        let json = serde_json::to_string(&total).unwrap();
+        assert!(
+            json.contains(r#""approvals":2"#) && !json.contains("humans"),
+            "{json}"
+        );
+        let split = with("{ type: require_approval, humans: 1, agents: 2 }").unwrap();
+        assert_eq!(
+            GuardrailSet::parse(&serde_json::to_string(&split).unwrap()).unwrap(),
+            split
+        );
+        assert!(with("{ type: require_approval }").is_err());
+        assert!(with("{ type: require_approval, approvals: 0 }").is_err());
+        assert!(with("{ type: require_approval, humans: 11 }").is_err());
     }
 }

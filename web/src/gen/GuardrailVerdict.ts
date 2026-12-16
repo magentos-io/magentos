@@ -9,9 +9,17 @@ export type GuardrailVerdict = { "type": "allow" } | { "type": "warn",
  */
 guardrails: Array<string>, } | { "type": "require", 
 /**
- * The most approvals any guardrail asks for.
+ * The most approvals of any kind any guardrail asks for.
  */
 approvals: number, 
+/**
+ * The most human approvals any guardrail asks for.
+ */
+humans: number, 
+/**
+ * The most agent approvals any guardrail asks for.
+ */
+agents: number, 
 /**
  * The checks that must pass.
  */

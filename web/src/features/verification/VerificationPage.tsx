@@ -113,6 +113,11 @@ function Editor({
       {number("Agent reviewers to ask for", "agent_reviewers")}
       {number("Approvals needed (agents and operators)", "quorum")}
       {number("Of those, from operators", "human_approvals")}
+      <p className="m-0 text-xs text-muted-foreground">
+        A change needs {draft.quorum} approval(s): {draft.human_approvals} from operators and{" "}
+        {agentsNeeded} from agents. Agents give theirs once they have the <b>Reviews changes</b>{" "}
+        role, set on the Agents page; guardrails can ask for more of either kind.
+      </p>
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"

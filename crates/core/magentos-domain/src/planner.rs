@@ -116,7 +116,7 @@ pub fn plan(
                 .iter()
                 .map(|(key, value)| (key.as_str(), value.as_str()))
                 .collect();
-            Offer::new(&tags, &host.facts, &host.in_use)
+            Offer::new(&tags, &host.facts, &host.in_use).with_agent(slot.agent.0.to_string())
         })
         .collect();
 

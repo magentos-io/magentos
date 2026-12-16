@@ -58,7 +58,10 @@ describe("screens", () => {
 describe("settingsGroups", () => {
   it("keeps every page set once in the hub, by theme", () => {
     expect(settingsGroups(operator).map((group) => [group.id, ids(group.items)])).toEqual([
-      ["project", ["project-settings", "project-repositories", "placement", "code"]],
+      [
+        "project",
+        ["project-settings", "project-repositories", "placement", "verification", "code"],
+      ],
       ["access", ["members", "agents", "account"]],
       ["integrations", ["organization", "connections", "secrets"]],
       ["advanced", ["changes", "graph", "log", "dead-letters", "shell"]],

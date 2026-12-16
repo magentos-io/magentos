@@ -68,6 +68,15 @@ set it. `io.magentos.guardrail.evaluated.v1` is queued each time guardrails
 judged a task at a moment (`propose` or `integrate`): the task, the version of
 each scope's guardrails, the verdict, and every node's result by its path in
 the tree. It holds no changed path and no file content.
+`io.magentos.verification.settings_changed.v1` carries each new version of a
+scope's [verification settings](../adr/0009-agents-review-and-test-changes.md),
+as the API returns it, with the operator who set it.
+`io.magentos.change.test_recorded.v1` carries each report of a test (`done`
+marks the last): the change, task and agent, the commit, `isolation`
+(`container` or `worktree`), and every check with its status. A running test
+reports several times. `io.magentos.change.agent_reviewed.v1` carries an
+agent's review: `approved` and its `findings`. Both are filed under the change
+and wake the integration worker.
 
 ## Published by analytics
 

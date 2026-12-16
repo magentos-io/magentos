@@ -304,10 +304,16 @@ impl Store {
                         result_sha: response.result_sha.clone(),
                     },
                 )?;
-                Ok(Executed {
-                    response,
-                    events: vec![change_event, task_event],
-                })
+                let mut events = vec![change_event, task_event];
+                events.extend(
+                    crate::integration::spawn_verification(
+                        transaction,
+                        &response,
+                        agent.agent_id.0,
+                    )
+                    .await?,
+                );
+                Ok(Executed { response, events })
             },
         )
         .await

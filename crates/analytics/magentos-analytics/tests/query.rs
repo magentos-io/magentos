@@ -286,6 +286,46 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
         )
         .await
         .unwrap();
+    // And what agents found: a test that passed and a review that asked for changes.
+    for (id, sequence, event_type, data) in [
+        (
+            10_003,
+            9_002,
+            "io.magentos.change.test_recorded.v1",
+            serde_json::json!({
+                "change_id": uuid::Uuid::new_v4(), "task_id": first.task,
+                "agent_id": first.agent, "commit_sha": "b".repeat(40),
+                "isolation": "container", "done": true,
+                "checks": [{"name": "fmt", "status": "passed"}, {"name": "test", "status": "passed"}],
+            }),
+        ),
+        (
+            10_004,
+            9_003,
+            "io.magentos.change.agent_reviewed.v1",
+            serde_json::json!({
+                "change_id": uuid::Uuid::new_v4(), "task_id": first.task,
+                "agent_id": first.agent, "commit_sha": "b".repeat(40),
+                "approved": false, "findings": ["divides by zero"],
+            }),
+        ),
+    ] {
+        magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+            .apply(
+                magentos_contracts::EventEnvelope::new(
+                    id,
+                    event_type,
+                    "change",
+                    uuid::Uuid::new_v4(),
+                    sequence,
+                    at(30),
+                    data,
+                ),
+                magentos_contracts::Trust::Observed,
+            )
+            .await
+            .unwrap();
+    }
     // And skills handed to the agent of the integrated attempt.
     magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
         .apply(

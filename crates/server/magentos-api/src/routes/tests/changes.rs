@@ -13,9 +13,10 @@ use wiremock::{
 };
 
 use super::{
-    TEST_ROOT_KEY, agent_token, get, get_as, post, post_as, project_body, seed_owner,
-    seed_tracker_connection, tracker_app,
+    TEST_OPERATOR_TOKEN, TEST_ROOT_KEY, agent_token, get, get_as, post, post_as, project_body, put,
+    seed_owner, seed_tracker_connection, send, tracker_app,
 };
+use axum::http::Method;
 
 const BASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const RESULT_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -995,4 +996,283 @@ async fn a_path_that_does_not_exist_is_not_found(pool: PgPool) {
     .await;
 
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+}
+
+impl Proposal {
+    /// An agent of the project that offers `roles`, and its token.
+    async fn verifier(&self, name: &str, roles: &[&str]) -> (String, String) {
+        let (agent_id, token) = agent_token(&self.app, &self.project_id, name).await;
+        for role in roles {
+            let (status, tag) = send(
+                &self.app,
+                Method::PUT,
+                &format!("/v1/tags/agent/{agent_id}/io.magentos.agent.label.role.{role}"),
+                Some(TEST_OPERATOR_TOKEN),
+                Some(&format!("tag-{name}-{role}")),
+                Some(json!({"value": ""})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{tag}");
+        }
+        (agent_id, token)
+    }
+
+    /// The verification tasks of the change, by kind.
+    async fn verification_tasks(&self, kind: &str) -> Vec<String> {
+        sqlx::query_scalar::<_, uuid::Uuid>(
+            "SELECT id FROM tasks WHERE kind = $1 AND verifies_change_id IS NOT NULL ORDER BY id",
+        )
+        .bind(kind)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|id| id.to_string())
+        .collect()
+    }
+
+    async fn claim_as(&self, token: &str, task_id: &str, key: &str) -> (StatusCode, Value) {
+        post_as(
+            &self.app,
+            token,
+            &format!("/v1/tasks/{task_id}/claim"),
+            key,
+            json!({"requested_lease_seconds": 60}),
+        )
+        .await
+    }
+
+    async fn submit_as(
+        &self,
+        token: &str,
+        task_id: &str,
+        key: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        post_as(
+            &self.app,
+            token,
+            &format!("/v1/tasks/{task_id}/verification"),
+            key,
+            body,
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn agents_alone_test_and_review_a_change_and_the_worker_merges_it(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    // No operator approval is asked, so agents can decide.
+    sqlx::query("UPDATE repositories SET required_approvals = 0")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let (_, repositories) = get(&fixture.app, "/v1/repositories").await;
+    let repository_id = repositories["repositories"][0]["id"].as_str().unwrap();
+    let (status, settings) = put(
+        &fixture.app,
+        &format!("/v1/verification/repository/{repository_id}"),
+        Some("verification"),
+        json!({
+            "agent_reviewers": 2, "quorum": 2, "human_approvals": 0,
+            "tests": true, "container_required": false,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+
+    let change_id = fixture.proposed().await;
+    let tests = fixture.verification_tasks("test").await;
+    let reviews = fixture.verification_tasks("review").await;
+    assert_eq!((tests.len(), reviews.len()), (1, 2));
+
+    // Matching: the author never opted in, and an agent with the other role
+    // cannot take a task by id either.
+    let (status, refused) = fixture
+        .claim_as(&fixture.token, &reviews[0], "author")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (_, tester_token) = fixture.verifier("tester", &["test"]).await;
+    let (status, refused) = fixture
+        .claim_as(&tester_token, &reviews[0], "wrong-role")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    // A reviewer who also offers `review` cannot take their own change either:
+    // the author is excluded even when it opts in.
+    sqlx::query(
+        "INSERT INTO resource_tags (id, agent_id, key, value)
+         SELECT gen_random_uuid(), proposed_by, 'io.magentos.agent.label.role.review', ''
+         FROM changes",
+    )
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let (status, refused) = fixture
+        .claim_as(&fixture.token, &reviews[0], "author-2")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    // The test reports in two steps, then the reviewers answer.
+    let (status, lease) = fixture
+        .claim_as(&tester_token, &tests[0], "claim-test")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let checks = |clippy: &str| {
+        json!([
+            {"name": "fmt", "status": "passed", "tail": "", "duration_ms": 2000},
+            {"name": "clippy", "status": clippy, "tail": "", "duration_ms": 41000},
+            {"name": "test", "status": "passed", "tail": "", "duration_ms": 72000},
+        ])
+    };
+    let test_body = |clippy: &str, done: bool| {
+        json!({
+            "lease_epoch": 1, "role": "test", "commit_sha": RESULT_SHA,
+            "container": true, "checks": checks(clippy), "done": done,
+        })
+    };
+    let (status, progress) = fixture
+        .submit_as(
+            &tester_token,
+            &tests[0],
+            "test-1",
+            test_body("running", false),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{progress}");
+    let (status, done) = fixture
+        .submit_as(
+            &tester_token,
+            &tests[0],
+            "test-2",
+            test_body("passed", true),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    // The test ended its task: nothing more can be reported on it.
+    let (status, late) = fixture
+        .submit_as(
+            &tester_token,
+            &tests[0],
+            "test-3",
+            test_body("passed", true),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{late}");
+
+    for (index, review) in reviews.iter().enumerate() {
+        let (_, token) = fixture
+            .verifier(&format!("reviewer-{index}"), &["review"])
+            .await;
+        let (status, lease) = fixture
+            .claim_as(&token, review, &format!("claim-{index}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{lease}");
+        let (status, answer) = fixture
+            .submit_as(
+                &token,
+                review,
+                &format!("review-{index}"),
+                json!({
+                    "lease_epoch": 1, "role": "review", "commit_sha": RESULT_SHA,
+                    "approved": true, "findings": [],
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    let (status, verification) = get_as(
+        &fixture.app,
+        &fixture.token,
+        &format!("/v1/changes/{change_id}/verification"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{verification}");
+    assert_eq!(verification["state"], "passed", "{verification}");
+    assert_eq!(verification["settings"]["quorum"], 2);
+    assert_eq!(verification["tests"][0]["container"], true);
+    assert_eq!(verification["tests"][0]["checks"][1]["name"], "clippy");
+    assert_eq!(verification["reviews"].as_array().unwrap().len(), 2);
+    fixture.host_opens_pull_requests().await;
+    fixture.checks_conclude("success").await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"sha": MERGE_SHA, "merged": true})),
+        )
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    fixture.worker().drain().await.unwrap();
+
+    let (_, integration) = get(
+        &fixture.app,
+        &format!("/v1/changes/{change_id}/integration"),
+    )
+    .await;
+    assert_eq!(integration["status"], "integrated", "{integration}");
+    assert_eq!(fixture.task_status().await, "completed");
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_failed_check_in_a_test_sends_the_change_back_with_what_failed(pool: PgPool) {
+    let fixture = Proposal::github(pool).await;
+    sqlx::query("UPDATE repositories SET required_approvals = 0")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let (_, repositories) = get(&fixture.app, "/v1/repositories").await;
+    let repository_id = repositories["repositories"][0]["id"].as_str().unwrap();
+    let (status, _) = put(
+        &fixture.app,
+        &format!("/v1/verification/repository/{repository_id}"),
+        Some("verification"),
+        json!({
+            "agent_reviewers": 0, "quorum": 0, "human_approvals": 0,
+            "tests": true, "container_required": false,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let change_id = fixture.proposed().await;
+    let tests = fixture.verification_tasks("test").await;
+    let (_, tester_token) = fixture.verifier("tester", &["test"]).await;
+    let (status, lease) = fixture.claim_as(&tester_token, &tests[0], "claim").await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let (status, answer) = fixture
+        .submit_as(
+            &tester_token,
+            &tests[0],
+            "failed",
+            json!({
+                "lease_epoch": 1, "role": "test", "commit_sha": RESULT_SHA,
+                "container": false, "done": true,
+                "checks": [
+                    {"name": "fmt", "status": "passed"},
+                    {"name": "clippy", "status": "failed", "tail": "unused variable"},
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    fixture.host_opens_pull_requests().await;
+    fixture.checks_conclude("success").await;
+
+    fixture.worker().drain().await.unwrap();
+
+    let (_, integration) = get(
+        &fixture.app,
+        &format!("/v1/changes/{change_id}/integration"),
+    )
+    .await;
+    assert_eq!(integration["status"], "rejected", "{integration}");
+    assert!(
+        integration["outcome"]
+            .as_str()
+            .unwrap()
+            .contains("clippy failed: unused variable"),
+        "{integration}"
+    );
+    assert_eq!(fixture.task_status().await, "ready");
 }

@@ -32,12 +32,13 @@ mod skills;
 mod tags;
 mod tasks;
 mod tracker_issues;
+mod verification;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, append_event, request_hash};
-pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing};
+pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing, StoredCheck};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
     ACCOUNT_DISABLED_EVENT, ACCOUNT_PROVISIONED_EVENT, ACCOUNT_UPDATED_EVENT, AccountResponse,
@@ -1873,6 +1874,22 @@ impl Store {
         .into_iter()
         .collect();
         detail.reservation = placement::reservation_of(&self.pool, task_id).await?;
+        detail.verifies = sqlx::query_as::<_, (Uuid, String, String, Uuid)>(
+            "SELECT change.id, change.result_sha, change.branch, change.proposed_by
+             FROM tasks task JOIN changes change ON change.id = task.verifies_change_id
+             WHERE task.id = $1",
+        )
+        .bind(task_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(
+            |(change_id, commit_sha, branch, proposed_by)| magentos_contracts::VerifiedChange {
+                change_id: magentos_contracts::ChangeId(change_id),
+                commit_sha,
+                branch,
+                proposed_by: AgentId(proposed_by),
+            },
+        );
         Ok(detail)
     }
 
@@ -2530,6 +2547,7 @@ pub(crate) async fn claim_locked(
     {
         return Err(StorageError::TaskAssignedElsewhere);
     }
+    next::ensure_verification_matches(transaction, task_id, agent).await?;
     if dependencies::waits(transaction, task_id).await? {
         return Err(StorageError::TaskWaitsOnDependencies);
     }
@@ -2960,6 +2978,10 @@ pub enum StorageError {
     /// The task is assigned to another agent, the only one that may claim it.
     #[error("task is assigned to another agent")]
     TaskAssignedElsewhere,
+    /// The task verifies a change, and the agent does not match it: it did not
+    /// opt in to the role, lacks what the task requires, or wrote the change.
+    #[error("the agent does not match the verification task")]
+    VerificationNotMatched,
     /// The agent named for a task is not an enabled agent of its project.
     #[error("the assigned agent must be an enabled agent of the task's project")]
     AgentNotAssignable,
@@ -3484,6 +3506,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
             history: Vec::new(),
             requirements: std::collections::BTreeMap::new(),
             reservation: None,
+            verifies: None,
         })
     }
 }

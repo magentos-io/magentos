@@ -8,13 +8,13 @@ use magentos_contracts::{
     AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
     AttemptMessage, AttemptMessageList, AttemptOutputPage, AttemptOutputQuery,
     CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
-    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse, ClaimTaskRequest,
-    ClaimTaskResponse, CodeFileResponse, CodeQuery, CodeTreeResponse,
-    CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse, CreateAccountRequest,
-    CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest,
-    CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest,
-    CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest, DefinedMetric,
-    DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
+    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
+    ChangeVerificationResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
+    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
+    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
+    CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest,
+    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
     DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
     GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
     IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
@@ -35,10 +35,11 @@ use magentos_contracts::{
     RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
     SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
     SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId,
-    TaskResponse, TaskSecretsResponse, TicketProposal, TrackerContainer, TrackerIssue, TrackerPage,
-    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId,
+    StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
+    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
+    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAccountRequest,
+    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UpdateRoleRequest,
+    UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -471,6 +472,29 @@ impl ApiClient {
         key: &str,
     ) -> Result<ChangeResponse, ApiError> {
         self.mutate(&format!("tasks/{}/changes", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/changes/{change_id}/verification`.
+    pub async fn get_change_verification(
+        &self,
+        change_id: ChangeId,
+    ) -> Result<ChangeVerificationResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("changes/{}/verification", change_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/verification`: a test's checks or a review.
+    pub async fn submit_verification(
+        &self,
+        task_id: TaskId,
+        request: &SubmitVerificationRequest,
+        key: &str,
+    ) -> Result<ChangeIntegrationResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/verification", task_id.0), request, key)
             .await
     }
 

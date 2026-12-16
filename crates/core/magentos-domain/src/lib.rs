@@ -18,11 +18,12 @@ pub mod planner;
 mod push;
 mod retry;
 pub mod skills;
+pub mod verification;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
 pub use change_delta::field_delta;
 pub use change_status::ChangeStatus;
-pub use eligibility::{HostFacts, Offer, requirements_met, reservation};
+pub use eligibility::{EXCLUDES_AGENT_TAG, HostFacts, Offer, requirements_met, reservation};
 pub use push::{PushRefusal, RefUpdate, check_scope, evaluate_push, push_target, task_ref};
 pub use retry::{RetryDecision, RetryPolicy};
 

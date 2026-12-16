@@ -11,6 +11,7 @@ import type { TaskId } from "./TaskId";
 import type { TaskKind } from "./TaskKind";
 import type { TaskRepositoryResponse } from "./TaskRepositoryResponse";
 import type { TaskReservation } from "./TaskReservation";
+import type { VerifiedChange } from "./VerifiedChange";
 
 /**
  * A task together with the authority chain that governs it.
@@ -56,6 +57,10 @@ requirements: { [key in string]: string },
  * reservation lasts.
  */
 reservation: TaskReservation | null, 
+/**
+ * The change a test or a review is about; absent for other tasks.
+ */
+verifies: VerifiedChange | null, 
 /**
  * Stable task identifier.
  */

@@ -28,6 +28,7 @@ use magentos_contracts::{CapabilityKey, CapabilityKind, Constraint, Quantity};
 pub struct Offer {
     facts: BTreeMap<CapabilityKey, String>,
     free: BTreeMap<String, Quantity>,
+    agent: Option<String>,
 }
 
 impl Offer {
@@ -68,7 +69,19 @@ impl Offer {
                 Some((key.name.clone(), total.saturating_sub(used)))
             })
             .collect();
-        Self { facts, free }
+        Self {
+            facts,
+            free,
+            agent: None,
+        }
+    }
+
+    /// The same offer, made by the agent `id`, so a task that excludes that
+    /// agent is not met.
+    #[must_use]
+    pub fn with_agent(mut self, id: impl Into<String>) -> Self {
+        self.agent = Some(id.into());
+        self
     }
 
     /// The capacity still free, per resource the host or agent declares.
@@ -96,16 +109,24 @@ pub struct HostFacts {
     pub software: BTreeMap<String, String>,
 }
 
+/// The task tag whose value is an agent that may not take the task, such as
+/// the author of the change a review is about.
+pub const EXCLUDES_AGENT_TAG: &str = "io.magentos.task.excludes.agent";
+
 /// Returns whether `offer` meets every requirement in `task_tags`.
 ///
 /// A task tag that is a requirement (`io.magentos.task.requires.<kind>.<name>`,
 /// or the older `requires.<name>`) needs the capability its constraint names:
 /// a capacity needs that much free, anything else an offered value the
 /// constraint accepts. A requirement whose value is no constraint is never
-/// met. Every other task tag is ignored. Tags are `(key, value)` pairs, the
+/// met. A task tag `io.magentos.task.excludes.agent` is not met by the agent
+/// it names. Every other task tag is ignored. Tags are `(key, value)` pairs, the
 /// value empty for a bare tag.
 pub fn requirements_met(task_tags: &[(&str, &str)], offer: &Offer) -> bool {
     task_tags.iter().all(|(key, value)| {
+        if *key == EXCLUDES_AGENT_TAG {
+            return offer.agent.as_deref() != Some(*value);
+        }
         let Some(capability) = CapabilityKey::required_by(key) else {
             return true;
         };
@@ -241,6 +262,36 @@ mod tests {
         assert!(!requirements_met(
             &[("io.magentos.task.requires.capacity.memory", "lots")],
             &agent
+        ));
+    }
+
+    #[test]
+    fn a_task_excludes_the_agent_it_names() {
+        let task = [(EXCLUDES_AGENT_TAG, "agent-1")];
+        let host = host();
+        let empty = BTreeMap::new();
+        assert!(!requirements_met(
+            &task,
+            &Offer::new(&[], &host, &empty).with_agent("agent-1")
+        ));
+        assert!(requirements_met(
+            &task,
+            &Offer::new(&[], &host, &empty).with_agent("agent-2")
+        ));
+        assert!(requirements_met(&task, &Offer::new(&[], &host, &empty)));
+    }
+
+    #[test]
+    fn a_role_is_met_only_by_an_agent_that_opted_in() {
+        let task = [("io.magentos.task.requires.label.role.review", "")];
+        assert!(!requirements_met(&task, &offer(&[])));
+        assert!(requirements_met(
+            &task,
+            &offer(&[("io.magentos.agent.label.role.review", "")])
+        ));
+        assert!(!requirements_met(
+            &task,
+            &offer(&[("io.magentos.agent.label.role.test", "")])
         ));
     }
 

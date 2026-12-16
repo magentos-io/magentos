@@ -166,9 +166,19 @@ impl KitRun {
         Ok(())
     }
 
+    /// The identifier of the pack in use.
+    pub fn pack_id(&self) -> Option<&str> {
+        self.profile.pack.as_ref().map(|pack| pack.id.as_str())
+    }
+
     /// What the container is closed to: the profile's limits, the proxy, and
-    /// the tool cache.
-    pub fn hardening(&self, tools_root: Option<&Path>) -> Hardening {
+    /// the tool cache. Its image is the kit's verified one, else the host's
+    /// image for the detected pack, else none, which leaves the host's default.
+    pub fn hardening(
+        &self,
+        tools_root: Option<&Path>,
+        images: &BTreeMap<String, String>,
+    ) -> Hardening {
         Hardening {
             memory_mib: self.profile.limits.memory_mib,
             cpu_millis: self.profile.limits.cpu_millis,
@@ -177,7 +187,10 @@ impl KitRun {
             tools_root: tools_root
                 .filter(|_| !self.installed.is_empty())
                 .map(Path::to_path_buf),
-            image: self.image.clone(),
+            image: self
+                .image
+                .clone()
+                .or_else(|| self.pack_id().and_then(|pack| images.get(pack).cloned())),
         }
     }
 

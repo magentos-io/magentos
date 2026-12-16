@@ -228,7 +228,8 @@ live_output = true                  # send redacted output so people can watch
 
 [runner.executor]
 kind = "host"                       # host | docker
-# image = "ghcr.io/acme/dev:1"      # required with kind = "docker"
+# image = "ghcr.io/acme/dev:1"      # required with kind = "docker"; the default image
+# images = { "io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1" }  # by detected pack
 # network = "none"                  # Docker's default network when absent
 # mounts = ["/opt/cache:/opt/cache:ro"]
 stop_timeout = "10s"
@@ -355,6 +356,8 @@ the runner publishes:
   becomes `--cpus`, and `gpu` becomes `--gpus` (rounded up). The reservation
   the server counted on the [runner host](#runner-host) is what the kernel
   enforces.
+- **The image** is the kit's verified image when the server gave one, else the
+  `images` entry of the detected pack, else `image`. `--check` verifies each.
 - The harness and the checks run through `docker exec`. Their variables, the
   task's secrets among them, reach the `docker` command's environment and are
   passed by name: no value is written to a command line or a file.

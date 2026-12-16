@@ -860,7 +860,7 @@ impl Session {
         let hardening = checkout
             .kit
             .as_ref()
-            .map(|kit| kit.hardening(Some(&checkout.tools_root)));
+            .map(|kit| kit.hardening(Some(&checkout.tools_root), &config.images));
         let mut container =
             Container::start(config, &task.slug, &mounts, &reserved, hardening.as_ref()).await?;
         if let Some(kit) = &checkout.kit {

@@ -172,7 +172,13 @@ pub struct ExecutorConfig {
     /// On the host, or in one container per task.
     pub kind: ExecutorKind,
     /// The image of the task containers; required with `kind = "docker"`.
+    /// With kits, the default of a task whose pack has no image of its own.
     pub image: Option<String>,
+    /// The image of a task by the pack detected for its repository, such as
+    /// `"io.magentos.lang.rust" = "ghcr.io/acme/dev-rust:1"`. Each holds the
+    /// harness, Git, and that language's toolchain. A kit image the server
+    /// verified comes first, and `image` is the default.
+    pub images: BTreeMap<String, String>,
     /// The Docker network of the task containers; Docker's default when
     /// absent. `"none"` cuts them off.
     pub network: Option<String>,
@@ -188,6 +194,7 @@ impl Default for ExecutorConfig {
         Self {
             kind: ExecutorKind::Host,
             image: None,
+            images: BTreeMap::new(),
             network: None,
             mounts: Vec::new(),
             stop_timeout: Span::seconds(10),
@@ -574,6 +581,15 @@ impl Config {
         {
             return invalid("runner.executor.image must name an image with kind = \"docker\"");
         }
+        if let Some((pack, _)) = executor
+            .images
+            .iter()
+            .find(|(pack, image)| pack.trim().is_empty() || image.trim().is_empty())
+        {
+            return invalid(&format!(
+                "runner.executor.images maps a pack identifier to an image, and {pack:?} has none"
+            ));
+        }
         if executor.mounts.iter().any(|mount| !mount.contains(':')) {
             return invalid("each runner.executor.mounts entry is /host/path:/container/path");
         }
@@ -811,5 +827,25 @@ mod tests {
         let old = "[runner]\ngit = \"proxy\"\n\n[[checks]]\nname = \"a\"\nrun = \"true\"\n";
         assert!(Config::parse(old).is_ok());
         assert_eq!(Config::ignored_in_host_file(old).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod image_map_tests {
+    use super::*;
+
+    #[test]
+    fn each_pack_can_have_its_own_image_and_an_empty_one_is_refused() {
+        let text = "[runner.executor]\nkind = \"docker\"\nimage = \"dev:1\"\n[runner.executor.images]\n\"io.magentos.lang.rust\" = \"dev-rust:1\"\n\"io.magentos.lang.go\" = \"dev-go:1\"\n";
+
+        let config = Config::parse(text).unwrap();
+
+        assert_eq!(config.runner.executor.images.len(), 2);
+        assert_eq!(
+            config.runner.executor.images["io.magentos.lang.go"],
+            "dev-go:1"
+        );
+        let blank = text.replace("dev-go:1", " ");
+        assert!(Config::parse(&blank).is_err());
     }
 }

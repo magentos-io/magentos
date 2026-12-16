@@ -444,15 +444,24 @@ pub async fn preflight(config: &ExecutorConfig) -> Vec<String> {
             "the docker executor needs a running Docker: {error}"
         )];
     }
-    let Some(image) = config.image.as_deref() else {
+    let Some(default) = config.image.as_deref() else {
         return vec!["runner.executor.image is not set".to_owned()];
     };
-    match docker(&["image", "inspect", "--format", "{{.Id}}", image]).await {
-        Ok(_) => Vec::new(),
-        Err(_) => vec![format!(
-            "the image {image} is not on this host: run `docker pull {image}`"
-        )],
+    let mut problems = Vec::new();
+    let images: std::collections::BTreeSet<&str> = std::iter::once(default)
+        .chain(config.images.values().map(String::as_str))
+        .collect();
+    for image in images {
+        if docker(&["image", "inspect", "--format", "{{.Id}}", image])
+            .await
+            .is_err()
+        {
+            problems.push(format!(
+                "the image {image} is not on this host: run `docker pull {image}`"
+            ));
+        }
     }
+    problems
 }
 
 #[cfg(test)]
@@ -461,6 +470,53 @@ mod tests {
 
     fn quantity(text: &str) -> Quantity {
         Quantity::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_verified_kit_image_replaces_the_hosts_image() {
+        let config = ExecutorConfig {
+            image: Some("host:1".to_owned()),
+            ..ExecutorConfig::default()
+        };
+        let mounts = Mounts {
+            worktree: PathBuf::from("/repo/w"),
+            git_dir: PathBuf::from("/repo/.git"),
+            run_dir: PathBuf::from("/repo/r"),
+        };
+        let hardening = Hardening {
+            image: Some("registry.example/kit:1".to_owned()),
+            network: true,
+            ..Hardening::default()
+        };
+
+        let args = run_args(
+            &config,
+            "magentos-t",
+            &mounts,
+            &BTreeMap::new(),
+            &None,
+            "registry.example/kit:1",
+            Some(&hardening),
+        );
+
+        assert!(args.contains(&"--cap-drop=ALL".to_owned()));
+        assert!(
+            !args.contains(&"--network".to_owned()),
+            "reaching the proxy needs a network"
+        );
+        assert!(args.contains(&"--add-host".to_owned()));
+        assert_eq!(args[args.len() - 2], "registry.example/kit:1");
+        let closed = run_args(
+            &config,
+            "magentos-t",
+            &mounts,
+            &BTreeMap::new(),
+            &None,
+            "host:1",
+            Some(&Hardening::default()),
+        );
+        let at = closed.iter().position(|arg| arg == "--network").unwrap();
+        assert_eq!(closed[at + 1], "none", "no proxy, no network");
     }
 
     #[test]

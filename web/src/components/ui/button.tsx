@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
  * - `outline` is any other action, `ghost` a quiet one in a toolbar or a row.
  * - `danger` deletes or revokes; `danger-solid` and `warning-solid` confirm it
  *   in a dialog.
+ * - `link` is an action inside a sentence or a cell, drawn as linked text: it
+ *   takes the `inline` size, the text's own, unless another is given.
  *
  * Sizes: `sm` (32 px) in rows and dense toolbars, `default` (36 px), `lg`
  * (44 px) for the page's main actions and dialog footers; `icon` and `icon-sm`
@@ -45,6 +47,7 @@ const buttonVariants = cva(
           "border-destructive bg-destructive text-primary-foreground hover:bg-destructive/90 hover:text-primary-foreground active:not-disabled:bg-destructive/80",
         "warning-solid":
           "border-status-validating bg-status-validating text-primary-foreground hover:bg-status-validating/90 hover:text-primary-foreground active:not-disabled:bg-status-validating/80",
+        link: "justify-start border-transparent bg-transparent text-left [font-family:inherit] font-normal whitespace-normal text-link underline-offset-2 hover:underline active:not-disabled:translate-y-0",
       },
       size: {
         sm: "h-8 rounded-lg px-3 text-xs [&_svg]:size-3.5",
@@ -52,6 +55,7 @@ const buttonVariants = cva(
         lg: "h-11 rounded-[10px] px-4 text-[13px] [&_svg]:size-4",
         icon: "size-9 rounded-[10px] p-0 [&_svg]:size-4",
         "icon-sm": "size-8 rounded-lg p-0 [&_svg]:size-3.5",
+        inline: "h-auto rounded-sm border-0 p-0 text-[length:inherit] [&_svg]:size-[1em]",
       },
     },
     defaultVariants: { variant: "outline", size: "default" },
@@ -73,7 +77,10 @@ export function Button({
     /** A request this button started is running: spinner, and no second click. */
     loading?: boolean;
   }) {
-  const classes = cn(buttonVariants({ variant, size }), className);
+  const classes = cn(
+    buttonVariants({ variant, size: size ?? (variant === "link" ? "inline" : undefined) }),
+    className,
+  );
   // A link or another element drawn as a button keeps its own children.
   if (asChild) {
     return (

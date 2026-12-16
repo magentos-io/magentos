@@ -152,7 +152,7 @@ export function OrganizationPage() {
 
   return (
     <div className="flex flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[22px] pt-[18px] pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-[clamp(16px,3vw,40px)] pt-[18px] pb-4">
         <div className="min-w-0">
           <div className="mb-1 text-xs text-muted-foreground">
             {organization ? "Organization" : "Every project you read"}
@@ -175,7 +175,7 @@ export function OrganizationPage() {
         />
       )}
 
-      <div className="flex max-w-[1240px] flex-col gap-6 px-[22px] pt-5 pb-12">
+      <div className="flex max-w-[1240px] flex-col gap-6 px-[clamp(16px,3vw,40px)] pt-5 pb-12">
         <section aria-labelledby="needs-title" className="flex flex-col gap-3">
           <h2 id="needs-title" className="m-0 text-[13px] font-semibold">
             Needs you
@@ -226,13 +226,9 @@ export function OrganizationPage() {
               <Empty>
                 No project yet.{" "}
                 {canCreateProject ? (
-                  <button
-                    type="button"
-                    className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-link underline-offset-2 hover:underline"
-                    onClick={() => setPanel("project")}
-                  >
+                  <Button variant="link" onClick={() => setPanel("project")}>
                     Create the first
-                  </button>
+                  </Button>
                 ) : (
                   <>
                     Create one with <span className="font-mono">magentos projects create</span>.
@@ -260,13 +256,13 @@ export function OrganizationPage() {
                     {summaries.map((summary) => (
                       <tr key={summary.project.id}>
                         <td className="border-b border-row px-3.5 py-2.5">
-                          <button
-                            type="button"
+                          <Button
+                            variant="link"
                             onClick={() => open(summary.project.id, "/")}
-                            className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-medium text-foreground hover:underline"
+                            className="font-medium text-foreground"
                           >
                             {summary.project.name}
-                          </button>
+                          </Button>
                         </td>
                         <td className="border-b border-row px-3.5 py-2.5 text-soft">
                           {summary.repositories ?? "…"}
@@ -359,13 +355,13 @@ export function OrganizationPage() {
                           {step.label}
                         </span>
                       ) : (
-                        <button
-                          type="button"
+                        <Button
+                          variant="link"
                           onClick={() => step.action && setPanel(step.action)}
-                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-foreground underline-offset-2 hover:underline"
+                          className="text-foreground"
                         >
                           {step.label}
-                        </button>
+                        </Button>
                       )}
                     </li>
                   ))}

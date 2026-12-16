@@ -41,7 +41,7 @@ export function ConnectionsPage() {
 
   if (!allowed) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Managing connections needs the operator token.</Empty>
       </div>
     );
@@ -49,7 +49,7 @@ export function ConnectionsPage() {
 
   const list = connections.data?.connections ?? [];
   return (
-    <div className="flex max-w-[1100px] flex-col gap-4 px-[22px] pt-[18px] pb-8">
+    <div className="flex max-w-[1100px] flex-col gap-4 px-[clamp(16px,3vw,40px)] pt-[18px] pb-8">
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Connections</h1>
         <span className="text-xs text-muted-foreground">

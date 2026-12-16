@@ -106,7 +106,8 @@ function Shell({ children }: { children: ReactNode }) {
             </kbd>
           </button>
           {workspace.projectId && workspace.offers(TASK_CREATE) && (
-            <Button asChild variant="primary" size="lg">
+            // The task board's own action; elsewhere the page has its own.
+            <Button asChild variant={pathname === "/tasks" ? "primary" : "outline"} size="lg">
               <Link to="/tasks" search={{ new: true }}>
                 <Plus aria-hidden strokeWidth={2.4} />
                 New task

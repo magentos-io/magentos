@@ -21,7 +21,7 @@ export function AccountPage() {
   const queryClient = useQueryClient();
 
   return (
-    <div className="flex max-w-[1100px] flex-col gap-4 px-[22px] pt-[18px] pb-8">
+    <div className="flex max-w-[1100px] flex-col gap-4 px-[clamp(16px,3vw,40px)] pt-[18px] pb-8">
       <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Account &amp; token</h1>
 
       <Card aria-label="Session">

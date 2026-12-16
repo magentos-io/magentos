@@ -28,7 +28,7 @@ export function ProjectSettingsPage() {
 
   if (!manages) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Project settings need the catalog capability (io.magentos.catalog.manage).</Empty>
       </div>
     );
@@ -45,7 +45,7 @@ export function ProjectSettingsPage() {
 
   return (
     <div className="flex flex-col">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border px-[22px] pt-[18px] pb-4">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border px-[clamp(16px,3vw,40px)] pt-[18px] pb-4">
         <div className="min-w-0">
           <div className="mb-1 text-xs text-muted-foreground">{ownerName} / Projects</div>
           <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">{project.name}</h1>
@@ -60,7 +60,7 @@ export function ProjectSettingsPage() {
         </div>
       </header>
 
-      <div className="flex flex-wrap items-start gap-8 px-[22px] pt-6 pb-16">
+      <div className="flex flex-wrap items-start gap-8 px-[clamp(16px,3vw,40px)] pt-6 pb-16">
         <div className="flex min-w-0 max-w-[900px] flex-[999_1_560px] flex-col gap-9">
           <GeneralSection
             key={`${project.id}:${project.name}:${project.max_lease_seconds}`}
@@ -94,7 +94,7 @@ function NoProject() {
   const { organization, setProject } = useWorkspace();
   const [creating, setCreating] = useState(false);
   return (
-    <div className="flex flex-col items-center gap-3 px-[22px] py-10">
+    <div className="flex flex-col items-center gap-3 px-[clamp(16px,3vw,40px)] py-10">
       <Empty className="py-0">
         {organization
           ? `${organization.name} has no project yet.`

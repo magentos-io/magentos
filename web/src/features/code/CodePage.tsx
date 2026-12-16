@@ -44,7 +44,7 @@ export function CodePage() {
 
   if (!can(CODE_READ)) {
     return (
-      <div className="px-[22px] py-6">
+      <div className="px-[clamp(16px,3vw,40px)] py-6">
         <Empty>Reading code needs the operator token.</Empty>
       </div>
     );
@@ -58,7 +58,7 @@ export function CodePage() {
   };
 
   return (
-    <div className="flex flex-col gap-4 px-[22px] pt-[18px] pb-8">
+    <div className="flex flex-col gap-4 px-[clamp(16px,3vw,40px)] pt-[18px] pb-8">
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="m-0 text-lg font-semibold tracking-[-0.01em]">Code</h1>
         <span className="text-xs text-muted-foreground">read from the Git host, at one commit</span>
@@ -227,13 +227,9 @@ function Breadcrumb({ dir, onGo }: { dir: string; onGo: (path: string) => void }
   const steps = crumbs(dir);
   return (
     <nav aria-label="Path" className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
-      <button
-        type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] font-semibold text-foreground hover:underline"
-        onClick={() => onGo("")}
-      >
+      <Button variant="link" className="font-semibold text-foreground" onClick={() => onGo("")}>
         /
-      </button>
+      </Button>
       {steps.map((step, index) => (
         <span key={step.path} className="flex items-center gap-1">
           <span className="text-faint">/</span>
@@ -242,13 +238,9 @@ function Breadcrumb({ dir, onGo }: { dir: string; onGo: (path: string) => void }
               {step.name}
             </span>
           ) : (
-            <button
-              type="button"
-              className="cursor-pointer border-0 bg-transparent p-0 font-mono text-xs text-soft hover:underline"
-              onClick={() => onGo(step.path)}
-            >
+            <Button variant="link" className="font-mono text-soft" onClick={() => onGo(step.path)}>
               {step.name}
-            </button>
+            </Button>
           )}
         </span>
       ))}

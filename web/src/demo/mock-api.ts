@@ -13,6 +13,7 @@ import type { GuardrailRuleResult } from "@/gen/GuardrailRuleResult";
 import { USER_PERMISSIONS } from "@/gen/permissions";
 import { DemoAnalytics } from "./analytics";
 import { contentHash, type DemoState, seed, uuid } from "./data";
+import { CATALOG, DemoKits } from "./kits";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -22,6 +23,7 @@ const failure = (status: number, code: string, message: string) =>
 
 const state: DemoState = seed();
 const analytics = new DemoAnalytics(state);
+const kits = new DemoKits(state);
 let position = 1000;
 let transaction = 5000;
 const listeners = new Set<(commit: ChangeLogCommit) => void>();
@@ -814,6 +816,43 @@ const routes: [string, RegExp, Handler][] = [
       return agent;
     },
   ],
+  ["GET", /^\/v1\/kits\/catalog$/, () => CATALOG],
+  [
+    "GET",
+    /^\/v1\/kits\/layers$/,
+    (_m, q) =>
+      kits.layersFor({
+        scope: q.get("scope") as "project",
+        id: q.get("id"),
+      }),
+  ],
+  ["GET", /^\/v1\/kits\/images$/, () => ({ images: kits.images })],
+  ["PUT", /^\/v1\/kits\/settings$/, (_m, _q, body) => kits.putSettings(body)],
+  ["POST", /^\/v1\/kits\/images$/, (_m, _q, body) => kits.requestImage(body)],
+  ["GET", /^\/v1\/access\/capabilities$/, () => kits.capabilities()],
+  ["GET", /^\/v1\/access\/grants$/, () => ({ grants: kits.grants })],
+  [
+    "DELETE",
+    /^\/v1\/access\/grants\/([^/]+)$/,
+    (m) => {
+      kits.grants = kits.grants.filter((g) => g.id !== m[1]);
+      return {};
+    },
+  ],
+  [
+    "GET",
+    /^\/v1\/access\/requests$/,
+    (_m, q) => ({
+      requests: kits.requests.filter((r) => r.status === (q.get("status") ?? "pending")),
+    }),
+  ],
+  ["POST", /^\/v1\/access\/requests\/([^/]+)\/answer$/, (m, _q, body) => kits.answer(m[1], body)],
+  [
+    "GET",
+    /^\/v1\/access\/delegation$/,
+    (_m, q) => kits.delegationFor({ scope: q.get("scope") as "project", id: q.get("id") }),
+  ],
+  ["PUT", /^\/v1\/access\/delegation$/, (_m, _q, body) => kits.setDelegation(body)],
   ["GET", /^\/v1\/logs(\/.*)?$/, () => ({ entries: state.log.slice(0, 100), next_before: null })],
   ["GET", /^\/v1\/[a-z]+\/[^/]+\/secrets$/, () => ({ secrets: [] })],
   ["GET", /^\/v1\/groups$/, () => ({ groups: [] })],

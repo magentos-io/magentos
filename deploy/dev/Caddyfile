@@ -1,0 +1,17 @@
+{$MAGENTOS_LAN_HOST} {
+	tls internal
+	encode zstd gzip
+
+	# The web shell, when the root stack's `shell` profile runs.
+	@shell path /shell/ws
+	handle @shell {
+		reverse_proxy shell:8083
+	}
+
+	# Server-sent events must not be buffered.
+	handle {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+}

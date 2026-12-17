@@ -15,25 +15,25 @@ use magentos_contracts::{
     CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
     CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest,
     DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
-    GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
-    IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
-    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
-    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
-    ListProjectsResponse, ListRepositoriesResponse, ListRoleBindingsQuery,
-    ListRoleBindingsResponse, ListRolesResponse, ListSecretsResponse, ListTagsResponse,
-    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog,
-    MetricQuery, MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport,
-    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan,
-    PlacementPolicy, PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price,
-    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    ProposeTicketRequest, RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest,
-    RenewTaskRequest, ReportAttemptRequest, ReportAttemptResponse, ReportAvailabilityRequest,
-    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId, RoleResponse,
-    RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
-    SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
+    DeviceAuthorizationResponse, EnvironmentName, Estimate, EstimateName, EstimateQuery, Freshness,
+    GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListRoleBindingsQuery, ListRoleBindingsResponse, ListRolesResponse,
+    ListSecretsResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
+    ListUsersResponse, MeResponse, MetricCatalog, MetricQuery, MetricResult, MoveGroupRequest,
+    MoveProjectRequest, MoveReport, MoveRepositoryRequest, NextTaskRequest, NextTaskResponse,
+    OrganizationResponse, PlacementPlan, PlacementPolicy, PlacementPolicyResponse,
+    PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList, ProjectId, ProjectOwner,
+    ProjectResponse, ProposeChangeRequest, ProposeTicketRequest, RegisterRunnerHostRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
+    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId,
+    RoleResponse, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
+    SecretName, SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
     SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
     StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
     TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
@@ -1582,34 +1582,41 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
-    /// `GET /v1/{organizations|users|projects}/{id}/secrets`: a scope's
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/secrets`: a scope's
     /// secrets, without their values.
     pub async fn list_secrets(&self, scope: SecretScope) -> Result<ListSecretsResponse, ApiError> {
         let path = format!("{}/{}/secrets", scope.resource().path(), scope.id());
         self.send(self.http.get(self.route(&path))).await
     }
 
-    /// `PUT /v1/{organizations|users|projects}/{id}/secrets/{name}`: sets a
+    /// `PUT /v1/{organizations|users|projects|repositories}/{id}/secrets/{name}`: sets a
     /// secret's value, which never comes back.
     pub async fn set_secret(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         request: &SetSecretRequest,
         key: &str,
     ) -> Result<SecretResponse, ApiError> {
-        let request = self.http.put(self.secret_route(scope, name)).json(request);
+        let request = self
+            .http
+            .put(self.secret_route(scope, environment, name))
+            .json(request);
         self.keyed(request, key).await
     }
 
-    /// `DELETE /v1/{organizations|users|projects}/{id}/secrets/{name}`.
+    /// `DELETE /v1/{organizations|users|projects|repositories}/{id}/secrets/{name}`.
     pub async fn delete_secret(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         key: &str,
     ) -> Result<DeleteSecretResponse, ApiError> {
-        let request = self.http.delete(self.secret_route(scope, name));
+        let request = self
+            .http
+            .delete(self.secret_route(scope, environment, name));
         self.keyed(request, key).await
     }
 
@@ -1865,7 +1872,12 @@ impl ApiClient {
             .await
     }
 
-    fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
+    fn secret_route(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+    ) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",
             scope.resource().path(),
@@ -1874,6 +1886,10 @@ impl ApiClient {
         url.path_segments_mut()
             .expect("an http URL has path segments")
             .push(name.as_str());
+        if let Some(environment) = environment {
+            url.query_pairs_mut()
+                .append_pair("environment", environment.as_str());
+        }
         url
     }
 

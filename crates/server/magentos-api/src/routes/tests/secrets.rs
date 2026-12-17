@@ -301,3 +301,83 @@ async fn a_forced_delete_purges_the_vault(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert!(vault.paths().is_empty());
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_repository_environment_reaches_the_lease_holder_once_agents_may_read_it(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, vault) = app_with_vault(pool.clone());
+    let (_, task_id, token, epoch) = claimed_task(&app).await;
+    let (_, task) = send(
+        &app,
+        Method::GET,
+        &format!("/v1/tasks/{task_id}"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let repository = task["repository_id"].as_str().unwrap().to_owned();
+    let base = format!("/v1/repositories/{repository}/secrets/KEY");
+    let in_test = format!("{base}?environment=test");
+
+    let (status, set) = put_secret(&app, &base, "base", json!({"value": "base-value"})).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (status, set) = put_secret(&app, &in_test, "test", json!({"value": "test-value"})).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["environment"], "test");
+    assert_eq!(
+        set["scope"],
+        json!({"kind": "repository", "id": repository})
+    );
+    assert_eq!(
+        vault
+            .value(&format!("repositories/{repository}/env/test/KEY"))
+            .as_deref(),
+        Some("test-value")
+    );
+    assert_eq!(
+        vault
+            .value(&format!("repositories/{repository}/KEY"))
+            .as_deref(),
+        Some("base-value")
+    );
+
+    let (status, error) = put_secret(
+        &app,
+        &format!("{base}?environment=Not_Valid"),
+        "bad",
+        json!({"value": "v"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+
+    let path = format!("/v1/tasks/{task_id}/secrets?lease_epoch={epoch}");
+    let delivered = async || {
+        let (status, body) = send(&app, Method::GET, &path, Some(&token), None, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["secrets"][0]["value"].as_str().unwrap().to_owned()
+    };
+    sqlx::query("UPDATE repositories SET agent_environment = 'test'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The environment exists, but agents may not read it yet.
+    assert_eq!(delivered().await, "base-value");
+    sqlx::query("UPDATE environments SET agent_secrets = 'read'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(delivered().await, "test-value");
+
+    let (status, deleted) = send(
+        &app,
+        Method::DELETE,
+        &format!("/v1/repositories/{repository}?force=true"),
+        None,
+        Some("force"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(vault.paths().is_empty(), "{:?}", vault.paths());
+}

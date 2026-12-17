@@ -14,11 +14,11 @@ use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
-    GrantRequest, GroupId, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
-    OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest, RepositoryId, RequestAnswer,
-    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
-    SecretExposure, SecretName, SecretScope, SendMessageRequest, SetKitSettingsRequest,
-    SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    EnvironmentName, GrantRequest, GroupId, MoveGroupRequest, MoveProjectRequest,
+    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest,
+    RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind, ReviewChangeRequest,
+    RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName, SecretScope, SendMessageRequest,
+    SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
     UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
@@ -462,6 +462,7 @@ pub enum Operation {
     /// Set a secret's value and exposure. The value shows in no output.
     SetSecret {
         scope: SecretScope,
+        environment: Option<EnvironmentName>,
         name: SecretName,
         value: SecretValue,
         exposure: SecretExposure,
@@ -469,6 +470,7 @@ pub enum Operation {
     /// Delete a secret and every version of its value.
     DeleteSecret {
         scope: SecretScope,
+        environment: Option<EnvironmentName>,
         name: SecretName,
     },
     /// Grant a capability.
@@ -1016,10 +1018,18 @@ impl Operation {
                 "magentos roles take-back --binding-id {}",
                 binding_id.0
             )),
-            Self::DeleteSecret { scope, name } => Some(format!(
-                "magentos secrets delete {name} --{} {}",
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => Some(format!(
+                "magentos secrets delete {name} --{} {}{}",
                 scope.resource().aggregate_type(),
-                scope.id()
+                scope.id(),
+                environment
+                    .as_ref()
+                    .map(|environment| format!(" --environment {environment}"))
+                    .unwrap_or_default()
             )),
             // The value would show in the command: it is read from a file.
             Self::DeleteTask { .. }
@@ -1060,6 +1070,7 @@ impl Operation {
             } => json(api.remove_tag(*resource, *id, tag, key).await),
             Self::SetSecret {
                 scope,
+                environment,
                 name,
                 value,
                 exposure,
@@ -1068,9 +1079,19 @@ impl Operation {
                     value: value.0.clone(),
                     exposure: *exposure,
                 };
-                json(api.set_secret(*scope, name, &request, key).await)
+                json(
+                    api.set_secret(*scope, environment.as_ref(), name, &request, key)
+                        .await,
+                )
             }
-            Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => json(
+                api.delete_secret(*scope, environment.as_ref(), name, key)
+                    .await,
+            ),
             Self::GrantAccess { request } => json(api.grant_access(request.as_ref(), key).await),
             Self::RevokeGrant { grant_id } => json(api.revoke_grant(*grant_id, key).await),
             Self::AnswerRequest { request_id, answer } => {
@@ -1391,21 +1412,28 @@ impl fmt::Display for Operation {
             ),
             Self::SetSecret {
                 scope,
+                environment,
                 name,
                 exposure,
                 ..
             } => write!(
                 formatter,
-                "set secret {name} of {} {} for the {}",
+                "set secret {name} of {} {}{} for the {}",
                 scope.resource().aggregate_type(),
                 scope.id(),
+                in_environment(environment.as_ref()),
                 exposure.as_str()
             ),
-            Self::DeleteSecret { scope, name } => write!(
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => write!(
                 formatter,
-                "delete secret {name} of {} {}",
+                "delete secret {name} of {} {}{}",
                 scope.resource().aggregate_type(),
-                scope.id()
+                scope.id(),
+                in_environment(environment.as_ref())
             ),
             Self::GrantAccess { request } => write!(
                 formatter,
@@ -1615,6 +1643,14 @@ impl fmt::Display for Operation {
             }
         }
     }
+}
+
+/// How a description names the environment a secret is in, with its leading
+/// space, or nothing for a scope's base layer.
+fn in_environment(environment: Option<&EnvironmentName>) -> String {
+    environment
+        .map(|environment| format!(" in environment {environment}"))
+        .unwrap_or_default()
 }
 
 /// A secret's value, which `Debug` never shows.

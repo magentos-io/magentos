@@ -271,6 +271,11 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/projects/{project_id}/secrets/{name}",
             put(secrets::set).delete(secrets::delete),
         )
+        .route("/repositories/{repository_id}/secrets", get(secrets::list))
+        .route(
+            "/repositories/{repository_id}/secrets/{name}",
+            put(secrets::set).delete(secrets::delete),
+        )
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))

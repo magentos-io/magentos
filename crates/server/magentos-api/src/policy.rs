@@ -254,6 +254,10 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         | ("PUT" | "DELETE", "/projects/{project_id}/secrets/{name}") => {
             on(SECRET_MANAGE, Target::Project)
         }
+        ("GET", "/repositories/{repository_id}/secrets")
+        | ("PUT" | "DELETE", "/repositories/{repository_id}/secrets/{name}") => {
+            on(SECRET_MANAGE, Target::Repository)
+        }
         ("GET", "/users/{user_id}/secrets")
         | ("PUT" | "DELETE", "/users/{user_id}/secrets/{name}") => everywhere(SECRET_MANAGE),
 

@@ -1,5 +1,5 @@
-//! Scoped secrets: values an organisation, a user, or a project gives the
-//! agents working on its tasks.
+//! Scoped secrets: values an organisation, a user, a project, or a repository
+//! gives the agents working on its tasks, optionally within an environment.
 //!
 //! Values live in the deployment's vault and never in these listings: only
 //! the agent holding a task's lease reads them, through
@@ -10,7 +10,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{OrganizationId, ProjectId, ResourceKind, UserId, ValidationError};
+use crate::{OrganizationId, ProjectId, RepositoryId, ResourceKind, UserId, ValidationError};
 
 /// Longest secret name, in bytes.
 pub const MAX_SECRET_NAME_LENGTH: usize = 128;
@@ -22,6 +22,76 @@ pub const MAX_SECRET_VALUE_BYTES: usize = 64 * 1024;
 const RESERVED_NAMES: [&str; 6] = ["PATH", "HOME", "SHELL", "USER", "PWD", "TMPDIR"];
 /// Prefixes a secret name may not start with, for the same reason.
 const RESERVED_PREFIXES: [&str; 4] = ["MAGENTOS_", "LD_", "DYLD_", "GIT_"];
+
+/// Longest environment name, in bytes.
+pub const MAX_ENVIRONMENT_NAME_LENGTH: usize = 63;
+
+/// Validated environment name: a lower-case label such as `test` or `staging`.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(try_from = "String", into = "String")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, type = "string"))]
+pub struct EnvironmentName(String);
+
+impl EnvironmentName {
+    /// Validates and builds an environment name.
+    pub fn new(value: impl Into<String>) -> Result<Self, ValidationError> {
+        let value = value.into();
+        validate_environment_name(&value)?;
+        Ok(Self(value))
+    }
+
+    /// Returns the name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for EnvironmentName {
+    type Error = ValidationError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<EnvironmentName> for String {
+    fn from(name: EnvironmentName) -> Self {
+        name.0
+    }
+}
+
+impl fmt::Display for EnvironmentName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// Verifies that an environment name starts with a lower-case letter and
+/// holds only lower-case letters, digits, and `-`.
+pub fn validate_environment_name(name: &str) -> Result<(), ValidationError> {
+    let shaped = name.len() <= MAX_ENVIRONMENT_NAME_LENGTH
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if shaped {
+        Ok(())
+    } else {
+        Err(ValidationError::InvalidEnvironmentName)
+    }
+}
+
+/// The query of the routes that name an environment: absent for the scope's
+/// base layer.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EnvironmentQuery {
+    /// The environment, or the scope's base layer when absent.
+    #[serde(default)]
+    pub environment: Option<EnvironmentName>,
+}
 
 /// Validated secret name: the name of the environment variable it becomes.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -88,10 +158,10 @@ pub fn validate_secret_name(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// The organisation, user, or project that owns a secret.
+/// The organisation, user, project, or repository that owns a secret.
 ///
-/// A task receives the secrets of its project and of the project's owner;
-/// the project's win when both hold the same name.
+/// A task receives the secrets of its repository, its project, and the
+/// project's owner, the narrower scope winning on a shared name.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -102,6 +172,8 @@ pub enum SecretScope {
     User(UserId),
     /// The tasks of one project.
     Project(ProjectId),
+    /// The tasks of one repository.
+    Repository(RepositoryId),
 }
 
 impl SecretScope {
@@ -111,6 +183,7 @@ impl SecretScope {
             Self::Organization(_) => ResourceKind::Organization,
             Self::User(_) => ResourceKind::User,
             Self::Project(_) => ResourceKind::Project,
+            Self::Repository(_) => ResourceKind::Repository,
         }
     }
 
@@ -120,6 +193,7 @@ impl SecretScope {
             Self::Organization(id) => id.0,
             Self::User(id) => id.0,
             Self::Project(id) => id.0,
+            Self::Repository(id) => id.0,
         }
     }
 }
@@ -197,6 +271,9 @@ pub struct SecretResponse {
     pub name: SecretName,
     /// Who owns it.
     pub scope: SecretScope,
+    /// The environment it belongs to; `None` for the scope's base layer.
+    #[serde(default)]
+    pub environment: Option<EnvironmentName>,
     /// How far it may reach on the runner.
     pub exposure: SecretExposure,
     /// The vault's version of its value, one more on every change.
@@ -223,6 +300,9 @@ pub struct DeleteSecretResponse {
     pub name: SecretName,
     /// Its owner.
     pub scope: SecretScope,
+    /// The environment it belonged to.
+    #[serde(default)]
+    pub environment: Option<EnvironmentName>,
 }
 
 /// `GET /v1/tasks/{task_id}/secrets?lease_epoch=`: the query.
@@ -290,6 +370,34 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn environment_names_are_lower_case_labels() {
+        for name in ["test", "staging", "a", "e2e-1", &"a".repeat(63)] {
+            assert!(EnvironmentName::new(name).is_ok(), "{name}");
+        }
+        let too_long = "a".repeat(64);
+        for name in ["", "Test", "1st", "-a", "a_b", "a b", "é", &too_long] {
+            assert_eq!(
+                EnvironmentName::new(name),
+                Err(ValidationError::InvalidEnvironmentName),
+                "{name}"
+            );
+        }
+        assert!(serde_json::from_str::<EnvironmentName>("\"Bad\"").is_err());
+    }
+
+    #[test]
+    fn the_repository_is_a_secret_scope() {
+        let id = Uuid::new_v4();
+        let scope = SecretScope::Repository(RepositoryId(id));
+        assert_eq!(
+            (scope.resource(), scope.id()),
+            (ResourceKind::Repository, id)
+        );
+        let json = serde_json::to_string(&scope).unwrap();
+        assert_eq!(serde_json::from_str::<SecretScope>(&json).unwrap(), scope);
     }
 
     #[test]

@@ -109,6 +109,16 @@ pub enum SecretAccess {
 }
 
 impl VariableAccess {
+    /// Parses the stored name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "read" => Some(Self::Read),
+            "read_write" => Some(Self::ReadWrite),
+            _ => None,
+        }
+    }
+
     /// Whether the parcel carries the variables.
     pub fn delivers(self) -> bool {
         !matches!(self, Self::None)
@@ -121,6 +131,17 @@ impl VariableAccess {
 }
 
 impl SecretAccess {
+    /// Parses the stored name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "read" => Some(Self::Read),
+            "write" => Some(Self::Write),
+            "read_write" => Some(Self::ReadWrite),
+            _ => None,
+        }
+    }
+
     /// Whether the parcel carries the secrets.
     pub fn delivers(self) -> bool {
         matches!(self, Self::Read | Self::ReadWrite)
@@ -238,6 +259,18 @@ mod tests {
         assert_eq!(agent_environment(Some("a"), Some("b")), Some("a"));
         assert_eq!(agent_environment(None, Some("b")), Some("b"));
         assert_eq!(agent_environment(None, None), None);
+    }
+
+    #[test]
+    fn stored_access_names_parse() {
+        assert_eq!(SecretAccess::parse("write"), Some(SecretAccess::Write));
+        assert_eq!(
+            SecretAccess::parse("read_write"),
+            Some(SecretAccess::ReadWrite)
+        );
+        assert_eq!(SecretAccess::parse("rw"), None);
+        assert_eq!(VariableAccess::parse("read"), Some(VariableAccess::Read));
+        assert_eq!(VariableAccess::parse("write"), None);
     }
 
     #[test]

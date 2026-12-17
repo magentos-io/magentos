@@ -11,16 +11,16 @@ use std::{
 
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
 use magentos_contracts::{
-    OrganizationId, ProjectId, SecretExposure, SecretName, SecretScope, SetSecretRequest, UserId,
-    validate_set_secret,
+    EnvironmentName, OrganizationId, ProjectId, RepositoryId, SecretExposure, SecretName,
+    SecretScope, SetSecretRequest, UserId, validate_set_secret,
 };
 use magentos_ops::{Operation, SecretValue};
 use uuid::Uuid;
 
 use crate::{client::ApiClient, error::CliError};
 
-/// Secrets of organisations, users, and projects, which the agents working
-/// on their tasks receive (operator token required).
+/// Secrets of organisations, users, projects, and repositories, which the
+/// agents working on their tasks receive (operator token required).
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// List a scope's secrets, without their values.
@@ -44,6 +44,7 @@ impl Command {
             Self::Delete(args) => {
                 let operation = Operation::DeleteSecret {
                     scope: args.scope.scope(),
+                    environment: args.environment.map(EnvironmentName::new).transpose()?,
                     name: SecretName::new(args.name)?,
                 };
                 client.run_operation(operation, args.idempotency_key).await
@@ -52,7 +53,7 @@ impl Command {
     }
 }
 
-/// The organisation, user, or project that owns the secret.
+/// The organisation, user, project, or repository that owns the secret.
 #[derive(ClapArgs)]
 #[group(required = true, multiple = false)]
 pub(crate) struct Scope {
@@ -65,16 +66,20 @@ pub(crate) struct Scope {
     /// A project's secret; it wins over its owner's of the same name.
     #[arg(long, value_name = "ID")]
     project: Option<Uuid>,
+    /// A repository's secret; it wins over its project's of the same name.
+    #[arg(long, value_name = "ID")]
+    repository: Option<Uuid>,
 }
 
 impl Scope {
     fn scope(&self) -> SecretScope {
-        match (self.organization, self.user, self.project) {
-            (Some(id), _, _) => SecretScope::Organization(OrganizationId(id)),
-            (_, Some(id), _) => SecretScope::User(UserId(id)),
-            (_, _, Some(id)) => SecretScope::Project(ProjectId(id)),
+        match (self.organization, self.user, self.project, self.repository) {
+            (Some(id), ..) => SecretScope::Organization(OrganizationId(id)),
+            (_, Some(id), ..) => SecretScope::User(UserId(id)),
+            (_, _, Some(id), _) => SecretScope::Project(ProjectId(id)),
+            (_, _, _, Some(id)) => SecretScope::Repository(RepositoryId(id)),
             // clap requires exactly one of them.
-            (None, None, None) => unreachable!("clap requires a scope"),
+            (None, None, None, None) => unreachable!("clap requires a scope"),
         }
     }
 }
@@ -104,6 +109,10 @@ pub(crate) struct SetArgs {
     /// default). One trailing line break is dropped.
     #[arg(long, value_name = "PATH")]
     value_file: Option<PathBuf>,
+    /// Put it in a named environment, such as `test`; without one it is part
+    /// of the scope's base layer, which every environment includes.
+    #[arg(long, value_name = "NAME")]
+    environment: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -116,6 +125,9 @@ pub(crate) struct DeleteArgs {
     name: String,
     #[command(flatten)]
     scope: Scope,
+    /// The environment the secret is in; absent for the base layer.
+    #[arg(long, value_name = "NAME")]
+    environment: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -134,6 +146,7 @@ async fn set(client: &ApiClient, args: SetArgs) -> Result<(), CliError> {
     })?;
     let operation = Operation::SetSecret {
         scope: args.scope.scope(),
+        environment: args.environment.map(EnvironmentName::new).transpose()?,
         name,
         value: SecretValue::new(value),
         exposure,

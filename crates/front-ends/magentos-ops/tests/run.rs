@@ -309,12 +309,17 @@ async fn secret_operations_call_their_routes_and_never_show_the_value() {
         .await;
     let api = api(&server).await;
     let set = Operation::SetSecret {
+        environment: None,
         scope,
         name: name.clone(),
         value: SecretValue::new("postgres://hidden"),
         exposure: SecretExposure::Checks,
     };
-    let delete = Operation::DeleteSecret { scope, name };
+    let delete = Operation::DeleteSecret {
+        scope,
+        environment: None,
+        name,
+    };
 
     for operation in [&set, &delete] {
         let result = operation.run(&api, "key-1").await;

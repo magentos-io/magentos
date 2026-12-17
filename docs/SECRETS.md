@@ -21,7 +21,7 @@ magentos run ──GET /v1/tasks/{id}/secrets?lease_epoch=N──► magentos-ap
 
 - **Values** live only in OpenBao, in a KV version 2 mount (`magentos` by
   default), one entry per secret at
-  `{organizations|users|projects}/<uuid>/<NAME>`. Only the API holds vault
+  `{organizations|users|projects|repositories}/<uuid>/<NAME>`. Only the API holds vault
   credentials.
 - **Metadata** lives in PostgreSQL, table `secrets`: the scope, the name, the
   exposure, the vault version, and timestamps. Listings, authorization, and
@@ -32,11 +32,29 @@ magentos run ──GET /v1/tasks/{id}/secrets?lease_epoch=N──► magentos-ap
 
 ## Scopes and precedence
 
-A task receives the secrets of its **project** and of the project's **owner**:
-its organisation, or its user for a user-owned project. This is the same
-direct inheritance connections follow. When both define a name, the
-project's value wins. Moving a project to another owner changes what its next
-tasks receive; nothing needs migrating.
+A task receives the secrets of its **repository**, its **project**, and the
+project's **owner**: its organisation, or its user for a user-owned project.
+When several define a name, the narrower scope wins: repository, then project,
+then owner. This is the same direct inheritance connections follow. Moving a
+project to another owner changes what its next tasks receive; nothing needs
+migrating.
+
+### Environments
+
+A secret may belong to a named **environment** such as `test` or `staging`
+(`--environment test`, or `?environment=test` on the routes). One without an
+environment is part of its scope's **base layer**, which every environment
+includes. A task runs with one environment: its own, else its repository's
+`agent_environment`, else none, and receives, last wins: owner base, project
+base, repository base, owner environment, project environment, repository
+environment (ADR 0013).
+
+An environment is delivered to agents only when its **agent access** allows
+it. Creating one gives agents no access, so a secret put in `production` never
+reaches a runner until an operator chooses `read` or `read_write` for secrets.
+Every change to an environment's secrets raises its revision. In the vault, an
+environment's values sit at `{scope}/<uuid>/env/<environment>/<NAME>`; base
+layer paths do not change.
 
 ## Names and values
 
@@ -80,6 +98,8 @@ printf '%s' 'postgres://test:test@db:5432/test' \
   | magentos secrets set TEST_DATABASE_URL --project <project-id>
 magentos secrets set SANDBOX_KEY --organization <org-id> --exposure harness \
   --value-file ./sandbox-key.txt
+magentos secrets set DATABASE_URL --repository <repository-id> --environment test \
+  --value-file ./test-db-url.txt
 magentos secrets list --project <project-id>
 magentos secrets delete TEST_DATABASE_URL --project <project-id>
 ```

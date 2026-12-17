@@ -1415,6 +1415,11 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// An environment name was not a lower-case label.
+    #[error(
+        "an environment name must be 1 to 63 lower-case letters, digits, or '-', starting with a letter"
+    )]
+    InvalidEnvironmentName,
     /// A role or a role binding was malformed.
     #[error("{0}")]
     InvalidRole(&'static str),

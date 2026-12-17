@@ -62,7 +62,7 @@ use magentos_contracts::{
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
 pub use placement::{AgentFacts, BusyFacts, NewReservation, PLANNED_TASKS, PlacementFacts};
-pub use secrets::TaskSecretRef;
+pub use secrets::{SecretKey, TaskSecretRef};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
@@ -2311,15 +2311,17 @@ async fn has_dependents(
 ) -> Result<bool, StorageError> {
     let query = match resource {
         ResourceKind::Organization => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM variables WHERE organization_id=$1 UNION ALL SELECT 1 FROM environments WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
         }
         ResourceKind::User => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1 UNION ALL SELECT 1 FROM agents WHERE owner_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM variables WHERE user_id=$1 UNION ALL SELECT 1 FROM environments WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1 UNION ALL SELECT 1 FROM agents WHERE owner_id=$1)"
         }
         ResourceKind::Project => {
-            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM variables WHERE project_id=$1 UNION ALL SELECT 1 FROM environments WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
         }
-        ResourceKind::Repository => "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1)",
+        ResourceKind::Repository => {
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1 UNION ALL SELECT 1 FROM secrets WHERE repository_id=$1 UNION ALL SELECT 1 FROM variables WHERE repository_id=$1 UNION ALL SELECT 1 FROM environments WHERE repository_id=$1)"
+        }
         ResourceKind::Connection => {
             "SELECT EXISTS(SELECT 1 FROM repositories WHERE connection_id=$1 UNION ALL SELECT 1 FROM task_external_links WHERE connection_id=$1)"
         }
@@ -2407,8 +2409,10 @@ async fn remove_dependents(
             };
             // The API deleted their values from the vault before this
             // command (see `Store::secrets_under`).
-            sqlx::query(&format!("DELETE FROM secrets WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
-                .bind(id).execute(&mut **transaction).await?;
+            for table in ["secrets", "variables", "environments"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter}) OR repository_id IN (SELECT id FROM repositories WHERE project_id IN (SELECT id FROM projects WHERE {project_filter}))"))
+                    .bind(id).execute(&mut **transaction).await?;
+            }
             sqlx::query(&format!("DELETE FROM oauth_authorizations WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
                 .bind(id).execute(&mut **transaction).await?;
             sqlx::query(&format!("UPDATE repositories SET connection_id=NULL WHERE connection_id IN ({connection_ids})"))
@@ -2495,7 +2499,16 @@ async fn remove_dependents(
                 .execute(&mut **transaction)
                 .await?;
         }
-        ResourceKind::Repository | ResourceKind::Task => {}
+        ResourceKind::Repository => {
+            // The API deleted the values of its secrets from the vault first.
+            for table in ["secrets", "variables", "environments"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE repository_id=$1"))
+                    .bind(id)
+                    .execute(&mut **transaction)
+                    .await?;
+            }
+        }
+        ResourceKind::Task => {}
     }
     sqlx::query(
         "DELETE FROM encrypted_secrets secret WHERE NOT EXISTS (SELECT 1 FROM connections WHERE secret_id=secret.id)

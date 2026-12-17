@@ -154,6 +154,13 @@ jobs:
       - run: cargo build --workspace --release --locked
       - name: Validate Compose file
         run: MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)" MAGENTOS_OPERATOR_TOKEN="$(openssl rand -base64 32)" docker compose config --quiet
+      - name: Validate the deployment Compose files
+        run: |
+          export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)" MAGENTOS_IDENTITY_SECRET_KEY="$(openssl rand -base64 32)" \
+            MAGENTOS_OPERATOR_TOKEN="$(openssl rand -hex 32)" POSTGRES_PASSWORD=x MAGENTOS_VERSION=0.0.0 \
+            MAGENTOS_HOST=magentos.example.com MAGENTOS_PUBLIC_URL=https://magentos.example.com
+          docker compose -f deploy/docker/compose.yaml --profile shell --profile mcp config --quiet
+          docker compose -f deploy/dev/compose.yaml config --quiet
 
   docker:
     name: Docker image

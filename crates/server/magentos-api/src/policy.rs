@@ -260,6 +260,37 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         }
         ("GET", "/users/{user_id}/secrets")
         | ("PUT" | "DELETE", "/users/{user_id}/secrets/{name}") => everywhere(SECRET_MANAGE),
+        (
+            "GET",
+            "/organizations/{organization_id}/environments"
+            | "/organizations/{organization_id}/variables",
+        )
+        | (
+            "PUT" | "DELETE",
+            "/organizations/{organization_id}/environments/{name}"
+            | "/organizations/{organization_id}/variables/{name}",
+        ) => on(SECRET_MANAGE, Target::Organization),
+        ("GET", "/projects/{project_id}/environments" | "/projects/{project_id}/variables")
+        | (
+            "PUT" | "DELETE",
+            "/projects/{project_id}/environments/{name}"
+            | "/projects/{project_id}/variables/{name}",
+        ) => on(SECRET_MANAGE, Target::Project),
+        (
+            "GET",
+            "/repositories/{repository_id}/environments"
+            | "/repositories/{repository_id}/variables",
+        )
+        | (
+            "PUT" | "DELETE",
+            "/repositories/{repository_id}/environments/{name}"
+            | "/repositories/{repository_id}/variables/{name}",
+        ) => on(SECRET_MANAGE, Target::Repository),
+        ("GET", "/users/{user_id}/environments" | "/users/{user_id}/variables")
+        | (
+            "PUT" | "DELETE",
+            "/users/{user_id}/environments/{name}" | "/users/{user_id}/variables/{name}",
+        ) => everywhere(SECRET_MANAGE),
 
         // The deployment.
         (
@@ -351,6 +382,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/proposals")
                 | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
+                | ("GET", "/tasks/{task_id}/environment")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/agents/me/signals")
                 | ("PUT", "/runner-hosts/{host_id}")

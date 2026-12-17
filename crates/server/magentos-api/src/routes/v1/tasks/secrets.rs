@@ -12,8 +12,9 @@ use axum::{
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use magentos_contracts::{
-    TaskId, TaskSecret, TaskSecretsQuery, TaskSecretsResponse, validate_lease_epoch,
+    AgentPrincipal, TaskId, TaskSecret, TaskSecretsQuery, TaskSecretsResponse, validate_lease_epoch,
 };
+use magentos_storage::TaskSecretRef;
 
 use crate::{auth::AgentCaller, error::ApiError, state::AppState};
 
@@ -30,11 +31,32 @@ pub(crate) async fn handler(
     Query(query): Query<TaskSecretsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_lease_epoch(query.lease_epoch).map_err(ApiError::validation)?;
-    let vault = state.secret_store()?;
+    state.secret_store()?;
     let wanted = state
         .store
         .task_secrets(task_id, agent, query.lease_epoch)
         .await?;
+    let secrets = read_values(&state, task_id, agent, query.lease_epoch, wanted).await?;
+    Ok((
+        [(CACHE_CONTROL, "no-store")],
+        Json(TaskSecretsResponse { secrets }),
+    ))
+}
+
+/// Reads the values of `wanted` from the vault and records the read. A secret
+/// whose value is gone is left out. Without secrets there is no vault call,
+/// so a deployment with no vault still serves variables.
+pub(crate) async fn read_values(
+    state: &AppState,
+    task_id: TaskId,
+    agent: AgentPrincipal,
+    lease_epoch: i64,
+    wanted: Vec<TaskSecretRef>,
+) -> Result<Vec<TaskSecret>, ApiError> {
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let vault = state.secret_store()?;
     // Every environment secret of one fetch belongs to the same environment.
     let environment = wanted.iter().find_map(|secret| secret.environment.clone());
     let read: Vec<_> = stream::iter(wanted)
@@ -66,17 +88,8 @@ pub(crate) async fn handler(
         let names: Vec<_> = secrets.iter().map(|secret| secret.name.clone()).collect();
         state
             .store
-            .record_secret_read(
-                task_id,
-                agent,
-                query.lease_epoch,
-                environment.as_ref(),
-                &names,
-            )
+            .record_secret_read(task_id, agent, lease_epoch, environment.as_ref(), &names)
             .await?;
     }
-    Ok((
-        [(CACHE_CONTROL, "no-store")],
-        Json(TaskSecretsResponse { secrets }),
-    ))
+    Ok(secrets)
 }

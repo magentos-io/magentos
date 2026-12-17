@@ -14,8 +14,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    EnvironmentQuery, ListSecretsResponse, OrganizationId, ProjectId, RepositoryId, SecretName,
-    SecretScope, SetSecretRequest, UserId, validate_set_secret,
+    EnvironmentName, EnvironmentQuery, ListSecretsResponse, OrganizationId, ProjectId,
+    RepositoryId, SecretName, SecretScope, SetSecretRequest, UserId, validate_set_secret,
 };
 use uuid::Uuid;
 
@@ -57,6 +57,21 @@ impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
 }
 
 impl ScopePath {
+    /// The scope the route names.
+    pub(crate) fn scope(&self) -> SecretScope {
+        self.scope
+    }
+
+    /// The route's `name` as a secret or variable name.
+    pub(crate) fn secret_name(&mut self) -> Result<SecretName, ApiError> {
+        self.name()
+    }
+
+    /// The route's `name` as an environment name.
+    pub(crate) fn environment(&mut self) -> Result<EnvironmentName, ApiError> {
+        EnvironmentName::new(self.name.take().unwrap_or_default()).map_err(ApiError::validation)
+    }
+
     fn name(&mut self) -> Result<SecretName, ApiError> {
         SecretName::new(self.name.take().unwrap_or_default()).map_err(ApiError::validation)
     }

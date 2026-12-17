@@ -82,76 +82,7 @@ pub fn agent_environment<'a>(
     task.or(repository)
 }
 
-/// What agents may do with an environment's variables.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum VariableAccess {
-    /// Agents neither receive nor propose variables.
-    #[default]
-    None,
-    /// Agents receive them.
-    Read,
-    /// Agents receive them and may propose changes.
-    ReadWrite,
-}
-
-/// What agents may do with an environment's secrets.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum SecretAccess {
-    /// Agents neither receive nor propose secrets.
-    #[default]
-    None,
-    /// Agents receive them.
-    Read,
-    /// Agents may propose a value but never receive one.
-    Write,
-    /// Both.
-    ReadWrite,
-}
-
-impl VariableAccess {
-    /// Parses the stored name.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "none" => Some(Self::None),
-            "read" => Some(Self::Read),
-            "read_write" => Some(Self::ReadWrite),
-            _ => None,
-        }
-    }
-
-    /// Whether the parcel carries the variables.
-    pub fn delivers(self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    /// Whether an agent may propose a change.
-    pub fn may_propose(self) -> bool {
-        matches!(self, Self::ReadWrite)
-    }
-}
-
-impl SecretAccess {
-    /// Parses the stored name.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "none" => Some(Self::None),
-            "read" => Some(Self::Read),
-            "write" => Some(Self::Write),
-            "read_write" => Some(Self::ReadWrite),
-            _ => None,
-        }
-    }
-
-    /// Whether the parcel carries the secrets.
-    pub fn delivers(self) -> bool {
-        matches!(self, Self::Read | Self::ReadWrite)
-    }
-
-    /// Whether an agent may propose a change.
-    pub fn may_propose(self) -> bool {
-        matches!(self, Self::Write | Self::ReadWrite)
-    }
-}
+pub use magentos_contracts::{SecretAccess, VariableAccess};
 
 #[cfg(test)]
 mod tests {
@@ -259,28 +190,5 @@ mod tests {
         assert_eq!(agent_environment(Some("a"), Some("b")), Some("a"));
         assert_eq!(agent_environment(None, Some("b")), Some("b"));
         assert_eq!(agent_environment(None, None), None);
-    }
-
-    #[test]
-    fn stored_access_names_parse() {
-        assert_eq!(SecretAccess::parse("write"), Some(SecretAccess::Write));
-        assert_eq!(
-            SecretAccess::parse("read_write"),
-            Some(SecretAccess::ReadWrite)
-        );
-        assert_eq!(SecretAccess::parse("rw"), None);
-        assert_eq!(VariableAccess::parse("read"), Some(VariableAccess::Read));
-        assert_eq!(VariableAccess::parse("write"), None);
-    }
-
-    #[test]
-    fn write_only_secrets_are_proposed_never_delivered() {
-        assert!(!SecretAccess::Write.delivers());
-        assert!(SecretAccess::Write.may_propose());
-        assert!(SecretAccess::Read.delivers() && !SecretAccess::Read.may_propose());
-        assert!(!SecretAccess::None.delivers() && !SecretAccess::None.may_propose());
-        assert!(VariableAccess::Read.delivers() && !VariableAccess::Read.may_propose());
-        assert!(VariableAccess::ReadWrite.may_propose());
-        assert!(!VariableAccess::None.delivers());
     }
 }

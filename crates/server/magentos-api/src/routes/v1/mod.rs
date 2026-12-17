@@ -7,6 +7,7 @@ mod catalog;
 mod changes;
 mod connections;
 mod delete;
+mod environments;
 mod events;
 mod groups;
 mod guardrails;
@@ -230,6 +231,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/claim", post(tasks::claim::handler))
         .route("/tasks/{task_id}/renew", post(tasks::renew::handler))
         .route("/tasks/{task_id}/secrets", get(tasks::secrets::handler))
+        .route(
+            "/tasks/{task_id}/environment",
+            get(tasks::environment::handler),
+        )
         .route("/tasks/{task_id}/skills", get(skills::task_skills))
         .route(
             "/organizations/{organization_id}/skills",
@@ -275,6 +280,67 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/repositories/{repository_id}/secrets/{name}",
             put(secrets::set).delete(secrets::delete),
+        )
+        .route(
+            "/organizations/{organization_id}/environments",
+            get(environments::list),
+        )
+        .route(
+            "/organizations/{organization_id}/environments/{name}",
+            put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/organizations/{organization_id}/variables",
+            get(environments::list_variables),
+        )
+        .route(
+            "/organizations/{organization_id}/variables/{name}",
+            put(environments::set_variable).delete(environments::delete_variable),
+        )
+        .route("/users/{user_id}/environments", get(environments::list))
+        .route(
+            "/users/{user_id}/environments/{name}",
+            put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/users/{user_id}/variables",
+            get(environments::list_variables),
+        )
+        .route(
+            "/users/{user_id}/variables/{name}",
+            put(environments::set_variable).delete(environments::delete_variable),
+        )
+        .route(
+            "/projects/{project_id}/environments",
+            get(environments::list),
+        )
+        .route(
+            "/projects/{project_id}/environments/{name}",
+            put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/projects/{project_id}/variables",
+            get(environments::list_variables),
+        )
+        .route(
+            "/projects/{project_id}/variables/{name}",
+            put(environments::set_variable).delete(environments::delete_variable),
+        )
+        .route(
+            "/repositories/{repository_id}/environments",
+            get(environments::list),
+        )
+        .route(
+            "/repositories/{repository_id}/environments/{name}",
+            put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/repositories/{repository_id}/variables",
+            get(environments::list_variables),
+        )
+        .route(
+            "/repositories/{repository_id}/variables/{name}",
+            put(environments::set_variable).delete(environments::delete_variable),
         )
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))

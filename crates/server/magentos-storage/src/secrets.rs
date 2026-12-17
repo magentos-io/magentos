@@ -7,14 +7,13 @@ use magentos_contracts::{
     AgentPrincipal, DeleteSecretResponse, EnvironmentName, OrganizationId, ProjectId, RepositoryId,
     SecretExposure, SecretName, SecretResponse, SecretScope, TaskId, UserId,
 };
-use magentos_domain::environment::{Entry, Level, SecretAccess, agent_environment, resolve};
 use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    LeaseRow, StorageError, Store, TASK_LEASE_RESOURCE_TYPE,
+    StorageError, Store,
     command::{Audited, Executed, NewEvent, request_hash},
-    ensure_task_in_project, not_found, verify_lease_holder,
+    not_found,
 };
 
 const SECRET_SET_SCOPE: &str = "secrets.set";
@@ -203,116 +202,17 @@ impl Store {
     }
 
     /// The secrets the agent holding the task's lease at `lease_epoch`
-    /// receives: those of the task's project and of the project's owner, the
-    /// project's winning on a shared name. By name.
+    /// receives: see [`Self::task_environment`]. By name.
     pub async fn task_secrets(
         &self,
         task_id: TaskId,
         agent: AgentPrincipal,
         lease_epoch: i64,
     ) -> Result<Vec<TaskSecretRef>, StorageError> {
-        let mut transaction = self.begin_read().await?;
-        ensure_task_in_project(&mut transaction, task_id, agent.project_id).await?;
-        let lease = sqlx::query_as::<_, LeaseRow>(
-            "SELECT holder_id, epoch, expires_at, holder_harness, holder_model FROM leases
-             WHERE resource_type = $1 AND resource_id = $2",
-        )
-        .bind(TASK_LEASE_RESOURCE_TYPE)
-        .bind(task_id.0)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let lease = verify_lease_holder(lease, agent.agent_id.0, lease_epoch)?;
-        if lease.expires_at <= Utc::now() {
-            return Err(StorageError::LeaseExpired);
-        }
-        let (organization_id, user_id): (Option<Uuid>, Option<Uuid>) =
-            sqlx::query_as("SELECT organization_id, user_id FROM projects WHERE id = $1")
-                .bind(agent.project_id.0)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .ok_or(StorageError::ProjectNotFound)?;
-        let (repository_id, task_environment, repository_environment): (
-            Uuid,
-            Option<String>,
-            Option<String>,
-        ) = sqlx::query_as(
-            "SELECT task.repository_id, task.environment, repository.agent_environment
-             FROM tasks task JOIN repositories repository ON repository.id = task.repository_id
-             WHERE task.id = $1",
-        )
-        .bind(task_id.0)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or(StorageError::TaskNotFound)?;
-
-        // The environment applies only when the narrowest scope that defines
-        // it lets agents read its secrets; the base layers always apply.
-        let selected = agent_environment(
-            task_environment.as_deref(),
-            repository_environment.as_deref(),
-        );
-        let mut delivered: Option<&str> = None;
-        if let Some(name) = selected {
-            let access: Option<String> = sqlx::query_scalar(
-                "SELECT agent_secrets FROM environments
-                 WHERE name = $1
-                   AND (repository_id = $2 OR project_id = $3
-                        OR organization_id = $4 OR user_id = $5)
-                 ORDER BY (repository_id IS NULL), (project_id IS NULL)
-                 LIMIT 1",
-            )
-            .bind(name)
-            .bind(repository_id)
-            .bind(agent.project_id.0)
-            .bind(organization_id)
-            .bind(user_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
-            if access
-                .as_deref()
-                .and_then(SecretAccess::parse)
-                .is_some_and(SecretAccess::delivers)
-            {
-                delivered = Some(name);
-            }
-        }
-        let rows = sqlx::query_as::<_, SecretRow>(&format!(
-            "SELECT {SECRET_COLUMNS} FROM secrets
-             WHERE (repository_id = $1 OR project_id = $2 OR organization_id = $3 OR user_id = $4)
-               AND (environment IS NULL OR environment = $5)"
-        ))
-        .bind(repository_id)
-        .bind(agent.project_id.0)
-        .bind(organization_id)
-        .bind(user_id)
-        .bind(delivered)
-        .fetch_all(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-
-        let mut entries = Vec::with_capacity(rows.len());
-        for row in rows {
-            let secret = SecretResponse::try_from(row)?;
-            entries.push(Entry {
-                level: match secret.scope {
-                    SecretScope::Organization(_) | SecretScope::User(_) => Level::Owner,
-                    SecretScope::Project(_) => Level::Project,
-                    SecretScope::Repository(_) => Level::Repository,
-                },
-                environment: secret.environment.as_ref().map(ToString::to_string),
-                name: secret.name.to_string(),
-                value: TaskSecretRef {
-                    name: secret.name,
-                    exposure: secret.exposure,
-                    scope: secret.scope,
-                    environment: secret.environment,
-                },
-            });
-        }
-        Ok(resolve(&entries, delivered)
-            .into_iter()
-            .map(|resolved| resolved.entry.value)
-            .collect())
+        Ok(self
+            .task_environment(task_id, agent, lease_epoch)
+            .await?
+            .secrets)
     }
 
     /// Records that the agent read the values of these secrets of the task,
@@ -395,11 +295,11 @@ pub struct SecretKey {
     pub name: SecretName,
 }
 
-const SECRET_COLUMNS: &str = "organization_id, user_id, project_id, repository_id, environment, \
+pub(crate) const SECRET_COLUMNS: &str = "organization_id, user_id, project_id, repository_id, environment, \
      name, exposure, version, created_at, updated_at";
 
 #[derive(FromRow)]
-struct SecretRow {
+pub(crate) struct SecretRow {
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
     project_id: Option<Uuid>,
@@ -444,7 +344,7 @@ impl TryFrom<SecretRow> for SecretResponse {
     }
 }
 
-fn scope_column(scope: SecretScope) -> &'static str {
+pub(crate) fn scope_column(scope: SecretScope) -> &'static str {
     match scope {
         SecretScope::Organization(_) => "organization_id",
         SecretScope::User(_) => "user_id",
@@ -479,7 +379,7 @@ pub(crate) async fn touch_environment(
 }
 
 /// Locks the owner, so that a secret is never set on a scope being deleted.
-async fn lock_scope(
+pub(crate) async fn lock_scope(
     transaction: &mut Transaction<'_, Postgres>,
     scope: SecretScope,
 ) -> Result<(), StorageError> {
@@ -497,7 +397,7 @@ async fn lock_scope(
     }
 }
 
-fn secret_event(
+pub(crate) fn secret_event(
     scope: SecretScope,
     event_type: &'static str,
     actor: Option<UserId>,

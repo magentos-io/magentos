@@ -56,6 +56,31 @@ Every change to an environment's secrets raises its revision. In the vault, an
 environment's values sit at `{scope}/<uuid>/env/<environment>/<NAME>`; base
 layer paths do not change.
 
+### Variables and environment settings
+
+A **variable** is a value that is not secret, such as `RUST_LOG`. It lives in
+PostgreSQL with its value, follows the same scopes, environments, and name
+rules as secrets, and defaults to `harness` exposure:
+
+```text
+PUT    /v1/{organizations|users|projects|repositories}/{id}/variables/{NAME}?environment=test
+GET    /v1/{...}/{id}/variables
+PUT    /v1/{...}/{id}/environments/{name}      description, agent_variables, agent_secrets
+GET    /v1/{...}/{id}/environments
+DELETE /v1/{...}/{id}/environments/{name}      with its variables and secrets
+```
+
+An environment's `agent_variables` is `none`, `read`, or `read_write`, and its
+`agent_secrets` is `none`, `read`, `write`, or `read_write`; both default to
+`none`. A **write-only** secret may be proposed by an agent but is never
+delivered to one. For now the same permission, `io.magentos.secret.manage`,
+guards all of these routes.
+
+The agent holding a task's lease reads everything it receives in one call,
+`GET /v1/tasks/{id}/environment?lease_epoch=N`: the environment it runs with,
+its variables, and its secrets with their values. Without a vault it still
+serves the variables. `GET /v1/tasks/{id}/secrets` stays for older runners.
+
 ## Names and values
 
 A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names

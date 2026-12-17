@@ -15,6 +15,7 @@ mod changes;
 mod command;
 mod dependencies;
 mod discussions;
+mod environments;
 mod groups;
 mod guardrails;
 mod history;
@@ -42,6 +43,7 @@ pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_con
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, append_event, request_hash};
+pub use environments::TaskEnvironment;
 pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing, StoredCheck};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
@@ -2911,6 +2913,12 @@ pub enum StorageError {
     /// The scope holds no secret of that name.
     #[error("secret does not exist")]
     SecretNotFound,
+    /// The scope defines no environment of that name.
+    #[error("environment does not exist")]
+    EnvironmentNotFound,
+    /// The scope and environment hold no variable of that name.
+    #[error("variable does not exist")]
+    VariableNotFound,
     /// A persisted secret violates the secret contract.
     #[error("stored secret is invalid")]
     InvalidSecret,

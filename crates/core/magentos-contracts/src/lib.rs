@@ -20,6 +20,7 @@ mod changes;
 mod code;
 mod dependencies;
 mod discussions;
+mod environments;
 mod events;
 mod groups;
 mod guardrails;
@@ -55,6 +56,7 @@ pub use changes::*;
 pub use code::*;
 pub use dependencies::*;
 pub use discussions::*;
+pub use environments::*;
 pub use events::*;
 pub use groups::*;
 pub use guardrails::*;
@@ -1415,6 +1417,9 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// An environment description was too long or held control characters.
+    #[error("an environment description must be at most 500 characters on one line")]
+    InvalidEnvironmentDescription,
     /// An environment name was not a lower-case label.
     #[error(
         "an environment name must be 1 to 63 lower-case letters, digits, or '-', starting with a letter"

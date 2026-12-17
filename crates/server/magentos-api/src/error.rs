@@ -144,6 +144,8 @@ impl IntoResponse for ApiError {
                 | StorageError::GroupMemberNotFound
                 | StorageError::TagNotFound
                 | StorageError::SecretNotFound
+                | StorageError::EnvironmentNotFound
+                | StorageError::VariableNotFound
                 | StorageError::SkillNotFound
                 | StorageError::ChangeLogEntryNotFound
                 | StorageError::ChangeNotFound
@@ -289,6 +291,8 @@ mod tests {
             StorageError::GroupMemberNotFound,
             StorageError::TagNotFound,
             StorageError::SecretNotFound,
+            StorageError::EnvironmentNotFound,
+            StorageError::VariableNotFound,
             StorageError::ChangeLogEntryNotFound,
             StorageError::ChangeNotFound,
             StorageError::AgentNotFound,

@@ -1,6 +1,6 @@
 region      = "eu-west-1"
 domain_name = "magentos-dev.example.com"
-image_tag   = "0.1.0" # a release published to ghcr.io
+image_tag   = "3.0.0" # a release published to ghcr.io
 # profile   = "standard" # minimal | standard | ha
 
 # Manage DNS and the certificate here, or leave both empty and pass

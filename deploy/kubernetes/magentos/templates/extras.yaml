@@ -1,0 +1,85 @@
+{{- $name := include "magentos.name" . }}
+{{- if .Values.gitMirror.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-git-mirror
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+spec:
+  accessModes: [{{ .Values.gitMirror.persistence.accessMode | quote }}]
+  {{- with .Values.gitMirror.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.gitMirror.persistence.size }}
+---
+{{- end }}
+{{- if .Values.api.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}-api
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}-api
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}
+---
+{{- end }}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $component := list "api" "identity" }}
+{{- if or (gt (int (index $.Values $component "replicas")) 1) (and (eq $component "api") $.Values.api.autoscaling.enabled) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}-{{ $component }}
+  labels:
+    {{- include "magentos.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "magentos.selector" (dict "root" $ "component" $component) | nindent 6 }}
+---
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: magentos
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    # Between this release's pods.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: magentos
+              app.kubernetes.io/instance: {{ .Release.Name }}
+    # From the ingress controller, to the pods it serves.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+{{- end }}

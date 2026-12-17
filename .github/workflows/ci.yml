@@ -195,6 +195,25 @@ jobs:
             terraform -chdir=deploy/aws/envs/$env validate
           done
 
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and render
+        working-directory: deploy/kubernetes
+        run: |
+          helm lint magentos -f examples/values-external.yaml
+          helm template magentos magentos -f examples/values-external.yaml > /tmp/external.yaml
+          helm template magentos magentos --set postgres.bundled.enabled=true \
+            --set secrets.values.secretKey=a --set secrets.values.identitySecretKey=b \
+            --set secrets.values.operatorToken=c > /tmp/bundled.yaml
+      - name: Validate against the Kubernetes schemas
+        run: |
+          for f in external bundled; do
+            docker run --rm -v /tmp:/work ghcr.io/yannh/kubeconform:latest -strict -summary /work/$f.yaml
+          done
+
   release-preview:
     name: Release preview
     if: >
@@ -225,7 +244,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, web, build, docker, terraform]
+    needs: [lint, test, web, build, docker, terraform, helm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

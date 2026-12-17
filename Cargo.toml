@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/core/magentos-contracts",
+  "crates/core/magentos-crypto",
   "crates/core/magentos-domain",
   "crates/server/magentos-api",
   "crates/server/magentos-providers",
@@ -34,11 +35,14 @@ async-nats = { version = "0.53", default-features = false, features = ["jetstrea
 async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
+chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream", "osc52"] }
 ed25519-dalek = { version = "2.1", features = ["pkcs8", "rand_core"] }
 futures-util = "0.3"
+hkdf = "0.12"
+hmac = "0.12"
 jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 nix = { version = "0.31", features = ["signal"] }
@@ -68,6 +72,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings", "serde-json-impl", "url-impl", "uuid-impl"] }
 url = { version = "2", features = ["serde"] }
+zeroize = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
 wiremock = "0.6"
 
@@ -78,6 +83,7 @@ magentos-analytics-client = { path = "crates/analytics/magentos-analytics-client
 magentos-auth-token = { path = "crates/identity/magentos-auth-token" }
 magentos-client = { path = "crates/front-ends/magentos-client" }
 magentos-contracts = { path = "crates/core/magentos-contracts" }
+magentos-crypto = { path = "crates/core/magentos-crypto" }
 magentos-domain = { path = "crates/core/magentos-domain" }
 magentos-ops = { path = "crates/front-ends/magentos-ops" }
 magentos-providers = { path = "crates/server/magentos-providers" }

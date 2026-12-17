@@ -20,7 +20,8 @@ env:
   RUST_BACKTRACE: "1"
   # Matches `rust-version` in Cargo.toml and the Dockerfile builder image.
   RUST_TOOLCHAIN: "1.94"
-  # Images are published as <prefix>/api and <prefix>/worker.
+  # Images are published as <prefix>/<service>: api, worker, identity, analytics,
+  # mcp, web, and shell.
   IMAGE_PREFIX: ghcr.io/${{ github.repository }}
 
 jobs:
@@ -179,6 +180,21 @@ jobs:
 
   # Shows which version semantic-release would publish for this pull request.
   # Informational only: it never blocks a merge and never publishes.
+  terraform:
+    name: Terraform (AWS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -recursive -check
+        working-directory: deploy/aws
+      - name: Validate each environment
+        run: |
+          for env in dev prod; do
+            terraform -chdir=deploy/aws/envs/$env init -backend=false -input=false
+            terraform -chdir=deploy/aws/envs/$env validate
+          done
+
   release-preview:
     name: Release preview
     if: >
@@ -209,7 +225,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, web, build, docker]
+    needs: [lint, test, web, build, docker, terraform]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -248,7 +264,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, worker]
+        # `target` is the stage of the root Dockerfile; the shell has its own
+        # Dockerfile, whose last stage is the image.
+        include:
+          - { image: api, target: api }
+          - { image: worker, target: worker }
+          - { image: identity, target: identity }
+          - { image: analytics, target: analytics }
+          - { image: mcp, target: mcp }
+          - { image: web, target: web-server }
+          - { image: shell, target: "", file: docker/shell/Dockerfile }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -270,7 +295,8 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: ${{ matrix.image }}
+          file: ${{ matrix.file || 'Dockerfile' }}
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

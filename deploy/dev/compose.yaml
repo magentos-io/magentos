@@ -1,0 +1,31 @@
+# The development stack on a machine of your own network (a workstation, a
+# homelab server, an office box): the repository's root compose.yaml, built
+# from source, plus HTTPS on a LAN host name. See README.md.
+#   cp .env.example .env
+#   docker compose up -d --build
+name: magentos-dev
+
+include:
+  - path: ../../compose.yaml
+
+services:
+  # A local certificate authority issues the certificate (`tls internal`):
+  # trust it once on each device that opens the console (README.md).
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      MAGENTOS_LAN_HOST: ${MAGENTOS_LAN_HOST:-magentos.lan}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+
+volumes:
+  caddy-config:
+  caddy-data:

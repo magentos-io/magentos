@@ -1,0 +1,7 @@
+apiVersion: v2
+name: magentos
+description: Magentos, the control plane for AI coding agents working in Git repositories.
+type: application
+version: 3.0.0
+# The release of the images to deploy; set image.tag to pin one.
+appVersion: "3.0.0"

@@ -1,0 +1,212 @@
+# Production Compose: the published images, no build, nothing but the reverse
+# proxy reachable from outside. See README.md. Start with:
+#   cp .env.example .env   # fill it in
+#   docker compose up -d
+name: magentos
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-hardened: &hardened
+  <<: *restart
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  postgres:
+    <<: *hardened
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: magentos
+      POSTGRES_USER: magentos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U magentos -d magentos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # postgres starts as root to fix its data directory, then drops privileges.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    networks: [backend]
+
+  nats:
+    <<: *hardened
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    networks: [backend]
+
+  api:
+    <<: *hardened
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/api:${MAGENTOS_VERSION:?set MAGENTOS_VERSION to a release}
+    environment:
+      DATABASE_URL: postgres://magentos:${POSTGRES_PASSWORD}@postgres:5432/magentos
+      MAGENTOS_BIND_ADDRESS: 0.0.0.0:8080
+      MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY:?set MAGENTOS_SECRET_KEY to a base64-encoded 32-byte root key}
+      MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
+      MAGENTOS_IDENTITY_URL: http://identity:8085
+      MAGENTOS_IDENTITY_ISSUER: ${MAGENTOS_PUBLIC_URL:?set MAGENTOS_PUBLIC_URL}/identity
+      MAGENTOS_ANALYTICS_URL: http://analytics:8086
+      MAGENTOS_CORS_ALLOWED_ORIGINS: ${MAGENTOS_PUBLIC_URL}
+      MAGENTOS_GIT_MIRROR_DIR: /var/lib/magentos/git
+      MAGENTOS_SHELL_ENABLED: ${MAGENTOS_SHELL_ENABLED:-false}
+      MAGENTOS_OAUTH_GITHUB_CLIENT_ID: ${MAGENTOS_OAUTH_GITHUB_CLIENT_ID:-}
+      MAGENTOS_OAUTH_GITHUB_CLIENT_SECRET: ${MAGENTOS_OAUTH_GITHUB_CLIENT_SECRET:-}
+      MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID: ${MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID:-}
+      MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET: ${MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET:-}
+      MAGENTOS_OAUTH_GITHUB_WEB_REDIRECT_URI: ${MAGENTOS_OAUTH_GITHUB_WEB_REDIRECT_URI:-}
+      RUST_LOG: magentos_api=info,tower_http=info
+    volumes:
+      - git-mirrors:/var/lib/magentos/git
+    depends_on:
+      postgres:
+        condition: service_healthy
+      identity:
+        condition: service_started
+    networks:
+      backend:
+      shell:
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  identity:
+    <<: *hardened
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/identity:${MAGENTOS_VERSION}
+    environment:
+      DATABASE_URL: postgres://magentos:${POSTGRES_PASSWORD}@postgres:5432/magentos_identity
+      MAGENTOS_IDENTITY_SECRET_KEY: ${MAGENTOS_IDENTITY_SECRET_KEY:?set MAGENTOS_IDENTITY_SECRET_KEY to a base64-encoded 32-byte root key, different from MAGENTOS_SECRET_KEY}
+      MAGENTOS_IDENTITY_SECRET_KEY_VERSION: ${MAGENTOS_IDENTITY_SECRET_KEY_VERSION:-v1}
+      MAGENTOS_IDENTITY_PUBLIC_URL: ${MAGENTOS_PUBLIC_URL}
+      MAGENTOS_OPERATOR_TOKEN: ${MAGENTOS_OPERATOR_TOKEN:?set MAGENTOS_OPERATOR_TOKEN to a random token of at least 32 characters}
+      MAGENTOS_OPERATOR_TOKEN_RECOVERY: ${MAGENTOS_OPERATOR_TOKEN_RECOVERY:-false}
+      MAGENTOS_IDENTITY_PROVIDERS_FILE: ${MAGENTOS_IDENTITY_PROVIDERS_FILE:-}
+      MAGENTOS_IDENTITY_CLIENT_SECRET: ${MAGENTOS_IDENTITY_CLIENT_SECRET:-}
+      MAGENTOS_BOOTSTRAP_ADMIN_EMAILS: ${MAGENTOS_BOOTSTRAP_ADMIN_EMAILS:-}
+      MAGENTOS_CONSOLE_URL: ${MAGENTOS_PUBLIC_URL}
+      MAGENTOS_NATS_URL: nats://nats:4222
+      RUST_LOG: magentos_identity=info,tower_http=info
+    volumes:
+      # Sign-in providers (docker/identity/providers.example.toml), read-only.
+      - ${MAGENTOS_IDENTITY_PROVIDERS_DIR:-./identity}:/etc/magentos/identity:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    networks: [backend]
+
+  analytics:
+    <<: *hardened
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/analytics:${MAGENTOS_VERSION}
+    environment:
+      DATABASE_URL: postgres://magentos:${POSTGRES_PASSWORD}@postgres:5432/magentos_analytics
+      MAGENTOS_IDENTITY_URL: http://identity:8085
+      MAGENTOS_IDENTITY_ISSUER: ${MAGENTOS_PUBLIC_URL}/identity
+      MAGENTOS_NATS_URL: nats://nats:4222
+      RUST_LOG: magentos_analytics=info,tower_http=info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      identity:
+        condition: service_started
+    networks: [backend]
+
+  worker:
+    <<: *hardened
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/worker:${MAGENTOS_VERSION}
+    environment:
+      DATABASE_URL: postgres://magentos:${POSTGRES_PASSWORD}@postgres:5432/magentos
+      MAGENTOS_SECRET_KEY: ${MAGENTOS_SECRET_KEY}
+      MAGENTOS_SECRET_KEY_VERSION: ${MAGENTOS_SECRET_KEY_VERSION:-v1}
+      MAGENTOS_NATS_URL: nats://nats:4222
+      RUST_LOG: magentos_worker=info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    networks: [backend]
+
+  # Opt-in: `docker compose --profile shell up -d` with MAGENTOS_SHELL_ENABLED=true.
+  shell:
+    <<: *hardened
+    profiles: ["shell"]
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/shell:${MAGENTOS_VERSION}
+    environment:
+      MAGENTOS_API_URL: http://api:8080
+      MAGENTOS_SHELL_LISTEN: 0.0.0.0:8083
+      MAGENTOS_SHELL_ALLOWED_ORIGINS: ${MAGENTOS_PUBLIC_URL}
+      MAGENTOS_SHELL_MAX_SESSIONS: ${MAGENTOS_SHELL_MAX_SESSIONS:-16}
+      MAGENTOS_SHELL_IDLE_TIMEOUT_SECONDS: ${MAGENTOS_SHELL_IDLE_TIMEOUT_SECONDS:-1800}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/magentos
+    pids_limit: 512
+    mem_limit: 1g
+    depends_on:
+      - api
+    networks: [shell]
+
+  # Opt-in: `docker compose --profile mcp up -d`. Answers on mcp.<your host>.
+  mcp:
+    <<: *hardened
+    profiles: ["mcp"]
+    image: ${MAGENTOS_IMAGE_PREFIX:-ghcr.io/magentos-io/magentos}/mcp:${MAGENTOS_VERSION}
+    environment:
+      MAGENTOS_API_URL: http://api:8080
+      MAGENTOS_MCP_ALLOWED_HOSTS: mcp.${MAGENTOS_HOST:?set MAGENTOS_HOST}
+    depends_on:
+      - api
+    networks: [backend]
+
+  # The only published service: terminates TLS (a Let's Encrypt certificate for
+  # MAGENTOS_HOST) and forwards to the api, the shell, and the MCP server.
+  caddy:
+    <<: *restart
+    image: caddy:2-alpine
+    environment:
+      MAGENTOS_HOST: ${MAGENTOS_HOST:?set MAGENTOS_HOST, such as magentos.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+    networks:
+      - backend
+      - shell
+
+networks:
+  # Every service but the shell. Nothing here publishes a port: the proxy is
+  # the only way in. It keeps outbound access, which the api and identity need
+  # for GitHub and the sign-in providers.
+  backend:
+  # The shell's sessions reach the api and the proxy, nothing else.
+  shell:
+    internal: true
+
+volumes:
+  caddy-config:
+  caddy-data:
+  git-mirrors:
+  nats-data:
+  postgres-data:

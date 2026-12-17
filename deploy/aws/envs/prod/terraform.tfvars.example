@@ -1,0 +1,17 @@
+region      = "eu-west-1"
+domain_name = "magentos.example.com"
+image_tag   = "3.0.0" # a release published to ghcr.io
+# profile   = "ha" # minimal | standard | ha
+
+# Manage DNS and the certificate here, or leave both empty and pass
+# certificate_arn, then point the domain at the alb_dns_name output yourself.
+route53_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# bootstrap_admin_emails = "you@example.com"
+# enable_shell           = true
+# enable_mcp             = true
+
+# GitHub sign-in for the CLI and web console (docs/CONNECTIONS.md): keep the
+# secret in SSM Parameter Store and pass its ARN.
+# extra_environment = { api = { MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID = "..." } }
+# extra_secret_arns = { api = { MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET = "arn:aws:ssm:..." } }

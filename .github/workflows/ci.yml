@@ -20,7 +20,8 @@ env:
   RUST_BACKTRACE: "1"
   # Matches `rust-version` in Cargo.toml and the Dockerfile builder image.
   RUST_TOOLCHAIN: "1.94"
-  # Images are published as <prefix>/api and <prefix>/worker.
+  # Images are published as <prefix>/<service>: api, worker, identity, analytics,
+  # mcp, web, and shell.
   IMAGE_PREFIX: ghcr.io/${{ github.repository }}
 
 jobs:
@@ -153,6 +154,13 @@ jobs:
       - run: cargo build --workspace --release --locked
       - name: Validate Compose file
         run: MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)" MAGENTOS_OPERATOR_TOKEN="$(openssl rand -base64 32)" docker compose config --quiet
+      - name: Validate the deployment Compose files
+        run: |
+          export MAGENTOS_SECRET_KEY="$(openssl rand -base64 32)" MAGENTOS_IDENTITY_SECRET_KEY="$(openssl rand -base64 32)" \
+            MAGENTOS_OPERATOR_TOKEN="$(openssl rand -hex 32)" POSTGRES_PASSWORD=x MAGENTOS_VERSION=0.0.0 \
+            MAGENTOS_HOST=magentos.example.com MAGENTOS_PUBLIC_URL=https://magentos.example.com
+          docker compose -f deploy/docker/compose.yaml --profile shell --profile mcp config --quiet
+          docker compose -f deploy/dev/compose.yaml config --quiet
 
   docker:
     name: Docker image
@@ -179,6 +187,40 @@ jobs:
 
   # Shows which version semantic-release would publish for this pull request.
   # Informational only: it never blocks a merge and never publishes.
+  terraform:
+    name: Terraform (AWS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -recursive -check
+        working-directory: deploy/aws
+      - name: Validate each environment
+        run: |
+          for env in dev prod; do
+            terraform -chdir=deploy/aws/envs/$env init -backend=false -input=false
+            terraform -chdir=deploy/aws/envs/$env validate
+          done
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and render
+        working-directory: deploy/kubernetes
+        run: |
+          helm lint magentos -f examples/values-external.yaml
+          helm template magentos magentos -f examples/values-external.yaml > /tmp/external.yaml
+          helm template magentos magentos --set postgres.bundled.enabled=true \
+            --set secrets.values.secretKey=a --set secrets.values.identitySecretKey=b \
+            --set secrets.values.operatorToken=c > /tmp/bundled.yaml
+      - name: Validate against the Kubernetes schemas
+        run: |
+          for f in external bundled; do
+            docker run --rm -v /tmp:/work ghcr.io/yannh/kubeconform:latest -strict -summary /work/$f.yaml
+          done
+
   release-preview:
     name: Release preview
     if: >
@@ -209,7 +251,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, web, build, docker]
+    needs: [lint, test, web, build, docker, terraform, helm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -248,7 +290,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, worker]
+        # `target` is the stage of the root Dockerfile; the shell has its own
+        # Dockerfile, whose last stage is the image.
+        include:
+          - { image: api, target: api }
+          - { image: worker, target: worker }
+          - { image: identity, target: identity }
+          - { image: analytics, target: analytics }
+          - { image: mcp, target: mcp }
+          - { image: web, target: web-server }
+          - { image: shell, target: "", file: docker/shell/Dockerfile }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -270,7 +321,8 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: ${{ matrix.image }}
+          file: ${{ matrix.file || 'Dockerfile' }}
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

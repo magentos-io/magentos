@@ -98,7 +98,7 @@ credential from Compose reaches it.
 - Which route an operation calls: the catalog records no method or path, so the
   two are listed side by side.
 - What is running: it reads the working tree, not a deployment.
-- Kubernetes: there are no manifests yet.
+- How it is deployed: [`deploy/`](../deploy/README.md) holds the Compose, Helm, and Terraform for each target, described in [Deployment](DEPLOYMENT.md); the explorer does not read them.
 
 The proposal in [`idocs/`](../idocs/) predates the code; this page and the
 explorer supersede its architecture chapter.

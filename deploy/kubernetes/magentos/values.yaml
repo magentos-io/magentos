@@ -1,0 +1,146 @@
+image:
+  prefix: ghcr.io/magentos-io/magentos
+  # Defaults to the chart's appVersion. Pin a release, not `latest`.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# The public URL people and agents use, with the host of the Ingress.
+publicUrl: https://magentos.example.com
+host: magentos.example.com
+
+# Keys that must not change once data exists (they encrypt stored credentials).
+# Name a Secret you manage (recommended), with the keys `secret-key`,
+# `identity-secret-key`, and `operator-token`; or set `values` to have the chart
+# create one (they then live in the release's values and Helm's history).
+secrets:
+  existingSecret: ""
+  values:
+    secretKey: ""          # openssl rand -base64 32
+    identitySecretKey: ""  # openssl rand -base64 32, not the same
+    operatorToken: ""      # openssl rand -hex 32
+
+# PostgreSQL. External by default: the role may create databases, because
+# identity and analytics create theirs (magentos_identity, magentos_analytics).
+postgres:
+  host: ""
+  port: 5432
+  user: magentos
+  sslmode: require
+  # A Secret with the key `password`. It is placed in connection URLs, so use
+  # URL-safe characters.
+  existingSecret: ""
+  # A single-pod PostgreSQL with a volume, for demos only.
+  bundled:
+    enabled: false
+    image: postgres:17-alpine
+    storage: 5Gi
+    storageClassName: ""
+
+# NATS with JetStream: bundled by default, or point `url` at your own.
+nats:
+  url: ""
+  bundled:
+    image: nats:2.11-alpine
+    storage: 2Gi
+    storageClassName: ""
+
+# Where the Git proxy keeps its mirrors, a cache rebuilt from the Git host.
+# emptyDir by default; a claim survives restarts (ReadWriteMany for several api
+# replicas).
+gitMirror:
+  persistence:
+    enabled: false
+    size: 10Gi
+    storageClassName: ""
+    accessMode: ReadWriteOnce
+
+# Extra environment for a service, and secrets by reference, such as the
+# GitHub OAuth client (docs/CONNECTIONS.md).
+api:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  env: {}
+  # NAME: { secretName: ..., key: ... }
+  secretEnv: {}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+identity:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  env: {}
+  secretEnv: {}
+  bootstrapAdminEmails: ""
+  # A ConfigMap or Secret with providers.toml, mounted read-only
+  # (docker/identity/providers.example.toml); empty means nobody signs in
+  # except with the operator token.
+  providers:
+    existingSecret: ""
+
+analytics:
+  enabled: true
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  env: {}
+  secretEnv: {}
+
+worker:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  env: {}
+  secretEnv: {}
+
+shell:
+  enabled: false
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  env: {}
+  secretEnv: {}
+
+mcp:
+  enabled: false
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  env: {}
+  secretEnv: {}
+
+ingress:
+  enabled: true
+  className: nginx
+  # Server-sent events and the shell's WebSocket are long-lived.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+  # A TLS Secret (for example issued by cert-manager); empty serves plain HTTP.
+  tlsSecretName: ""
+
+podDisruptionBudget:
+  enabled: true
+
+# Allow traffic between this release's pods and from the ingress controller's
+# namespace only. Needs a CNI that enforces NetworkPolicy.
+networkPolicy:
+  enabled: false
+  ingressControllerNamespace: ingress-nginx
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []

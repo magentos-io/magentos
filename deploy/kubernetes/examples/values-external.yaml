@@ -1,0 +1,33 @@
+# An external PostgreSQL (such as RDS or Cloud SQL), your own Secrets, and TLS.
+#   kubectl create secret generic magentos-keys \
+#     --from-literal=secret-key="$(openssl rand -base64 32)" \
+#     --from-literal=identity-secret-key="$(openssl rand -base64 32)" \
+#     --from-literal=operator-token="$(openssl rand -hex 32)"
+#   kubectl create secret generic magentos-postgres --from-literal=password=...
+#   helm install magentos deploy/kubernetes/magentos -f values-external.yaml
+publicUrl: https://magentos.example.com
+host: magentos.example.com
+
+secrets:
+  existingSecret: magentos-keys
+
+postgres:
+  host: magentos.abc123.eu-west-1.rds.amazonaws.com
+  existingSecret: magentos-postgres
+
+identity:
+  replicas: 2
+  bootstrapAdminEmails: you@example.com
+
+api:
+  replicas: 2
+  secretEnv:
+    MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_SECRET: { secretName: magentos-github, key: client-secret }
+  env:
+    MAGENTOS_OAUTH_GITHUB_WEB_CLIENT_ID: "Iv1.example"
+
+shell:
+  enabled: true
+
+ingress:
+  tlsSecretName: magentos-tls

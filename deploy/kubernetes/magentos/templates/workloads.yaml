@@ -1,0 +1,105 @@
+{{- $name := include "magentos.name" . -}}
+{{- $v := .Values -}}
+{{- $keys := include "magentos.secretName" . -}}
+{{- $identityUrl := printf "http://%s-identity:8085" $name -}}
+{{- $nats := include "magentos.natsUrl" . -}}
+
+{{- /* api: serves the console, /v1, and forwards /identity and /analytics. */ -}}
+{{- $apiEnv := include "magentos.databaseEnv" (dict "root" . "database" "magentos") }}
+{{- $apiEnv = printf "%s\n%s" $apiEnv (include "magentos.userEnv" (dict
+  "MAGENTOS_BIND_ADDRESS" "0.0.0.0:8080"
+  "MAGENTOS_SECRET_KEY_VERSION" "v1"
+  "MAGENTOS_IDENTITY_URL" $identityUrl
+  "MAGENTOS_IDENTITY_ISSUER" (printf "%s/identity" $v.publicUrl)
+  "MAGENTOS_CORS_ALLOWED_ORIGINS" $v.publicUrl
+  "MAGENTOS_GIT_MIRROR_DIR" "/var/lib/magentos/git"
+  "MAGENTOS_SHELL_ENABLED" (toString $v.shell.enabled)
+  "RUST_LOG" "magentos_api=info,tower_http=info")) }}
+{{- if $v.analytics.enabled }}
+{{- $apiEnv = printf "%s\n%s" $apiEnv (include "magentos.userEnv" (dict "MAGENTOS_ANALYTICS_URL" (printf "http://%s-analytics:8086" $name))) }}
+{{- end }}
+{{- $apiEnv = printf "%s\n%s\n%s\n%s" $apiEnv (include "magentos.userEnv" $v.api.env) (include "magentos.secretEnv" (merge (dict "MAGENTOS_SECRET_KEY" (dict "secretName" $keys "key" "secret-key")) $v.api.secretEnv)) "" }}
+{{- $apiMirror := dict "name" "git-mirror" "emptyDir" (dict) }}
+{{- if $v.gitMirror.persistence.enabled }}{{ $apiMirror = dict "name" "git-mirror" "persistentVolumeClaim" (dict "claimName" (printf "%s-git-mirror" $name)) }}{{ end }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "api" "port" 8080 "probe" "/readyz"
+  "env" ($apiEnv | trim)
+  "replicas" (ternary "" $v.api.replicas $v.api.autoscaling.enabled)
+  "resources" $v.api.resources
+  "volumeMounts" (list (dict "name" "git-mirror" "mountPath" "/var/lib/magentos/git"))
+  "volumes" (list $apiMirror)) }}
+---
+{{- /* identity */ -}}
+{{- $idEnv := include "magentos.databaseEnv" (dict "root" . "database" "magentos_identity") }}
+{{- $idEnv = printf "%s\n%s" $idEnv (include "magentos.userEnv" (dict
+  "MAGENTOS_IDENTITY_BIND_ADDRESS" "0.0.0.0:8085"
+  "MAGENTOS_IDENTITY_SECRET_KEY_VERSION" "v1"
+  "MAGENTOS_IDENTITY_PUBLIC_URL" $v.publicUrl
+  "MAGENTOS_OPERATOR_TOKEN_RECOVERY" "false"
+  "MAGENTOS_BOOTSTRAP_ADMIN_EMAILS" $v.identity.bootstrapAdminEmails
+  "MAGENTOS_CONSOLE_URL" $v.publicUrl
+  "MAGENTOS_NATS_URL" $nats
+  "RUST_LOG" "magentos_identity=info,tower_http=info")) }}
+{{- $idMounts := list }}
+{{- $idVolumes := list }}
+{{- if $v.identity.providers.existingSecret }}
+{{- $idEnv = printf "%s\n%s" $idEnv (include "magentos.userEnv" (dict "MAGENTOS_IDENTITY_PROVIDERS_FILE" "/etc/magentos/identity/providers.toml")) }}
+{{- $idMounts = list (dict "name" "providers" "mountPath" "/etc/magentos/identity" "readOnly" true) }}
+{{- $idVolumes = list (dict "name" "providers" "secret" (dict "secretName" $v.identity.providers.existingSecret)) }}
+{{- end }}
+{{- $idEnv = printf "%s\n%s" $idEnv (include "magentos.userEnv" $v.identity.env) }}
+{{- $idEnv = printf "%s\n%s" $idEnv (include "magentos.secretEnv" (merge (dict
+  "MAGENTOS_IDENTITY_SECRET_KEY" (dict "secretName" $keys "key" "identity-secret-key")
+  "MAGENTOS_OPERATOR_TOKEN" (dict "secretName" $keys "key" "operator-token")) $v.identity.secretEnv)) }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "identity" "port" 8085 "probe" "/healthz"
+  "env" ($idEnv | trim) "replicas" $v.identity.replicas "resources" $v.identity.resources
+  "volumeMounts" $idMounts "volumes" $idVolumes) }}
+{{- if $v.analytics.enabled }}
+---
+{{- $anEnv := include "magentos.databaseEnv" (dict "root" . "database" "magentos_analytics") }}
+{{- $anEnv = printf "%s\n%s" $anEnv (include "magentos.userEnv" (dict
+  "MAGENTOS_ANALYTICS_BIND_ADDRESS" "0.0.0.0:8086"
+  "MAGENTOS_IDENTITY_URL" $identityUrl
+  "MAGENTOS_IDENTITY_ISSUER" (printf "%s/identity" $v.publicUrl)
+  "MAGENTOS_NATS_URL" $nats
+  "RUST_LOG" "magentos_analytics=info,tower_http=info")) }}
+{{- $anEnv = printf "%s\n%s\n%s" $anEnv (include "magentos.userEnv" $v.analytics.env) (include "magentos.secretEnv" $v.analytics.secretEnv) }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "analytics" "port" 8086 "probe" "tcp"
+  "env" ($anEnv | trim) "replicas" $v.analytics.replicas "resources" $v.analytics.resources) }}
+{{- end }}
+---
+{{- /* worker: drains the outbox; no port. */ -}}
+{{- $wkEnv := include "magentos.databaseEnv" (dict "root" . "database" "magentos") }}
+{{- $wkEnv = printf "%s\n%s" $wkEnv (include "magentos.userEnv" (dict
+  "MAGENTOS_SECRET_KEY_VERSION" "v1"
+  "MAGENTOS_NATS_URL" $nats
+  "RUST_LOG" "magentos_worker=info")) }}
+{{- $wkEnv = printf "%s\n%s\n%s" $wkEnv (include "magentos.userEnv" $v.worker.env) (include "magentos.secretEnv" (merge (dict "MAGENTOS_SECRET_KEY" (dict "secretName" $keys "key" "secret-key")) $v.worker.secretEnv)) }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "worker" "port" 0 "probe" ""
+  "env" ($wkEnv | trim) "replicas" $v.worker.replicas "resources" $v.worker.resources) }}
+{{- if $v.shell.enabled }}
+---
+{{- $shEnv := include "magentos.userEnv" (dict
+  "MAGENTOS_API_URL" (printf "http://%s-api:8080" $name)
+  "MAGENTOS_SHELL_LISTEN" "0.0.0.0:8083"
+  "MAGENTOS_SHELL_ALLOWED_ORIGINS" $v.publicUrl) }}
+{{- $shEnv = printf "%s\n%s\n%s" $shEnv (include "magentos.userEnv" $v.shell.env) (include "magentos.secretEnv" $v.shell.secretEnv) }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "shell" "port" 8083 "probe" "/healthz"
+  "env" ($shEnv | trim) "replicas" $v.shell.replicas "resources" $v.shell.resources
+  "volumeMounts" (list (dict "name" "home" "mountPath" "/home/magentos"))
+  "volumes" (list (dict "name" "home" "emptyDir" (dict)))) }}
+{{- end }}
+{{- if $v.mcp.enabled }}
+---
+{{- $mcEnv := include "magentos.userEnv" (dict
+  "MAGENTOS_API_URL" (printf "http://%s-api:8080" $name)
+  "MAGENTOS_MCP_ALLOWED_HOSTS" (printf "mcp.%s" $v.host)) }}
+{{- $mcEnv = printf "%s\n%s\n%s" $mcEnv (include "magentos.userEnv" $v.mcp.env) (include "magentos.secretEnv" $v.mcp.secretEnv) }}
+{{ include "magentos.workload" (dict
+  "root" . "component" "mcp" "port" 8090 "probe" "/healthz"
+  "env" ($mcEnv | trim) "replicas" $v.mcp.replicas "resources" $v.mcp.resources) }}
+{{- end }}

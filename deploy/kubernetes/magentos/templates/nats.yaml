@@ -1,0 +1,77 @@
+{{- if not .Values.nats.url }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "magentos.name" . }}-nats
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: nats
+spec:
+  serviceName: {{ include "magentos.name" . }}-nats
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "magentos.selector" (dict "root" . "component" "nats") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "magentos.labels" . | nindent 8 }}
+        app.kubernetes.io/component: nats
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nats
+          image: {{ .Values.nats.bundled.image | quote }}
+          args: ["-js", "-sd", "/data", "-m", "8222"]
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: monitor
+              containerPort: 8222
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            initialDelaySeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.nats.bundled.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.nats.bundled.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "magentos.name" . }}-nats
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: nats
+spec:
+  selector:
+    {{- include "magentos.selector" (dict "root" . "component" "nats") | nindent 4 }}
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+{{- end }}

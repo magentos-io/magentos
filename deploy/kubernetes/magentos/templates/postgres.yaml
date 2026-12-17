@@ -1,0 +1,89 @@
+{{- if .Values.postgres.bundled.enabled }}
+{{- /* A demo database: one pod, one volume, no backups. */ -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "magentos.name" . }}-postgres
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+type: Opaque
+data:
+  # Kept across upgrades: generated once.
+  {{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-postgres" (include "magentos.name" .)) }}
+  password: {{ if $existing }}{{ index $existing.data "password" }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "magentos.name" . }}-postgres
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: {{ include "magentos.name" . }}-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "magentos.selector" (dict "root" . "component" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "magentos.labels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.bundled.image | quote }}
+          env:
+            - name: POSTGRES_DB
+              value: magentos
+            - name: POSTGRES_USER
+              value: {{ .Values.postgres.user | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "magentos.name" . }}-postgres
+                  key: password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.postgres.user | quote }}, "-d", "magentos"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgres.bundled.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.bundled.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "magentos.name" . }}-postgres
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  selector:
+    {{- include "magentos.selector" (dict "root" . "component" "postgres") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+{{- end }}

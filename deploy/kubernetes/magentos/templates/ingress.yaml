@@ -1,0 +1,58 @@
+{{- if .Values.ingress.enabled }}
+{{- $name := include "magentos.name" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "magentos.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tlsSecretName }}
+  tls:
+    - secretName: {{ .Values.ingress.tlsSecretName }}
+      hosts:
+        - {{ .Values.host }}
+        {{- if .Values.mcp.enabled }}
+        - mcp.{{ .Values.host }}
+        {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.host }}
+      http:
+        paths:
+          {{- if .Values.shell.enabled }}
+          - path: /shell/ws
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $name }}-shell
+                port:
+                  name: http
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-api
+                port:
+                  name: http
+    {{- if .Values.mcp.enabled }}
+    - host: mcp.{{ .Values.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-mcp
+                port:
+                  name: http
+    {{- end }}
+{{- end }}

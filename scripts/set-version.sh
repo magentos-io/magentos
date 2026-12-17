@@ -20,6 +20,12 @@ grep -q "^version = \"$version\"" Cargo.toml || {
   exit 1
 }
 
+# The Helm chart is versioned with the release: its appVersion names the images
+# it deploys by default.
+chart=deploy/kubernetes/magentos/Chart.yaml
+sed -i.bak -E "s/^version: .*/version: $version/; s/^appVersion: .*/appVersion: \"$version\"/" "$chart"
+rm -f "$chart.bak"
+
 # Refresh the workspace members' versions in Cargo.lock without upgrading
 # any third-party dependency.
 cargo update --workspace

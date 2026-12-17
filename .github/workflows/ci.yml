@@ -56,11 +56,24 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The console command is behind a feature the workspace build leaves off.
-      - run: cargo clippy --package magentos-cli --features tui,runner --all-targets --locked -- -D warnings
-      # So is the web console the API can serve.
-      - run: cargo clippy --package magentos-api --features console --all-targets --locked -- -D warnings
+      # Every opt-in feature in one run, as `cargo xtask check` does: a run per
+      # feature would resolve the dependencies' features again and compile them
+      # all again (docs/adr/0013-build-strategy.md).
+      - run: cargo clippy --workspace --features magentos-cli/tui,magentos-cli/runner,magentos-api/console --all-targets --locked -- -D warnings
+
+  features:
+    name: Default features
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      # The lint and test jobs turn every feature on; these check the
+      # packages that have opt-in features still build without them.
+      - run: cargo check --package magentos-cli --all-targets --locked
+      - run: cargo check --package magentos-api --all-targets --locked
 
   test:
     name: Test (PostgreSQL)
@@ -94,9 +107,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
-      - run: cargo test --package magentos-cli --features tui,runner --locked
-      - run: cargo test --package magentos-api --features console --lib console --locked
+      - run: cargo test --workspace --features magentos-cli/tui,magentos-cli/runner,magentos-api/console --locked
       # `cargo test` rewrites the console's TypeScript types (ts-rs) and its
       # copy of the operations catalog: they must match what is committed.
       - name: Generated web types are up to date
@@ -251,7 +262,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test, web, build, docker, terraform, helm]
+    needs: [lint, features, test, web, build, docker, terraform, helm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

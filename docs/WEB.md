@@ -298,9 +298,10 @@ npm test             # Vitest
 npm run build
 ```
 
-`cargo clippy --package magentos-api --features console --all-targets -- -D warnings`
-and `cargo test --package magentos-api --features console --lib console` cover
-the serving side.
+`cargo xtask check` covers the serving side: its clippy and test runs turn
+the `console` feature on with the others, in one run
+([ADR 0013](adr/0013-build-strategy.md)). On its own:
+`cargo test --workspace --features magentos-api/console --lib console`.
 
 ## Code layout
 

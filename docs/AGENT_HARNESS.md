@@ -35,9 +35,10 @@ each later turn, so a full build log would cost it more than the fix. When
 the excerpt is not enough, run the failing step on its own.
 
 It runs, in CI's order and stopping at the first failure: `cargo fmt --check`,
-clippy for the workspace and for the `tui`, `runner`, and `console` features, the
-architecture test, the workspace tests (they need `DATABASE_URL`, see
-[local development](LOCAL_DEVELOPMENT.md)), `docker compose config --quiet`
+clippy, the architecture test, and the workspace tests (they need
+`DATABASE_URL`, see [local development](LOCAL_DEVELOPMENT.md)), each in one
+run with every opt-in feature on (`tui`, `runner`, `console`) so that the
+dependencies compile once ([ADR 0013](adr/0013-build-strategy.md)), `docker compose config --quiet`
 when Docker is installed, and the web console's lint, typecheck, test, and
 build when `web/` changed on the branch. It also reports when `web/src/gen`
 needs committing.
@@ -53,7 +54,7 @@ magentos-mcp.exe`. Give the check its own build directory:
 | Rule | Enforced by |
 |---|---|
 | Writing transactions start with `Store::begin_change` | `clippy.toml` (`disallowed-methods` on `Pool::begin` and `begin` on connections); reads use `Store::begin_read`, which PostgreSQL keeps read-only |
-| Every state table has a `record_change` trigger | `every_state_table_records_its_changes` in `crates/server/magentos-storage/tests/change_log.rs` |
+| Every state table has a `record_change` trigger | `every_state_table_records_its_changes` in `crates/server/magentos-storage/tests/it/change_log.rs` |
 | Event types are in the `io.magentos` namespace | a database constraint (migration `0015`) |
 | Front ends never touch the database | `xtask/tests/architecture.rs` |
 | Contracts and domain rules do no I/O | `xtask/tests/architecture.rs` |
@@ -61,6 +62,7 @@ magentos-mcp.exe`. Give the check its own build directory:
 | Every crate is in a layer (the lists are in `xtask/src/layers.rs`) and inherits the workspace lints | `xtask/tests/architecture.rs` |
 | Every crate sits in its layer's folder, `crates/<layer>/<package>/` | `xtask/tests/architecture.rs` |
 | Manifests take workspace crates from `[workspace.dependencies]`, never by `path` | `xtask/tests/architecture.rs` |
+| A crate links one integration test binary: its tests are modules of `tests/it/main.rs` (`magentos-mcp` excepted, one per transport) | `xtask/tests/architecture.rs` |
 | A lint suppression says why | `clippy::allow_attributes_without_reason` in `[workspace.lints]` |
 | No `unsafe`, `dbg!`, `todo!`, or `unimplemented!` | `[workspace.lints]` |
 | `web/src/gen` matches the Rust contracts | CI's drift check |

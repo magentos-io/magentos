@@ -29,6 +29,13 @@ const USAGE: &str = "usage: cargo xtask check [--no-test] [--web | --no-web] [--
   docs       the architecture of Magentos, extracted from the working tree
              (run `cargo xtask docs` for its commands)";
 
+/// The opt-in features, all on in one run. Cargo resolves the features of
+/// the dependencies once per invocation: a separate `--package magentos-api
+/// --features console` would resolve tokio, libc, ring, and some hundred
+/// others differently and compile them all again. CI's `features` job checks
+/// the packages without them (docs/adr/0013-build-strategy.md).
+const ALL_FEATURES: &str = "magentos-cli/tui,magentos-cli/runner,magentos-api/console";
+
 /// Lines shown after each warning or error, where the file and line sit.
 const CONTEXT_LINES: usize = 6;
 /// Lines shown at most per step; the rest are counted, not printed.
@@ -81,60 +88,26 @@ fn check(options: &Options) -> ExitCode {
         cargo(&[
             "clippy",
             "--workspace",
-            "--all-targets",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ]),
-        cargo(&[
-            "clippy",
-            "--package",
-            "magentos-cli",
             "--features",
-            "tui,runner",
+            ALL_FEATURES,
             "--all-targets",
             "--locked",
             "--",
             "-D",
             "warnings",
         ]),
-        cargo(&[
-            "clippy",
-            "--package",
-            "magentos-api",
-            "--features",
-            "console",
-            "--all-targets",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ]),
-        cargo(&["test", "--package", "xtask", "--locked"]),
     ];
     if options.tests {
-        steps.extend([
-            cargo(&["test", "--workspace", "--locked"]),
-            cargo(&[
-                "test",
-                "--package",
-                "magentos-cli",
-                "--features",
-                "tui,runner",
-                "--locked",
-            ]),
-            cargo(&[
-                "test",
-                "--package",
-                "magentos-api",
-                "--features",
-                "console",
-                "--lib",
-                "console",
-                "--locked",
-            ]),
-        ]);
+        // The workspace tests include the architecture test.
+        steps.push(cargo(&[
+            "test",
+            "--workspace",
+            "--features",
+            ALL_FEATURES,
+            "--locked",
+        ]));
+    } else {
+        steps.push(cargo(&["test", "--package", "xtask", "--locked"]));
     }
     if on_path("docker") {
         steps.push(Step::new("docker", &["compose", "config", "--quiet"]));

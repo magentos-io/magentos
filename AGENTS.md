@@ -72,7 +72,7 @@ Run before committing:
 cargo xtask check
 ```
 
-It runs fmt, clippy (also with the `tui`, `runner`, and `console` features), the architecture test, the workspace tests, `docker compose config --quiet`, and, when `web/` changed on the branch, `npm run lint`, `typecheck`, `test`, and `build`. The tests need `DATABASE_URL`. Without PostgreSQL, run `cargo xtask check --no-test` and say that the tests did not run.
+It runs fmt, clippy, the architecture test, and the workspace tests, each once with every opt-in feature on, then `docker compose config --quiet` and, when `web/` changed on the branch, `npm run lint`, `typecheck`, `test`, and `build`. The tests need `DATABASE_URL`. Without PostgreSQL, run `cargo xtask check --no-test` and say that the tests did not run.
 
 Each step prints only its warnings, errors, failed tests, and panics, with the six lines after each (at most 100 lines a step); `--verbose` prints everything. When the excerpt is not enough, run the failing step on its own rather than the whole check with `--verbose`.
 

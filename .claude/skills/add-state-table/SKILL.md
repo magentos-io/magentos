@@ -8,7 +8,7 @@ description: Write a PostgreSQL migration for Magentos that adds a state table o
 Every row change in Magentos is recorded in `change_log` by a database
 trigger, so nothing can bypass the log: not a cascade, not manual SQL. A new
 table without the trigger is a hole in the audit trail. The test
-`every_state_table_records_its_changes` (`crates/server/magentos-storage/tests/change_log.rs`)
+`every_state_table_records_its_changes` (`crates/server/magentos-storage/tests/it/change_log.rs`)
 fails until the trigger exists.
 
 ## The migration file
@@ -51,7 +51,7 @@ Examples already in the schema: `agent_tokens` hides `token_hash`,
 `encrypted_secrets` hides `ciphertext,nonce,wrapped_key,wrapping_nonce`.
 
 A bookkeeping table that is not state (an index of other data, a cursor) must
-be added on purpose to `UNLOGGED_TABLES` in `tests/change_log.rs`, with a reason
+be added on purpose to `UNLOGGED_TABLES` in `tests/it/change_log.rs`, with a reason
 in the review. That is rare: the default is the trigger.
 
 ## Adding a column
@@ -73,7 +73,7 @@ in the review. That is rare: the default is the trigger.
 - Events use `io.magentos.<aggregate>.<event>.v<n>`; the database rejects any
   other name.
 
-## Tests: `crates/server/magentos-storage/tests/`
+## Tests: `crates/server/magentos-storage/tests/it/`
 
 Each test runs in its own migrated database
 (`#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]`, or `"crate::MIGRATOR"`

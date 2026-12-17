@@ -70,9 +70,15 @@ function Shell({ children }: { children: ReactNode }) {
   const deeper = screen !== null && !place?.tab && pathname !== screen.to;
 
   return (
-    <div className="flex min-h-screen flex-wrap bg-background text-[13px] text-foreground">
+    // A fixed frame: the page never scrolls, so nothing reflows while it does.
+    // The sidebar and the main column scroll on their own, and contain their
+    // overscroll so a flick at the end of one does not drag the other.
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-[13px] text-foreground [overflow-x:clip] md:flex-row">
       <Sidebar pathname={pathname} />
-      <main className="box-border flex min-w-0 flex-[999_1_560px] flex-col">
+      <main
+        id="main-scroll"
+        className="box-border flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+      >
         <header className="flex flex-wrap items-center gap-3 px-[clamp(16px,3vw,40px)] pt-5 pb-2">
           {screen && !deeper ? (
             <h1 className="m-0 flex-[1_1_200px] font-display text-[26px] leading-[1.2] font-bold tracking-[-0.02em]">

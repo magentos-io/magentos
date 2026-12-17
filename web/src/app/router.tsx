@@ -412,6 +412,8 @@ export const router = createRouter({
   history: import.meta.env.MODE === "demo" ? createHashHistory() : undefined,
   defaultPreload: "intent",
   scrollRestoration: true,
+  // The main column scrolls, not the window (app/layout/AppShell.tsx).
+  scrollToTopSelectors: ["#main-scroll"],
 });
 
 declare module "@tanstack/react-router" {

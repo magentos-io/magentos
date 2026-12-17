@@ -190,7 +190,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
   const weekTotal = week.shipped + week.open;
 
   return (
-    <aside className="relative z-[2] box-border flex max-w-full flex-[1_1_220px] flex-col gap-[18px] border-r border-border bg-panel px-3.5 py-5 md:sticky md:top-0 md:h-screen md:max-w-[260px] md:overflow-y-auto">
+    <aside className="relative z-[2] box-border flex max-h-[40dvh] w-full flex-none flex-col gap-[18px] overflow-y-auto overscroll-contain border-b border-border bg-panel px-3.5 py-5 [scrollbar-gutter:stable] md:max-h-none md:w-[260px] md:border-r md:border-b-0">
       <Brand />
       <Switcher />
       <nav aria-label="Main" className="flex flex-col gap-4">

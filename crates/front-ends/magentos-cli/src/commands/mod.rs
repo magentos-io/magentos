@@ -9,6 +9,7 @@ pub(crate) mod connections;
 pub(crate) mod dead_letters;
 pub(crate) mod delete;
 pub(crate) mod enroll;
+pub(crate) mod environments;
 pub(crate) mod get;
 pub(crate) mod git_credential;
 pub(crate) mod groups;
@@ -118,6 +119,13 @@ pub(crate) enum Command {
     /// agents working on their tasks receive (operator token required).
     #[command(subcommand)]
     Secrets(secrets::Command),
+    /// Manage the environments of organisations, users, projects, and
+    /// repositories: named sets of variables and secrets, such as `test`.
+    #[command(subcommand)]
+    Environments(environments::Command),
+    /// Manage variables, values that are not secret, which agents receive.
+    #[command(subcommand)]
+    Variables(environments::VariableCommand),
     /// Capabilities, grants, and agents' requests for them.
     #[command(subcommand)]
     Access(access::Command),
@@ -200,6 +208,8 @@ impl Command {
             Self::Changes(command) => command.run(client).await,
             Self::Tags(command) => command.run(client).await,
             Self::Secrets(command) => command.run(client).await,
+            Self::Environments(command) => command.run(client).await,
+            Self::Variables(command) => command.run(client).await,
             Self::Access(command) => command.run(client).await,
             Self::Kits(command) => command.run(client).await,
             Self::Skills(command) => command.run(client).await,

@@ -867,6 +867,22 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("value"),
             Span::raw("every version is deleted; runners keep what they already read"),
         ])],
+        Operation::SetVariable { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("the tasks of the scope receive the new value from their next fetch"),
+        ])],
+        Operation::DeleteVariable { .. } => vec![Line::from(vec![
+            label("variable"),
+            Span::raw("runners keep what they already read"),
+        ])],
+        Operation::PutEnvironment { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("what they may read of it changes with their next fetch"),
+        ])],
+        Operation::DeleteEnvironment { .. } => vec![Line::from(vec![
+            label("contents"),
+            Span::raw("its variables and secrets go too, secret values from the vault"),
+        ])],
         Operation::GrantAccess { request } => vec![Line::from(vec![
             label("grant"),
             Span::raw(format!(

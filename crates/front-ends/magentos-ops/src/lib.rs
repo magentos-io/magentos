@@ -15,11 +15,12 @@ use magentos_contracts::{
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
     EnvironmentName, GrantRequest, GroupId, MoveGroupRequest, MoveProjectRequest,
-    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, ReleaseTaskRequest,
-    RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind, ReviewChangeRequest,
-    RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName, SecretScope, SendMessageRequest,
-    SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
+    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
+    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
+    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName, SecretScope,
+    SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
+    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -105,6 +106,40 @@ pub const SET_SECRET: Spec = Spec {
 pub const DELETE_SECRET: Spec = Spec {
     id: "io.magentos.secret.delete",
     title: "Delete secret",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+
+/// Sets a variable, a value that is not secret, which the agents working on
+/// the scope's tasks receive.
+pub const SET_VARIABLE: Spec = Spec {
+    id: "io.magentos.variable.set",
+    title: "Set variable",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes a variable.
+pub const DELETE_VARIABLE: Spec = Spec {
+    id: "io.magentos.variable.delete",
+    title: "Delete variable",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Creates an environment, or changes what agents may do with it.
+pub const PUT_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.put",
+    title: "Save environment",
+    capability: capability::SECRET_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes an environment with its variables and secrets.
+pub const DELETE_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.delete",
+    title: "Delete environment",
     capability: capability::SECRET_MANAGE,
     danger: Danger::Destructive,
     intervention: false,
@@ -393,7 +428,7 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 39] = [
+pub const CATALOG: [&Spec; 43] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -406,6 +441,10 @@ pub const CATALOG: [&Spec; 39] = [
     &REMOVE_TAG,
     &SET_SECRET,
     &DELETE_SECRET,
+    &SET_VARIABLE,
+    &DELETE_VARIABLE,
+    &PUT_ENVIRONMENT,
+    &DELETE_ENVIRONMENT,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -472,6 +511,30 @@ pub enum Operation {
         scope: SecretScope,
         environment: Option<EnvironmentName>,
         name: SecretName,
+    },
+    /// Set a variable, a value that is not secret.
+    SetVariable {
+        scope: SecretScope,
+        environment: Option<EnvironmentName>,
+        name: SecretName,
+        request: SetVariableRequest,
+    },
+    /// Delete a variable.
+    DeleteVariable {
+        scope: SecretScope,
+        environment: Option<EnvironmentName>,
+        name: SecretName,
+    },
+    /// Create an environment, or change what agents may do with it.
+    PutEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
+        request: PutEnvironmentRequest,
+    },
+    /// Delete an environment with its variables and secrets.
+    DeleteEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
     },
     /// Grant a capability.
     GrantAccess {
@@ -710,6 +773,10 @@ impl Operation {
             Self::RemoveTag { .. } => &REMOVE_TAG,
             Self::SetSecret { .. } => &SET_SECRET,
             Self::DeleteSecret { .. } => &DELETE_SECRET,
+            Self::SetVariable { .. } => &SET_VARIABLE,
+            Self::DeleteVariable { .. } => &DELETE_VARIABLE,
+            Self::PutEnvironment { .. } => &PUT_ENVIRONMENT,
+            Self::DeleteEnvironment { .. } => &DELETE_ENVIRONMENT,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1040,7 +1107,11 @@ impl Operation {
             | Self::AnswerRequest { .. }
             | Self::SetDelegation { .. }
             | Self::SetKitSettings { .. }
-            | Self::SetSecret { .. } => None,
+            | Self::SetSecret { .. }
+            | Self::SetVariable { .. }
+            | Self::DeleteVariable { .. }
+            | Self::PutEnvironment { .. }
+            | Self::DeleteEnvironment { .. } => None,
         }
     }
 
@@ -1092,6 +1163,31 @@ impl Operation {
                 api.delete_secret(*scope, environment.as_ref(), name, key)
                     .await,
             ),
+            Self::SetVariable {
+                scope,
+                environment,
+                name,
+                request,
+            } => json(
+                api.set_variable(*scope, environment.as_ref(), name, request, key)
+                    .await,
+            ),
+            Self::DeleteVariable {
+                scope,
+                environment,
+                name,
+            } => json(
+                api.delete_variable(*scope, environment.as_ref(), name, key)
+                    .await,
+            ),
+            Self::PutEnvironment {
+                scope,
+                name,
+                request,
+            } => json(api.put_environment(*scope, name, request, key).await),
+            Self::DeleteEnvironment { scope, name } => {
+                json(api.delete_environment(*scope, name, key).await)
+            }
             Self::GrantAccess { request } => json(api.grant_access(request.as_ref(), key).await),
             Self::RevokeGrant { grant_id } => json(api.revoke_grant(*grant_id, key).await),
             Self::AnswerRequest { request_id, answer } => {
@@ -1434,6 +1530,41 @@ impl fmt::Display for Operation {
                 scope.resource().aggregate_type(),
                 scope.id(),
                 in_environment(environment.as_ref())
+            ),
+            Self::SetVariable {
+                scope,
+                environment,
+                name,
+                ..
+            } => write!(
+                formatter,
+                "set variable {name} of {} {}{}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                in_environment(environment.as_ref())
+            ),
+            Self::DeleteVariable {
+                scope,
+                environment,
+                name,
+            } => write!(
+                formatter,
+                "delete variable {name} of {} {}{}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                in_environment(environment.as_ref())
+            ),
+            Self::PutEnvironment { scope, name, .. } => write!(
+                formatter,
+                "save environment {name} of {} {}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::DeleteEnvironment { scope, name } => write!(
+                formatter,
+                "delete environment {name} of {} {} with its variables and secrets",
+                scope.resource().aggregate_type(),
+                scope.id()
             ),
             Self::GrantAccess { request } => write!(
                 formatter,

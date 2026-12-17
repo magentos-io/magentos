@@ -145,7 +145,7 @@ pub struct ListEnvironmentsResponse {
 /// `PUT /v1/{scope}/{id}/environments/{name}`: creates an environment or
 /// changes its settings. What is absent stays as it is, or takes the default
 /// for a new environment: no access for agents.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct PutEnvironmentRequest {
     /// What it is for.
@@ -184,7 +184,7 @@ pub struct DeleteEnvironmentResponse {
 }
 
 /// `PUT /v1/{scope}/{id}/variables/{name}`: sets a variable.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SetVariableRequest {
     /// The value.

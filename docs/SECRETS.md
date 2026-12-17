@@ -76,6 +76,14 @@ An environment's `agent_variables` is `none`, `read`, or `read_write`, and its
 delivered to one. For now the same permission, `io.magentos.secret.manage`,
 guards all of these routes.
 
+```bash
+magentos environments put test --repository <repository-id> \
+  --description "Integration database" --agent-variables read --agent-secrets read
+magentos variables set RUST_LOG --repository <repository-id> --environment test --value debug
+magentos environments list --repository <repository-id>
+magentos environments delete test --repository <repository-id>
+```
+
 The agent holding a task's lease reads everything it receives in one call,
 `GET /v1/tasks/{id}/environment?lease_epoch=N`: the environment it runs with,
 its variables, and its secrets with their values. Without a vault it still

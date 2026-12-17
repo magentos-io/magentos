@@ -1634,6 +1634,74 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/environments`.
+    pub async fn list_environments(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListEnvironmentsResponse, ApiError> {
+        let path = format!("{}/{}/environments", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `PUT /v1/{scope}/{id}/environments/{name}`: creates an environment or
+    /// changes its settings.
+    pub async fn put_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        request: &magentos_contracts::PutEnvironmentRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentResponse, ApiError> {
+        let url = self.scoped_route(scope, "environments", name.as_str(), None);
+        self.keyed(self.http.put(url).json(request), key).await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/environments/{name}`: the environment, its
+    /// variables, and its secrets.
+    pub async fn delete_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteEnvironmentResponse, ApiError> {
+        let url = self.scoped_route(scope, "environments", name.as_str(), None);
+        self.keyed(self.http.delete(url), key).await
+    }
+
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/variables`.
+    pub async fn list_variables(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListVariablesResponse, ApiError> {
+        let path = format!("{}/{}/variables", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `PUT /v1/{scope}/{id}/variables/{name}`: sets a variable.
+    pub async fn set_variable(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+        request: &magentos_contracts::SetVariableRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::VariableResponse, ApiError> {
+        let url = self.scoped_route(scope, "variables", name.as_str(), environment);
+        self.keyed(self.http.put(url).json(request), key).await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/variables/{name}`.
+    pub async fn delete_variable(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteVariableResponse, ApiError> {
+        let url = self.scoped_route(scope, "variables", name.as_str(), environment);
+        self.keyed(self.http.delete(url), key).await
+    }
+
     /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: the variables and
     /// the secrets, with their values, of the task's scopes and environment,
     /// for the agent holding its lease.
@@ -1885,6 +1953,29 @@ impl ApiClient {
     ) -> Result<magentos_contracts::KitImage, ApiError> {
         self.mutate(&format!("kits/images/{id}/report"), report, key)
             .await
+    }
+
+    /// `…/{scope}/{id}/{collection}/{name}`, with the environment as a query.
+    fn scoped_route(
+        &self,
+        scope: SecretScope,
+        collection: &str,
+        name: &str,
+        environment: Option<&EnvironmentName>,
+    ) -> Url {
+        let mut url = self.route(&format!(
+            "{}/{}/{collection}",
+            scope.resource().path(),
+            scope.id()
+        ));
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .push(name);
+        if let Some(environment) = environment {
+            url.query_pairs_mut()
+                .append_pair("environment", environment.as_str());
+        }
+        url
     }
 
     fn secret_route(

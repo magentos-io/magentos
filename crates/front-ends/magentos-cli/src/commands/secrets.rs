@@ -72,7 +72,7 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
-    fn scope(&self) -> SecretScope {
+    pub(crate) fn scope(&self) -> SecretScope {
         match (self.organization, self.user, self.project, self.repository) {
             (Some(id), ..) => SecretScope::Organization(OrganizationId(id)),
             (_, Some(id), ..) => SecretScope::User(UserId(id)),
@@ -154,7 +154,7 @@ async fn set(client: &ApiClient, args: SetArgs) -> Result<(), CliError> {
     client.run_operation(operation, args.idempotency_key).await
 }
 
-fn read_value(path: Option<PathBuf>) -> Result<String, CliError> {
+pub(crate) fn read_value(path: Option<PathBuf>) -> Result<String, CliError> {
     let mut value = match path {
         Some(path) if path.as_os_str() != "-" => fs::read_to_string(&path)?,
         _ => {

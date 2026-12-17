@@ -178,3 +178,35 @@ A role a caller holds on a scope, from a binding or without one (everyone, an ad
 **Agent owner**:
 The person who registered an agent. They alone watch and steer its work, unless they share it with a role binding on it; others need the `*_any` permissions on its project. An agent the operator registered has none.
 _Avoid_: Agent user
+
+## Environments
+
+**Environment**:
+A named set of variables and secrets at an organisation, user, project, or repository. The same name on several scopes is one environment seen through layers.
+_Avoid_: Stage, profile
+
+**Variable**:
+A named value that is not secret, stored with its history.
+_Avoid_: Setting
+
+**Base layer**:
+The variables and secrets of a scope that belong to no environment, applying to every one.
+
+**Agent environment**:
+The environment a task runs with: the task's, else its repository's, else only the base layers.
+
+**Agent access**:
+What an environment lets agents do with variables and secrets: none, read, write, or both.
+
+**Revision**:
+The number an environment's contents reach each time they change; history is never rewritten, a rollback is a new revision.
+
+**Environment change**:
+Edits an agent proposes during a task, applied only after a reviewer approves.
+
+**Sync link**:
+A tie between an environment and a target on another platform, with one direction.
+_Avoid_: Integration
+
+**Parcel**:
+What a runner receives for a task under its lease, in typed parts.

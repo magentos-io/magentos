@@ -1,0 +1,27 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$MAGENTOS_HOST} {
+	encode zstd gzip
+
+	# The web shell's WebSocket, when the `shell` profile runs.
+	@shell path /shell/ws
+	handle @shell {
+		reverse_proxy shell:8083
+	}
+
+	# Server-sent events (the change log, live attempts) must not be buffered.
+	handle {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+}
+
+# The MCP server, when the `mcp` profile runs.
+mcp.{$MAGENTOS_HOST} {
+	reverse_proxy mcp:8090 {
+		flush_interval -1
+	}
+}

@@ -16,7 +16,7 @@ use crate::{
     executor::Container,
     live::Live,
     process::{Process, Spec},
-    secrets::TaskSecrets,
+    secrets::TaskEnvironment,
 };
 
 /// How long a check that timed out gets to stop.
@@ -43,7 +43,7 @@ pub async fn run_checks(
     checks: &[Check],
     dir: &Path,
     log: &Path,
-    secrets: &TaskSecrets,
+    secrets: &TaskEnvironment,
     container: Option<&Container>,
     live: Option<&Live>,
 ) -> Vec<CheckOutcome> {
@@ -63,7 +63,7 @@ async fn run_check(
     check: &Check,
     dir: &Path,
     log: &Path,
-    secrets: &TaskSecrets,
+    secrets: &TaskEnvironment,
     container: Option<&Container>,
     live: Option<&Live>,
 ) -> CheckOutcome {
@@ -164,7 +164,7 @@ mod tests {
             ],
             &dir,
             &log,
-            &TaskSecrets::default(),
+            &TaskEnvironment::default(),
             None,
             None,
         )
@@ -185,7 +185,7 @@ mod tests {
             &[check("slow", "sleep 30", 1)],
             &dir,
             &dir.join(format!("magentos-slow-{}.log", uuid::Uuid::new_v4())),
-            &TaskSecrets::default(),
+            &TaskEnvironment::default(),
             None,
             None,
         )
@@ -209,7 +209,7 @@ mod tests {
             exposure,
             scope: SecretScope::Project(ProjectId(uuid::Uuid::nil())),
         };
-        let secrets = TaskSecrets::new(vec![
+        let secrets = TaskEnvironment::new(vec![
             secret("DB_URL", "postgres://hidden", SecretExposure::Checks),
             secret("API_KEY", "sk-hidden", SecretExposure::Harness),
         ]);

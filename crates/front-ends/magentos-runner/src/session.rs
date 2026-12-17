@@ -53,7 +53,7 @@ use crate::{
     prompt,
     retry::retry,
     secrets::Redactor,
-    secrets::TaskSecrets,
+    secrets::TaskEnvironment,
     signals::{LeaseWatch, Signals},
     telemetry::{Metering, Reporter},
     verification,
@@ -489,7 +489,7 @@ impl Session {
             task_id,
             lease.epoch,
             self.shared.config.runner.live_output,
-            self.redactor(&TaskSecrets::default(), None),
+            self.redactor(&TaskEnvironment::default(), None),
         );
         self.shared
             .watch_attempt(&self.credentials.name, Some(live));
@@ -796,15 +796,33 @@ impl Session {
         })
     }
 
-    /// Reads the task's secrets, which live in memory only. A deployment
-    /// without a secret store, or an API older than secrets, has none to give.
-    async fn fetch_secrets(&self, task: &Task, deadline: Instant) -> Result<TaskSecrets, String> {
+    /// Reads the task's variables and secrets, which live in memory only. An
+    /// API older than environments is asked for secrets alone, and one with
+    /// no secret store has none to give.
+    async fn fetch_secrets(
+        &self,
+        task: &Task,
+        deadline: Instant,
+    ) -> Result<TaskEnvironment, String> {
         let api = self.api.clone();
+        match retry(Some(deadline), || api.task_environment(task.id, task.epoch)).await {
+            Ok(response) => {
+                return Ok(TaskEnvironment::with_variables(
+                    response.variables,
+                    response.secrets,
+                ));
+            }
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {}
+            Err(error) if error.code == "SECRETS_DISABLED" => {
+                return Ok(TaskEnvironment::default());
+            }
+            Err(error) => return Err(format!("cannot read the task's environment: {error}")),
+        }
         match retry(Some(deadline), || api.task_secrets(task.id, task.epoch)).await {
-            Ok(response) => Ok(TaskSecrets::new(response.secrets)),
-            Err(error) if error.code == "SECRETS_DISABLED" => Ok(TaskSecrets::default()),
+            Ok(response) => Ok(TaskEnvironment::new(response.secrets)),
+            Err(error) if error.code == "SECRETS_DISABLED" => Ok(TaskEnvironment::default()),
             Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {
-                Ok(TaskSecrets::default())
+                Ok(TaskEnvironment::default())
             }
             Err(error) => Err(format!("cannot read the task's secrets: {error}")),
         }
@@ -884,7 +902,7 @@ impl Session {
     /// What is kept out of the output that leaves the host: the task's
     /// secrets, the agent's token, and configured variables long enough to
     /// be credentials.
-    fn redactor(&self, secrets: &TaskSecrets, config: Option<&Config>) -> Redactor {
+    fn redactor(&self, secrets: &TaskEnvironment, config: Option<&Config>) -> Redactor {
         let configured = self
             .harness
             .env
@@ -902,7 +920,7 @@ impl Session {
     }
 
     /// Says which variables of the configuration a secret replaces, by name.
-    fn warn_overridden(&self, config: &Config, secrets: &TaskSecrets) {
+    fn warn_overridden(&self, config: &Config, secrets: &TaskEnvironment) {
         let configured = |name: &str| {
             self.harness.env.contains_key(name)
                 || config
@@ -1032,7 +1050,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
     ) -> Finish {
         let worktree = &checkout.worktree;
@@ -1272,7 +1290,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
@@ -1295,7 +1313,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
@@ -1418,7 +1436,7 @@ impl Session {
                 fast_crash: true,
             };
         }
-        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        static NO_SECRETS: TaskEnvironment = TaskEnvironment::NONE;
         let secrets = &NO_SECRETS;
         let worktree = &checkout.worktree;
         let task_id = task.id.0.to_string();
@@ -1595,7 +1613,7 @@ impl Session {
             };
         }
         // A discussion only reads and talks: it gets none of the task's secrets.
-        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        static NO_SECRETS: TaskEnvironment = TaskEnvironment::NONE;
         let secrets = &NO_SECRETS;
         let worktree = &checkout.worktree;
         let task_id = task.id.0.to_string();

@@ -1634,6 +1634,21 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: the variables and
+    /// the secrets, with their values, of the task's scopes and environment,
+    /// for the agent holding its lease.
+    pub async fn task_environment(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+    ) -> Result<magentos_contracts::TaskEnvironmentResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.route(&format!("tasks/{}/environment", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        self.send(request).await
+    }
+
     /// `GET /v1/tasks/{task_id}/skills?lease_epoch=`: the approved skills
     /// the agent holding the task's lease receives, with their text.
     pub async fn task_skills(

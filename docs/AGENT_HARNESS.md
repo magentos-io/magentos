@@ -35,9 +35,10 @@ each later turn, so a full build log would cost it more than the fix. When
 the excerpt is not enough, run the failing step on its own.
 
 It runs, in CI's order and stopping at the first failure: `cargo fmt --check`,
-clippy for the workspace and for the `tui`, `runner`, and `console` features, the
-architecture test, the workspace tests (they need `DATABASE_URL`, see
-[local development](LOCAL_DEVELOPMENT.md)), `docker compose config --quiet`
+clippy, the architecture test, and the workspace tests (they need
+`DATABASE_URL`, see [local development](LOCAL_DEVELOPMENT.md)), each in one
+run with every opt-in feature on (`tui`, `runner`, `console`) so that the
+dependencies compile once ([ADR 0013](adr/0013-build-strategy.md)), `docker compose config --quiet`
 when Docker is installed, and the web console's lint, typecheck, test, and
 build when `web/` changed on the branch. It also reports when `web/src/gen`
 needs committing.

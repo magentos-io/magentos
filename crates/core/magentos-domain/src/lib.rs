@@ -13,6 +13,7 @@ pub mod catalog;
 mod change_delta;
 mod change_status;
 mod eligibility;
+pub mod environment;
 pub mod guardrails;
 pub mod image;
 pub mod matching;

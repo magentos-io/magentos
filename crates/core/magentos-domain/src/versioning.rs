@@ -45,10 +45,8 @@ impl Rules for Open {
 pub fn rules(kind: DocumentKind) -> &'static dyn Rules {
     match kind {
         DocumentKind::DutyMatrix => &crate::matrix::MatrixRules,
-        DocumentKind::Flow
-        | DocumentKind::Limits
-        | DocumentKind::Blueprint
-        | DocumentKind::FeatureBrief => &Open,
+        DocumentKind::Limits => &crate::limits::LimitsRules,
+        DocumentKind::Flow | DocumentKind::Blueprint | DocumentKind::FeatureBrief => &Open,
     }
 }
 

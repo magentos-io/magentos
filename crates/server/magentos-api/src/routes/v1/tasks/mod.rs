@@ -14,4 +14,5 @@ pub(crate) mod renew;
 pub(crate) mod reports;
 pub(crate) mod requeue;
 pub(crate) mod secrets;
+pub(crate) mod split;
 pub(crate) mod update;

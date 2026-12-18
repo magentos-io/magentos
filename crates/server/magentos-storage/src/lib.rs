@@ -37,6 +37,7 @@ mod runner_hosts;
 mod secrets;
 mod signals;
 mod skills;
+mod splits;
 mod sync_links;
 mod tags;
 mod tasks;
@@ -2867,6 +2868,13 @@ pub enum StorageError {
     /// Another service's event did not hold what its type promises.
     #[error("the event is not valid: {0}")]
     InvalidEvent(String),
+    /// The caller may not split this task: the capability, the mode, or the
+    /// lease it needs is missing.
+    #[error("{0}")]
+    SplitForbidden(String),
+    /// A limit stops the split: depth, subtasks, tree size, or how often.
+    #[error("{0}")]
+    SplitLimit(String),
     /// The agent's duty does not take tasks of this kind.
     #[error("the agent's duty does not take `{0}` tasks")]
     DutyCannotClaim(String),

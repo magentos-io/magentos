@@ -157,6 +157,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ("POST", "/tasks") => per_resource(TASK_CREATE),
         ("POST", "/tasks/{task_id}/proposals/{proposal_id}/accept")
         | ("PATCH", "/tasks/{task_id}")
+        | ("POST", "/tasks/{task_id}/split")
         | ("PUT" | "DELETE", "/tasks/{task_id}/dependencies/{depends_on_task_id}") => {
             on(TASK_CREATE, Target::Task)
         }

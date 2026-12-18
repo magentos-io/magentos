@@ -117,6 +117,7 @@ impl IntoResponse for ApiError {
                 StorageError::RunnerHostOwnedElsewhere
                 | StorageError::NotOnRunnerHost
                 | StorageError::RunnerHostKeyChanged
+                | StorageError::SplitForbidden(_)
                 | StorageError::AccessForbidden(_),
             ) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::IdentityUnavailable => {
@@ -214,6 +215,7 @@ impl IntoResponse for ApiError {
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists
                 | StorageError::DocumentConflict(_)
+                | StorageError::SplitLimit(_)
                 | StorageError::AgentNotOwned,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {

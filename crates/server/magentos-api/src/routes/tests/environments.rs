@@ -1,0 +1,243 @@
+//! HTTP-level tests for environments and variables: managed by the operator,
+//! delivered to the lease holder only as far as the environment's agent
+//! access allows, and removed with their contents.
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+    middleware::map_request,
+};
+use magentos_providers::InMemorySecretStore;
+use magentos_storage::SecretCipher;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::{
+    TEST_ROOT_KEY, agent_token, get_as, operator_by_default, post, post_as, project_body,
+    seed_owner, send,
+};
+use crate::{routes::router, state::AppState};
+
+const BASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn app_with_vault(pool: PgPool) -> (Router, Arc<InMemorySecretStore>) {
+    let vault = Arc::new(InMemorySecretStore::default());
+    let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
+    let state = AppState::new(pool, cipher).with_secrets(vault.clone());
+    (router(state).layer(map_request(operator_by_default)), vault)
+}
+
+async fn put(app: &Router, path: &str, key: &str, body: Value) -> (StatusCode, Value) {
+    send(app, Method::PUT, path, None, Some(key), Some(body)).await
+}
+
+/// `(project_id, task_id, agent token, lease epoch)` of a claimed task.
+async fn claimed_task(app: &Router) -> (String, String, String, i64) {
+    let (_, project) = post(app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let (_, repository) = post(
+        app,
+        "/v1/repositories",
+        Some("repository"),
+        json!({
+            "project_id": project_id,
+            "name": "app",
+            "git_remote_url": "https://example.com/app.git",
+            "default_ref": null,
+            "connection_id": null,
+        }),
+    )
+    .await;
+    let (_, task) = post(
+        app,
+        "/v1/tasks",
+        Some("task"),
+        json!({"repository_id": repository["id"], "title": "t", "base_sha": BASE_SHA}),
+    )
+    .await;
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    let (_, token) = agent_token(app, &project_id, "holder").await;
+    let (_, lease) = post_as(
+        app,
+        &token,
+        &format!("/v1/tasks/{task_id}/claim"),
+        "claim",
+        json!({}),
+    )
+    .await;
+    let epoch = lease["lease_epoch"].as_i64().unwrap();
+    (project_id, task_id, token, epoch)
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_environment_starts_closed_to_agents_and_lists_its_variables(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool);
+    let (_, project) = post(&app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let id = project["id"].as_str().unwrap();
+
+    let (status, environment) = put(
+        &app,
+        &format!("/v1/projects/{id}/environments/test"),
+        "env-1",
+        json!({"description": "Integration"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{environment}");
+    assert_eq!(environment["agent_variables"], "none");
+    assert_eq!(environment["agent_secrets"], "none");
+    assert_eq!(environment["revision"], 1);
+
+    let (status, variable) = put(
+        &app,
+        &format!("/v1/projects/{id}/variables/RUST_LOG?environment=test"),
+        "var-1",
+        json!({"value": "debug"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{variable}");
+    assert_eq!(variable["value"], "debug");
+    assert_eq!(variable["environment"], "test");
+    assert_eq!(variable["exposure"], "harness");
+
+    let (_, list) = send(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{id}/variables"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(list["variables"].as_array().unwrap().len(), 1);
+    let (_, environments) = send(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{id}/environments"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    // Changing the variable raised the environment's revision.
+    assert_eq!(environments["environments"][0]["revision"], 2);
+
+    let (status, error) = put(
+        &app,
+        &format!("/v1/projects/{id}/environments/Bad_Name"),
+        "env-2",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn the_lease_holder_gets_the_base_layer_and_an_open_environment_only(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool.clone());
+    let (project_id, task_id, token, epoch) = claimed_task(&app).await;
+    let variables = format!("/v1/projects/{project_id}/variables");
+    for (key, path, value) in [
+        ("v1", format!("{variables}/BASE_ONLY"), "base"),
+        (
+            "v2",
+            format!("{variables}/RUST_LOG?environment=test"),
+            "debug",
+        ),
+    ] {
+        let (status, body) = put(&app, &path, key, json!({"value": value})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, _) = put(
+        &app,
+        &format!("/v1/projects/{project_id}/environments/test"),
+        "env",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE repositories SET agent_environment = 'test'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let path = format!("/v1/tasks/{task_id}/environment?lease_epoch={epoch}");
+    let names = |body: &Value| -> Vec<String> {
+        body["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variable| variable["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Closed: only the base layer reaches the agent.
+    let (status, closed) = get_as(&app, &token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    assert_eq!(names(&closed), ["BASE_ONLY"]);
+
+    // Opened for reading: the environment's variables join.
+    let (status, _) = put(
+        &app,
+        &format!("/v1/projects/{project_id}/environments/test"),
+        "open",
+        json!({"agent_variables": "read"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, open) = get_as(&app, &token, &path).await;
+    assert_eq!(names(&open), ["BASE_ONLY", "RUST_LOG"]);
+    assert_eq!(open["environment"], "test");
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn deleting_an_environment_removes_its_variables_and_secret_values(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, vault) = app_with_vault(pool);
+    let (_, project) = post(&app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let id = project["id"].as_str().unwrap();
+    put(
+        &app,
+        &format!("/v1/projects/{id}/environments/test"),
+        "e",
+        json!({}),
+    )
+    .await;
+    put(
+        &app,
+        &format!("/v1/projects/{id}/variables/A_VAR?environment=test"),
+        "v",
+        json!({"value": "1"}),
+    )
+    .await;
+    let (status, secret) = put(
+        &app,
+        &format!("/v1/projects/{id}/secrets/A_SECRET?environment=test"),
+        "s",
+        json!({"value": "hidden"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{secret}");
+
+    let stored = format!("projects/{id}/env/test/A_SECRET");
+    assert_eq!(vault.value(&stored).as_deref(), Some("hidden"));
+    let path = format!("/v1/projects/{id}/environments/test");
+    let (status, deleted) = send(&app, Method::DELETE, &path, None, Some("d1"), None).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(vault.value(&stored), None, "the value left the vault");
+    let (_, list) = send(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{id}/variables"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(list["variables"].as_array().unwrap().is_empty());
+    let (status, _) = send(&app, Method::DELETE, &path, None, Some("d2"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

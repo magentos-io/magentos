@@ -31,6 +31,7 @@ mod attempts;
 mod browser;
 mod catalog;
 mod changes;
+mod environments;
 mod oauth;
 mod roles;
 mod scoped_roles;

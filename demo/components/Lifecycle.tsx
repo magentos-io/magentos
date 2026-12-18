@@ -93,7 +93,7 @@ const STALE: Step[] = [
     lease: "epoch 1 · expired",
     change: "none",
     event: "io.magentos.lease.expired.v1",
-    text: "The first agent went quiet. Its lease ran out, so the task goes back to the queue.",
+    text: "The first agent went quiet. The operator's inbox says so as soon as it is overdue; when the lease runs out, the task goes back to the queue.",
   },
   {
     view: "typing",

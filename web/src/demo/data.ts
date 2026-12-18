@@ -37,6 +37,8 @@ export type DemoState = {
   me: MeResponse;
   organization: OrganizationResponse;
   project: ProjectResponse;
+  /** Other projects of the organisation, so the console has an address to switch between. */
+  otherProjects: ProjectResponse[];
   repositories: RepositoryResponse[];
   agents: AgentResponse[];
   tasks: DemoTask[];
@@ -133,6 +135,31 @@ export function seed(): DemoState {
     };
   });
 
+  const marketing: ProjectResponse = {
+    id: uuid(),
+    mrn: "",
+    name: "marketing-site",
+    owner: { owner_type: "organization", owner_id: organization.id },
+    max_lease_seconds: 3600,
+    created_at: ago(60 * 24 * 20),
+  };
+  marketing.mrn = mrn("project", marketing.id);
+  {
+    const id = uuid();
+    repositories.push({
+      id,
+      mrn: mrn("repository", id),
+      project_id: marketing.id,
+      name: "marketing-site",
+      git_remote_url: "https://github.com/acme-commerce/marketing-site.git",
+      default_ref: "main",
+      connection_id: null,
+      required_approvals: 1,
+      merge_method: "squash",
+      created_at: ago(60 * 24 * 19),
+    });
+  }
+
   const agentSpecs: [string, string, string][] = [
     ["claude-ada", "claude-code", "claude-opus"],
     ["codex-bea", "codex", "gpt-5-codex"],
@@ -221,6 +248,8 @@ export function seed(): DemoState {
     ],
     ["Remove unused feature flags", "Delete flags older than two releases.", -10, "failed", 3, 1],
     ["Add rate limiting to login", "Limit attempts per IP and per account.", 70, "blocked", 0, 0],
+    ["Compress the hero images", "Serve AVIF with a WebP fallback.", 20, "ready", 0, 3],
+    ["Fix the broken newsletter link", "The footer link answers 404.", 40, "failed", 2, 3],
   ];
   const tasks: DemoTask[] = taskSpecs.map(
     ([title, description, priority, status, attempts, repo], index) => {
@@ -640,6 +669,7 @@ export function seed(): DemoState {
   };
 
   return {
+    otherProjects: [marketing],
     me: {
       principal: { kind: "operator" },
       server_version: "demo",

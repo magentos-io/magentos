@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { installMockApi } from "./mock-api";
+import { installMockApi, simulate } from "./mock-api";
 
 installMockApi();
 const call = async (method: string, path: string, body?: unknown) => {
@@ -85,4 +85,20 @@ test("analytics answers with figures for the whole console", async () => {
   expect((await query({ metrics: ["nope"], group_by: [], filters: [], time })).status).toBe(400);
   const alerts = (await call("GET", "/analytics/v1/alerts")).body.rules;
   expect(alerts.some((rule: { state: { firing: boolean } }) => rule.state.firing)).toBe(true);
+});
+
+test("the pretend agents tell a story with a silent worker, a stuck lease, a refused change and a failure", async () => {
+  for (let i = 0; i < 6; i += 1) {
+    await call("POST", "/v1/tasks", { title: `Story ${i}`, repository_id: "r", base_sha: "abc" });
+  }
+  for (let i = 0; i < 60; i += 1) simulate();
+  const tasks = (await call("GET", "/v1/tasks")).body.tasks as {
+    status: string;
+    lease: { expires_at: string; renewed_at: string } | null;
+  }[];
+  expect(tasks.some((task) => task.status === "failed")).toBe(true);
+  expect(tasks.some((task) => task.status === "blocked")).toBe(true);
+  const now = Date.now();
+  const leased = tasks.filter((t) => ["claimed", "running"].includes(t.status) && t.lease);
+  expect(leased.some((t) => Date.parse(t.lease?.expires_at ?? "") < now)).toBe(true);
 });

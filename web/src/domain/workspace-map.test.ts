@@ -26,6 +26,7 @@ const MANIFESTS: Manifest[] = [
     section: "screens",
     scope: "project",
     keys: "G O",
+    legacy: "/",
   },
   {
     id: "tasks",

@@ -1,4 +1,7 @@
 import { ArrowDown, ArrowUp, Eye, EyeOff, Pin, PinOff } from "lucide-react";
+import { ICONS } from "@/app/manifests";
+import { useLayoutPrefs } from "@/app/prefs-store";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
 import { Button } from "@/components/ui/button";
 import { SidePanel } from "@/components/ui/dialog";
 import {
@@ -9,9 +12,6 @@ import {
   toggleHidden,
   togglePin,
 } from "@/domain/layout-prefs";
-import { ICONS } from "../manifests";
-import { useLayoutPrefs } from "../prefs-store";
-import { useWorkspaceMap } from "../use-workspace-map";
 
 const KEEP = new Set(["atelier", "account"]);
 

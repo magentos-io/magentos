@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { signOut } from "@/api/sign-in";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
 import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
@@ -10,7 +11,6 @@ import { TASK_CREATE } from "@/gen/ops";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { AGENT_MANAGE, CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { useWorkspaceMap } from "../use-workspace-map";
 
 /** The setup wizard, outside the navigation. */
 const SETUP_PAGE = {

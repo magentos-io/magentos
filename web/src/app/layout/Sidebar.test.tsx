@@ -19,7 +19,9 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "@/api/session";
+import { prefsStore } from "@/app/prefs-store";
 import { AtelierProvider } from "@/components/atelier/AtelierProvider";
+import { EMPTY_PREFS } from "@/domain/layout-prefs";
 import { WorkspaceProvider } from "@/workspace/context";
 import { Sidebar } from "./Sidebar";
 
@@ -140,6 +142,8 @@ const nav = () => screen.findByRole("navigation", { name: "Main" });
 describe("sidebar", () => {
   beforeEach(() => {
     localStorage.clear();
+    // The preferences live in a store of their own: start each test from none.
+    prefsStore.set(EMPTY_PREFS);
     setToken("test-token");
   });
   afterEach(() => {
@@ -213,7 +217,7 @@ describe("sidebar", () => {
     expect(within(sidebar).getByRole("link", { name: /Task graph/ })).toBeTruthy();
     await user.click(within(sidebar).getByRole("button", { name: /Organization/ }));
     expect(within(sidebar).queryByRole("link", { name: /Connections/ })).toBeNull();
-    expect(JSON.parse(localStorage.getItem("magentos.nav.folded") ?? "[]")).toEqual([
+    expect(JSON.parse(localStorage.getItem("magentos.layout") ?? "{}").folded).toEqual([
       "organization",
     ]);
   });

@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { useState } from "react";
+import { ICONS } from "@/app/manifests";
+import { useLayoutPrefs } from "@/app/prefs-store";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
 import { SidePanel } from "@/components/ui/dialog";
 import { arrange } from "@/domain/layout-prefs";
 import { locateRoute } from "@/domain/workspace-map";
 import { cn } from "@/lib/utils";
-import { ICONS } from "../manifests";
-import { useLayoutPrefs } from "../prefs-store";
-import { useWorkspaceMap } from "../use-workspace-map";
 import { NavContent } from "./Sidebar";
 
 const ITEM =

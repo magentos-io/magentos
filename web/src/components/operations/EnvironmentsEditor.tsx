@@ -30,6 +30,8 @@ import type { VariableAccess } from "@/gen/VariableAccess";
 import type { VariableResponse } from "@/gen/VariableResponse";
 import { useWorkspace } from "@/workspace/context";
 import { ConfirmUpdate, type FieldUpdate } from "./ConfirmUpdate";
+import { EnvironmentChanges } from "./EnvironmentChanges";
+import { EnvironmentHistory } from "./EnvironmentHistory";
 import {
   CommandLine,
   OperationDialog,
@@ -65,6 +67,7 @@ export function EnvironmentsEditor({ scope, ownerId }: { scope: SecretOwner; own
     done: () => void;
   } | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
 
   const disabled =
     environments.error instanceof ApiError && environments.error.code === "SECRETS_DISABLED";
@@ -254,6 +257,16 @@ export function EnvironmentsEditor({ scope, ownerId }: { scope: SecretOwner; own
                       r{environment.revision}
                     </td>
                     <td className="border-b border-row px-3.5 py-2.5 text-right whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-expanded={historyOf === environment.name}
+                        onClick={() =>
+                          setHistoryOf(historyOf === environment.name ? null : environment.name)
+                        }
+                      >
+                        History
+                      </Button>
                       {offers(ENVIRONMENT_DELETE) && (
                         <Button
                           size="sm"
@@ -303,6 +316,16 @@ export function EnvironmentsEditor({ scope, ownerId }: { scope: SecretOwner; own
           </form>
         )}
       </Card>
+
+      {historyOf && (
+        <Card className="mt-3">
+          <div className="border-b border-border px-3.5 py-2 text-xs font-semibold text-soft">
+            History of {historyOf}
+          </div>
+          <EnvironmentHistory scope={scope} ownerId={ownerId} name={historyOf} />
+        </Card>
+      )}
+      <EnvironmentChanges scope={scope} ownerId={ownerId} />
 
       <Card className="mt-3">
         {variables.data.variables.length === 0 ? (

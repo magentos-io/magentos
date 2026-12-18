@@ -116,6 +116,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/documents/proposals/{proposal_id}/answer",
             post(documents::answer),
         )
+        .route("/blueprints", get(documents::blueprints))
         .route("/documents/{kind}", get(documents::list))
         .route("/documents/{kind}/proposals", get(documents::proposals))
         .route(
@@ -553,6 +554,11 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route("/tasks/{task_id}/split", post(tasks::split::handler))
+        .route(
+            "/tasks/{task_id}/flow",
+            get(tasks::flow::get).post(tasks::flow::start),
+        )
+        .route("/tasks/{task_id}/flow/approve", post(tasks::flow::approve))
         .route(
             "/tasks/{task_id}/proposals",
             get(tasks::proposals::list).post(tasks::proposals::propose),

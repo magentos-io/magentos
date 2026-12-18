@@ -44,6 +44,13 @@ impl ScopeQuery {
     }
 }
 
+/// `GET /blueprints`: the catalog of documents a deployment starts from.
+pub(crate) async fn blueprints() -> impl IntoResponse {
+    Json(magentos_contracts::ListBlueprintsResponse {
+        blueprints: magentos_domain::blueprints::catalog(),
+    })
+}
+
 /// `GET /documents/{kind}`: the documents of a kind that a scope holds.
 pub(crate) async fn list(
     State(state): State<AppState>,

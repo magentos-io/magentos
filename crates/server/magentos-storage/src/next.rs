@@ -318,11 +318,21 @@ async fn offer(
         .bind(format!("io.magentos.runner_host:{scope}"))
         .execute(&mut **transaction)
         .await?;
-    let agent_tags: Vec<(String, String)> =
+    let mut agent_tags: Vec<(String, String)> =
         sqlx::query_as("SELECT key, value FROM resource_tags WHERE agent_id = $1")
             .bind(agent.agent_id.0)
             .fetch_all(&mut **transaction)
             .await?;
+    // The agent's duty is a label it offers, so a flow step's task, which
+    // requires its duty, goes only to agents that have it.
+    let duty: String = sqlx::query_scalar("SELECT duty FROM agents WHERE id = $1")
+        .bind(agent.agent_id.0)
+        .fetch_one(&mut **transaction)
+        .await?;
+    agent_tags.push((
+        format!("io.magentos.agent.label.duty.{duty}"),
+        String::new(),
+    ));
     let running: Vec<(String, String)> = sqlx::query_as(&format!(
         "SELECT tag.key, tag.value
          FROM leases lease

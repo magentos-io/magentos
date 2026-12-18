@@ -46,7 +46,8 @@ pub fn rules(kind: DocumentKind) -> &'static dyn Rules {
     match kind {
         DocumentKind::DutyMatrix => &crate::matrix::MatrixRules,
         DocumentKind::Limits => &crate::limits::LimitsRules,
-        DocumentKind::Flow | DocumentKind::Blueprint | DocumentKind::FeatureBrief => &Open,
+        DocumentKind::Flow => &crate::flow::FlowRules,
+        DocumentKind::Blueprint | DocumentKind::FeatureBrief => &Open,
     }
 }
 

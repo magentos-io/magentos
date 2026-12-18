@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ScopeRef, UserId, ValidationError};
+use crate::{ScopeRef, ValidationError};
 
 /// The largest document, in bytes of its JSON.
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -355,8 +355,28 @@ pub struct AnswerProposalRequest {
     pub accept: bool,
 }
 
-/// The person a revision is attributed to, as stored.
-pub type Author = Option<UserId>;
+/// A blueprint: a document of some kind a deployment starts from, listed by
+/// `GET /v1/blueprints`. Installing one is saving its document at a scope.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct BlueprintResponse {
+    /// Its name, the document name it installs as.
+    pub name: String,
+    /// The kind of document it is.
+    pub kind: DocumentKind,
+    /// What it is for.
+    pub description: String,
+    /// The document.
+    pub document: serde_json::Value,
+}
+
+/// `GET /v1/blueprints`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListBlueprintsResponse {
+    /// The catalog.
+    pub blueprints: Vec<BlueprintResponse>,
+}
 
 /// Verifies a document name: lower-case words joined by `-`, `_` or `.`.
 pub fn validate_document_name(name: &str) -> Result<(), ValidationError> {

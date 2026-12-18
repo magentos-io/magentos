@@ -24,9 +24,11 @@ fn name(value: &str) -> SecretName {
 async fn set(store: &Store, scope: SecretScope, secret: &str, exposure: SecretExposure) {
     store
         .set_secret(
-            scope,
-            None,
-            name(secret),
+            SecretKey {
+                scope,
+                environment: None,
+                name: name(secret),
+            },
             exposure,
             1,
             None,
@@ -177,9 +179,11 @@ async fn setting_replays_by_key_and_updates_by_name(pool: PgPool) {
 
     let first = store
         .set_secret(
-            scope,
-            None,
-            name("KEY"),
+            SecretKey {
+                scope,
+                environment: None,
+                name: name("KEY"),
+            },
             SecretExposure::Checks,
             1,
             None,
@@ -196,9 +200,11 @@ async fn setting_replays_by_key_and_updates_by_name(pool: PgPool) {
     );
     let replayed = store
         .set_secret(
-            scope,
-            None,
-            name("KEY"),
+            SecretKey {
+                scope,
+                environment: None,
+                name: name("KEY"),
+            },
             SecretExposure::Checks,
             1,
             None,
@@ -210,9 +216,11 @@ async fn setting_replays_by_key_and_updates_by_name(pool: PgPool) {
     assert!(matches!(
         store
             .set_secret(
-                scope,
-                None,
-                name("KEY"),
+                SecretKey {
+                    scope,
+                    environment: None,
+                    name: name("KEY")
+                },
                 SecretExposure::Harness,
                 2,
                 None,
@@ -224,9 +232,11 @@ async fn setting_replays_by_key_and_updates_by_name(pool: PgPool) {
 
     let updated = store
         .set_secret(
-            scope,
-            None,
-            name("KEY"),
+            SecretKey {
+                scope,
+                environment: None,
+                name: name("KEY"),
+            },
             SecretExposure::Harness,
             2,
             None,
@@ -249,9 +259,11 @@ async fn a_secret_needs_an_existing_scope(pool: PgPool) {
     assert!(matches!(
         store
             .set_secret(
-                missing,
-                None,
-                name("KEY"),
+                SecretKey {
+                    scope: missing,
+                    environment: None,
+                    name: name("KEY")
+                },
                 SecretExposure::Checks,
                 1,
                 None,
@@ -383,9 +395,11 @@ fn environment(value: &str) -> EnvironmentName {
 async fn set_in(store: &Store, scope: SecretScope, env: Option<&str>, secret: &str) {
     store
         .set_secret(
-            scope,
-            env.map(environment),
-            name(secret),
+            SecretKey {
+                scope,
+                environment: env.map(environment),
+                name: name(secret),
+            },
             SecretExposure::Checks,
             1,
             None,

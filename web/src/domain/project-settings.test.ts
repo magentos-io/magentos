@@ -15,6 +15,7 @@ import {
 const secret = (name: string, kind: "project" | "organization"): SecretResponse => ({
   name,
   scope: { kind, id: kind === "project" ? "p" : "o" },
+  environment: null,
   exposure: "checks",
   version: 1,
   created_at: "2026-11-24T10:00:00Z",

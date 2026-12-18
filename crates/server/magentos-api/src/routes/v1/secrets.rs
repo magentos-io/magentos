@@ -17,6 +17,7 @@ use magentos_contracts::{
     EnvironmentName, EnvironmentQuery, ListSecretsResponse, OrganizationId, ProjectId,
     RepositoryId, SecretName, SecretScope, SetSecretRequest, UserId, validate_set_secret,
 };
+use magentos_storage::SecretKey;
 use uuid::Uuid;
 
 use crate::{
@@ -122,9 +123,11 @@ pub(crate) async fn set(
         state
             .store
             .set_secret(
-                scope,
-                environment,
-                name,
+                SecretKey {
+                    scope,
+                    environment,
+                    name,
+                },
                 request.exposure,
                 version,
                 actor,

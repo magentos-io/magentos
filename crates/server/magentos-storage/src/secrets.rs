@@ -93,14 +93,17 @@ impl Store {
     /// retry must reuse a key only for the same value.
     pub async fn set_secret(
         &self,
-        scope: SecretScope,
-        environment: Option<EnvironmentName>,
-        name: SecretName,
+        key: SecretKey,
         exposure: SecretExposure,
         version: i64,
         actor: Option<UserId>,
         idempotency_key: &str,
     ) -> Result<SecretResponse, StorageError> {
+        let SecretKey {
+            scope,
+            environment,
+            name,
+        } = key;
         let hash = request_hash(SECRET_SET_SCOPE, &(scope, &environment, &name, exposure))?;
         self.run_command(
             SECRET_SET_SCOPE,

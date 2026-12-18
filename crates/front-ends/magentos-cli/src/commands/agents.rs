@@ -79,6 +79,10 @@ pub(crate) struct CreateArgs {
     /// Model the harness runs, such as `qwen3-coder-30b`.
     #[arg(long)]
     model: Option<String>,
+    /// What the agent does in a flow, such as `planner` or `reviewer`;
+    /// `developer` when absent.
+    #[arg(long)]
+    duty: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -102,6 +106,9 @@ pub(crate) struct UpdateArgs {
     /// Remove the recorded model.
     #[arg(long)]
     clear_model: bool,
+    /// New duty, such as `planner`.
+    #[arg(long)]
+    duty: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -172,6 +179,7 @@ async fn create(client: &ApiClient, args: CreateArgs) -> Result<(), CliError> {
             name: args.name,
             harness: args.harness,
             model: args.model,
+            duty: args.duty,
         })
         .send()
         .await?;
@@ -194,6 +202,7 @@ async fn update(client: &ApiClient, args: UpdateArgs) -> Result<(), CliError> {
         .json(&UpdateAgentRequest {
             harness: profile_change(args.harness, args.clear_harness),
             model: profile_change(args.model, args.clear_model),
+            duty: args.duty,
         })
         .send()
         .await?;

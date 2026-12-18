@@ -3657,6 +3657,7 @@ mod tests {
 
     fn agent(id: magentos_contracts::AgentId, name: &str) -> magentos_contracts::AgentResponse {
         magentos_contracts::AgentResponse {
+            duty: "developer".to_owned(),
             id,
             mrn: magentos_contracts::Mrn::new("agent", id.0),
             project_id: magentos_contracts::ProjectId(uuid::Uuid::new_v4()),

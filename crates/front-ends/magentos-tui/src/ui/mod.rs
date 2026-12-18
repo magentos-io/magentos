@@ -646,6 +646,7 @@ mod tests {
         app.store.seed(
             Query::Agents(Scope::default()),
             Answer::Agents(vec![AgentResponse {
+                duty: "developer".to_owned(),
                 id: AgentId(holder.0),
                 mrn: magentos_contracts::Mrn::new("agent", holder.0),
                 project_id: ProjectId(Uuid::new_v4()),

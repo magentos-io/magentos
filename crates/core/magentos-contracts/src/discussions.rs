@@ -28,7 +28,9 @@ pub const MAX_SPEC_LIST_ITEMS: usize = 20;
 pub const MAX_SPEC_ITEM_LENGTH: usize = 500;
 
 /// What a task asks of the agent that takes it.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

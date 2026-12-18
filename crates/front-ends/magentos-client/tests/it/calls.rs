@@ -573,6 +573,7 @@ async fn enrolling_creates_an_agent_and_issues_a_token_under_their_keys() {
         .create_agent(
             project,
             &CreateAgentRequest {
+                duty: None,
                 name: "claude-1".to_owned(),
                 harness: Some("claude-code".to_owned()),
                 model: None,

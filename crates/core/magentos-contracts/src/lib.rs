@@ -20,6 +20,7 @@ mod changes;
 mod code;
 mod dependencies;
 mod discussions;
+mod duties;
 mod environments;
 mod events;
 mod groups;
@@ -60,6 +61,7 @@ pub use changes::*;
 pub use code::*;
 pub use dependencies::*;
 pub use discussions::*;
+pub use duties::*;
 pub use environments::*;
 pub use events::*;
 pub use groups::*;
@@ -1302,6 +1304,9 @@ pub enum ValidationError {
     /// A language pack, kit, tool, or run profile was malformed.
     #[error("{0}")]
     InvalidKit(String),
+    /// A duty name or an agent's duty was refused.
+    #[error("{0}")]
+    InvalidDuty(String),
     /// A subtask was refused: its parent, its repository, or its depth.
     #[error("{0}")]
     InvalidSubtask(String),

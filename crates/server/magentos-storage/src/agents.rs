@@ -23,7 +23,7 @@ const AGENT_UPDATE_SCOPE: &str = "agents.update";
 const AGENT_DISABLE_SCOPE: &str = "agents.disable";
 const AGENT_NAME_CONSTRAINT: &str = "agents_project_id_name_key";
 const AGENT_COLUMNS: &str =
-    "id, project_id, name, harness, model, created_at, disabled_at, host_id, owner_id";
+    "id, project_id, name, harness, model, duty, created_at, disabled_at, host_id, owner_id";
 
 impl Store {
     /// Registers an agent in a project. Names are unique within a project.
@@ -48,8 +48,8 @@ impl Store {
             201,
             async |transaction| {
                 let row = sqlx::query_as::<_, AgentRow>(&format!(
-                    "INSERT INTO agents (id, project_id, name, harness, model, owner_id)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                    "INSERT INTO agents (id, project_id, name, harness, model, owner_id, duty)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
                      RETURNING {AGENT_COLUMNS}"
                 ))
                 .bind(Uuid::new_v4())
@@ -58,6 +58,12 @@ impl Store {
                 .bind(&request.harness)
                 .bind(&request.model)
                 .bind(actor.map(|user| user.0))
+                .bind(
+                    request
+                        .duty
+                        .as_deref()
+                        .unwrap_or(magentos_contracts::DUTY_DEVELOPER),
+                )
                 .fetch_one(&mut **transaction)
                 .await
                 .map_err(|error| match error {
@@ -125,7 +131,8 @@ impl Store {
                 let row = sqlx::query_as::<_, AgentRow>(&format!(
                     "UPDATE agents
                      SET harness = CASE WHEN $2 THEN $3 ELSE harness END,
-                         model = CASE WHEN $4 THEN $5 ELSE model END
+                         model = CASE WHEN $4 THEN $5 ELSE model END,
+                         duty = COALESCE($6, duty)
                      WHERE id = $1 RETURNING {AGENT_COLUMNS}"
                 ))
                 .bind(agent_id.0)
@@ -133,6 +140,7 @@ impl Store {
                 .bind(request.harness.clone().flatten())
                 .bind(request.model.is_some())
                 .bind(request.model.clone().flatten())
+                .bind(request.duty.as_deref())
                 .fetch_optional(&mut **transaction)
                 .await?
                 .ok_or(StorageError::AgentNotFound)?;
@@ -203,6 +211,7 @@ struct AgentRow {
     name: String,
     harness: Option<String>,
     model: Option<String>,
+    duty: String,
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
     host_id: Option<Uuid>,
@@ -218,6 +227,7 @@ impl From<AgentRow> for AgentResponse {
             name: row.name,
             harness: row.harness,
             model: row.model,
+            duty: row.duty,
             created_at: row.created_at,
             disabled_at: row.disabled_at,
             host_id: row.host_id.map(magentos_contracts::RunnerHostId),

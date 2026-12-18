@@ -174,6 +174,10 @@ pub struct CreateAgentRequest {
     /// reporting, never used to authorize anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// What the agent does in a flow, such as `planner`. `developer` when
+    /// absent. Which tasks and capabilities a duty has is the duty matrix's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duty: Option<String>,
 }
 
 /// Request for changing an agent's profile. An absent field is left as it is
@@ -198,6 +202,10 @@ pub struct UpdateAgentRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub model: Option<Option<String>>,
+    /// New duty. Only a person with `io.magentos.document.manage` where the
+    /// agent works changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duty: Option<String>,
 }
 
 /// Tells an absent field (`None`) from an explicit `null` (`Some(None)`).
@@ -243,13 +251,19 @@ pub fn validate_create_agent(request: &CreateAgentRequest) -> Result<(), Validat
     if let Some(model) = &request.model {
         validate_agent_profile_field("model", model)?;
     }
+    if let Some(duty) = &request.duty {
+        crate::validate_duty(duty)?;
+    }
     Ok(())
 }
 
 /// Validates a profile update: something must change, and what is set must be valid.
 pub fn validate_update_agent(request: &UpdateAgentRequest) -> Result<(), ValidationError> {
-    if request.harness.is_none() && request.model.is_none() {
-        return Err(ValidationError::Required("harness or model"));
+    if request.harness.is_none() && request.model.is_none() && request.duty.is_none() {
+        return Err(ValidationError::Required("harness, model, or duty"));
+    }
+    if let Some(duty) = &request.duty {
+        crate::validate_duty(duty)?;
     }
     if let Some(Some(harness)) = &request.harness {
         validate_agent_profile_field("harness", harness)?;
@@ -278,6 +292,9 @@ pub struct AgentResponse {
     /// Declared model, if the operator recorded one.
     #[serde(default)]
     pub model: Option<String>,
+    /// What the agent does in a flow.
+    #[serde(default = "crate::default_duty")]
+    pub duty: String,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
     /// When the agent was disabled; its tokens stop working from then on.
@@ -417,6 +434,7 @@ mod tests {
             name: "agent".into(),
             harness: harness.map(Into::into),
             model: model.map(Into::into),
+            duty: None,
         };
         assert!(validate_create_agent(&create(None, None)).is_ok());
         assert!(validate_create_agent(&create(Some("opencode"), Some("qwen3-coder-30b"))).is_ok());

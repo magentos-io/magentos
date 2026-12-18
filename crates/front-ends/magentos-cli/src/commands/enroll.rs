@@ -47,6 +47,10 @@ pub(crate) struct Args {
     /// Model the harness runs, such as `qwen3-coder-30b`.
     #[arg(long)]
     model: Option<String>,
+    /// What the agent does in a flow, such as `planner`; `developer` when
+    /// absent. A duty given to an agent that exists changes it.
+    #[arg(long)]
+    duty: Option<String>,
     /// How long the token works, such as `8h`, `30m`, or `2d`.
     #[arg(long, default_value = DEFAULT_TTL, value_parser = parse_lifetime)]
     ttl: u32,
@@ -85,6 +89,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
             name,
             harness: args.harness.clone(),
             model: args.model.clone(),
+            duty: args.duty.clone(),
         })
         .collect::<Vec<_>>();
     for request in &requests {
@@ -245,12 +250,20 @@ async fn agent(
     }
     let changed =
         |wanted: &Option<String>, current: &Option<String>| wanted.is_some() && wanted != current;
-    if !changed(&request.harness, &agent.harness) && !changed(&request.model, &agent.model) {
+    let duty_changed = request
+        .duty
+        .as_ref()
+        .is_some_and(|duty| *duty != agent.duty);
+    if !changed(&request.harness, &agent.harness)
+        && !changed(&request.model, &agent.model)
+        && !duty_changed
+    {
         return Ok(agent);
     }
     let update = UpdateAgentRequest {
         harness: request.harness.map(Some),
         model: request.model.map(Some),
+        duty: request.duty,
     };
     Ok(api
         .update_agent(

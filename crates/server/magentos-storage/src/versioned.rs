@@ -216,7 +216,7 @@ async fn lock(
     Ok(())
 }
 
-async fn head_in(
+pub(crate) async fn head_in(
     connection: &mut PgConnection,
     kind: DocumentKind,
     scope: ScopeRef,

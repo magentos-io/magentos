@@ -31,10 +31,21 @@ pub(crate) async fn create(
     State(state): State<AppState>,
     Path(project_id): Path<ProjectId>,
     ActingUser(actor): ActingUser,
+    grants: CallerGrants,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<CreateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_create_agent(&request).map_err(ApiError::validation)?;
+    // A duty other than the default decides what the agent may take and do,
+    // so choosing one is the matrix's capability, not a profile edit.
+    if request
+        .duty
+        .as_deref()
+        .is_some_and(|duty| duty != magentos_contracts::DUTY_DEVELOPER)
+    {
+        let location = state.store.project_location(project_id).await?;
+        grants.require(capability::DOCUMENT_MANAGE, location)?;
+    }
     let agent = state
         .store
         .create_agent(project_id, request, actor, &idempotency_key)
@@ -75,10 +86,15 @@ pub(crate) async fn update(
     State(state): State<AppState>,
     Path(agent_id): Path<AgentId>,
     ActingUser(actor): ActingUser,
+    grants: CallerGrants,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<UpdateAgentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     validate_update_agent(&request).map_err(ApiError::validation)?;
+    if request.duty.is_some() {
+        let location = state.store.agent_location(agent_id).await?;
+        grants.require(capability::DOCUMENT_MANAGE, location)?;
+    }
     Ok(Json(
         state
             .store

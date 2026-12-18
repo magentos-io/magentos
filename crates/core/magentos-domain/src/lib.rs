@@ -19,6 +19,7 @@ pub mod image;
 pub mod instructions;
 pub mod inventory;
 pub mod matching;
+pub mod matrix;
 pub mod placement;
 pub mod planner;
 mod push;

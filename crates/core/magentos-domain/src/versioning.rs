@@ -44,8 +44,8 @@ impl Rules for Open {
 /// without any yet holds any object.
 pub fn rules(kind: DocumentKind) -> &'static dyn Rules {
     match kind {
-        DocumentKind::DutyMatrix
-        | DocumentKind::Flow
+        DocumentKind::DutyMatrix => &crate::matrix::MatrixRules,
+        DocumentKind::Flow
         | DocumentKind::Limits
         | DocumentKind::Blueprint
         | DocumentKind::FeatureBrief => &Open,

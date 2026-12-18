@@ -15,6 +15,7 @@ mod changes;
 mod command;
 mod dependencies;
 mod discussions;
+mod duties;
 mod environment_changes;
 mod environments;
 mod groups;
@@ -2578,6 +2579,7 @@ pub(crate) async fn claim_locked(
     {
         return Err(StorageError::TaskAssignedElsewhere);
     }
+    duties::ensure_kind_allowed(transaction, task_id.0, agent).await?;
     next::ensure_verification_matches(transaction, task_id, agent).await?;
     if dependencies::waits(transaction, task_id).await? {
         return Err(StorageError::TaskWaitsOnDependencies);
@@ -2752,7 +2754,7 @@ async fn lock_task(
 ) -> Result<LockedTask, StorageError> {
     let row = sqlx::query(
         "SELECT repository_id, status, base_sha, attempts, max_attempts, assigned_agent_id,
-                kind = 'discussion' AS discussion
+                kind IN ('discussion', 'design', 'plan', 'orchestrate') AS discussion
          FROM tasks WHERE id = $1 FOR UPDATE",
     )
     .bind(task_id.0)
@@ -2865,6 +2867,9 @@ pub enum StorageError {
     /// Another service's event did not hold what its type promises.
     #[error("the event is not valid: {0}")]
     InvalidEvent(String),
+    /// The agent's duty does not take tasks of this kind.
+    #[error("the agent's duty does not take `{0}` tasks")]
+    DutyCannotClaim(String),
     /// The versioned document or revision is absent.
     #[error("document or revision does not exist")]
     DocumentNotFound,

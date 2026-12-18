@@ -451,7 +451,7 @@ const routeTree = rootRoute.addChildren([
   shellRoute,
 ]);
 
-// The demo build lives in an iframe of a static site: hash URLs need no rewrites.
+// The demo build lives in an iframe of a static site: hash URLs need no server rewrites.
 const demo = import.meta.env.MODE === "demo";
 
 export const router = createRouter({
@@ -460,22 +460,20 @@ export const router = createRouter({
   // The address says where a page is: /o/<org>/p/<project>/agents/capacity.
   // Inside the app a page keeps its route (/capacity), so links stay typed;
   // the router translates at its edge, with the table of the manifests.
-  rewrite: demo
-    ? undefined
-    : {
-        input: ({ url }) => {
-          const found = internalOf(url.pathname, MANIFESTS);
-          if (!found) return url;
-          setUrlScope(found.scope, "address");
-          url.pathname = found.to;
-          return url;
-        },
-        output: ({ url }) => {
-          const address = externalOf(url.pathname, getUrlScope(), MANIFESTS);
-          if (address) url.pathname = address;
-          return url;
-        },
-      },
+  rewrite: {
+    input: ({ url }) => {
+      const found = internalOf(url.pathname, MANIFESTS);
+      if (!found) return url;
+      setUrlScope(found.scope, "address");
+      url.pathname = found.to;
+      return url;
+    },
+    output: ({ url }) => {
+      const address = externalOf(url.pathname, getUrlScope(), MANIFESTS);
+      if (address) url.pathname = address;
+      return url;
+    },
+  },
   defaultPreload: "intent",
   scrollRestoration: true,
   // The main column scrolls, not the window (app/layout/AppShell.tsx).
@@ -484,7 +482,7 @@ export const router = createRouter({
 
 // Picking another organization or project, or the workspace settling on its
 // default, re-commits the page shown: same entry and tab, new scope.
-if (!demo) {
+{
   onUrlScopeChange((source) => {
     if (source !== "selection") return;
     const { pathname, search, hash } = router.state.location;

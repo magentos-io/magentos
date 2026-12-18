@@ -455,7 +455,7 @@ function guardrailVerdict(
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/me$/, () => state.me],
   ["GET", /^\/v1\/organizations$/, () => ({ organizations: [state.organization] })],
-  ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project] })],
+  ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project, ...state.otherProjects] })],
   ["GET", /^\/v1\/repositories$/, () => ({ repositories: state.repositories })],
   ["GET", /^\/v1\/projects\/[^/]+\/agents$/, () => ({ agents: state.agents })],
   [

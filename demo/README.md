@@ -19,4 +19,4 @@ Import the repository, set **Root Directory** to `demo`, framework Next.js. `ver
 
 ## Extending the fake API
 
-Fixtures are in `web/src/demo/data.ts`, routes and the simulated agents in `web/src/demo/mock-api.ts`. Unmodelled endpoints answer an empty object.
+Fixtures are in `web/src/demo/data.ts` (two projects, `storefront` and `marketing-site`, so the project switcher and scoped addresses have something to switch), routes and the simulated agents in `web/src/demo/mock-api.ts`. Unmodelled endpoints answer an empty object.

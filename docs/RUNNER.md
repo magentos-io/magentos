@@ -613,6 +613,11 @@ the prompt says nothing about questions and the runner never waits.
   `claude-code` preset does; the others do not). The folder is excluded from
   Git in that worktree only, so the agent cannot commit it. A failure to read
   or write them is a warning, and the task goes on without them.
+- The task's approved [instructions](INSTRUCTIONS.md) are fetched with the
+  lease, checked against their hashes, and rendered as a preamble that heads
+  the prompt of every round, before the repository's template and outside it.
+  They are required: a failure to read them, a wrong hash, or a set over the
+  limits gives the task back. An API older than instructions is a warning.
 - The task's [parcel](SECRETS.md) (variables, scoped secrets, and skills) comes
   in one call, `GET /v1/tasks/{id}/parcel`, made with the lease after the
   worktree is ready, with the secrets sealed to a key made for the attempt, and

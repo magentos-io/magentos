@@ -96,6 +96,9 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
     let route = route.strip_prefix("/v1").unwrap_or(route);
     match (method.as_str(), route) {
         ("GET", "/me") => Some(Rule::Anyone),
+        // Anyone asks about themselves; the handler keeps asking about
+        // someone else to administrators.
+        ("POST", "/access/can") => Some(Rule::Anyone),
 
         // Reading.
         ("GET", "/tasks" | "/tasks/{task_id}") => everywhere(TASK_READ),
@@ -226,7 +229,8 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
 
         // Skills of an organization belong to it; what a skill is assigned to
         // and the guardrails and verification settings stay with the deployment.
-        ("GET" | "POST", "/organizations/{organization_id}/skills") => {
+        ("GET" | "POST", "/organizations/{organization_id}/skills")
+        | ("GET" | "POST", "/organizations/{organization_id}/instructions") => {
             on(CATALOG_MANAGE, Target::Organization)
         }
         // Importing reads through a connection, which holds credentials and
@@ -237,6 +241,11 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         | ("POST", "/skills/{skill_id}/approve")
         | ("GET" | "POST", "/skills/{skill_id}/assignments")
         | ("DELETE", "/skills/{skill_id}/assignments/{scope}/{scope_id}")
+        | ("GET" | "PUT" | "DELETE", "/instructions/{instruction_id}")
+        | ("GET", "/instructions/{instruction_id}/scan" | "/instructions/effective")
+        | ("POST", "/instructions/{instruction_id}/approve")
+        | ("GET" | "POST", "/instructions/{instruction_id}/assignments")
+        | ("DELETE", "/instructions/{instruction_id}/assignments/{scope}/{scope_id}")
         | ("GET" | "PUT", "/guardrails/{scope}/{id}")
         | ("GET" | "PUT", "/verification/{scope}/{id}")
         | ("GET", "/verification/{scope}/{id}/effective")
@@ -467,7 +476,12 @@ mod tests {
                 | ("GET", "/tasks/{task_id}/parcel")
                 | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
+                | ("GET", "/tasks/{task_id}/instructions")
                 | ("GET", "/agents/me/signals")
+                | ("POST", "/access/requests")
+                | ("POST", "/kits/profile")
+                | ("POST", "/kits/images/claim")
+                | ("POST", "/kits/images/{image_id}/report")
                 | ("PUT", "/runner-hosts/{host_id}")
                 | ("PUT", "/runner-hosts/{host_id}/availability")
         )
@@ -477,12 +491,15 @@ mod tests {
     fn every_route_names_its_permission_or_belongs_to_agents() {
         let routes = registered_routes();
         assert!(routes.len() > 80, "found only {} routes", routes.len());
-        for (method, route) in routes {
-            assert!(
-                rule(&method, &route).is_some() != agent_only(&method, &route),
-                "{method} {route}: give it a rule, or list it as agent-only"
-            );
-        }
+        let unsettled: Vec<String> = routes
+            .into_iter()
+            .filter(|(method, route)| rule(method, route).is_some() == agent_only(method, route))
+            .map(|(method, route)| format!("{method} {route}"))
+            .collect();
+        assert!(
+            unsettled.is_empty(),
+            "give each a rule, or list it as agent-only: {unsettled:#?}"
+        );
     }
 
     #[test]

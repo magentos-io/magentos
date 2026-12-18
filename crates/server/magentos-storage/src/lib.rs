@@ -20,8 +20,10 @@ mod environments;
 mod groups;
 mod guardrails;
 mod history;
+mod instructions;
 mod integration;
 mod interventions;
+mod inventory;
 mod kit_images;
 mod kits;
 mod leases;
@@ -2912,6 +2914,28 @@ pub enum StorageError {
     /// The requested skill is absent.
     #[error("skill does not exist")]
     SkillNotFound,
+    /// The requested instruction is absent.
+    #[error("instruction does not exist")]
+    InstructionNotFound,
+    /// The organisation locked the name: no lower block of it may be
+    /// assigned, and a lock does not go over existing lower ones.
+    #[error(
+        "the instruction `{name}` is locked at the organisation, or redefined below it: \
+         unlock it or remove the lower assignments first"
+    )]
+    InstructionLocked {
+        /// The name.
+        name: String,
+    },
+    /// The node already holds another instruction of that name.
+    #[error("this node already has an instruction named `{name}`")]
+    InstructionNameTakenAtScope {
+        /// The name.
+        name: String,
+    },
+    /// The blocks a node or a task would receive are over the limits.
+    #[error("{0}")]
+    InstructionsTooLarge(magentos_domain::instructions::TooLarge),
     /// The scope holds no secret of that name.
     #[error("secret does not exist")]
     SecretNotFound,

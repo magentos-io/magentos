@@ -10,6 +10,7 @@ import { useOrganizations } from "@/api/queries";
 import { getOAuthReopen, setOAuthReopen } from "@/api/session";
 import { ProjectForm } from "@/components/operations/ProjectForm";
 import { TagEditor } from "@/components/operations/TagEditor";
+import { ProjectInstructions } from "@/components/ScopeInstructions";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -71,6 +72,13 @@ export function ProjectSettingsPage() {
           <RepositoriesSection project={project} />
           <SecretsSection key={project.id} project={project} />
           <EnvironmentsSection key={`${project.id}:environments`} project={project} />
+          <Section
+            id="instructions"
+            title="Instructions"
+            description="The blocks every task here receives at the head of its prompt, for the project, one of its repositories, or one of its agents."
+          >
+            <ProjectInstructions key={project.id} project={project} />
+          </Section>
           <Section
             id="tags"
             title="Tags"

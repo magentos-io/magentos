@@ -164,7 +164,7 @@ pub fn approval_shortfall(
         missing.push(format!("{} agent", u32::from(agents) - have.agents));
     }
     if missing.is_empty() && have.total() < total {
-        missing.push(format!("{}", total - have.total()));
+        missing.push(format!("{} more", total - have.total()));
     }
     if missing.is_empty() {
         return None;

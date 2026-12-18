@@ -13,6 +13,25 @@ const PILLARS = [
   ["Audit", "Every write lands in a change log that names who did it and why."],
 ];
 
+const ADAPTS = [
+  [
+    "Scoped addresses",
+    "The address names the organization and project, so a link opens the same page for whoever follows it.",
+  ],
+  [
+    "Needs you, anywhere",
+    "A bell with a count, a tab title, and optional notifications: failures, silent workers, and changes to approve.",
+  ],
+  [
+    "Your own navigation",
+    "Pin, hide and reorder pages; a bottom bar on a phone; the palette and hotkeys follow the same map.",
+  ],
+  [
+    "Widgets between pages",
+    "A feature can offer a small view, such as the alerts summary, to another page's slot.",
+  ],
+];
+
 const COLORS = ["--claimed", "--proposed", "--stale", "--done", "--primary", "--failed"];
 
 export default function Home() {
@@ -91,6 +110,22 @@ export default function Home() {
           other&apos;s databases. Hover a box to follow what it talks to.
         </p>
         <Architecture />
+      </section>
+
+      <section id="adapts">
+        <h2>A console that adapts</h2>
+        <p className="muted">
+          One map of pages, scopes and addresses drives the whole console, so it stays small when
+          you need little and complete when you need more.
+        </p>
+        <div className="grid">
+          {ADAPTS.map(([title, text]) => (
+            <article key={title} className="card">
+              <h3>{title}</h3>
+              <p>{text}</p>
+            </article>
+          ))}
+        </div>
       </section>
 
       <section id="console">

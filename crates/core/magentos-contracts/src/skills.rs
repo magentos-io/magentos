@@ -264,9 +264,14 @@ pub struct DeliveredSkill {
 /// Verifies a skill name: lowercase letters, digits, and single hyphens,
 /// starting with a letter, as the folder an agent finds it in.
 pub fn validate_skill_name(name: &str) -> Result<(), ValidationError> {
-    let bad = |message: &'static str| Err(ValidationError::InvalidSkill(message.to_owned()));
+    validate_inventory_name("skill", name).map_err(ValidationError::InvalidSkill)
+}
+
+/// The rule of every name of the Inventory (skills, instructions): 1 to 64
+/// lowercase letters, digits, and single hyphens, starting with a letter.
+pub(crate) fn validate_inventory_name(kind: &str, name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > MAX_SKILL_NAME_LENGTH {
-        return bad("a skill name is 1 to 64 characters");
+        return Err(format!("a {kind} name is 1 to 64 characters"));
     }
     let mut previous_hyphen = true; // so a leading hyphen fails too
     for (index, character) in name.chars().enumerate() {
@@ -275,14 +280,14 @@ pub fn validate_skill_name(name: &str) -> Result<(), ValidationError> {
             '0'..='9' if index > 0 => previous_hyphen = false,
             '-' if !previous_hyphen => previous_hyphen = true,
             _ => {
-                return bad(
-                    "a skill name is lowercase letters, digits, and single hyphens, starting with a letter",
-                );
+                return Err(format!(
+                    "a {kind} name is lowercase letters, digits, and single hyphens, starting with a letter"
+                ));
             }
         }
     }
     if previous_hyphen {
-        return bad("a skill name does not end with a hyphen");
+        return Err(format!("a {kind} name does not end with a hyphen"));
     }
     Ok(())
 }

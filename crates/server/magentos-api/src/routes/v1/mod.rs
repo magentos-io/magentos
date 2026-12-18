@@ -11,6 +11,7 @@ mod environments;
 mod events;
 mod groups;
 mod guardrails;
+mod instructions;
 mod kits;
 mod logs;
 mod me;
@@ -250,6 +251,37 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(environments::reject_change),
         )
         .route("/tasks/{task_id}/skills", get(skills::task_skills))
+        .route(
+            "/tasks/{task_id}/instructions",
+            get(instructions::task_instructions),
+        )
+        .route(
+            "/organizations/{organization_id}/instructions",
+            get(instructions::list).post(instructions::create),
+        )
+        .route("/instructions/effective", get(instructions::effective))
+        .route(
+            "/instructions/{instruction_id}",
+            get(instructions::get)
+                .put(instructions::update)
+                .delete(instructions::delete),
+        )
+        .route(
+            "/instructions/{instruction_id}/scan",
+            get(instructions::scan),
+        )
+        .route(
+            "/instructions/{instruction_id}/approve",
+            post(instructions::approve),
+        )
+        .route(
+            "/instructions/{instruction_id}/assignments",
+            get(instructions::assignments).post(instructions::assign),
+        )
+        .route(
+            "/instructions/{instruction_id}/assignments/{scope}/{scope_id}",
+            axum::routing::delete(instructions::unassign),
+        )
         .route(
             "/organizations/{organization_id}/skills",
             get(skills::list).post(skills::create),

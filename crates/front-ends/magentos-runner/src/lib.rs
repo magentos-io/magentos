@@ -24,6 +24,7 @@ pub mod executor;
 pub mod git;
 pub mod harness;
 pub mod host;
+pub mod instructions;
 pub mod kit;
 pub mod lease;
 pub mod live;

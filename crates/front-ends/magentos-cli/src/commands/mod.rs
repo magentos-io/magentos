@@ -17,6 +17,7 @@ pub(crate) mod guardrails;
 pub(crate) mod health;
 pub(crate) mod init;
 pub(crate) mod inspect;
+pub(crate) mod instructions;
 pub(crate) mod issues;
 pub(crate) mod kits;
 pub(crate) mod logs;
@@ -147,6 +148,11 @@ pub(crate) enum Command {
     /// it, and assign it (operator token required).
     #[command(subcommand)]
     Skills(skills::Command),
+    /// Manage the blocks of the system prompt agents always receive: create
+    /// a draft, approve it, assign it, and lock its name at the organisation
+    /// (operator token required).
+    #[command(subcommand)]
+    Instructions(instructions::Command),
     /// Manage the keys of background services, such as the worker's
     /// placement planner (operator token required).
     #[command(subcommand)]
@@ -218,6 +224,7 @@ impl Command {
             Self::Access(command) => command.run(client).await,
             Self::Kits(command) => command.run(client).await,
             Self::Skills(command) => command.run(client).await,
+            Self::Instructions(command) => command.run(client).await,
             Self::Guardrails(command) => command.run(client).await,
             Self::Verification(command) => command.run(client).await,
             Self::ServiceKeys(command) => command.run(client).await,

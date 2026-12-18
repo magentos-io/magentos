@@ -115,7 +115,7 @@ The sections lead to:
 | Page | Keys | What it shows |
 | --- | --- | --- |
 | **Project** · Code | `g r` | A repository's directories and files, read from its Git host at one commit; operator token only |
-| Skills and guardrails | `g e` | The skills agents load and the guardrails that bound them, listed, assigned, and created |
+| Inventory | `g e` | The skills agents load, the instructions they always receive, and the guardrails that bound them, listed, assigned, and created |
 | Project settings | `g p` | The project's name and lease cap; its repositories' approvals, merge method, and connection; its secrets and those it inherits from its owner, added and replaced without ever showing a value; its environments (what agents may read of each, their history with rollback, and the changes agents proposed that wait for approval) and variables, the environment each repository's agents run with, and its sync links to GitHub (plan, run, delete); its tags; and, in the danger zone, moving it to another organization and deleting it. Each write asks first and names its CLI command; operator token only |
 | Project settings › Tests and reviews | palette | What a change must pass before it integrates: tests, agent reviewers, containers |
 | **Organization** · Members and roles › Members and groups | `g m` | The organization's group tree and its people; *Invite people*, groups, memberships, and *Disable account*. Reading needs a person's or the operator's token, writing an administrator's |

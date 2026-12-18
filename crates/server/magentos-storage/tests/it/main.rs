@@ -18,6 +18,7 @@ mod dependencies;
 mod environments;
 mod groups;
 mod guardrails;
+mod instructions;
 mod integration;
 mod interventions;
 mod kits;

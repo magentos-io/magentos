@@ -15,12 +15,12 @@ use magentos_contracts::{
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
     DelegationSetting, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
-    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
-    ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer,
-    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
-    RunnerHostId, SecretExposure, SecretName, SecretScope, SendMessageRequest,
-    SetKitSettingsRequest, SetSecretRequest, SetVariableRequest, SyncLinkId,
-    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    InstructionAssignment, InstructionScope, MoveGroupRequest, MoveProjectRequest,
+    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
+    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
+    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RunnerHostId, SecretExposure, SecretName,
+    SecretScope, SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
+    SyncLinkId, TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
     UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
@@ -485,8 +485,50 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
     intervention: false,
 };
 
+/// Approves an instruction as the operator read it: every task its nodes
+/// hold receives it from then on.
+pub const APPROVE_INSTRUCTION: Spec = Spec {
+    id: "io.magentos.instruction.approve",
+    title: "Approve instruction",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes an instruction and its assignments.
+pub const DELETE_INSTRUCTION: Spec = Spec {
+    id: "io.magentos.instruction.delete",
+    title: "Delete instruction",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Assigns an instruction to a node, or unlocks it at the organisation.
+pub const ASSIGN_INSTRUCTION: Spec = Spec {
+    id: "io.magentos.instruction.assign",
+    title: "Assign instruction",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Locks an instruction's name at the organisation: no lower block replaces it.
+pub const LOCK_INSTRUCTION: Spec = Spec {
+    id: "io.magentos.instruction.lock",
+    title: "Lock instruction",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Takes an instruction off a node.
+pub const UNASSIGN_INSTRUCTION: Spec = Spec {
+    id: "io.magentos.instruction.unassign",
+    title: "Unassign instruction",
+    capability: capability::CATALOG_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 50] = [
+pub const CATALOG: [&Spec; 55] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -537,6 +579,11 @@ pub const CATALOG: [&Spec; 50] = [
     &DELETE_ROLE,
     &GIVE_ROLE,
     &TAKE_BACK_ROLE,
+    &APPROVE_INSTRUCTION,
+    &DELETE_INSTRUCTION,
+    &ASSIGN_INSTRUCTION,
+    &LOCK_INSTRUCTION,
+    &UNASSIGN_INSTRUCTION,
 ];
 
 /// One operation with its arguments, ready to run.
@@ -798,6 +845,26 @@ pub enum Operation {
     TakeBackRole {
         binding_id: RoleBindingId,
     },
+    /// Approve an instruction whose body hashes to `content_hash`, as read.
+    ApproveInstruction {
+        instruction_id: Uuid,
+        content_hash: String,
+    },
+    /// Delete an instruction and its assignments.
+    DeleteInstruction {
+        instruction_id: Uuid,
+    },
+    /// Assign an instruction to a node; `locked` at the organisation locks it.
+    AssignInstruction {
+        instruction_id: Uuid,
+        assignment: InstructionAssignment,
+    },
+    /// Take an instruction off a node.
+    UnassignInstruction {
+        instruction_id: Uuid,
+        scope: InstructionScope,
+        scope_id: Uuid,
+    },
 }
 
 /// A resource to create, with what it needs.
@@ -919,6 +986,11 @@ impl Operation {
             Self::DeleteRole { .. } => &DELETE_ROLE,
             Self::GiveRole(_) => &GIVE_ROLE,
             Self::TakeBackRole { .. } => &TAKE_BACK_ROLE,
+            Self::ApproveInstruction { .. } => &APPROVE_INSTRUCTION,
+            Self::DeleteInstruction { .. } => &DELETE_INSTRUCTION,
+            Self::AssignInstruction { assignment, .. } if assignment.locked => &LOCK_INSTRUCTION,
+            Self::AssignInstruction { .. } => &ASSIGN_INSTRUCTION,
+            Self::UnassignInstruction { .. } => &UNASSIGN_INSTRUCTION,
         }
     }
 
@@ -1190,6 +1262,30 @@ impl Operation {
             Self::TakeBackRole { binding_id } => Some(format!(
                 "magentos roles take-back --binding-id {}",
                 binding_id.0
+            )),
+            // The CLI reads the hash it approves; it approves what it reads now.
+            Self::ApproveInstruction { instruction_id, .. } => Some(format!(
+                "magentos instructions approve --instruction-id {instruction_id}"
+            )),
+            Self::DeleteInstruction { instruction_id } => Some(format!(
+                "magentos instructions delete --instruction-id {instruction_id}"
+            )),
+            Self::AssignInstruction {
+                instruction_id,
+                assignment,
+            } => Some(format!(
+                "magentos instructions assign --instruction-id {instruction_id} --scope {} --id {}{}",
+                assignment.scope.as_str(),
+                assignment.scope_id,
+                if assignment.locked { " --lock" } else { "" }
+            )),
+            Self::UnassignInstruction {
+                instruction_id,
+                scope,
+                scope_id,
+            } => Some(format!(
+                "magentos instructions unassign --instruction-id {instruction_id} --scope {} --id {scope_id}",
+                scope.as_str()
             )),
             Self::DeleteSecret {
                 scope,
@@ -1496,6 +1592,31 @@ impl Operation {
             Self::TakeBackRole { binding_id } => {
                 json(api.delete_role_binding(*binding_id, key).await)
             }
+            Self::ApproveInstruction {
+                instruction_id,
+                content_hash,
+            } => json(
+                api.approve_instruction(*instruction_id, content_hash, key)
+                    .await,
+            ),
+            Self::DeleteInstruction { instruction_id } => {
+                json(api.delete_instruction(*instruction_id, key).await)
+            }
+            Self::AssignInstruction {
+                instruction_id,
+                assignment,
+            } => json(
+                api.assign_instruction(*instruction_id, assignment, key)
+                    .await,
+            ),
+            Self::UnassignInstruction {
+                instruction_id,
+                scope,
+                scope_id,
+            } => json(
+                api.unassign_instruction(*instruction_id, *scope, *scope_id, key)
+                    .await,
+            ),
         }
     }
 }
@@ -1956,6 +2077,31 @@ impl fmt::Display for Operation {
             Self::TakeBackRole { binding_id } => {
                 write!(formatter, "take back role binding {}", binding_id.0)
             }
+            Self::ApproveInstruction { instruction_id, .. } => {
+                write!(formatter, "approve instruction {instruction_id}")
+            }
+            Self::DeleteInstruction { instruction_id } => {
+                write!(formatter, "delete instruction {instruction_id}")
+            }
+            Self::AssignInstruction {
+                instruction_id,
+                assignment,
+            } => write!(
+                formatter,
+                "{} instruction {instruction_id} at {} {}",
+                if assignment.locked { "lock" } else { "assign" },
+                assignment.scope.as_str(),
+                assignment.scope_id
+            ),
+            Self::UnassignInstruction {
+                instruction_id,
+                scope,
+                scope_id,
+            } => write!(
+                formatter,
+                "take instruction {instruction_id} off {} {scope_id}",
+                scope.as_str()
+            ),
         }
     }
 }
@@ -2068,6 +2214,31 @@ mod tests {
             assert!(spec.id.starts_with("io.magentos."), "{}", spec.id);
             assert!(spec.capability.starts_with("io.magentos."), "{}", spec.id);
         }
+    }
+
+    #[test]
+    fn locking_an_instruction_is_its_own_operation_and_names_its_command() {
+        let id = Uuid::nil();
+        use magentos_contracts::{InstructionAssignment, InstructionScope};
+        let assign = |locked| Operation::AssignInstruction {
+            instruction_id: id,
+            assignment: InstructionAssignment {
+                scope: InstructionScope::Organization,
+                scope_id: id,
+                locked,
+            },
+        };
+        assert_eq!(assign(true).spec().id, "io.magentos.instruction.lock");
+        assert_eq!(assign(true).spec().danger, Danger::Confirm);
+        assert_eq!(assign(false).spec().id, "io.magentos.instruction.assign");
+        assert_eq!(
+            assign(true).command().unwrap(),
+            format!(
+                "magentos instructions assign --instruction-id {id} --scope organization --id {id} --lock"
+            )
+        );
+        let delete = Operation::DeleteInstruction { instruction_id: id };
+        assert_eq!(delete.spec().danger, Danger::Destructive);
     }
 
     #[test]

@@ -119,6 +119,11 @@ pub enum SessionEvent {
         /// Where.
         worktree: PathBuf,
     },
+    /// The task's instructions were read; they head every prompt of it.
+    Instructions {
+        /// Each block as `name@version`, in the order of delivery.
+        blocks: Vec<String>,
+    },
     /// Something went wrong that the session survives.
     Warning {
         /// What.
@@ -154,6 +159,7 @@ impl SessionEvent {
             Self::Released { .. } => "released",
             Self::LeaseLost { .. } => "lost",
             Self::Kept { .. } => "kept",
+            Self::Instructions { .. } => "instructions",
             Self::Warning { .. } => "warning",
             Self::Retired { .. } => "retired",
         }
@@ -218,6 +224,7 @@ impl fmt::Display for SessionEvent {
             Self::Released { task_id, reason } => write!(formatter, "{}: {reason}", task_id.0),
             Self::LeaseLost { task_id } => write!(formatter, "{}: the lease is gone", task_id.0),
             Self::Kept { worktree } => write!(formatter, "worktree {}", worktree.display()),
+            Self::Instructions { blocks } => write!(formatter, "{}", blocks.join(", ")),
             Self::Warning { message } | Self::Retired { reason: message } => {
                 formatter.write_str(message)
             }

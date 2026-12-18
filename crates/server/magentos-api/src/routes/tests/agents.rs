@@ -1191,6 +1191,28 @@ async fn a_member_only_reads(pool: PgPool) {
             "io.magentos.catalog.read"
         ]
     );
+
+    // A member asks what they may do, but not what someone else may.
+    let (status, can) = post_as(
+        &app,
+        &member,
+        "/v1/access/can",
+        "ignored",
+        json!({"capability": "io.magentos.task.create"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{can}");
+    assert_eq!(can["decision"]["allowed"], false);
+    let (status, _) = post_as(
+        &app,
+        &member,
+        "/v1/access/can",
+        "ignored",
+        json!({"capability": "io.magentos.task.create",
+               "subject": {"kind": "user", "id": Uuid::new_v4()}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
@@ -1589,6 +1611,142 @@ async fn skills_are_drafts_until_an_operator_approves_and_assigns_them(pool: PgP
         Some(&world.token),
         Some("skill-6"),
         Some(json!({"content_hash": created["content_hash"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn instructions_reach_the_lease_holder_and_a_locked_name_stays_put(pool: PgPool) {
+    let world = world(pool).await;
+    let organization = "00000000-0000-0000-0000-000000000000";
+    let operator = |method, path: String, key: &'static str, body| {
+        let app = world.app.clone();
+        async move {
+            send(
+                &app,
+                method,
+                &path,
+                Some(TEST_OPERATOR_TOKEN),
+                Some(key),
+                body,
+            )
+            .await
+        }
+    };
+    let create = |key, body: &'static str| {
+        operator(
+            Method::POST,
+            format!("/v1/organizations/{organization}/instructions"),
+            key,
+            Some(json!({"name": "security", "description": "", "body": body})),
+        )
+    };
+    let (status, created) = create("instruction-1", "Never push secrets.").await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["status"], "draft");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let (status, _) = operator(
+        Method::POST,
+        format!("/v1/instructions/{id}/approve"),
+        "instruction-2",
+        Some(json!({"content_hash": created["content_hash"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, assigned) = operator(
+        Method::POST,
+        format!("/v1/instructions/{id}/assignments"),
+        "instruction-3",
+        Some(json!({"scope": "organization", "scope_id": organization, "locked": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+
+    // A lower block of the locked name is refused with its own code.
+    let (_, lower) = create("instruction-4", "Push what you like.").await;
+    let (status, refused) = operator(
+        Method::POST,
+        format!(
+            "/v1/instructions/{}/assignments",
+            lower["id"].as_str().unwrap()
+        ),
+        "instruction-5",
+        Some(json!({"scope": "project", "scope_id": world.project_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "INSTRUCTION_LOCKED");
+    // Locking outside the organisation is a validation failure.
+    let (status, _) = operator(
+        Method::POST,
+        format!(
+            "/v1/instructions/{}/assignments",
+            lower["id"].as_str().unwrap()
+        ),
+        "instruction-6",
+        Some(json!({"scope": "project", "scope_id": world.project_id, "locked": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The view of the project names the block and where it comes from.
+    let (status, view) = operator(
+        Method::GET,
+        format!(
+            "/v1/instructions/effective?scope=project&scope_id={}",
+            world.project_id
+        ),
+        "unused",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["entries"][0]["origin"], "inherited");
+    assert_eq!(view["entries"][0]["locked"], true);
+
+    // The agent holding the lease receives it, and nobody else reads it.
+    let (_, claim) = world.claim_as(&world.token, "claim-1").await;
+    let path = format!(
+        "/v1/tasks/{}/instructions?lease_epoch={}",
+        world.task_id, claim["lease_epoch"]
+    );
+    let (status, received) = send(
+        &world.app,
+        Method::GET,
+        &path,
+        Some(&world.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{received}");
+    assert_eq!(received["instructions"][0]["name"], "security");
+    assert_eq!(received["instructions"][0]["body"], "Never push secrets.");
+    let stale = format!(
+        "/v1/tasks/{}/instructions?lease_epoch={}",
+        world.task_id,
+        claim["lease_epoch"].as_i64().unwrap() + 1
+    );
+    let (status, _) = send(
+        &world.app,
+        Method::GET,
+        &stale,
+        Some(&world.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Agents manage nothing.
+    let (status, _) = send(
+        &world.app,
+        Method::POST,
+        &format!("/v1/organizations/{organization}/instructions"),
+        Some(&world.token),
+        Some("instruction-7"),
+        Some(json!({"name": "mine", "body": "x"})),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);

@@ -1,7 +1,8 @@
-/** The inventory: what the console keeps of skills and guardrails, by kind and by tab. */
+/** The inventory: what the console keeps of skills, instructions and guardrails, by kind and by tab. */
 
 export const INVENTORY_KINDS = [
   { value: "skills", label: "Skills" },
+  { value: "instructions", label: "Instructions" },
   { value: "guardrails", label: "Guardrails" },
 ] as const;
 export type InventoryKind = (typeof INVENTORY_KINDS)[number]["value"];

@@ -138,8 +138,20 @@ function release(taskId: string, status: string) {
   return task;
 }
 
+/**
+ * What goes wrong, by the order in which the pretend agents claim tasks, so
+ * that every visit tells the same story: the inbox has a worker gone quiet,
+ * one that lost its lease, a change refused by its checks, and a failure.
+ */
+type Fate = "silent" | "stuck" | "checks" | "failed";
+const FATES: Record<number, Fate> = { 2: "silent", 3: "stuck", 4: "checks", 5: "failed" };
+let claims = 0;
+const fates = new Map<string, Fate>();
+/** Tasks whose worker stopped: nothing moves them but the operator. */
+const stalled = new Set<string>();
+
 /** The pretend agents: a queued task is claimed, worked, proposed, and checked. */
-function simulate() {
+export function simulate() {
   const queued = state.tasks.find((task) => task.status === "ready");
   const idle = state.agents.find(
     (agent) =>
@@ -163,6 +175,9 @@ function simulate() {
       holder_model: idle.model,
       renewed_at: new Date().toISOString(),
     };
+    claims += 1;
+    const fate = FATES[claims];
+    if (fate) fates.set(queued.id, fate);
     commit("leases", queued.id, "insert", "task.claim", state.leases[queued.id], {
       kind: "agent",
       name: idle.name,
@@ -176,9 +191,31 @@ function simulate() {
     commit("tasks", claimed.id, "update", "task.start", claimed, { kind: "agent", name: "runner" });
     return;
   }
-  const running = state.tasks.find((task) => task.status === "running" && task.kind === "work");
+  const running = state.tasks.find(
+    (task) => task.status === "running" && task.kind === "work" && !stalled.has(task.id),
+  );
   if (running) {
     const held = state.leases[running.id];
+    const fate = fates.get(running.id);
+    if (held && (fate === "silent" || fate === "stuck")) {
+      // Silent: renewed 9.5 of 10 minutes ago, so it is overdue to renew. Stuck: already expired.
+      const now = Date.now();
+      held.renewed_at = new Date(now - (fate === "silent" ? 570_000 : 720_000)).toISOString();
+      held.expires_at = new Date(now + (fate === "silent" ? 30_000 : -120_000)).toISOString();
+      stalled.add(running.id);
+      commit("leases", running.id, "update", "task.renew", held, { kind: "agent", name: "runner" });
+      return;
+    }
+    if (fate === "failed") {
+      running.status = "failed";
+      running.version += 1;
+      fates.delete(running.id);
+      commit("tasks", running.id, "update", "task.fail", running, {
+        kind: "agent",
+        name: "runner",
+      });
+      return;
+    }
     if (held) held.renewed_at = new Date().toISOString();
     if (Math.random() < 0.5) {
       commit("leases", running.id, "update", "task.renew", held, { kind: "agent", name: "runner" });
@@ -247,6 +284,27 @@ function simulate() {
   if (validating) {
     const integration = state.integrations[validating.id];
     if (!integration) return;
+    const task = state.tasks.find((candidate) => candidate.id === validating.task_id);
+    if (task && fates.get(task.id) === "checks") {
+      fates.delete(task.id);
+      const [first] = integration.checks;
+      if (first) {
+        first.status = "completed";
+        first.conclusion = "failure";
+        first.completed_at = new Date().toISOString();
+      }
+      validating.status = "rejected";
+      integration.status = "rejected";
+      task.status = "blocked";
+      task.version += 1;
+      commit("change_checks", validating.id, "update", "change.checks", integration, {
+        kind: "agent",
+        name: "ci",
+      });
+      commit("changes", validating.id, "update", "change.rejected", validating);
+      commit("tasks", task.id, "update", "task.block", task, { kind: "agent", name: "ci" });
+      return;
+    }
     for (const check of integration.checks) {
       check.status = "completed";
       check.conclusion = "success";
@@ -400,9 +458,16 @@ function guardrailVerdict(
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/me$/, () => state.me],
   ["GET", /^\/v1\/organizations$/, () => ({ organizations: [state.organization] })],
-  ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project] })],
+  ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project, ...state.otherProjects] })],
   ["GET", /^\/v1\/repositories$/, () => ({ repositories: state.repositories })],
   ["GET", /^\/v1\/projects\/[^/]+\/agents$/, () => ({ agents: state.agents })],
+  // Instructions: the demo keeps none; the screens read an empty inventory.
+  ["GET", /^\/v1\/organizations\/[^/]+\/instructions$/, () => ({ instructions: [] })],
+  [
+    "GET",
+    /^\/v1\/instructions\/effective$/,
+    () => ({ entries: [], rendered_bytes: 0, limit_bytes: 32 * 1024 }),
+  ],
   [
     "GET",
     /^\/v1\/organizations\/[^/]+\/skills$/,

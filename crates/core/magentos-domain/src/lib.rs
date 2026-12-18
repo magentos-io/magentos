@@ -16,6 +16,8 @@ mod eligibility;
 pub mod environment;
 pub mod guardrails;
 pub mod image;
+pub mod instructions;
+pub mod inventory;
 pub mod matching;
 pub mod placement;
 pub mod planner;

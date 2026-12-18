@@ -99,6 +99,9 @@ _Avoid_: Strategy (a strategy is one preset of a policy)
 **Skill**:
 A named `SKILL.md` an organisation keeps, which agents receive when they work: instructions, never code that runs. It is a draft until an operator approves it.
 _Avoid_: Plugin, prompt (a repository's `[prompt]` is its task prompt), tool (a harness's tools are its own)
+**Instruction**:
+A named block of the system prompt an organisation keeps, which the agent always receives at the head of its prompt. A block of the same name assigned lower replaces it, unless the organisation locked it.
+_Avoid_: System prompt (the whole prompt the harness gets), rule (guardrails are enforced; instructions are read)
 **Guardrail**:
 A rule of an organisation, project, or repository that the control plane enforces on what agents may do: a condition tree and an effect.
 _Avoid_: Policy (placement and integration have policies), restriction, permission (a capability is an access right of a caller)

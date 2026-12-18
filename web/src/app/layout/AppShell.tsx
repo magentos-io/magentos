@@ -9,6 +9,8 @@ import { locateRoute, type MapPage, widgetsIn } from "@/domain/workspace-map";
 import { TASK_CREATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useWorkspace } from "@/workspace/context";
+import { Inbox } from "../attention/Inbox";
+import { Notifier } from "../attention/Notifier";
 import { useWorkspaceMap } from "../use-workspace-map";
 import { WIDGETS } from "../widgets";
 import { BottomBar } from "./BottomBar";
@@ -117,6 +119,7 @@ function Shell({ children }: { children: ReactNode }) {
               Ctrl K
             </kbd>
           </button>
+          <Inbox />
           {workspace.projectId && workspace.offers(TASK_CREATE) && (
             // The task board's own action; elsewhere the page has its own.
             <Button asChild variant={pathname === "/tasks" ? "primary" : "outline"} size="lg">
@@ -132,6 +135,7 @@ function Shell({ children }: { children: ReactNode }) {
         )}
         {children}
       </main>
+      <Notifier />
       <BottomBar pathname={pathname} />
       <CommandPalette
         open={paletteOpen}

@@ -112,3 +112,37 @@ export function needsYou(
 
   return needs.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.since - b.since);
 }
+
+/** What tells one need from the next, across refreshes: the same silent lease stays the same need. */
+export function needKey(need: Need): string {
+  return `${need.kind}:${need.changeId ?? need.taskId}:${need.lease?.epoch ?? ""}`;
+}
+
+/** The needs `seen` does not hold yet: what to tell the operator about. */
+export function freshNeeds(needs: readonly Need[], seen: ReadonlySet<string>): Need[] {
+  return needs.filter((need) => !seen.has(needKey(need)));
+}
+
+/** The title of the browser tab: the count first, so a pinned tab still shows it. */
+export function titleWith(count: number, base: string): string {
+  return count > 0 ? `(${count > 99 ? "99+" : count}) ${base}` : base;
+}
+
+/** What to say of a need, in a notification or a toast. */
+export function needHeadline(need: Need, holder?: string): string {
+  const who = holder ?? "An agent";
+  switch (need.kind) {
+    case "stuck":
+      return `${who} lost its lease on “${need.title}”`;
+    case "silent":
+      return `${who} went quiet on “${need.title}”`;
+    case "approve":
+      return `Ready to approve: “${need.title}”`;
+    case "review":
+      return `A change waits for review: “${need.title}”`;
+    case "failed":
+      return `Failed: “${need.title}”`;
+    case "blocked":
+      return `Blocked: “${need.title}”`;
+  }
+}

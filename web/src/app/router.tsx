@@ -2,6 +2,8 @@
  * The console's routes. Each screen keeps its view state (period, filters,
  * selection, tab) in the URL, so a link shows exactly what its sender saw.
  */
+
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import {
   createHashHistory,
   createRootRoute,
@@ -13,8 +15,16 @@ import {
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/api/client";
+import {
+  BUILD_ID,
+  cacheKeyFor,
+  createIdbPersister,
+  MAX_AGE_MS,
+  mayPersist,
+  userOf,
+} from "@/api/persist";
 import { queryClient } from "@/api/query-client";
 import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
@@ -59,6 +69,33 @@ function SignInCallback() {
   return <Empty className="py-24">Signing in…</Empty>;
 }
 
+/** Keeps this user's lists across reloads (see `api/persist.ts`), when the token names one. */
+function Persisted({ user, children }: { user: string | null; children: ReactNode }) {
+  const options = useMemo(
+    () =>
+      user === null
+        ? null
+        : {
+            persister: createIdbPersister(cacheKeyFor(user, window.location.origin)),
+            maxAge: MAX_AGE_MS,
+            buster: BUILD_ID,
+            dehydrateOptions: {
+              shouldDehydrateQuery: (query: {
+                state: { status: string };
+                queryKey: readonly unknown[];
+              }) => query.state.status === "success" && mayPersist(query.queryKey),
+            },
+          },
+    [user],
+  );
+  if (options === null) return <>{children}</>;
+  return (
+    <PersistQueryClientProvider client={queryClient} persistOptions={options}>
+      {children}
+    </PersistQueryClientProvider>
+  );
+}
+
 function Root() {
   const token = useToken();
   const { pathname } = useLocation();
@@ -78,22 +115,24 @@ function Root() {
   if (restoring) return <Empty className="py-24">Connecting to the Magentos API…</Empty>;
   if (!token) return <LoginPage />;
   return (
-    <WorkspaceProvider
-      key={token}
-      fallback={({ error }) =>
-        error ? (
-          <LoginPage
-            reason={error instanceof ApiError ? error.message : "The API could not be reached."}
-          />
-        ) : (
-          <Empty className="py-24">Connecting to the Magentos API…</Empty>
-        )
-      }
-    >
-      <AppShell>
-        <Outlet />
-      </AppShell>
-    </WorkspaceProvider>
+    <Persisted user={userOf(token)}>
+      <WorkspaceProvider
+        key={token}
+        fallback={({ error }) =>
+          error ? (
+            <LoginPage
+              reason={error instanceof ApiError ? error.message : "The API could not be reached."}
+            />
+          ) : (
+            <Empty className="py-24">Connecting to the Magentos API…</Empty>
+          )
+        }
+      >
+        <AppShell>
+          <Outlet />
+        </AppShell>
+      </WorkspaceProvider>
+    </Persisted>
   );
 }
 

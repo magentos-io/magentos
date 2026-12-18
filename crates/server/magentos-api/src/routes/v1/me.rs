@@ -65,6 +65,9 @@ fn capabilities(
             .collect(),
     };
     // What the capability registry adds: requests, command execution, kits.
+    // A person's grants alone decide the permissions a role can give: the
+    // registry's defaults would offer what the route policy then refuses.
+    let person = matches!(principal, Principal::Operator | Principal::User(_));
     let registry = Registry::built_in()
         .with_module(MODULE_SHELL, shell_enabled)
         .with_module(MODULE_SECRETS, secrets_enabled);
@@ -75,7 +78,8 @@ fn capabilities(
         .map(ToOwned::to_owned)
         .collect();
     for name in from_registry {
-        if !all.contains(&name) {
+        let granted_by_role = person && USER_PERMISSIONS.contains(&name.as_str());
+        if !granted_by_role && !all.contains(&name) {
             all.push(name);
         }
     }

@@ -159,7 +159,10 @@ allows.
 `GET /v1/me` applies the same rules: it lists a permission held on the whole
 deployment, or one that handlers check per resource and that the caller holds
 on at least one scope. The web shell and secret management are listed only
-when the deployment offers them.
+when the deployment offers them. The capability registry adds only what no
+role gives (access requests, command execution, kits): a person's grants
+alone decide the permissions above, so `GET /v1/me` never offers what a
+route would refuse.
 
 Some routes stay with the deployment, as they place things between
 organizations or concern no project: creating organizations and groups,
@@ -184,7 +187,9 @@ administers.
 
 ## Adding a route
 
-Give it a rule in `policy::rule`. Prefer `Rule::On` when the path names the
+Give it a rule in `policy::rule`, or, when only agents call it, list it in
+`auth::agent_may_call` and in the `agent_only` list of the policy's tests,
+which fail on a route that has neither. Prefer `Rule::On` when the path names the
 resource, then **per resource** when the body does: find its location in storage (`task_location`, `attempt_location`
 for an agent's work, `agent_location`, `project_location`, `repository_location`,
 `change_location`, `organization_location`) and call

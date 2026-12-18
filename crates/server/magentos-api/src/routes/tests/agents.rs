@@ -1191,6 +1191,28 @@ async fn a_member_only_reads(pool: PgPool) {
             "io.magentos.catalog.read"
         ]
     );
+
+    // A member asks what they may do, but not what someone else may.
+    let (status, can) = post_as(
+        &app,
+        &member,
+        "/v1/access/can",
+        "ignored",
+        json!({"capability": "io.magentos.task.create"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{can}");
+    assert_eq!(can["decision"]["allowed"], false);
+    let (status, _) = post_as(
+        &app,
+        &member,
+        "/v1/access/can",
+        "ignored",
+        json!({"capability": "io.magentos.task.create",
+               "subject": {"kind": "user", "id": Uuid::new_v4()}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]

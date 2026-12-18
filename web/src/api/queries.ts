@@ -28,6 +28,7 @@ import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
 import type { ListChangesResponse } from "@/gen/ListChangesResponse";
 import type { ListConnectionsResponse } from "@/gen/ListConnectionsResponse";
 import type { ListDeadLettersResponse } from "@/gen/ListDeadLettersResponse";
+import type { ListEnvironmentsResponse } from "@/gen/ListEnvironmentsResponse";
 import type { ListGroupMembersResponse } from "@/gen/ListGroupMembersResponse";
 import type { ListGroupsResponse } from "@/gen/ListGroupsResponse";
 import type { ListOrganizationsResponse } from "@/gen/ListOrganizationsResponse";
@@ -41,6 +42,7 @@ import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
 import type { ListTasksResponse } from "@/gen/ListTasksResponse";
 import type { ListUsersResponse } from "@/gen/ListUsersResponse";
+import type { ListVariablesResponse } from "@/gen/ListVariablesResponse";
 import type { MeResponse } from "@/gen/MeResponse";
 import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { RepositoryHeadResponse } from "@/gen/RepositoryHeadResponse";
@@ -122,6 +124,10 @@ export const keys = {
   skillScan: (skill: string) => [...scopes.skills, "scan", skill] as const,
   skillAssignments: (skill: string) => [...scopes.skills, "assignments", skill] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
+  environments: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "environments", scope, id] as const,
+  variables: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "variables", scope, id] as const,
   groups: (organization: string) => [...scopes.groups, organization] as const,
   /** Under `groups`, so a change to a group refreshes its members. */
   groupMembers: (group: string) => [...scopes.groups, "members", group] as const,
@@ -149,7 +155,7 @@ export const keys = {
 
 /** The kinds of principal or project whose secrets the API lists, as the
  * path names them. */
-export type SecretOwner = "organizations" | "users" | "projects";
+export type SecretOwner = "organizations" | "users" | "projects" | "repositories";
 
 /** Pages the console reads at most from a list; the API caps a page at 200. */
 const MAX_PAGES = 5;
@@ -658,6 +664,28 @@ export function useSecrets(scope: SecretOwner, id: string | null, enabled: boole
     queryKey: keys.secrets(scope, id ?? ""),
     queryFn: ({ signal }) =>
       api.get<ListSecretsResponse>(`/v1/${scope}/${id}/secrets`, undefined, signal),
+    enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The environments a scope defines. Same permission and store as secrets. */
+export function useEnvironments(scope: SecretOwner, id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.environments(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListEnvironmentsResponse>(`/v1/${scope}/${id}/environments`, undefined, signal),
+    enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The variables a scope defines, with their values: they are not secret. */
+export function useVariables(scope: SecretOwner, id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.variables(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListVariablesResponse>(`/v1/${scope}/${id}/variables`, undefined, signal),
     enabled: enabled && id !== null,
     retry: false,
   });

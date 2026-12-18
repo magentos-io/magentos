@@ -8,7 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, describeError } from "@/api/client";
-import { scopes, useConnections, useRepositories } from "@/api/queries";
+import { scopes, useConnections, useEnvironments, useRepositories } from "@/api/queries";
 import { ConfirmUpdate, type FieldUpdate } from "@/components/operations/ConfirmUpdate";
 import { ProjectForm } from "@/components/operations/ProjectForm";
 import { Section } from "@/components/Section";
@@ -38,6 +38,8 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
   const { can, offers, organizations } = useWorkspace();
   const queryClient = useQueryClient();
   const repositories = useRepositories(project.id);
+  const environments = useEnvironments("projects", project.id, true);
+  const environmentNames = environments.data?.environments.map(({ name }) => name) ?? [];
   const manages = can(CATALOG_MANAGE);
   const connections = useConnections(manages);
   const editable = offers(REPOSITORY_UPDATE);
@@ -76,6 +78,17 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
         update: { label: "Merge method", from: repository.merge_method, to: value },
         command: `magentos repositories update --repository-id ${repository.id} --merge-method ${value}`,
         send: patch(repository, { merge_method: value }),
+      }),
+    environment: (repository: RepositoryResponse, value: string) =>
+      setPending({
+        repository,
+        update: {
+          label: "Agent environment",
+          from: repository.agent_environment ?? "none",
+          to: value || "none",
+        },
+        command: `magentos repositories update --repository-id ${repository.id} --agent-environment "${value}"`,
+        send: patch(repository, { agent_environment: value }),
       }),
     connection: (repository: RepositoryResponse, value: string) => {
       const connectionId = value === DETACHED ? null : value;
@@ -137,6 +150,9 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
                   <th className="border-b border-row px-3.5 py-2 font-semibold">CONNECTION</th>
                   <th className="border-b border-row px-3.5 py-2 font-semibold">APPROVALS</th>
                   <th className="border-b border-row px-3.5 py-2 font-semibold">MERGE</th>
+                  <th className="border-b border-row px-3.5 py-2 font-semibold">
+                    AGENT ENVIRONMENT
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -214,6 +230,31 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
                         </Select>
                       ) : (
                         <span className="font-mono">{repository.merge_method}</span>
+                      )}
+                    </td>
+                    <td className="border-b border-row px-3.5 py-2.5">
+                      {editable ? (
+                        <Select
+                          aria-label={`Agent environment for ${repository.name}`}
+                          value={repository.agent_environment ?? ""}
+                          onChange={(event) => choose.environment(repository, event.target.value)}
+                        >
+                          <option value="">none (base layers only)</option>
+                          {[
+                            ...new Set([
+                              ...environmentNames,
+                              ...(repository.agent_environment
+                                ? [repository.agent_environment]
+                                : []),
+                            ]),
+                          ].map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : (
+                        <span className="font-mono">{repository.agent_environment ?? "none"}</span>
                       )}
                     </td>
                   </tr>

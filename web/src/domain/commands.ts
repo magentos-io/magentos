@@ -105,6 +105,7 @@ const SECRET_SCOPE_FLAG = {
   organizations: "organization",
   users: "user",
   projects: "project",
+  repositories: "repository",
 } as const;
 
 export const setSecretCommand = (
@@ -120,6 +121,40 @@ export const deleteSecretCommand = (
   ownerId: string,
   name: string,
 ) => `magentos secrets delete ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId}`;
+
+const environmentFlag = (environment: string | null) =>
+  environment ? ` --environment ${environment}` : "";
+
+export const setVariableCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+  environment: string | null,
+) =>
+  `magentos variables set ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId}${environmentFlag(environment)} --value <value>`;
+
+export const deleteVariableCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+  environment: string | null,
+) =>
+  `magentos variables delete ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId}${environmentFlag(environment)}`;
+
+export const putEnvironmentCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+  agentVariables: string,
+  agentSecrets: string,
+) =>
+  `magentos environments put ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId} --agent-variables ${agentVariables.replace("_", "-")} --agent-secrets ${agentSecrets.replace("_", "-")}`;
+
+export const deleteEnvironmentCommand = (
+  scope: keyof typeof SECRET_SCOPE_FLAG,
+  ownerId: string,
+  name: string,
+) => `magentos environments delete ${name} --${SECRET_SCOPE_FLAG[scope]} ${ownerId}`;
 
 export const retryDeadLetterCommand = (deliveryId: string) =>
   `magentos dead-letters retry --delivery-id ${deliveryId}`;

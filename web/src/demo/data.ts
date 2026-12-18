@@ -129,6 +129,7 @@ export function seed(): DemoState {
       connection_id: null,
       required_approvals: 1,
       merge_method: "squash",
+      agent_environment: null,
       created_at: ago(60 * 24 * 27),
     };
   });

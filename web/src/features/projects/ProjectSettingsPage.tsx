@@ -18,6 +18,7 @@ import { Empty } from "@/components/ui/empty";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { DangerZone } from "./DangerZone";
+import { EnvironmentsSection } from "./EnvironmentsSection";
 import { GeneralSection } from "./GeneralSection";
 import { RepositoriesSection } from "./RepositoriesSection";
 import { SecretsSection } from "./SecretsSection";
@@ -69,6 +70,7 @@ export function ProjectSettingsPage() {
           />
           <RepositoriesSection project={project} />
           <SecretsSection key={project.id} project={project} />
+          <EnvironmentsSection key={`${project.id}:environments`} project={project} />
           <Section
             id="tags"
             title="Tags"

@@ -151,7 +151,7 @@ function renderPage() {
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ["/inventory?kind=skills&tab=manage"] }),
+    history: createMemoryHistory({ initialEntries: ["/inventory?kind=skills"] }),
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -179,17 +179,13 @@ describe("skills centre", () => {
     renderPage();
 
     expect(await screen.findByText("No skills yet.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add a skill" }));
+    await user.click(screen.getByRole("button", { name: "New skill" }));
     // The template's front matter already names the skill; a typed name wins.
     expect((screen.getByLabelText("Skill name") as HTMLInputElement).placeholder).toBe("my-skill");
     await user.clear(screen.getByLabelText("Skill name"));
     await user.type(screen.getByLabelText("Skill name"), "review");
     await user.click(screen.getByRole("button", { name: "Create draft" }));
-    // The wizard shows the scan, then opens the draft.
-    expect(await screen.findByText(/links to somewhere/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open skill" }));
-
-    // The new draft is shown with what the scan found.
+    // The new draft opens with what the scan found.
     expect(await screen.findByLabelText("Text of the skill")).toBeTruthy();
     expect(await screen.findByText(/links to somewhere/)).toBeTruthy();
     expect(screen.getByText(/Draft: no agent receives it/)).toBeTruthy();
@@ -203,7 +199,9 @@ describe("skills centre", () => {
     });
     expect(await screen.findByText(/Approved: agents receive this text/)).toBeTruthy();
 
-    await user.click(screen.getByRole("checkbox", { name: "Assign to project app" }));
+    // Approved and assigned nowhere: the next step is to choose where it goes.
+    await user.click(screen.getByRole("button", { name: "Choose where it goes" }));
+    await user.click(screen.getByRole("switch", { name: "Assign to project app" }));
     await waitFor(() =>
       expect(api.calls.find((call) => call.path.endsWith("/assignments"))?.body).toEqual({
         scope: "project",
@@ -211,6 +209,10 @@ describe("skills centre", () => {
       }),
     );
     // Assigned directly now: the tree says so.
-    expect(await screen.findByText("assigned")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assign to project app" }).getAttribute("aria-checked"),
+      ).toBe("true"),
+    );
   });
 });

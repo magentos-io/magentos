@@ -115,11 +115,13 @@ still reports the structural findings above.
 
 ## In the console
 
-Guardrails are in **Inventory** (`/inventory?kind=guardrails`), with three tabs
-for the scope you pick. **List** shows each rule with its moments and effect.
-**Create** is a wizard: start from a preset (protect a branch, review sensitive
-paths, limit change size, require a check), a blank rule, or an imported
-document (JSON or YAML, pasted or uploaded, checked by `validate` as it is
-typed); build it with the condition tree; judge a described change with
-`simulate`; then save it to the scope. **Manage** is the editor of the whole
-document, as a tree or as text.
+Guardrails are in **Inventory** (`/inventory?kind=guardrails`), for the scope
+picked above the list. The page opens on a table of the rules with their effect,
+moments, and, with analytics, how often each judged and held. Opening a rule
+puts the list beside it: its card, built with the condition tree, and **Try a
+change**, which judges a described change with `simulate`. **New guardrail** is
+a wizard: start from a preset (protect a branch, review sensitive paths, limit
+change size, require a check), a blank rule, or an imported document (JSON or
+YAML, pasted or uploaded, checked by `validate` as it is typed); adding it saves
+the scope's document. **Whole document** edits the document as text. Unsaved
+changes wait in one bar that saves the document of the scope as a new version.

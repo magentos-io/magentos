@@ -119,7 +119,7 @@ export const MANIFESTS: Manifest[] = [
     scope: "project",
     keys: "G E",
     legacy: "/inventory",
-    search: { kind: "skills", tab: "list" },
+    search: { kind: "skills" },
     needs: catalog,
   },
   {

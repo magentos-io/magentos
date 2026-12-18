@@ -43,28 +43,6 @@ export function frontMatterName(body: string): string | null {
   return frontMatterField(body, "name");
 }
 
-export const SKILL_FILTERS = [
-  { value: "all", label: "All" },
-  { value: "draft", label: "Drafts" },
-  { value: "approved", label: "Approved" },
-] as const;
-export type SkillFilter = (typeof SKILL_FILTERS)[number]["value"];
-
-/** Whether a skill shows for a search text and a status filter. */
-export function skillMatches(
-  skill: { name: string; description: string; status: string },
-  query: string,
-  filter: SkillFilter,
-): boolean {
-  if (filter !== "all" && skill.status !== filter) return false;
-  const needle = query.trim().toLowerCase();
-  return (
-    needle === "" ||
-    skill.name.toLowerCase().includes(needle) ||
-    skill.description.toLowerCase().includes(needle)
-  );
-}
-
 /** A file name without its extension: `review.skill.md` gives `review.skill`. */
 export function nameFromFile(file: string): string {
   return file.replace(/\.[^.]*$/, "");
@@ -102,13 +80,4 @@ export function reachOf(
     assignments.some((assignment) => assignment.scope === scope && assignment.scope_id === id);
   if (held(place.scope, place.id)) return "direct";
   return place.scope !== "project" && held("project", place.project) ? "inherited" : "none";
-}
-
-/** How many assignments there are of each scope. */
-export function countByScope(
-  assignments: readonly { scope: SkillScope }[],
-): Record<SkillScope, number> {
-  const counts: Record<SkillScope, number> = { project: 0, repository: 0, agent: 0 };
-  for (const assignment of assignments) counts[assignment.scope] += 1;
-  return counts;
 }

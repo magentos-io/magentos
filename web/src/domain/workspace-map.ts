@@ -261,6 +261,22 @@ export function locate(pathname: string, map: WorkspaceMap): Located | null {
   };
 }
 
+/** Where an in-app route points to, among the pages the caller may open. */
+export function locateRoute(
+  pathname: string,
+  map: WorkspaceMap,
+): { entry: MapEntry; section: MapSection; page: MapPage; rest: string } | null {
+  const trimmed = pathname.replace(/\/+$/, "") || "/";
+  const page = map.pages
+    .filter((candidate) => owns(candidate.to, trimmed))
+    .sort((a, b) => b.to.length - a.to.length)[0];
+  if (page === undefined) return null;
+  const entry = map.entries.find((candidate) => candidate.id === page.entryId);
+  const section = map.sections.find((candidate) => candidate.id === entry?.section);
+  if (!entry || !section) return null;
+  return { entry, section, page, rest: trimmed.slice(page.to.length).replace(/^\//, "") };
+}
+
 type Row = { legacy: string; path: string; scope: PageScope };
 
 /** Every page of every feature, whatever the caller may open: the router's table. */
@@ -353,5 +369,8 @@ export function internalOf(
   const row = longest(rows, (candidate) => `/${candidate.path}`, `/${below}`);
   if (row === undefined) return null;
   const rest = below.slice(row.path.length).replace(/^\//, "");
-  return { to: rest === "" ? row.legacy : `${row.legacy.replace(/\/$/, "")}/${rest}`, scope: parts.scope };
+  return {
+    to: rest === "" ? row.legacy : `${row.legacy.replace(/\/$/, "")}/${rest}`,
+    scope: parts.scope,
+  };
 }

@@ -26,7 +26,7 @@ import {
   SquareTerminal,
   Users,
 } from "lucide-react";
-import { type Manifest, type WorkspaceAccess } from "@/domain/workspace-map";
+import type { Manifest, WorkspaceAccess } from "@/domain/workspace-map";
 import { DELIVERY_RETRY, SECRET_SET } from "@/gen/ops";
 import {
   AGENT_MANAGE,

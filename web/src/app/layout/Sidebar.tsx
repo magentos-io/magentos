@@ -1,59 +1,18 @@
 import { Link } from "@tanstack/react-router";
-import {
-  BarChart3,
-  Bot,
-  Building2,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleUser,
-  Code2,
-  History,
-  House,
-  KeyRound,
-  Library,
-  ListChecks,
-  MailWarning,
-  MessageSquare,
-  Network,
-  Plug,
-  SlidersHorizontal,
-  SquareTerminal,
-  Users,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, House } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useState } from "react";
 import { useAlerts } from "@/api/analytics";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { needsYou, weekOf } from "@/domain/atelier";
-import { ACCOUNT, currentEntry, type NavLeaf, screens, sections } from "@/domain/navigation";
 import { initials, ownedBy } from "@/domain/organizations";
+import { locateRoute, type MapEntry } from "@/domain/workspace-map";
 import { cn } from "@/lib/utils";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { useNavAccess } from "@/workspace/use-nav-access";
+import { ICONS } from "../manifests";
+import { useWorkspaceMap } from "../use-workspace-map";
 import { CreateDialog, type Creating } from "./CreateDialog";
-
-const ICONS: Record<string, typeof House> = {
-  atelier: House,
-  chat: MessageSquare,
-  tasks: ListChecks,
-  reviews: Check,
-  agents: Bot,
-  insights: BarChart3,
-  code: Code2,
-  inventory: Library,
-  "project-settings": SlidersHorizontal,
-  members: Users,
-  connections: Plug,
-  secrets: KeyRound,
-  organization: Building2,
-  history: History,
-  graph: Network,
-  "dead-letters": MailWarning,
-  shell: SquareTerminal,
-  account: CircleUser,
-};
 
 const NAV =
   "flex w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm no-underline transition-colors";
@@ -118,7 +77,7 @@ function Entry({
   size,
   badge,
 }: {
-  entry: NavLeaf;
+  entry: MapEntry;
   on: boolean;
   size: string;
   badge?: { text: string; tone: string; label: string } | null;
@@ -126,7 +85,8 @@ function Entry({
   const Icon = ICONS[entry.id] ?? House;
   return (
     <Link
-      to={entry.to}
+      to={(entry.pages[0]?.to ?? "/") as never}
+      search={entry.pages[0]?.search as never}
       aria-current={on ? "page" : undefined}
       className={cn(NAV, size, on ? NAV_ON : NAV_IDLE)}
     >
@@ -154,10 +114,13 @@ function Entry({
  * deliveries, and your account.
  */
 export function Sidebar({ pathname }: { pathname: string }) {
-  const access = useNavAccess();
+  const map = useWorkspaceMap();
   const { views, tasks, changes, openChanges, now } = useAtelier();
   const alerts = useAlerts();
-  const current = currentEntry(pathname, access);
+  const current = locateRoute(pathname, map)?.entry.id ?? null;
+  const entriesOf = (id: string) =>
+    map.sections.find((section) => section.id === id)?.entries ?? [];
+  const account = map.entries.find((entry) => entry.id === "account");
   const [isFolded, toggle] = useFolded();
 
   const stuck = views.filter((view) => needsYou(view.phase)).length;
@@ -195,7 +158,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
       <Switcher />
       <nav aria-label="Main" className="flex flex-col gap-4">
         <div className="flex flex-col gap-0.5">
-          {screens(access).map((entry) => (
+          {entriesOf("screens").map((entry) => (
             <Entry
               key={entry.id}
               entry={entry}
@@ -205,34 +168,36 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           ))}
         </div>
-        {sections(access).map((section) => {
-          const holdsCurrent = section.items.some((entry) => entry.id === current);
-          // The section of the page shown stays open, whatever was chosen.
-          const shut = isFolded(section.id) && !holdsCurrent;
-          const Chevron = shut ? ChevronRight : ChevronDown;
-          return (
-            <section key={section.id} aria-labelledby={`nav-${section.id}`}>
-              <button
-                type="button"
-                id={`nav-${section.id}`}
-                aria-expanded={!shut}
-                disabled={holdsCurrent}
-                onClick={() => toggle(section.id)}
-                className="flex w-full cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-[11px] font-semibold tracking-[0.06em] text-faint uppercase transition-colors hover:text-soft disabled:cursor-default disabled:hover:text-faint"
-              >
-                <span className="flex-1">{section.title}</span>
-                {!holdsCurrent && <Chevron className="size-3.5" aria-hidden />}
-              </button>
-              {!shut && (
-                <div className="mt-0.5 flex flex-col gap-0.5">
-                  {section.items.map((entry) => (
-                    <Entry key={entry.id} entry={entry} on={current === entry.id} size={ITEM} />
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
+        {map.sections
+          .filter((section) => section.id !== "screens" && section.id !== "account")
+          .map((section) => {
+            const holdsCurrent = section.entries.some((entry) => entry.id === current);
+            // The section of the page shown stays open, whatever was chosen.
+            const shut = isFolded(section.id) && !holdsCurrent;
+            const Chevron = shut ? ChevronRight : ChevronDown;
+            return (
+              <section key={section.id} aria-labelledby={`nav-${section.id}`}>
+                <button
+                  type="button"
+                  id={`nav-${section.id}`}
+                  aria-expanded={!shut}
+                  disabled={holdsCurrent}
+                  onClick={() => toggle(section.id)}
+                  className="flex w-full cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-[11px] font-semibold tracking-[0.06em] text-faint uppercase transition-colors hover:text-soft disabled:cursor-default disabled:hover:text-faint"
+                >
+                  <span className="flex-1">{section.title}</span>
+                  {!holdsCurrent && <Chevron className="size-3.5" aria-hidden />}
+                </button>
+                {!shut && (
+                  <div className="mt-0.5 flex flex-col gap-0.5">
+                    {section.entries.map((entry) => (
+                      <Entry key={entry.id} entry={entry} on={current === entry.id} size={ITEM} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
       </nav>
       <div className="mt-auto flex flex-col gap-2.5">
         <section
@@ -250,7 +215,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           </div>
         </section>
-        <Entry entry={ACCOUNT} on={current === ACCOUNT.id} size={SCREEN} />
+        {account && <Entry entry={account} on={current === account.id} size={SCREEN} />}
       </div>
     </aside>
   );

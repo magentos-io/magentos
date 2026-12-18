@@ -47,8 +47,5 @@ export function onUrlScopeChange(listener: (source: ScopeSource) => void): () =>
 
 /** The scope the address names, re-rendering when it changes. */
 export function useUrlScope(): ScopeNames {
-  return useSyncExternalStore(
-    (notify) => onUrlScopeChange(() => notify()),
-    getUrlScope,
-  );
+  return useSyncExternalStore((notify) => onUrlScopeChange(() => notify()), getUrlScope);
 }

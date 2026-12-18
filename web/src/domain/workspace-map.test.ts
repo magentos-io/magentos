@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildMap,
-  hrefOf,
   externalOf,
+  hrefOf,
   internalOf,
   legacyTarget,
   locate,
+  locateRoute,
   type Manifest,
   type MapPage,
   type WorkspaceAccess,
@@ -216,7 +217,10 @@ describe("locate", () => {
 
 describe("legacyTarget", () => {
   it("sends each old flat path to its entry and tab", () => {
-    expect(legacyTarget("/capacity", MANIFESTS)).toMatchObject({ path: "agents/capacity", rest: "" });
+    expect(legacyTarget("/capacity", MANIFESTS)).toMatchObject({
+      path: "agents/capacity",
+      rest: "",
+    });
     expect(legacyTarget("/agents", MANIFESTS)).toMatchObject({ path: "agents/enrolled", rest: "" });
     expect(legacyTarget("/access", MANIFESTS)).toMatchObject({ path: "members/roles", rest: "" });
     expect(legacyTarget("/tasks/0198", MANIFESTS)).toMatchObject({ path: "tasks", rest: "0198" });
@@ -250,7 +254,10 @@ describe("externalOf and internalOf", () => {
 
   it("goes back from an address to the in-app route and its scope", () => {
     expect(internalOf("/o/acme/p/web", MANIFESTS)).toEqual({ to: "/", scope });
-    expect(internalOf("/o/acme/p/web/agents/enrolled", MANIFESTS)).toEqual({ to: "/agents", scope });
+    expect(internalOf("/o/acme/p/web/agents/enrolled", MANIFESTS)).toEqual({
+      to: "/agents",
+      scope,
+    });
     expect(internalOf("/o/acme/p/web/tasks/0198", MANIFESTS)).toEqual({
       to: "/tasks/0198",
       scope,
@@ -265,5 +272,21 @@ describe("externalOf and internalOf", () => {
   it("does not take an old flat path for a scoped one", () => {
     expect(internalOf("/tasks", MANIFESTS)).toBeNull();
     expect(internalOf("/o/acme/p/web/nowhere", MANIFESTS)).toBeNull();
+  });
+});
+
+describe("locateRoute", () => {
+  const map = buildMap(MANIFESTS, operator);
+
+  it("finds the entry and tab of an in-app route", () => {
+    expect(locateRoute("/", map)?.entry.id).toBe("atelier");
+    expect(locateRoute("/agents", map)?.page.tabLabel).toBe("Enrolled agents and tokens");
+    expect(locateRoute("/tasks/0198", map)?.entry.id).toBe("tasks");
+    expect(locateRoute("/access", map)?.section.id).toBe("organization");
+    expect(locateRoute("/tasksx", map)).toBeNull();
+  });
+
+  it("does not find a page the caller may not open", () => {
+    expect(locateRoute("/capacity", buildMap(MANIFESTS, agent))).toBeNull();
   });
 });

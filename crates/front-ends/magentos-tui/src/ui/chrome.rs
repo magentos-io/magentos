@@ -887,6 +887,18 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("effect"),
             Span::raw("nothing is applied; the agent is not told why"),
         ])],
+        Operation::CreateSyncLink { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("nothing moves until the link is run"),
+        ])],
+        Operation::DeleteSyncLink { .. } => vec![Line::from(vec![
+            label("platform"),
+            Span::raw("keeps what it already holds"),
+        ])],
+        Operation::RunSyncLink { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("changes the destination of the link's direction; see its plan first"),
+        ])],
         Operation::TrustRunnerHost { .. } => vec![Line::from(vec![
             label("secrets"),
             Span::raw("go to this host's runners, sealed to a key the host signed"),

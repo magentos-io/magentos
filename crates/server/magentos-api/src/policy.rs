@@ -344,6 +344,35 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         }
         ("GET", "/users/{user_id}/environment-changes") => everywhere(ENVIRONMENT_MANAGE),
 
+        ("GET" | "POST", "/organizations/{organization_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/organizations/{organization_id}/sync-links/{link_id}"
+            | "/organizations/{organization_id}/sync-links/{link_id}/plan"
+            | "/organizations/{organization_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Organization),
+        ("GET" | "POST", "/projects/{project_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/projects/{project_id}/sync-links/{link_id}"
+            | "/projects/{project_id}/sync-links/{link_id}/plan"
+            | "/projects/{project_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Project),
+        ("GET" | "POST", "/repositories/{repository_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/repositories/{repository_id}/sync-links/{link_id}"
+            | "/repositories/{repository_id}/sync-links/{link_id}/plan"
+            | "/repositories/{repository_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Repository),
+        ("GET" | "POST", "/users/{user_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/users/{user_id}/sync-links/{link_id}"
+            | "/users/{user_id}/sync-links/{link_id}/plan"
+            | "/users/{user_id}/sync-links/{link_id}/run",
+        ) => everywhere(ENVIRONMENT_MANAGE),
+
         // The deployment.
         (
             "GET",

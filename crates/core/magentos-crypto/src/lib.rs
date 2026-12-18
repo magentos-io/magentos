@@ -4,6 +4,7 @@
 //! I/O (OpenBao Transit, the OS keystore) live in the crates that own it and
 //! implement [`KeyProvider`]. No other crate depends on the primitives.
 
+mod anonymous;
 mod context;
 mod digest;
 mod envelope;
@@ -13,6 +14,7 @@ mod keys;
 mod manifest;
 mod sealed;
 
+pub use anonymous::{AnonymousKey, seal_anonymous};
 pub use context::Context;
 pub use digest::{Digest, MacKey, keyed_digest};
 pub use envelope::{DataKey, Envelope};

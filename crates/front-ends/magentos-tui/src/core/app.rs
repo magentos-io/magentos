@@ -2423,6 +2423,9 @@ impl App {
             | Operation::ApproveEnvironmentChange { .. }
             | Operation::RejectEnvironmentChange { .. }
             | Operation::TrustRunnerHost { .. }
+            | Operation::CreateSyncLink { .. }
+            | Operation::DeleteSyncLink { .. }
+            | Operation::RunSyncLink { .. }
             | Operation::DeleteEnvironment { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }

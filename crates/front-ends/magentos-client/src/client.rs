@@ -1781,6 +1781,59 @@ impl ApiClient {
         self.keyed(self.http.post(url), key).await
     }
 
+    /// `GET /v1/{scope}/{id}/sync-links`.
+    pub async fn list_sync_links(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListSyncLinksResponse, ApiError> {
+        let path = format!("{}/{}/sync-links", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links`.
+    pub async fn create_sync_link(
+        &self,
+        scope: SecretScope,
+        request: &magentos_contracts::CreateSyncLinkRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::SyncLinkResponse, ApiError> {
+        let path = format!("{}/{}/sync-links", scope.resource().path(), scope.id());
+        self.keyed(self.http.post(self.route(&path)).json(request), key)
+            .await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/sync-links/{link_id}`.
+    pub async fn delete_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteSyncLinkResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &link_id.0.to_string(), None);
+        self.keyed(self.http.delete(url), key).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links/{link_id}/plan`: what a run would do.
+    pub async fn plan_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+    ) -> Result<magentos_contracts::SyncPlanResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &format!("{}/plan", link_id.0), None);
+        self.send(self.http.post(url)).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links/{link_id}/run`.
+    pub async fn run_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+        key: &str,
+    ) -> Result<magentos_contracts::SyncRunResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &format!("{}/run", link_id.0), None);
+        self.keyed(self.http.post(url), key).await
+    }
+
     /// `GET /v1/{organizations|users|projects|repositories}/{id}/variables`.
     pub async fn list_variables(
         &self,

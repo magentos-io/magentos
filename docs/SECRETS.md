@@ -187,6 +187,45 @@ operator trusts afresh, and the old one can be left to age out.
 Still to come: the encrypted cache, the refusal to push a delivered value, and
 sealing values at rest through OpenBao Transit.
 
+### Sync with GitHub
+
+A **sync link** mirrors one environment of a scope, or its base layer, with a
+repository of a connected platform, or one of that repository's environments.
+Every link has **one source** (ADR 0017): on a `push` Magentos is the source
+and the platform is changed; on a `pull` the platform is and Magentos is
+changed. Never both on one link, so nothing loops and nothing is merged over
+values nobody can see. GitHub is the first platform.
+
+```bash
+magentos sync create --project <project-id> --environment staging \
+  --connection-id <connection-id> --repository acme/app \
+  --remote-environment staging --direction push
+magentos sync plan   --project <project-id> --link-id <link-id>   # changes nothing
+magentos sync run    --project <project-id> --link-id <link-id>
+magentos sync list   --project <project-id>
+magentos sync delete --project <project-id> --link-id <link-id>   # the platform keeps its values
+```
+
+The routes are `/v1/{scope}/{id}/sync-links` (`GET`, `POST`) and
+`…/sync-links/{link_id}` (`DELETE`), `…/plan` and `…/run` (`POST`), guarded by
+`io.magentos.environment.manage`. The connection must be one the scope may use:
+a project or repository, what its project can; an organization or user, only
+its own. The platform's token never leaves the API.
+
+What a run does:
+
+- **Variables** are compared by name and value: a push creates or updates them
+  on the platform, a pull creates or updates them in Magentos.
+- **Secrets** are never disclosed by a platform, so a push **writes every one**
+  it holds (each sealed to the key GitHub publishes for the target, in
+  libsodium's anonymous-box format, so the value never travels in the clear),
+  and a pull only **names** the secrets the platform holds that Magentos does
+  not, for a person to set. A pull never deletes a secret.
+- Nothing is deleted from the destination unless the link has `prune`, which is
+  off by default.
+- A run goes on past a step the platform refuses and lists each failure, and the
+  link records how the last run ended.
+
 ## Names and values
 
 A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names

@@ -72,6 +72,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings", "serde-json-impl", "url-impl", "uuid-impl"] }
 url = { version = "2", features = ["serde"] }
+crypto_box = { version = "0.9", features = ["seal", "std"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
 uuid = { version = "1", features = ["serde", "v4"] }

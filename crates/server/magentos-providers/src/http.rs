@@ -66,6 +66,16 @@ impl TrackerHttp {
         self.client.post(url)
     }
 
+    /// Starts a `PATCH` request.
+    pub(crate) fn patch(&self, url: Url) -> RequestBuilder {
+        self.client.patch(url)
+    }
+
+    /// Starts a `DELETE` request.
+    pub(crate) fn delete(&self, url: Url) -> RequestBuilder {
+        self.client.delete(url)
+    }
+
     /// Starts a `PUT` request.
     pub(crate) fn put(&self, url: Url) -> RequestBuilder {
         self.client.put(url)

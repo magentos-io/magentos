@@ -23,6 +23,7 @@ mod runner_hosts;
 mod secrets;
 mod signals;
 mod skills;
+mod sync_links;
 mod tags;
 mod tasks;
 mod users;
@@ -319,6 +320,22 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(environments::list_changes),
         )
         .route(
+            "/organizations/{organization_id}/sync-links",
+            get(sync_links::list).post(sync_links::create),
+        )
+        .route(
+            "/organizations/{organization_id}/sync-links/{link_id}",
+            delete(sync_links::delete),
+        )
+        .route(
+            "/organizations/{organization_id}/sync-links/{link_id}/plan",
+            post(sync_links::plan),
+        )
+        .route(
+            "/organizations/{organization_id}/sync-links/{link_id}/run",
+            post(sync_links::run),
+        )
+        .route(
             "/organizations/{organization_id}/variables",
             get(environments::list_variables),
         )
@@ -346,6 +363,22 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}/environment-changes",
             get(environments::list_changes),
+        )
+        .route(
+            "/users/{user_id}/sync-links",
+            get(sync_links::list).post(sync_links::create),
+        )
+        .route(
+            "/users/{user_id}/sync-links/{link_id}",
+            delete(sync_links::delete),
+        )
+        .route(
+            "/users/{user_id}/sync-links/{link_id}/plan",
+            post(sync_links::plan),
+        )
+        .route(
+            "/users/{user_id}/sync-links/{link_id}/run",
+            post(sync_links::run),
         )
         .route(
             "/users/{user_id}/variables",
@@ -380,6 +413,22 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             get(environments::list_changes),
         )
         .route(
+            "/projects/{project_id}/sync-links",
+            get(sync_links::list).post(sync_links::create),
+        )
+        .route(
+            "/projects/{project_id}/sync-links/{link_id}",
+            delete(sync_links::delete),
+        )
+        .route(
+            "/projects/{project_id}/sync-links/{link_id}/plan",
+            post(sync_links::plan),
+        )
+        .route(
+            "/projects/{project_id}/sync-links/{link_id}/run",
+            post(sync_links::run),
+        )
+        .route(
             "/projects/{project_id}/variables",
             get(environments::list_variables),
         )
@@ -410,6 +459,22 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/repositories/{repository_id}/environment-changes",
             get(environments::list_changes),
+        )
+        .route(
+            "/repositories/{repository_id}/sync-links",
+            get(sync_links::list).post(sync_links::create),
+        )
+        .route(
+            "/repositories/{repository_id}/sync-links/{link_id}",
+            delete(sync_links::delete),
+        )
+        .route(
+            "/repositories/{repository_id}/sync-links/{link_id}/plan",
+            post(sync_links::plan),
+        )
+        .route(
+            "/repositories/{repository_id}/sync-links/{link_id}/run",
+            post(sync_links::run),
         )
         .route(
             "/repositories/{repository_id}/variables",

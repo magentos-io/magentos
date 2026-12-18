@@ -38,6 +38,7 @@ mod shell;
 mod sign_in;
 mod signals;
 mod skills;
+mod sync;
 mod tags;
 mod task_events;
 mod tasks;
@@ -75,6 +76,7 @@ pub use shell::*;
 pub use sign_in::*;
 pub use signals::*;
 pub use skills::*;
+pub use sync::*;
 pub use tags::*;
 pub use task_events::*;
 pub use tasks::*;
@@ -112,6 +114,7 @@ id_type!(GroupId);
 id_type!(ChangeId);
 id_type!(ProposalId);
 id_type!(EnvironmentChangeId);
+id_type!(SyncLinkId);
 id_type!(RoleBindingId);
 id_type!(RoleId);
 
@@ -1438,6 +1441,9 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// A sync link's repository or remote environment was malformed.
+    #[error("a sync target is `owner/name`, with a plain remote environment name")]
+    InvalidSyncTarget,
     /// A host key was not 64 hexadecimal characters.
     #[error("a host key is 64 hexadecimal characters")]
     InvalidHostKey,

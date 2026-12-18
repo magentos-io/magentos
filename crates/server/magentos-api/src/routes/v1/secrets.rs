@@ -30,6 +30,7 @@ pub(crate) struct ScopePath {
     scope: SecretScope,
     name: Option<String>,
     revision: Option<String>,
+    link: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
@@ -55,6 +56,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
             scope,
             name: params.remove("name"),
             revision: params.remove("revision"),
+            link: params.remove("link_id"),
         })
     }
 }
@@ -68,6 +70,15 @@ impl ScopePath {
     /// The route's `name` as a secret or variable name.
     pub(crate) fn secret_name(&mut self) -> Result<SecretName, ApiError> {
         self.name()
+    }
+
+    /// The route's `link_id` as a sync link identifier.
+    pub(crate) fn sync_link(&mut self) -> Result<magentos_contracts::SyncLinkId, ApiError> {
+        self.link
+            .take()
+            .and_then(|value| Uuid::parse_str(&value).ok())
+            .map(magentos_contracts::SyncLinkId)
+            .ok_or_else(|| ApiError::validation("a sync link identifier is a UUID"))
     }
 
     /// The route's `revision` as a number.

@@ -352,9 +352,10 @@ fn every_crate_inherits_the_workspace_lints() {
 
 /// The cryptographic primitives. Only `magentos-crypto` uses them, so there is
 /// one place to review and one format to migrate (docs/adr/0020).
-const PRIMITIVES: [&str; 6] = [
+const PRIMITIVES: [&str; 7] = [
     "aes-gcm",
     "chacha20poly1305",
+    "crypto_box",
     "ed25519-dalek",
     "hkdf",
     "hmac",

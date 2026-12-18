@@ -3,7 +3,8 @@
 use magentos_contracts::{ConnectionId, ConnectionProvider, OAuthClient};
 use magentos_domain::{BaseUrlPolicy, ConnectionProviderRegistry};
 use magentos_providers::{
-    GitHostAdapter, GitHostRegistry, SecretStore, TrackerAdapter, TrackerContext, TrackerRegistry,
+    EnvironmentTargetAdapter, EnvironmentTargetRegistry, GitHostAdapter, GitHostRegistry,
+    SecretStore, TrackerAdapter, TrackerContext, TrackerRegistry,
 };
 use magentos_storage::{OAuthProviderConfiguration, SecretCipher, Store};
 use sqlx::PgPool;
@@ -22,6 +23,7 @@ pub(crate) struct AppState {
     pub(crate) connection_providers: ConnectionProviderRegistry,
     pub(crate) trackers: TrackerRegistry,
     pub(crate) git_hosts: GitHostRegistry,
+    pub(crate) environment_targets: EnvironmentTargetRegistry,
     pub(crate) http: reqwest::Client,
     /// Turns bearer tokens into verified claims, with the identity service.
     pub(crate) authenticator: Arc<Authenticator>,
@@ -90,6 +92,13 @@ pub(crate) struct GitHostConnection {
     pub(crate) context: TrackerContext,
 }
 
+/// A connection resolved for an environment sync: its adapter and decrypted
+/// credentials.
+pub(crate) struct EnvironmentTargetConnection {
+    pub(crate) adapter: Arc<dyn EnvironmentTargetAdapter>,
+    pub(crate) context: TrackerContext,
+}
+
 impl AppState {
     /// Builds application state with the strict tracker host policy and the
     /// test identity service. Nothing shuts it down.
@@ -126,6 +135,7 @@ impl AppState {
             connection_providers: ConnectionProviderRegistry::with_builtin_policy(tracker_policy),
             trackers: TrackerRegistry::with_builtin(tracker_policy),
             git_hosts: GitHostRegistry::with_builtin(tracker_policy),
+            environment_targets: EnvironmentTargetRegistry::with_builtin(tracker_policy),
             http: reqwest::Client::new(),
             authenticator,
             identity_url: None,
@@ -227,6 +237,17 @@ impl AppState {
         self
     }
 
+    /// Serves environment syncs for the adapter's provider with `adapter`, in
+    /// place of the built-in one.
+    #[cfg(test)]
+    pub(crate) fn with_environment_target(
+        mut self,
+        adapter: impl magentos_providers::EnvironmentTargetAdapter + 'static,
+    ) -> Self {
+        self.environment_targets.register(adapter);
+        self
+    }
+
     /// Keeps the values of scoped secrets in `store`, which offers them.
     pub(crate) fn with_secrets(mut self, store: Arc<dyn SecretStore>) -> Self {
         self.secrets = Some(store);
@@ -278,6 +299,25 @@ impl AppState {
             credential.secret().map(str::to_owned),
         );
         Ok(GitHostConnection { adapter, context })
+    }
+
+    /// Loads a connection's credentials and the adapter that holds
+    /// environments for its provider.
+    ///
+    /// Same rules as the other connection helpers: the credential must not
+    /// outlive the request and no transaction may be open.
+    pub(crate) async fn environment_target_connection(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Result<EnvironmentTargetConnection, ApiError> {
+        let credential = self.store.connection_credential(connection_id).await?;
+        let adapter = self.environment_targets.get(credential.provider.as_str())?;
+        let context = TrackerContext::new(
+            credential.auth_method,
+            credential.provider_config.clone(),
+            credential.secret().map(str::to_owned),
+        );
+        Ok(EnvironmentTargetConnection { adapter, context })
     }
 
     /// Resolves database-managed OAuth configuration before environment fallback.

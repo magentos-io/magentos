@@ -23,6 +23,7 @@ mod push;
 mod retry;
 pub mod run_profile;
 pub mod skills;
+pub mod sync;
 pub mod verification;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};

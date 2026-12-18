@@ -7,6 +7,7 @@
 //! The same adapter also serves [`GitHostAdapter`](crate::GitHostAdapter): its
 //! branch, pull request, and check operations live in the `host` submodule.
 
+mod environments;
 mod host;
 
 use async_trait::async_trait;

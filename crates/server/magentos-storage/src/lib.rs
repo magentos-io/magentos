@@ -34,6 +34,7 @@ mod runner_hosts;
 mod secrets;
 mod signals;
 mod skills;
+mod sync_links;
 mod tags;
 mod tasks;
 mod tracker_issues;
@@ -2923,6 +2924,9 @@ pub enum StorageError {
     /// A host with no identity key cannot be trusted.
     #[error("runner host has no key to trust")]
     RunnerHostHasNoKey,
+    /// The scope has no sync link with that identifier.
+    #[error("sync link does not exist")]
+    SyncLinkNotFound,
     /// No environment change has that identifier.
     #[error("environment change does not exist")]
     EnvironmentChangeNotFound,

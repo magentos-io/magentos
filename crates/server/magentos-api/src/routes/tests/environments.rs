@@ -568,3 +568,226 @@ async fn the_older_routes_do_not_bypass_the_trusted_host_rule(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["secrets"][0]["value"], "s3cret-value");
 }
+
+/// The app with secrets in memory and a fake platform behind `github`.
+fn app_with_platform(
+    pool: PgPool,
+    platform: magentos_providers::InMemoryEnvironmentTarget,
+) -> (Router, Arc<InMemorySecretStore>) {
+    let vault = Arc::new(InMemorySecretStore::default());
+    let cipher = SecretCipher::from_base64(TEST_ROOT_KEY, "test".to_owned()).unwrap();
+    let state = AppState::new(pool, cipher)
+        .with_secrets(vault.clone())
+        .with_environment_target(platform);
+    (router(state).layer(map_request(operator_by_default)), vault)
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_push_mirrors_variables_and_secrets_and_a_pull_brings_variables_in(pool: PgPool) {
+    use magentos_providers::InMemoryEnvironmentTarget;
+
+    seed_owner(&pool).await;
+    let platform = InMemoryEnvironmentTarget::default()
+        .with_variable("STALE", "old")
+        .with_variable("REMOTE_ONLY", "theirs")
+        .with_secret("REMOTE_SECRET", "hidden");
+    let (app, _vault) = app_with_platform(pool, platform.clone());
+    let (_, project) = post(&app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let id = project["id"].as_str().unwrap();
+    let (status, connection) = post(
+        &app,
+        "/v1/connections",
+        Some("connection"),
+        json!({
+            "name": "gh",
+            "owner": {"owner_type": "organization", "owner_id": uuid::Uuid::nil()},
+            "provider": "github",
+            "auth_method": "personal_access_token",
+            "provider_config": {},
+            "credential": "ghp_token",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{connection}");
+
+    for (path, body) in [
+        (
+            format!("/v1/projects/{id}/variables/STALE?environment=test"),
+            json!({"value": "new"}),
+        ),
+        (
+            format!("/v1/projects/{id}/variables/FRESH?environment=test"),
+            json!({"value": "fresh"}),
+        ),
+        (
+            format!("/v1/projects/{id}/secrets/API_KEY?environment=test"),
+            json!({"value": "s3cret-value"}),
+        ),
+    ] {
+        let (status, answer) = put(&app, &path, &path, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    // A push link from `test`: planned first, nothing changes until it runs.
+    let links = format!("/v1/projects/{id}/sync-links");
+    let (status, link) = post(
+        &app,
+        &links,
+        Some("link"),
+        json!({
+            "environment": "test",
+            "connection_id": connection["id"],
+            "repository": "acme/app",
+            "direction": "push",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{link}");
+    let link_id = link["id"].as_str().unwrap();
+    let (status, plan) = post(&app, &format!("{links}/{link_id}/plan"), None, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["variables"].as_array().unwrap().len(), 2);
+    assert!(
+        plan["secrets"][0]["value"].is_null(),
+        "a plan never shows a secret"
+    );
+    assert_eq!(platform.variable("FRESH"), None, "planning changed nothing");
+
+    let (status, run) = post(
+        &app,
+        &format!("{links}/{link_id}/run"),
+        Some("run"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["failures"], json!([]));
+    assert_eq!(platform.variable("FRESH").as_deref(), Some("fresh"));
+    assert_eq!(platform.variable("STALE").as_deref(), Some("new"));
+    assert_eq!(platform.secret("API_KEY").as_deref(), Some("s3cret-value"));
+    assert_eq!(
+        platform.variable("REMOTE_ONLY").as_deref(),
+        Some("theirs"),
+        "nothing is deleted unless the link prunes"
+    );
+    let (_, listed) = send(&app, Method::GET, &links, None, None, None).await;
+    assert_eq!(listed["links"][0]["last_status"], "ok");
+
+    // A pull link into `staging` brings the platform's variables in and
+    // only names the secret it cannot read.
+    let (_, pull) = post(
+        &app,
+        &links,
+        Some("pull"),
+        json!({
+            "environment": "staging",
+            "connection_id": connection["id"],
+            "repository": "acme/app",
+            "direction": "pull",
+        }),
+    )
+    .await;
+    let pull_id = pull["id"].as_str().unwrap();
+    let (_, plan) = post(&app, &format!("{links}/{pull_id}/plan"), None, json!({})).await;
+    assert!(
+        plan["secrets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["name"] == "REMOTE_SECRET" && step["action"] == "missing")
+    );
+    let (status, run) = post(
+        &app,
+        &format!("{links}/{pull_id}/run"),
+        Some("pull-run"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let (_, variables) = send(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{id}/variables"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        variables["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|variable| {
+                variable["name"] == "REMOTE_ONLY"
+                    && variable["environment"] == "staging"
+                    && variable["value"] == "theirs"
+            }),
+        "{variables}"
+    );
+
+    // A link to a connection the project cannot use is refused.
+    let (status, _) = post(
+        &app,
+        &links,
+        Some("foreign"),
+        json!({
+            "connection_id": uuid::Uuid::new_v4(),
+            "repository": "acme/app",
+            "direction": "push",
+        }),
+    )
+    .await;
+    assert_ne!(status, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_run_goes_on_past_a_step_the_platform_refuses_and_says_which(pool: PgPool) {
+    use magentos_providers::InMemoryEnvironmentTarget;
+
+    seed_owner(&pool).await;
+    let platform = InMemoryEnvironmentTarget::default().refusing("BAD");
+    let (app, _vault) = app_with_platform(pool, platform.clone());
+    let (_, project) = post(&app, "/v1/projects", Some("project"), project_body("alpha")).await;
+    let id = project["id"].as_str().unwrap();
+    let (_, connection) = post(
+        &app,
+        "/v1/connections",
+        Some("connection"),
+        json!({
+            "name": "gh",
+            "owner": {"owner_type": "organization", "owner_id": uuid::Uuid::nil()},
+            "provider": "github",
+            "auth_method": "personal_access_token",
+            "provider_config": {},
+            "credential": "ghp_token",
+        }),
+    )
+    .await;
+    for name in ["BAD", "GOOD"] {
+        let path = format!("/v1/projects/{id}/variables/{name}");
+        put(&app, &path, &path, json!({"value": "x"})).await;
+    }
+    let links = format!("/v1/projects/{id}/sync-links");
+    let (_, link) = post(
+        &app,
+        &links,
+        Some("link"),
+        json!({"connection_id": connection["id"], "repository": "acme/app", "direction": "push"}),
+    )
+    .await;
+    let link_id = link["id"].as_str().unwrap();
+    let (status, run) = post(
+        &app,
+        &format!("{links}/{link_id}/run"),
+        Some("run"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["applied"], 1);
+    assert!(run["failures"][0].as_str().unwrap().contains("BAD"));
+    assert_eq!(platform.variable("GOOD").as_deref(), Some("x"));
+    let (_, listed) = send(&app, Method::GET, &links, None, None, None).await;
+    assert_eq!(listed["links"][0]["last_status"], "failed");
+}

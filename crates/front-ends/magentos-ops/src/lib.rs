@@ -13,14 +13,15 @@ use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
-    EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId, MoveGroupRequest,
-    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
-    PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest,
-    ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RunnerHostId,
-    SecretExposure, SecretName, SecretScope, SendMessageRequest, SetKitSettingsRequest,
-    SetSecretRequest, SetVariableRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
-    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
+    CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
+    DelegationSetting, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
+    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
+    ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer,
+    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
+    RunnerHostId, SecretExposure, SecretName, SecretScope, SendMessageRequest,
+    SetKitSettingsRequest, SetSecretRequest, SetVariableRequest, SyncLinkId,
+    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -166,6 +167,30 @@ pub const TRUST_RUNNER_HOST: Spec = Spec {
     id: "io.magentos.runner_host.trust",
     title: "Trust runner host",
     capability: capability::AGENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Links an environment to a repository of an external platform.
+pub const CREATE_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.create",
+    title: "Create sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Removes a sync link; the platform keeps what it holds.
+pub const DELETE_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.delete",
+    title: "Delete sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Mirrors an environment to or from its platform, as its link says.
+pub const RUN_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.run",
+    title: "Run sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -461,7 +486,7 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 47] = [
+pub const CATALOG: [&Spec; 50] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -482,6 +507,9 @@ pub const CATALOG: [&Spec; 47] = [
     &APPROVE_ENVIRONMENT_CHANGE,
     &REJECT_ENVIRONMENT_CHANGE,
     &TRUST_RUNNER_HOST,
+    &CREATE_SYNC_LINK,
+    &DELETE_SYNC_LINK,
+    &RUN_SYNC_LINK,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -581,6 +609,21 @@ pub enum Operation {
     /// Decline a change an agent proposed to an environment.
     RejectEnvironmentChange {
         change_id: EnvironmentChangeId,
+    },
+    /// Link an environment to a repository of an external platform.
+    CreateSyncLink {
+        scope: SecretScope,
+        request: CreateSyncLinkRequest,
+    },
+    /// Remove a sync link.
+    DeleteSyncLink {
+        scope: SecretScope,
+        link_id: SyncLinkId,
+    },
+    /// Mirror an environment to or from its platform.
+    RunSyncLink {
+        scope: SecretScope,
+        link_id: SyncLinkId,
     },
     /// Trust a runner host, or stop.
     TrustRunnerHost {
@@ -837,6 +880,9 @@ impl Operation {
             Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
             Self::RejectEnvironmentChange { .. } => &REJECT_ENVIRONMENT_CHANGE,
             Self::TrustRunnerHost { .. } => &TRUST_RUNNER_HOST,
+            Self::CreateSyncLink { .. } => &CREATE_SYNC_LINK,
+            Self::DeleteSyncLink { .. } => &DELETE_SYNC_LINK,
+            Self::RunSyncLink { .. } => &RUN_SYNC_LINK,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1175,6 +1221,9 @@ impl Operation {
             | Self::ApproveEnvironmentChange { .. }
             | Self::RejectEnvironmentChange { .. }
             | Self::TrustRunnerHost { .. }
+            | Self::CreateSyncLink { .. }
+            | Self::DeleteSyncLink { .. }
+            | Self::RunSyncLink { .. }
             | Self::DeleteEnvironment { .. } => None,
         }
     }
@@ -1262,6 +1311,15 @@ impl Operation {
             }
             Self::TrustRunnerHost { host_id, trusted } => {
                 json(api.trust_runner_host(*host_id, *trusted, key).await)
+            }
+            Self::CreateSyncLink { scope, request } => {
+                json(api.create_sync_link(*scope, request, key).await)
+            }
+            Self::DeleteSyncLink { scope, link_id } => {
+                json(api.delete_sync_link(*scope, *link_id, key).await)
+            }
+            Self::RunSyncLink { scope, link_id } => {
+                json(api.run_sync_link(*scope, *link_id, key).await)
             }
             Self::DeleteEnvironment { scope, name } => {
                 json(api.delete_environment(*scope, name, key).await)
@@ -1655,6 +1713,31 @@ impl fmt::Display for Operation {
             Self::RejectEnvironmentChange { change_id } => {
                 write!(formatter, "reject environment change {}", change_id.0)
             }
+            Self::CreateSyncLink { scope, request } => write!(
+                formatter,
+                "link {} of {} {} to {}",
+                request
+                    .environment
+                    .as_ref()
+                    .map_or("the base layer", |name| name.as_str()),
+                scope.resource().aggregate_type(),
+                scope.id(),
+                request.repository
+            ),
+            Self::DeleteSyncLink { scope, link_id } => write!(
+                formatter,
+                "delete sync link {} of {} {}",
+                link_id.0,
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::RunSyncLink { scope, link_id } => write!(
+                formatter,
+                "run sync link {} of {} {}",
+                link_id.0,
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
             Self::TrustRunnerHost { host_id, trusted } => write!(
                 formatter,
                 "{} runner host {}",

@@ -33,6 +33,7 @@ pub(crate) mod runner_hosts;
 pub(crate) mod secrets;
 pub(crate) mod service_keys;
 pub(crate) mod skills;
+pub(crate) mod sync;
 pub(crate) mod tags;
 pub(crate) mod tasks;
 pub(crate) mod tree;
@@ -123,6 +124,9 @@ pub(crate) enum Command {
     /// repositories: named sets of variables and secrets, such as `test`.
     #[command(subcommand)]
     Environments(environments::Command),
+    /// Mirror environments to or from external platforms such as GitHub.
+    #[command(subcommand)]
+    Sync(sync::Command),
     /// Manage variables, values that are not secret, which agents receive.
     #[command(subcommand)]
     Variables(environments::VariableCommand),
@@ -210,6 +214,7 @@ impl Command {
             Self::Secrets(command) => command.run(client).await,
             Self::Environments(command) => command.run(client).await,
             Self::Variables(command) => command.run(client).await,
+            Self::Sync(command) => command.run(client).await,
             Self::Access(command) => command.run(client).await,
             Self::Kits(command) => command.run(client).await,
             Self::Skills(command) => command.run(client).await,

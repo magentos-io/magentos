@@ -39,7 +39,7 @@ function fakeApi() {
         return json({
           principal: { kind: "operator" },
           server_version: "test",
-          capabilities: ["io.magentos.secret.manage"],
+          capabilities: ["io.magentos.environment.manage"],
         });
       }
       if (url.pathname === "/v1/projects/p1/environments") return json({ environments });

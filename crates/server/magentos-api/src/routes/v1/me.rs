@@ -47,7 +47,9 @@ fn capabilities(
 ) -> Vec<String> {
     let offered = |permission: &str| match permission {
         capability::SHELL_USE => shell_enabled,
-        capability::SECRET_MANAGE | capability::TASK_SECRETS => secrets_enabled,
+        capability::SECRET_MANAGE | capability::ENVIRONMENT_MANAGE | capability::TASK_SECRETS => {
+            secrets_enabled
+        }
         _ => true,
     };
     let permissions: Vec<&str> = match principal {

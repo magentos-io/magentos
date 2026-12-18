@@ -26,5 +26,6 @@ export const USER_PERMISSIONS: readonly string[] = [
   "io.magentos.catalog.read",
   "io.magentos.shell.use",
   "io.magentos.secret.manage",
+  "io.magentos.environment.manage",
   "io.magentos.role.manage",
 ];

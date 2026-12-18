@@ -116,7 +116,7 @@ pub const DELETE_SECRET: Spec = Spec {
 pub const SET_VARIABLE: Spec = Spec {
     id: "io.magentos.variable.set",
     title: "Set variable",
-    capability: capability::SECRET_MANAGE,
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -124,7 +124,7 @@ pub const SET_VARIABLE: Spec = Spec {
 pub const DELETE_VARIABLE: Spec = Spec {
     id: "io.magentos.variable.delete",
     title: "Delete variable",
-    capability: capability::SECRET_MANAGE,
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Destructive,
     intervention: false,
 };
@@ -132,7 +132,7 @@ pub const DELETE_VARIABLE: Spec = Spec {
 pub const PUT_ENVIRONMENT: Spec = Spec {
     id: "io.magentos.environment.put",
     title: "Save environment",
-    capability: capability::SECRET_MANAGE,
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Confirm,
     intervention: false,
 };
@@ -140,7 +140,7 @@ pub const PUT_ENVIRONMENT: Spec = Spec {
 pub const DELETE_ENVIRONMENT: Spec = Spec {
     id: "io.magentos.environment.delete",
     title: "Delete environment",
-    capability: capability::SECRET_MANAGE,
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Destructive,
     intervention: false,
 };

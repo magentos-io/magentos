@@ -73,8 +73,9 @@ DELETE /v1/{...}/{id}/environments/{name}      with its variables and secrets
 An environment's `agent_variables` is `none`, `read`, or `read_write`, and its
 `agent_secrets` is `none`, `read`, `write`, or `read_write`; both default to
 `none`. A **write-only** secret may be proposed by an agent but is never
-delivered to one. For now the same permission, `io.magentos.secret.manage`,
-guards all of these routes.
+delivered to one. The permission `io.magentos.environment.manage` guards all of these routes,
+separately from `io.magentos.secret.manage`, which guards the secrets; both are
+listed only when the API has a secret store, and administrators hold both.
 
 ```bash
 magentos environments put test --repository <repository-id> \

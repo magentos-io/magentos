@@ -12,7 +12,7 @@ use magentos_contracts::capability;
 /// on one project is enough to reach their routes.
 /// The `*_any` permissions are checked on other people's agents, which are
 /// resources too.
-pub(crate) const PER_RESOURCE: [&str; 17] = [
+pub(crate) const PER_RESOURCE: [&str; 18] = [
     capability::ATTEMPT_WATCH,
     capability::ATTEMPT_STEER,
     capability::AGENT_STOP,
@@ -30,6 +30,7 @@ pub(crate) const PER_RESOURCE: [&str; 17] = [
     capability::AGENT_MANAGE,
     capability::CATALOG_MANAGE,
     capability::SECRET_MANAGE,
+    capability::ENVIRONMENT_MANAGE,
 ];
 
 /// What a route needs of its caller.
@@ -269,13 +270,13 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "PUT" | "DELETE",
             "/organizations/{organization_id}/environments/{name}"
             | "/organizations/{organization_id}/variables/{name}",
-        ) => on(SECRET_MANAGE, Target::Organization),
+        ) => on(ENVIRONMENT_MANAGE, Target::Organization),
         ("GET", "/projects/{project_id}/environments" | "/projects/{project_id}/variables")
         | (
             "PUT" | "DELETE",
             "/projects/{project_id}/environments/{name}"
             | "/projects/{project_id}/variables/{name}",
-        ) => on(SECRET_MANAGE, Target::Project),
+        ) => on(ENVIRONMENT_MANAGE, Target::Project),
         (
             "GET",
             "/repositories/{repository_id}/environments"
@@ -285,12 +286,12 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "PUT" | "DELETE",
             "/repositories/{repository_id}/environments/{name}"
             | "/repositories/{repository_id}/variables/{name}",
-        ) => on(SECRET_MANAGE, Target::Repository),
+        ) => on(ENVIRONMENT_MANAGE, Target::Repository),
         ("GET", "/users/{user_id}/environments" | "/users/{user_id}/variables")
         | (
             "PUT" | "DELETE",
             "/users/{user_id}/environments/{name}" | "/users/{user_id}/variables/{name}",
-        ) => everywhere(SECRET_MANAGE),
+        ) => everywhere(ENVIRONMENT_MANAGE),
 
         // The deployment.
         (

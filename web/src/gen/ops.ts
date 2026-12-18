@@ -110,7 +110,7 @@ export const SECRET_DELETE: OperationSpec = {
 export const VARIABLE_SET: OperationSpec = {
   id: "io.magentos.variable.set",
   title: "Set variable",
-  capability: "io.magentos.secret.manage",
+  capability: "io.magentos.environment.manage",
   danger: "confirm",
   intervention: false,
 };
@@ -118,7 +118,7 @@ export const VARIABLE_SET: OperationSpec = {
 export const VARIABLE_DELETE: OperationSpec = {
   id: "io.magentos.variable.delete",
   title: "Delete variable",
-  capability: "io.magentos.secret.manage",
+  capability: "io.magentos.environment.manage",
   danger: "destructive",
   intervention: false,
 };
@@ -126,7 +126,7 @@ export const VARIABLE_DELETE: OperationSpec = {
 export const ENVIRONMENT_PUT: OperationSpec = {
   id: "io.magentos.environment.put",
   title: "Save environment",
-  capability: "io.magentos.secret.manage",
+  capability: "io.magentos.environment.manage",
   danger: "confirm",
   intervention: false,
 };
@@ -134,7 +134,7 @@ export const ENVIRONMENT_PUT: OperationSpec = {
 export const ENVIRONMENT_DELETE: OperationSpec = {
   id: "io.magentos.environment.delete",
   title: "Delete environment",
-  capability: "io.magentos.secret.manage",
+  capability: "io.magentos.environment.manage",
   danger: "destructive",
   intervention: false,
 };

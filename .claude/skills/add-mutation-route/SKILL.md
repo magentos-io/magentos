@@ -100,7 +100,7 @@ Then run `cargo test -p magentos-ops` to regenerate `web/src/gen`, and commit it
 ## 6. Client and CLI
 
 - `crates/front-ends/magentos-client/src/client.rs`: a method that ends with
-  `self.keyed(request, key)`. Test it in `tests/calls.rs`.
+  `self.keyed(request, key)`. Test it in `tests/it/calls.rs`.
 - CLI command: an `--idempotency-key` option, defaulting to
   `idempotency_key(args.idempotency_key, "<operation>")`, and the same
   `validate_*` call before sending.
@@ -109,7 +109,7 @@ Then run `cargo test -p magentos-ops` to regenerate `web/src/gen`, and commit it
 
 ## 7. Tests
 
-- Storage (`crates/server/magentos-storage/tests/`): the effect, a replay with the same
+- Storage (`crates/server/magentos-storage/tests/it/`, a module of its `main.rs`): the effect, a replay with the same
   key (same response, no second `change_log` row), the same key with other
   input (`IdempotencyKeyReused`), not found, and validation.
 - If the mutation takes a lease or competes for a row: a concurrency test, with

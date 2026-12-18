@@ -1,59 +1,21 @@
 import { Link } from "@tanstack/react-router";
-import {
-  BarChart3,
-  Bot,
-  Building2,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleUser,
-  Code2,
-  History,
-  House,
-  KeyRound,
-  Library,
-  ListChecks,
-  MailWarning,
-  MessageSquare,
-  Network,
-  Plug,
-  SlidersHorizontal,
-  SquareTerminal,
-  Users,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, House } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useState } from "react";
 import { useAlerts } from "@/api/analytics";
+import { ICONS } from "@/app/manifests";
+import { useLayoutPrefs } from "@/app/prefs-store";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { needsYou, weekOf } from "@/domain/atelier";
-import { ACCOUNT, currentEntry, type NavLeaf, screens, sections } from "@/domain/navigation";
+import { arrange, isFolded, toggleFolded } from "@/domain/layout-prefs";
 import { initials, ownedBy } from "@/domain/organizations";
+import { locateRoute, type MapEntry } from "@/domain/workspace-map";
 import { cn } from "@/lib/utils";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { useNavAccess } from "@/workspace/use-nav-access";
 import { CreateDialog, type Creating } from "./CreateDialog";
-
-const ICONS: Record<string, typeof House> = {
-  atelier: House,
-  chat: MessageSquare,
-  tasks: ListChecks,
-  reviews: Check,
-  agents: Bot,
-  insights: BarChart3,
-  code: Code2,
-  inventory: Library,
-  "project-settings": SlidersHorizontal,
-  members: Users,
-  connections: Plug,
-  secrets: KeyRound,
-  organization: Building2,
-  history: History,
-  graph: Network,
-  "dead-letters": MailWarning,
-  shell: SquareTerminal,
-  account: CircleUser,
-};
+import { NavEditor } from "./NavEditor";
 
 const NAV =
   "flex w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm no-underline transition-colors";
@@ -64,30 +26,9 @@ const SCREEN = "min-h-11";
 /** An entry of a section: set up or looked into now and then, so smaller. */
 const ITEM = "min-h-9 text-[13px] [&_svg]:size-4";
 
-/** The sections folded by default: what is opened only to look closer. */
-const FOLDED_BY_DEFAULT = ["activity"];
-const FOLDED_KEY = "magentos.nav.folded";
-
 function useFolded(): [(id: string) => boolean, (id: string) => void] {
-  const [folded, setFolded] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem(FOLDED_KEY);
-      return stored ? (JSON.parse(stored) as string[]) : FOLDED_BY_DEFAULT;
-    } catch {
-      return FOLDED_BY_DEFAULT;
-    }
-  });
-  const toggle = (id: string) =>
-    setFolded((current) => {
-      const next = current.includes(id) ? current.filter((one) => one !== id) : [...current, id];
-      try {
-        localStorage.setItem(FOLDED_KEY, JSON.stringify(next));
-      } catch {
-        // Private mode: the choice lasts until the page reloads.
-      }
-      return next;
-    });
-  return [(id) => folded.includes(id), toggle];
+  const [prefs, change] = useLayoutPrefs();
+  return [(id) => isFolded(prefs, id), (id) => change((current) => toggleFolded(current, id))];
 }
 
 /** The logo of the design: an M on a magenta square. */
@@ -118,7 +59,7 @@ function Entry({
   size,
   badge,
 }: {
-  entry: NavLeaf;
+  entry: MapEntry;
   on: boolean;
   size: string;
   badge?: { text: string; tone: string; label: string } | null;
@@ -126,7 +67,8 @@ function Entry({
   const Icon = ICONS[entry.id] ?? House;
   return (
     <Link
-      to={entry.to}
+      to={(entry.pages[0]?.to ?? "/") as never}
+      search={entry.pages[0]?.search as never}
       aria-current={on ? "page" : undefined}
       className={cn(NAV, size, on ? NAV_ON : NAV_IDLE)}
     >
@@ -154,10 +96,24 @@ function Entry({
  * deliveries, and your account.
  */
 export function Sidebar({ pathname }: { pathname: string }) {
-  const access = useNavAccess();
+  return (
+    <aside className="relative z-[2] box-border hidden w-[260px] flex-none flex-col gap-[18px] overflow-y-auto overscroll-contain border-r border-border bg-panel px-3.5 py-5 [scrollbar-gutter:stable] md:flex">
+      <NavContent pathname={pathname} />
+    </aside>
+  );
+}
+
+/** What the sidebar holds, shared with the phone's More sheet. */
+export function NavContent({ pathname }: { pathname: string }) {
+  const map = useWorkspaceMap();
+  const [prefs] = useLayoutPrefs();
+  const [editing, setEditing] = useState(false);
+  const arranged = arrange(map, prefs).sections;
   const { views, tasks, changes, openChanges, now } = useAtelier();
   const alerts = useAlerts();
-  const current = currentEntry(pathname, access);
+  const current = locateRoute(pathname, map)?.entry.id ?? null;
+  const entriesOf = (id: string) => arranged.find((section) => section.id === id)?.entries ?? [];
+  const account = map.entries.find((entry) => entry.id === "account");
   const [isFolded, toggle] = useFolded();
 
   const stuck = views.filter((view) => needsYou(view.phase)).length;
@@ -190,12 +146,12 @@ export function Sidebar({ pathname }: { pathname: string }) {
   const weekTotal = week.shipped + week.open;
 
   return (
-    <aside className="relative z-[2] box-border flex max-w-full flex-[1_1_220px] flex-col gap-[18px] border-r border-border bg-panel px-3.5 py-5 md:sticky md:top-0 md:h-screen md:max-w-[260px] md:overflow-y-auto">
+    <>
       <Brand />
       <Switcher />
       <nav aria-label="Main" className="flex flex-col gap-4">
         <div className="flex flex-col gap-0.5">
-          {screens(access).map((entry) => (
+          {entriesOf("screens").map((entry) => (
             <Entry
               key={entry.id}
               entry={entry}
@@ -205,34 +161,39 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           ))}
         </div>
-        {sections(access).map((section) => {
-          const holdsCurrent = section.items.some((entry) => entry.id === current);
-          // The section of the page shown stays open, whatever was chosen.
-          const shut = isFolded(section.id) && !holdsCurrent;
-          const Chevron = shut ? ChevronRight : ChevronDown;
-          return (
-            <section key={section.id} aria-labelledby={`nav-${section.id}`}>
-              <button
-                type="button"
-                id={`nav-${section.id}`}
-                aria-expanded={!shut}
-                disabled={holdsCurrent}
-                onClick={() => toggle(section.id)}
-                className="flex w-full cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-[11px] font-semibold tracking-[0.06em] text-faint uppercase transition-colors hover:text-soft disabled:cursor-default disabled:hover:text-faint"
-              >
-                <span className="flex-1">{section.title}</span>
-                {!holdsCurrent && <Chevron className="size-3.5" aria-hidden />}
-              </button>
-              {!shut && (
-                <div className="mt-0.5 flex flex-col gap-0.5">
-                  {section.items.map((entry) => (
-                    <Entry key={entry.id} entry={entry} on={current === entry.id} size={ITEM} />
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
+        {arranged
+          .filter(
+            (section) =>
+              section.id !== "screens" && section.id !== "account" && section.entries.length > 0,
+          )
+          .map((section) => {
+            const holdsCurrent = section.entries.some((entry) => entry.id === current);
+            // The section of the page shown stays open, whatever was chosen.
+            const shut = isFolded(section.id) && !holdsCurrent;
+            const Chevron = shut ? ChevronRight : ChevronDown;
+            return (
+              <section key={section.id} aria-labelledby={`nav-${section.id}`}>
+                <button
+                  type="button"
+                  id={`nav-${section.id}`}
+                  aria-expanded={!shut}
+                  disabled={holdsCurrent}
+                  onClick={() => toggle(section.id)}
+                  className="flex w-full cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-[11px] font-semibold tracking-[0.06em] text-faint uppercase transition-colors hover:text-soft disabled:cursor-default disabled:hover:text-faint"
+                >
+                  <span className="flex-1">{section.title}</span>
+                  {!holdsCurrent && <Chevron className="size-3.5" aria-hidden />}
+                </button>
+                {!shut && (
+                  <div className="mt-0.5 flex flex-col gap-0.5">
+                    {section.entries.map((entry) => (
+                      <Entry key={entry.id} entry={entry} on={current === entry.id} size={ITEM} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
       </nav>
       <div className="mt-auto flex flex-col gap-2.5">
         <section
@@ -250,9 +211,17 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           </div>
         </section>
-        <Entry entry={ACCOUNT} on={current === ACCOUNT.id} size={SCREEN} />
+        {account && <Entry entry={account} on={current === account.id} size={SCREEN} />}
       </div>
-    </aside>
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="cursor-pointer self-start border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-xs text-faint hover:text-soft"
+      >
+        Edit navigation
+      </button>
+      <NavEditor open={editing} onOpenChange={setEditing} />
+    </>
   );
 }
 

@@ -299,6 +299,19 @@ cargo xtask check
 runs the rest. See [working with coding agents](AGENT_HARNESS.md) for every
 step and what each one enforces.
 
+### Build speed
+
+Three choices keep the build short ([ADR 0013](adr/0013-build-strategy.md)):
+
+- Each crate links one integration test binary, `tests/it/main.rs`: a new
+  test file is a module there. Run one module with
+  `cargo test -p magentos-storage --test it tasks::`.
+- Run every opt-in feature in one invocation. A `--package … --features …`
+  run after a workspace build compiles a hundred dependencies again:
+  `cargo test --workspace --features magentos-api/console` reuses them.
+- Debug builds keep line tables only. For a debugger session that shows
+  variables, build with `CARGO_PROFILE_DEV_DEBUG=full`.
+
 ## Set up a working copy
 
 With the stack running and the operator token in `MAGENTOS_TOKEN`, two commands

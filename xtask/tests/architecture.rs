@@ -30,6 +30,8 @@ struct Workspace {
     dependencies: BTreeMap<String, Vec<String>>,
     /// Crate name to its manifest path.
     manifests: BTreeMap<String, PathBuf>,
+    /// Crate name to the names of its integration test targets.
+    test_targets: BTreeMap<String, Vec<String>>,
 }
 
 impl Workspace {
@@ -54,6 +56,7 @@ impl Workspace {
         let metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
         let mut dependencies = BTreeMap::new();
         let mut manifests = BTreeMap::new();
+        let mut test_targets = BTreeMap::new();
         for package in metadata["packages"].as_array().unwrap() {
             let name = package["name"].as_str().unwrap().to_owned();
             let names = package["dependencies"]
@@ -67,12 +70,21 @@ impl Workspace {
                 name.clone(),
                 PathBuf::from(package["manifest_path"].as_str().unwrap()),
             );
+            let tests = package["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|target| target["kind"][0].as_str() == Some("test"))
+                .map(|target| target["name"].as_str().unwrap().to_owned())
+                .collect();
+            test_targets.insert(name.clone(), tests);
             dependencies.insert(name, names);
         }
         Self {
             root: PathBuf::from(metadata["workspace_root"].as_str().unwrap()),
             dependencies,
             manifests,
+            test_targets,
         }
     }
 
@@ -335,5 +347,29 @@ fn every_crate_inherits_the_workspace_lints() {
     assert!(
         missing.is_empty(),
         "add `[lints]\\nworkspace = true` to the Cargo.toml of {missing:?}"
+    );
+}
+
+/// Crates allowed more than one integration test binary, and why.
+const SEVERAL_TEST_BINARIES: [&str; 1] = [
+    // `stdio` and `http` run one suite over each transport: the suite reads
+    // `crate::TRANSPORT`, which each binary sets.
+    "magentos-mcp",
+];
+
+#[test]
+fn each_crate_links_one_integration_test_binary() {
+    let workspace = Workspace::load();
+    let split: Vec<String> = workspace
+        .test_targets
+        .iter()
+        .filter(|(name, tests)| tests.len() > 1 && !SEVERAL_TEST_BINARIES.contains(&name.as_str()))
+        .map(|(name, tests)| format!("{name}: {tests:?}"))
+        .collect();
+    assert!(
+        split.is_empty(),
+        "each file directly in tests/ is a binary that links the crate and its \
+         dependencies again; add the test as a module of tests/it/main.rs instead \
+         (docs/adr/0013-build-strategy.md): {split:?}"
     );
 }

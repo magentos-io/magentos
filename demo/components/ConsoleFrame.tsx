@@ -15,6 +15,8 @@ const TOUR = [
     hint: "Skills agents receive and guardrails they are held to: approve, assign, simulate.",
   },
   { label: "Agents", route: "/agents", hint: "The agents enrolled in the project." },
+  { label: "Capacity", route: "/capacity", hint: "Model accounts, placement, and machines, under Agents." },
+  { label: "Roles", route: "/access", hint: "Who holds which role, and why, under Members." },
 ];
 
 export function ConsoleFrame({ height = 640 }: { height?: number | string }) {

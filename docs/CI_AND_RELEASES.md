@@ -7,8 +7,9 @@ Everything runs in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) wit
 | Job | Pull request | Push to `main` | Purpose |
 |---|---|---|---|
 | Commit messages | yes | no | `commitlint` over the PR's commits |
-| Format and clippy | yes | yes | `cargo fmt --check`, `cargo clippy -D warnings` for the workspace and for `magentos-cli --features tui,runner` |
-| Test (PostgreSQL) | yes | yes | `cargo test --workspace` against a PostgreSQL 17 service, then `magentos-cli` with `--features tui,runner` |
+| Format and clippy | yes | yes | `cargo fmt --check`, `cargo clippy -D warnings` for the workspace with every opt-in feature on |
+| Default features | yes | yes | `cargo check` of `magentos-cli` and `magentos-api` without their opt-in features, which the other jobs turn on |
+| Test (PostgreSQL) | yes | yes | `cargo test --workspace` with every opt-in feature on, against a PostgreSQL 17 service |
 | Build | yes | yes | `cargo build --workspace --release --locked`, `docker compose config` |
 | Docker image | yes | yes | Builds the `api` and `worker` images without pushing them |
 | Release preview | same-repo PRs | no | `semantic-release --dry-run`; informational and non-blocking |

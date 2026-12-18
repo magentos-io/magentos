@@ -3,7 +3,7 @@
 Touch only the ones the field reaches.
 
 - `crates/front-ends/magentos-client/src/client.rs`: the typed call, with a test in
-  `tests/calls.rs`.
+  `tests/it/calls.rs`.
 - CLI (`crates/front-ends/magentos-cli/src/commands/…`): a flag that calls the same
   `validate_*` before sending.
 - MCP (`crates/front-ends/magentos-mcp/src/tools.rs`), only if agents need the field. The

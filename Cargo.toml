@@ -92,6 +92,17 @@ magentos-storage = { path = "crates/server/magentos-storage" }
 magentos-tui = { path = "crates/front-ends/magentos-tui" }
 magentos-worker = { path = "crates/server/magentos-worker" }
 
+# Debug info is most of what a debug build spends in codegen and linking.
+# Our crates keep line tables, so backtraces and panics still name the file
+# and line; dependencies keep none. For a debugger session that needs
+# variables, build with `CARGO_PROFILE_DEV_DEBUG=full`. `test` inherits `dev`.
+# See docs/adr/0013-build-strategy.md.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Lints every crate inherits with `[lints] workspace = true`, which the
 # architecture test in xtask requires. Rules that only need a path are
 # in clippy.toml.

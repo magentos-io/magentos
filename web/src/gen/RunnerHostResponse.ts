@@ -38,6 +38,14 @@ software: { [key in string]: string },
  */
 offer: RunnerOffer, 
 /**
+ * Its identity key, 64 hexadecimal characters, when it has registered one.
+ */
+public_key: string | null, 
+/**
+ * When an operator trusted it; absent while it is not trusted.
+ */
+trusted_at: string | null, 
+/**
  * The enabled agents that last said they run on it.
  */
 agents: Array<AgentId>, 

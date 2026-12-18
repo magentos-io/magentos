@@ -139,6 +139,62 @@ export const ENVIRONMENT_DELETE: OperationSpec = {
   intervention: false,
 };
 
+export const ENVIRONMENT_ROLLBACK: OperationSpec = {
+  id: "io.magentos.environment.rollback",
+  title: "Roll back environment",
+  capability: "io.magentos.environment.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ENVIRONMENT_CHANGE_APPROVE: OperationSpec = {
+  id: "io.magentos.environment.change.approve",
+  title: "Approve environment change",
+  capability: "io.magentos.environment.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ENVIRONMENT_CHANGE_REJECT: OperationSpec = {
+  id: "io.magentos.environment.change.reject",
+  title: "Reject environment change",
+  capability: "io.magentos.environment.manage",
+  danger: "safe",
+  intervention: false,
+};
+
+export const RUNNER_HOST_TRUST: OperationSpec = {
+  id: "io.magentos.runner_host.trust",
+  title: "Trust runner host",
+  capability: "io.magentos.agent.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ENVIRONMENT_SYNC_LINK_CREATE: OperationSpec = {
+  id: "io.magentos.environment.sync_link.create",
+  title: "Create sync link",
+  capability: "io.magentos.environment.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ENVIRONMENT_SYNC_LINK_DELETE: OperationSpec = {
+  id: "io.magentos.environment.sync_link.delete",
+  title: "Delete sync link",
+  capability: "io.magentos.environment.manage",
+  danger: "destructive",
+  intervention: false,
+};
+
+export const ENVIRONMENT_SYNC_LINK_RUN: OperationSpec = {
+  id: "io.magentos.environment.sync_link.run",
+  title: "Run sync link",
+  capability: "io.magentos.environment.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
 export const AGENT_DISABLE: OperationSpec = {
   id: "io.magentos.agent.disable",
   title: "Disable agent",
@@ -355,4 +411,4 @@ export const ROLE_TAKE_BACK: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, VARIABLE_SET, VARIABLE_DELETE, ENVIRONMENT_PUT, ENVIRONMENT_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, VARIABLE_SET, VARIABLE_DELETE, ENVIRONMENT_PUT, ENVIRONMENT_DELETE, ENVIRONMENT_ROLLBACK, ENVIRONMENT_CHANGE_APPROVE, ENVIRONMENT_CHANGE_REJECT, RUNNER_HOST_TRUST, ENVIRONMENT_SYNC_LINK_CREATE, ENVIRONMENT_SYNC_LINK_DELETE, ENVIRONMENT_SYNC_LINK_RUN, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];

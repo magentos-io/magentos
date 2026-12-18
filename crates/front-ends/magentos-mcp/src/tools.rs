@@ -11,10 +11,10 @@
 
 use magentos_contracts::{
     ChangeId, ChangeIntegrationResponse, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
-    EnvironmentChangeKind, ListChangesResponse, ListTasksResponse, NextTaskRequest,
-    NextTaskResponse, ProposeChangeRequest, ProposeEnvironmentChangeRequest, ReleaseTaskRequest,
-    RenewTaskRequest, RepositoryId, SecretExposure, SecretName, SubmitVerificationRequest,
-    TaskDetailResponse, TaskId, TaskResponse, VerificationCheck, VerificationSubmission,
+    ListChangesResponse, ListTasksResponse, NextTaskRequest, NextTaskResponse,
+    ProposeChangeRequest, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
+    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskResponse, VerificationCheck,
+    VerificationSubmission,
 };
 use rmcp::{
     ErrorData as McpError, Json, RoleServer, ServerHandler,
@@ -223,41 +223,6 @@ pub struct ChangeProposeArgs {
     /// To retry an earlier attempt.
     #[serde(default)]
     pub idempotency_key: Option<String>,
-}
-
-/// Arguments of `environment_change_propose`.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EnvironmentChangeProposeArgs {
-    /// Task whose environment the edit is for.
-    pub task_id: TaskId,
-    /// From `task_claim`.
-    pub lease_epoch: i64,
-    /// `set_variable`, `delete_variable`, or `request_secret`.
-    pub kind: String,
-    /// The variable or the secret, upper-case such as `RUST_LOG`.
-    pub name: String,
-    /// The new value of a variable; only with `set_variable`.
-    #[serde(default)]
-    pub value: Option<String>,
-    /// `checks` or `harness`; `harness` when absent.
-    #[serde(default)]
-    pub exposure: Option<String>,
-    /// Why, for the person who decides.
-    #[serde(default)]
-    pub note: Option<String>,
-    /// To retry an earlier attempt.
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-}
-
-/// What `environment_change_propose` answers: the proposal, waiting for a person.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct EnvironmentChangeAck {
-    /// The proposal's identifier.
-    pub change_id: String,
-    /// `pending` until a person decides.
-    pub status: String,
 }
 
 /// Arguments of `change_get`.
@@ -530,54 +495,6 @@ impl MagentosTools {
             key.clone(),
             api.propose_change(args.task_id, &request, &key).await,
             |change| Some(Next::check_change(change.id)),
-        )
-    }
-
-    /// Proposes an edit to the task's environment: set or delete a variable, or
-    /// ask for a secret by name. A person decides; nothing changes until they
-    /// approve, and you never supply a secret's value.
-    #[tool(
-        annotations(destructive_hint = false, open_world_hint = false),
-        input_schema = input::<EnvironmentChangeProposeArgs>()
-    )]
-    async fn environment_change_propose(
-        &self,
-        Parameters(raw): Parameters<JsonObject>,
-        context: RequestContext<RoleServer>,
-    ) -> Result<Json<Mutation<EnvironmentChangeAck>>, CallToolResult> {
-        let api = self.client(&context)?;
-        let args: EnvironmentChangeProposeArgs = decode(raw)?;
-        let key = key_for("environment_change_propose", args.idempotency_key);
-        let name =
-            SecretName::new(args.name).map_err(|error| schema_error("name", &error.to_string()))?;
-        let kind = EnvironmentChangeKind::parse(&args.kind).ok_or_else(|| {
-            schema_error("kind", "set_variable, delete_variable, or request_secret")
-        })?;
-        let exposure = args
-            .exposure
-            .map(|exposure| {
-                SecretExposure::parse(&exposure)
-                    .ok_or_else(|| schema_error("exposure", "checks or harness"))
-            })
-            .transpose()?;
-        let request = ProposeEnvironmentChangeRequest {
-            lease_epoch: args.lease_epoch,
-            kind,
-            name,
-            value: args.value,
-            exposure,
-            note: args.note,
-        };
-        mutation(
-            "environment_change_propose",
-            key.clone(),
-            api.propose_environment_change(args.task_id, &request, &key)
-                .await
-                .map(|change| EnvironmentChangeAck {
-                    change_id: change.id.0.to_string(),
-                    status: change.status.as_str().to_owned(),
-                }),
-            |_| None,
         )
     }
 
@@ -980,7 +897,6 @@ mod tests {
                 "change_get",
                 "change_list",
                 "change_propose",
-                "environment_change_propose",
                 "task_claim",
                 "task_get",
                 "task_list",
@@ -1024,7 +940,6 @@ mod tests {
             "task_renew",
             "task_release",
             "change_propose",
-            "environment_change_propose",
             "verification_submit",
         ] {
             let required = required(&tool(name));

@@ -218,7 +218,6 @@ releases, so check them against your client's version.
 | `task_renew` | `POST /v1/tasks/{task_id}/renew` | **`task_id`**, **`lease_epoch`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_release` | `POST /v1/tasks/{task_id}/release` | **`task_id`**, **`lease_epoch`**, `idempotency_key` |
 | `change_propose` | `POST /v1/tasks/{task_id}/changes` | **`task_id`**, **`lease_epoch`**, **`result_sha`**, **`branch`**, `idempotency_key` |
-| `environment_change_propose` | `POST /v1/tasks/{task_id}/environment/changes` | **`task_id`**, **`lease_epoch`**, **`kind`**, **`name`**, `value`, `exposure`, `note`, `idempotency_key` |
 | `verification_submit` | `POST /v1/tasks/{task_id}/verification` | **`task_id`**, **`lease_epoch`**, **`role`** (`test` or `review`), **`commit_sha`**, `approved`, `findings`, `checks`, `container`, `done`, `idempotency_key` |
 | `capability_request` | `POST /v1/access/requests` | **`capability`**, **`reason`**, `limits` (such as `{"hosts":["pypi.org"]}`), `task_id`, `idempotency_key` |
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |

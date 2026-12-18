@@ -45,7 +45,7 @@ assigned_agent_id?: AgentId | null,
  */
 kind?: TaskKind | null, 
 /**
- * The environment the task runs with (ADR 0013), instead of its
+ * The environment the task runs with (ADR 0017), instead of its
  * repository's. Agents receive only the base layers when neither names one.
  */
 environment?: EnvironmentName | null, };

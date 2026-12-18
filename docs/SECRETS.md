@@ -133,8 +133,10 @@ POST /v1/environment-changes/{id}/reject
 `kind` is `set_variable`, `delete_variable`, or `request_secret`. A secret is
 asked for by name only: an agent never supplies a value, and approving the
 request only acknowledges it for a person to set. A decided change is final
-(`409 CONFLICT`). The MCP adapter's `environment_change_propose` tool makes the
-request; from the CLI, `magentos environments changes|approve|reject`.
+(`409 CONFLICT`). The MCP adapter has no tool for it: its tool list is held to a small token
+budget, which the existing eleven already fill. An agent that can call the REST
+API proposes directly; a person lists, approves, and rejects with
+`magentos environments changes|approve|reject`.
 
 ### The parcel and sealed delivery
 

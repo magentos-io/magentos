@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => ({
   // The demo build (`vite build --mode demo`) runs on fake data inside demo/.
   base: mode === "demo" ? "/console/" : "/",
   plugins: [react(), tailwindcss()],
+  // Names this build, so the cache kept in the browser starts afresh after a deploy.
+  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

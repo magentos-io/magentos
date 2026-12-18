@@ -1,29 +1,45 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronRight, Plus, Search } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Inbox } from "@/app/attention/Inbox";
+import { Notifier } from "@/app/attention/Notifier";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
+import { WIDGETS } from "@/app/widgets";
 import { AgentPanel } from "@/components/atelier/AgentPanel";
 import { AtelierProvider, useAtelier } from "@/components/atelier/AtelierProvider";
+import { SlotsProvider } from "@/components/slots";
 import { Button } from "@/components/ui/button";
-import { type NavTab, placeOf } from "@/domain/navigation";
+import { locateRoute, type MapPage, widgetsIn } from "@/domain/workspace-map";
 import { TASK_CREATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useWorkspace } from "@/workspace/context";
-import { useNavAccess } from "@/workspace/use-nav-access";
+import { BottomBar } from "./BottomBar";
 import { CommandPalette } from "./CommandPalette";
 import { Sidebar } from "./Sidebar";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { can, readsCatalog } = useWorkspace();
+  // What the caller may see of the widgets features offer to one another's pages.
+  const widgets = useMemo(
+    () =>
+      WIDGETS.filter(
+        (widget) => widgetsIn(widget.slot, [widget], { can, readsCatalog }).length > 0,
+      ),
+    [can, readsCatalog],
+  );
   return (
-    <AtelierProvider>
-      <Shell>{children}</Shell>
-    </AtelierProvider>
+    <SlotsProvider widgets={widgets}>
+      <AtelierProvider>
+        <Shell>{children}</Shell>
+      </AtelierProvider>
+    </SlotsProvider>
   );
 }
 
 function Shell({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const navigate = useNavigate();
-  const access = useNavAccess();
+  const map = useWorkspaceMap();
   const { tasks, changes } = useAtelier();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -39,40 +55,38 @@ function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  useHotkeys({
-    "g o": () => void navigate({ to: "/" }),
-    "g u": () => void navigate({ to: "/chat" }),
-    "g t": () => void navigate({ to: "/tasks" }),
-    "g v": () => void navigate({ to: "/reviews" }),
-    "g y": () => void navigate({ to: "/capacity" }),
-    "g i": () => void navigate({ to: "/insights" }),
-    "g e": () => void navigate({ to: "/inventory", search: { kind: "skills", tab: "list" } }),
-    "g c": () => void navigate({ to: "/changes" }),
-    "g g": () => void navigate({ to: "/graph" }),
-    "g a": () => void navigate({ to: "/agents" }),
-    "g r": () => void navigate({ to: "/code" }),
-    "g n": () => void navigate({ to: "/connections" }),
-    "g p": () => void navigate({ to: "/project" }),
-    "g h": () => void navigate({ to: "/organization" }),
-    "g m": () => void navigate({ to: "/members" }),
-    "g z": () => void navigate({ to: "/access", search: { tab: "people" } }),
-    "g k": () => void navigate({ to: "/secrets" }),
-    "g d": () => void navigate({ to: "/dead-letters" }),
-    "g l": () => void navigate({ to: "/log" }),
-    "g s": () => void navigate({ to: "/account" }),
-    "g x": () => void navigate({ to: "/shell" }),
-  });
+  // One `g x` shortcut per page the caller may open, from the manifests.
+  useHotkeys(
+    Object.fromEntries(
+      map.pages.flatMap((page) =>
+        page.keys
+          ? [
+              [
+                page.keys.toLowerCase(),
+                () => void navigate({ to: page.to as never, search: page.search as never }),
+              ],
+            ]
+          : [],
+      ),
+    ),
+  );
 
-  const place = placeOf(pathname, access);
+  const place = locateRoute(pathname, map);
   // A screen titles its own page; a task's page, deeper, shows the way back
   // to its screen; a page of a section keeps its own heading under its place.
-  const screen = place && !place.section && place.entry.id !== "account" ? place.entry : null;
-  const deeper = screen !== null && !place?.tab && pathname !== screen.to;
+  const screen = place?.section.id === "screens" ? place.entry : null;
+  const deeper = screen !== null && place?.rest !== "" && screen.tabs.length === 0;
 
   return (
-    <div className="flex min-h-screen flex-wrap bg-background text-[13px] text-foreground">
+    // A fixed frame: the page never scrolls, so nothing reflows while it does.
+    // The sidebar and the main column scroll on their own, and contain their
+    // overscroll so a flick at the end of one does not drag the other.
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-[13px] text-foreground [overflow-x:clip] md:flex-row">
       <Sidebar pathname={pathname} />
-      <main className="box-border flex min-w-0 flex-[999_1_560px] flex-col">
+      <main
+        id="main-scroll"
+        className="box-border flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+      >
         <header className="flex flex-wrap items-center gap-3 px-[clamp(16px,3vw,40px)] pt-5 pb-2">
           {screen && !deeper ? (
             <h1 className="m-0 flex-[1_1_200px] font-display text-[26px] leading-[1.2] font-bold tracking-[-0.02em]">
@@ -81,10 +95,10 @@ function Shell({ children }: { children: ReactNode }) {
           ) : (
             <p className="m-0 flex flex-[1_1_200px] items-center gap-1 text-sm text-muted-foreground">
               {screen ? (
-                <Link to={screen.to} className="font-semibold">
+                <Link to={(screen.pages[0]?.to ?? "/") as never} className="font-semibold">
                   {screen.label}
                 </Link>
-              ) : place?.section ? (
+              ) : place && place.section.id !== "account" ? (
                 <>
                   <span>{place.section.title}</span>
                   <ChevronRight className="size-4 text-faint" aria-hidden />
@@ -105,6 +119,7 @@ function Shell({ children }: { children: ReactNode }) {
               Ctrl K
             </kbd>
           </button>
+          <Inbox />
           {workspace.projectId && workspace.offers(TASK_CREATE) && (
             // The task board's own action; elsewhere the page has its own.
             <Button asChild variant={pathname === "/tasks" ? "primary" : "outline"} size="lg">
@@ -115,9 +130,13 @@ function Shell({ children }: { children: ReactNode }) {
             </Button>
           )}
         </header>
-        {place?.entry.tabs && <EntryTabs tabs={place.entry.tabs} current={place.tab} />}
+        {place && place.entry.tabs.length > 0 && (
+          <EntryTabs tabs={place.entry.tabs} current={place.page} />
+        )}
         {children}
       </main>
+      <Notifier />
+      <BottomBar pathname={pathname} />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
@@ -130,18 +149,19 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 /** The pages of one sidebar entry, as tabs under the header. */
-function EntryTabs({ tabs, current }: { tabs: NavTab[]; current?: NavTab }) {
+function EntryTabs({ tabs, current }: { tabs: MapPage[]; current?: MapPage }) {
   return (
     <nav
       aria-label="Pages of this section"
       className="flex flex-wrap gap-5 border-b border-border px-[clamp(16px,3vw,40px)]"
     >
       {tabs.map((tab) => {
-        const on = tab.to === current?.to;
+        const on = tab.path === current?.path;
         return (
           <Link
-            key={tab.to}
-            to={tab.to}
+            key={tab.path}
+            to={tab.to as never}
+            search={tab.search as never}
             aria-current={on ? "page" : undefined}
             className={
               on
@@ -149,7 +169,7 @@ function EntryTabs({ tabs, current }: { tabs: NavTab[]; current?: NavTab }) {
                 : "-mb-px inline-flex h-10 items-center border-b-2 border-transparent text-[13px] text-muted-foreground no-underline transition-colors hover:border-border-strong hover:text-foreground"
             }
           >
-            {tab.label}
+            {tab.tabLabel}
           </Link>
         );
       })}

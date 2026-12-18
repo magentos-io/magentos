@@ -2,16 +2,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { signOut } from "@/api/sign-in";
+import { useWorkspaceMap } from "@/app/use-workspace-map";
 import { StatusDot } from "@/components/ui/status-dot";
 import { changeLabel, taskLabel } from "@/domain/format";
-import { pages as navPages } from "@/domain/navigation";
 import { changeStatusLabel, changeTone, taskStatusLabel, taskTone } from "@/domain/status";
 import type { ChangeResponse } from "@/gen/ChangeResponse";
 import { TASK_CREATE } from "@/gen/ops";
 import type { TaskListItem } from "@/gen/TaskListItem";
 import { AGENT_MANAGE, CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
-import { useNavAccess } from "@/workspace/use-nav-access";
 
 /** The setup wizard, outside the navigation. */
 const SETUP_PAGE = {
@@ -19,7 +18,8 @@ const SETUP_PAGE = {
   to: "/setup",
   label: "Set up an organization",
   keys: "",
-} as const;
+  search: undefined,
+};
 
 const item =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-soft data-[selected=true]:bg-surface-2 data-[selected=true]:text-foreground";
@@ -41,7 +41,16 @@ export function CommandPalette({
   const navigate = useNavigate();
   const { can, offers, projectId } = useWorkspace();
   // The sidebar's pages, tabs included: both offer the same ones to the same caller.
-  const pages = [...navPages(useNavAccess()), ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : [])];
+  const pages = [
+    ...useWorkspaceMap().pages.map((page) => ({
+      id: `${page.entryId}:${page.path}`,
+      to: page.to,
+      label: page.label,
+      keys: page.keys ?? "",
+      search: page.search,
+    })),
+    ...(can(CATALOG_MANAGE) ? [SETUP_PAGE] : []),
+  ];
   const go = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -69,7 +78,11 @@ export function CommandPalette({
                     key={page.id}
                     value={`page ${page.label}`}
                     className={item}
-                    onSelect={() => go(() => void navigate({ to: page.to }))}
+                    onSelect={() =>
+                      go(
+                        () => void navigate({ to: page.to as never, search: page.search as never }),
+                      )
+                    }
                   >
                     {page.label}
                     <span className="ml-auto font-mono text-[11px] text-faint">{page.keys}</span>

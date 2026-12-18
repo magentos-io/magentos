@@ -131,6 +131,33 @@ The sections lead to:
 | Your account | `g s` | The session, the user label, the operations catalog, and the token's capabilities; at the sidebar's foot |
 | Setup | palette | The wizard from nothing to a working agent |
 
+### Addresses, navigation, and what needs you
+
+Addresses name their scope and nest tabs under their entry:
+`/o/<organization-id>/p/<project-id>/agents/capacity` for a page of a project,
+`/o/<organization-id>/members/roles` for one of an organization, `/account` for
+your own. The address decides which organization and project the console shows,
+so a link opens what its sender saw; the old flat addresses (`/tasks`,
+`/capacity`, `/access`, …) still open and are rewritten. Every page is declared
+once in `web/src/app/manifests.ts` ([ADR 0013](adr/0013-the-console-is-a-manifest-driven-map-with-scoped-addresses.md)).
+
+On a phone the sidebar becomes a **bottom bar** of the entries you pinned, with
+*More* for the rest. *Edit navigation*, at the foot of the sidebar, pins up to
+four entries, hides the ones you do not use, and reorders each section; it is
+kept in this browser. The page itself never scrolls: the sidebar and the main
+column scroll on their own, inside a frame of the window's height.
+
+The bell in the header lists what waits on you, from any page, and lets you
+answer in place: write to a silent agent or *Wait for it*, *Approve* or *Reject*
+a change. The count also leads the browser tab's title. *Notify me when this tab
+is hidden* (off until you turn it on) shows a browser notification for each new
+need while you are on another tab.
+
+The console keeps the lists it last showed (the caller, projects, organizations,
+and one project's tasks, changes, agents, and repositories) in the browser, per
+user, for a day or until the next deploy, and paints them at once on a reload
+before refreshing. Nothing else is kept, and signing out removes it.
+
 The organization and project switcher, at the top of the sidebar, lists the
 organizations and their projects, filters them as you type, and offers
 *New project* (a name, its repositories, then the commands that start its
@@ -310,12 +337,12 @@ direction dependencies take between them, and where a new file goes.
 
 | Path | Holds |
 | --- | --- |
-| `web/src/app/` | Router, global styles, and the shell (sidebar, switcher, create dialog, command palette) |
+| `web/src/app/` | Router, the manifests of every page, widgets, preferences, global styles, and the shell (sidebar, bottom bar, switcher, create dialog, command palette, attention inbox) |
 | `web/src/features/` | One folder per screen |
 | `web/src/components/` | Parts several screens share, the operation dialogs, and the `ui/` primitives |
 | `web/src/workspace/` | The signed-in caller, their capabilities, and the current project |
 | `web/src/api/` | The API client and error envelope, queries and their keys, the change log stream, the session, idempotency keys |
-| `web/src/domain/` | Pure helpers reading API data (status, formats, lease spans, descriptions, the Atelier's phases and levels, navigation), each with tests |
+| `web/src/domain/` | Pure helpers reading API data (status, formats, lease spans, descriptions, the Atelier's phases and levels, the workspace map, navigation preferences), each with tests |
 | `web/src/gen/` | Generated from Rust; never edited |
 | `crates/server/magentos-api/src/console.rs` | Serves `web/dist` with the `console` feature |
 

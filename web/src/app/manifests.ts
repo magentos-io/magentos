@@ -1,0 +1,266 @@
+/**
+ * Every feature's place in the console, in one list: its entry, its tabs, its
+ * hotkeys, what the caller needs to open it, and the in-app route that shows
+ * it. The sidebar, the bottom bar, the palette, the hotkeys, the tabs and the
+ * scoped addresses are all built from this (see `domain/workspace-map.ts`), so
+ * adding a page is one entry here and its route in `router.tsx`.
+ */
+import {
+  BarChart3,
+  Bot,
+  Building2,
+  Check,
+  CircleUser,
+  Code2,
+  History,
+  House,
+  KeyRound,
+  Library,
+  ListChecks,
+  type LucideIcon,
+  MailWarning,
+  MessageSquare,
+  Network,
+  Plug,
+  SlidersHorizontal,
+  SquareTerminal,
+  Users,
+} from "lucide-react";
+import type { Manifest, WorkspaceAccess } from "@/domain/workspace-map";
+import { DELIVERY_RETRY, SECRET_SET } from "@/gen/ops";
+import {
+  AGENT_MANAGE,
+  ATTEMPT_WATCH,
+  CATALOG_MANAGE,
+  CODE_READ,
+  LOG_READ,
+  SHELL_USE,
+} from "@/workspace/capabilities";
+
+const catalog = (access: WorkspaceAccess) => access.can(CATALOG_MANAGE);
+const readsCatalog = (access: WorkspaceAccess) => access.readsCatalog;
+
+/** The pages of the console, in the order of the sidebar. */
+export const MANIFESTS: Manifest[] = [
+  {
+    id: "atelier",
+    segment: "",
+    label: "Atelier",
+    section: "screens",
+    scope: "project",
+    keys: "G O",
+    legacy: "/",
+  },
+  {
+    id: "chat",
+    segment: "chat",
+    label: "Discussions",
+    section: "screens",
+    scope: "project",
+    keys: "G U",
+    legacy: "/chat",
+    needs: (access) => access.can(ATTEMPT_WATCH),
+  },
+  {
+    id: "tasks",
+    segment: "tasks",
+    label: "Tasks",
+    section: "screens",
+    scope: "project",
+    keys: "G T",
+    legacy: "/tasks",
+  },
+  {
+    id: "reviews",
+    segment: "reviews",
+    label: "Reviews",
+    section: "screens",
+    scope: "project",
+    keys: "G V",
+    legacy: "/reviews",
+  },
+  {
+    id: "agents",
+    segment: "agents",
+    label: "Agents",
+    section: "screens",
+    scope: "project",
+    needs: (access) => access.can(AGENT_MANAGE),
+    tabs: [
+      { segment: "capacity", label: "Capacity and placement", keys: "G Y", legacy: "/capacity" },
+      { segment: "enrolled", label: "Enrolled agents and tokens", keys: "G A", legacy: "/agents" },
+    ],
+  },
+  {
+    id: "insights",
+    segment: "insights",
+    label: "Insights",
+    section: "screens",
+    scope: "project",
+    keys: "G I",
+    legacy: "/insights",
+  },
+
+  {
+    id: "code",
+    segment: "code",
+    label: "Code",
+    section: "project",
+    scope: "project",
+    keys: "G R",
+    legacy: "/code",
+    needs: (access) => access.can(CODE_READ),
+  },
+  {
+    id: "inventory",
+    segment: "inventory",
+    label: "Skills and guardrails",
+    section: "project",
+    scope: "project",
+    keys: "G E",
+    legacy: "/inventory",
+    search: { kind: "skills", tab: "list" },
+    needs: catalog,
+  },
+  {
+    id: "project-settings",
+    segment: "project",
+    label: "Project settings",
+    section: "project",
+    scope: "project",
+    needs: catalog,
+    tabs: [
+      { segment: "settings", label: "Settings and repositories", keys: "G P", legacy: "/project" },
+      { segment: "verification", label: "Tests and reviews", legacy: "/verification" },
+      { segment: "kits", label: "Languages (kits) and access", legacy: "/kits" },
+    ],
+  },
+
+  {
+    id: "members",
+    segment: "members",
+    label: "Members and roles",
+    section: "organization",
+    scope: "organization",
+    needs: readsCatalog,
+    tabs: [
+      { segment: "people", label: "Members and groups", keys: "G M", legacy: "/members" },
+      {
+        segment: "roles",
+        label: "Roles and access",
+        keys: "G Z",
+        legacy: "/access",
+        search: { tab: "people" },
+      },
+    ],
+  },
+  {
+    id: "connections",
+    segment: "connections",
+    label: "Connections",
+    section: "organization",
+    scope: "organization",
+    keys: "G N",
+    legacy: "/connections",
+    needs: catalog,
+  },
+  {
+    id: "secrets",
+    segment: "secrets",
+    label: "Secrets",
+    section: "organization",
+    scope: "organization",
+    keys: "G K",
+    legacy: "/secrets",
+    needs: (access) => access.can(SECRET_SET.capability),
+  },
+  {
+    id: "organization",
+    segment: "profile",
+    label: "Organization profile",
+    section: "organization",
+    scope: "organization",
+    keys: "G H",
+    legacy: "/organization",
+    needs: readsCatalog,
+  },
+
+  {
+    id: "history",
+    segment: "history",
+    label: "History",
+    section: "activity",
+    scope: "project",
+    tabs: [
+      { segment: "changes", label: "Every change", keys: "G C", legacy: "/changes" },
+      {
+        segment: "log",
+        label: "Change log",
+        keys: "G L",
+        legacy: "/log",
+        needs: (access) => access.can(LOG_READ),
+      },
+    ],
+  },
+  {
+    id: "graph",
+    segment: "graph",
+    label: "Task graph",
+    section: "activity",
+    scope: "project",
+    keys: "G G",
+    legacy: "/graph",
+  },
+  {
+    id: "dead-letters",
+    segment: "dead-letters",
+    label: "Dead letters",
+    section: "activity",
+    scope: "project",
+    keys: "G D",
+    legacy: "/dead-letters",
+    needs: (access) => access.can(DELIVERY_RETRY.capability),
+  },
+  {
+    id: "shell",
+    segment: "shell",
+    label: "Web terminal",
+    section: "activity",
+    scope: "project",
+    keys: "G X",
+    legacy: "/shell",
+    needs: (access) => access.can(SHELL_USE),
+  },
+
+  {
+    id: "account",
+    segment: "account",
+    label: "Your account",
+    section: "account",
+    scope: "none",
+    keys: "G S",
+    legacy: "/account",
+  },
+];
+
+/** The icon of an entry, in the sidebar and the bottom bar. */
+export const ICONS: Record<string, LucideIcon> = {
+  atelier: House,
+  chat: MessageSquare,
+  tasks: ListChecks,
+  reviews: Check,
+  agents: Bot,
+  insights: BarChart3,
+  code: Code2,
+  inventory: Library,
+  "project-settings": SlidersHorizontal,
+  members: Users,
+  connections: Plug,
+  secrets: KeyRound,
+  organization: Building2,
+  history: History,
+  graph: Network,
+  "dead-letters": MailWarning,
+  shell: SquareTerminal,
+  account: CircleUser,
+};

@@ -12,6 +12,7 @@ import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { PhaseChip, StepBar, XpBar } from "@/components/agent/parts";
 import { type AgentView, useAtelier } from "@/components/atelier/AtelierProvider";
 import { AgentCommandButton } from "@/components/operations/AgentCommandButton";
+import { Slot } from "@/components/slots";
 import { Button } from "@/components/ui/button";
 import { CARD, H2, PAGE } from "@/components/ui/layout";
 import { happenings, isWorking, summary, tokens, weekOf } from "@/domain/atelier";
@@ -87,6 +88,7 @@ export function AtelierPage() {
             )}
           </div>
         </div>
+        <Slot name="atelier.aside" className="flex flex-[1_1_220px] flex-col gap-4 [&>*]:flex-1" />
       </section>
 
       <section className="flex flex-wrap items-start gap-6">

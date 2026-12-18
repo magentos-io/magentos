@@ -178,3 +178,17 @@ A role a caller holds on a scope, from a binding or without one (everyone, an ad
 **Agent owner**:
 The person who registered an agent. They alone watch and steer its work, unless they share it with a role binding on it; others need the `*_any` permissions on its project. An agent the operator registered has none.
 _Avoid_: Agent user
+
+## Console
+
+**Manifest**:
+One feature's declaration of its place in the console: its entry, tabs, hotkeys, the capability it needs, and the route that shows it (`web/src/app/manifests.ts`).
+_Avoid_: Route config, nav item
+
+**Workspace map**:
+What the console offers one caller and where, built from the manifests and the caller's capabilities: the sidebar's sections, the bottom bar, the palette's pages, the tabs, and every address (`web/src/domain/workspace-map.ts`).
+_Avoid_: Navigation, menu
+
+**Slot**:
+A named place in a page (`atelier.aside`) where other features may show a small widget, so one feature never imports another.
+

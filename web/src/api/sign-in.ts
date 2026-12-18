@@ -14,6 +14,7 @@ import { isSignedIn, setSessionToken, setToken } from "@/api/session";
 import type { IdentityProviderSummary } from "@/gen/IdentityProviderSummary";
 import type { ListIdentityProvidersResponse } from "@/gen/ListIdentityProvidersResponse";
 import type { TokenResponse } from "@/gen/TokenResponse";
+import { clearPersistedCaches } from "./persist";
 
 /** Where the identity service sends the browser back to. */
 export const CALLBACK_PATH = "/auth/callback";
@@ -176,5 +177,7 @@ export async function signOut(): Promise<void> {
       // The cookie expires on its own; the token is forgotten either way.
     }
   }
+  // What the browser kept of this person's data goes with the session.
+  await clearPersistedCaches();
   setToken(null);
 }

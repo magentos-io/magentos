@@ -2,6 +2,8 @@
  * The console's routes. Each screen keeps its view state (period, filters,
  * selection, tab) in the URL, so a link shows exactly what its sender saw.
  */
+
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import {
   createHashHistory,
   createRootRoute,
@@ -13,8 +15,16 @@ import {
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/api/client";
+import {
+  BUILD_ID,
+  cacheKeyFor,
+  createIdbPersister,
+  MAX_AGE_MS,
+  mayPersist,
+  userOf,
+} from "@/api/persist";
 import { queryClient } from "@/api/query-client";
 import { getToken, onTokenChange } from "@/api/session";
 import { CALLBACK_PATH, completeSignIn, refreshSession } from "@/api/sign-in";
@@ -22,6 +32,7 @@ import { AppShell } from "@/app/layout/AppShell";
 import { Empty } from "@/components/ui/empty";
 import { accessSearch } from "@/domain/access";
 import { inventorySearch } from "@/domain/inventory";
+import { externalOf, internalOf } from "@/domain/workspace-map";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
@@ -29,6 +40,8 @@ import { validateInsightsSearch } from "@/features/insights/search-params";
 import { ACTOR_FILTERS, type ActorFilter } from "@/features/log/search-params";
 import { TASK_TABS, type TaskTab } from "@/features/tasks/search-params";
 import { WorkspaceProvider } from "@/workspace/context";
+import { clearUrlScope, getUrlScope, onUrlScopeChange, setUrlScope } from "@/workspace/url-scope";
+import { MANIFESTS } from "./manifests";
 
 function useToken() {
   return useSyncExternalStore(onTokenChange, getToken);
@@ -56,6 +69,33 @@ function SignInCallback() {
   return <Empty className="py-24">Signing in…</Empty>;
 }
 
+/** Keeps this user's lists across reloads (see `api/persist.ts`), when the token names one. */
+function Persisted({ user, children }: { user: string | null; children: ReactNode }) {
+  const options = useMemo(
+    () =>
+      user === null
+        ? null
+        : {
+            persister: createIdbPersister(cacheKeyFor(user, window.location.origin)),
+            maxAge: MAX_AGE_MS,
+            buster: BUILD_ID,
+            dehydrateOptions: {
+              shouldDehydrateQuery: (query: {
+                state: { status: string };
+                queryKey: readonly unknown[];
+              }) => query.state.status === "success" && mayPersist(query.queryKey),
+            },
+          },
+    [user],
+  );
+  if (options === null) return <>{children}</>;
+  return (
+    <PersistQueryClientProvider client={queryClient} persistOptions={options}>
+      {children}
+    </PersistQueryClientProvider>
+  );
+}
+
 function Root() {
   const token = useToken();
   const { pathname } = useLocation();
@@ -66,28 +106,33 @@ function Root() {
     void refreshSession().finally(() => setRestoring(false));
   }, [restoring]);
   useEffect(() => {
-    if (!token) queryClient.clear();
+    if (!token) {
+      queryClient.clear();
+      clearUrlScope();
+    }
   }, [token]);
   if (pathname === CALLBACK_PATH) return <SignInCallback />;
   if (restoring) return <Empty className="py-24">Connecting to the Magentos API…</Empty>;
   if (!token) return <LoginPage />;
   return (
-    <WorkspaceProvider
-      key={token}
-      fallback={({ error }) =>
-        error ? (
-          <LoginPage
-            reason={error instanceof ApiError ? error.message : "The API could not be reached."}
-          />
-        ) : (
-          <Empty className="py-24">Connecting to the Magentos API…</Empty>
-        )
-      }
-    >
-      <AppShell>
-        <Outlet />
-      </AppShell>
-    </WorkspaceProvider>
+    <Persisted user={userOf(token)}>
+      <WorkspaceProvider
+        key={token}
+        fallback={({ error }) =>
+          error ? (
+            <LoginPage
+              reason={error instanceof ApiError ? error.message : "The API could not be reached."}
+            />
+          ) : (
+            <Empty className="py-24">Connecting to the Magentos API…</Empty>
+          )
+        }
+      >
+        <AppShell>
+          <Outlet />
+        </AppShell>
+      </WorkspaceProvider>
+    </Persisted>
   );
 }
 
@@ -406,13 +451,49 @@ const routeTree = rootRoute.addChildren([
   shellRoute,
 ]);
 
+// The demo build lives in an iframe of a static site: hash URLs need no server rewrites.
+const demo = import.meta.env.MODE === "demo";
+
 export const router = createRouter({
   routeTree,
-  // The demo build lives in an iframe of a static site: hash URLs need no rewrites.
-  history: import.meta.env.MODE === "demo" ? createHashHistory() : undefined,
+  history: demo ? createHashHistory() : undefined,
+  // The address says where a page is: /o/<org>/p/<project>/agents/capacity.
+  // Inside the app a page keeps its route (/capacity), so links stay typed;
+  // the router translates at its edge, with the table of the manifests.
+  rewrite: {
+    input: ({ url }) => {
+      const found = internalOf(url.pathname, MANIFESTS);
+      if (!found) return url;
+      setUrlScope(found.scope, "address");
+      url.pathname = found.to;
+      return url;
+    },
+    output: ({ url }) => {
+      const address = externalOf(url.pathname, getUrlScope(), MANIFESTS);
+      if (address) url.pathname = address;
+      return url;
+    },
+  },
   defaultPreload: "intent",
   scrollRestoration: true,
+  // The main column scrolls, not the window (app/layout/AppShell.tsx).
+  scrollToTopSelectors: ["#main-scroll"],
 });
+
+// Picking another organization or project, or the workspace settling on its
+// default, re-commits the page shown: same entry and tab, new scope.
+{
+  onUrlScopeChange((source) => {
+    if (source !== "selection") return;
+    const { pathname, search, hash } = router.state.location;
+    void router.navigate({
+      to: pathname as never,
+      search: search as never,
+      hash,
+      replace: true,
+    });
+  });
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

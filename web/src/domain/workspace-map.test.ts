@@ -10,6 +10,7 @@ import {
   type Manifest,
   type MapPage,
   type WorkspaceAccess,
+  widgetsIn,
 } from "./workspace-map";
 
 const access = (granted: string[]): WorkspaceAccess => ({
@@ -288,5 +289,22 @@ describe("locateRoute", () => {
 
   it("does not find a page the caller may not open", () => {
     expect(locateRoute("/capacity", buildMap(MANIFESTS, agent))).toBeNull();
+  });
+});
+
+describe("widgetsIn", () => {
+  const widgets = [
+    { id: "alerts", slot: "atelier.aside" },
+    { id: "secret", slot: "atelier.aside", needs: (a: WorkspaceAccess) => a.can("agent.manage") },
+    { id: "other", slot: "tasks.aside" },
+  ];
+
+  it("lists the widgets of a slot the caller may see", () => {
+    expect(widgetsIn("atelier.aside", widgets, operator).map((w) => w.id)).toEqual([
+      "alerts",
+      "secret",
+    ]);
+    expect(widgetsIn("atelier.aside", widgets, agent).map((w) => w.id)).toEqual(["alerts"]);
+    expect(widgetsIn("nowhere", widgets, operator)).toEqual([]);
   });
 });

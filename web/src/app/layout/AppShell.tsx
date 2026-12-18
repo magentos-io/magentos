@@ -1,23 +1,36 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronRight, Plus, Search } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { AgentPanel } from "@/components/atelier/AgentPanel";
 import { AtelierProvider, useAtelier } from "@/components/atelier/AtelierProvider";
+import { SlotsProvider } from "@/components/slots";
 import { Button } from "@/components/ui/button";
-import { locateRoute, type MapPage } from "@/domain/workspace-map";
+import { locateRoute, type MapPage, widgetsIn } from "@/domain/workspace-map";
 import { TASK_CREATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useWorkspace } from "@/workspace/context";
 import { useWorkspaceMap } from "../use-workspace-map";
+import { WIDGETS } from "../widgets";
 import { BottomBar } from "./BottomBar";
 import { CommandPalette } from "./CommandPalette";
 import { Sidebar } from "./Sidebar";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { can, readsCatalog } = useWorkspace();
+  // What the caller may see of the widgets features offer to one another's pages.
+  const widgets = useMemo(
+    () =>
+      WIDGETS.filter(
+        (widget) => widgetsIn(widget.slot, [widget], { can, readsCatalog }).length > 0,
+      ),
+    [can, readsCatalog],
+  );
   return (
-    <AtelierProvider>
-      <Shell>{children}</Shell>
-    </AtelierProvider>
+    <SlotsProvider widgets={widgets}>
+      <AtelierProvider>
+        <Shell>{children}</Shell>
+      </AtelierProvider>
+    </SlotsProvider>
   );
 }
 

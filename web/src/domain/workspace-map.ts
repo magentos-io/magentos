@@ -374,3 +374,20 @@ export function internalOf(
     scope: parts.scope,
   };
 }
+
+/** A small piece a feature offers to another feature's page, in a named slot. */
+export type WidgetManifest = {
+  id: string;
+  /** Where it may appear, e.g. `atelier.aside`; the hosting page names its slots. */
+  slot: string;
+  needs?: Needs;
+};
+
+/** The widgets of `slot` the caller may see, in registration order. */
+export function widgetsIn<T extends WidgetManifest>(
+  slot: string,
+  widgets: readonly T[],
+  access: WorkspaceAccess,
+): T[] {
+  return widgets.filter((widget) => widget.slot === slot && open(widget.needs, access));
+}

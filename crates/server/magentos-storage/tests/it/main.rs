@@ -15,6 +15,7 @@ mod changes;
 mod commands;
 mod credentials;
 mod dependencies;
+mod environments;
 mod groups;
 mod guardrails;
 mod integration;

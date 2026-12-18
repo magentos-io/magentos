@@ -4,7 +4,7 @@
 //! Requires `DATABASE_URL` to point at a server where the role may create
 //! databases; each test runs in its own freshly migrated database.
 
-mod common;
+use crate::common;
 
 use common::{project, repository, store};
 use sqlx::PgPool;

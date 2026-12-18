@@ -361,7 +361,7 @@ fn refused(error: magentos_domain::versioning::Refusal) -> StorageError {
     clippy::too_many_arguments,
     reason = "saves, rollbacks, and accepted proposals all pass the same parts through"
 )]
-async fn save_in(
+pub(crate) async fn save_in(
     transaction: &mut PgConnection,
     by: &Principal,
     kind: DocumentKind,

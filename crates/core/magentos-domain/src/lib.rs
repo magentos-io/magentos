@@ -10,6 +10,7 @@ pub mod access;
 pub mod authorization;
 mod base_url;
 pub mod blueprints;
+pub mod brief;
 pub mod catalog;
 mod change_delta;
 mod change_status;

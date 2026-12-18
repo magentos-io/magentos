@@ -154,7 +154,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
 
         // Tasks.
         // A new task names its repository in the body: the handler checks it.
-        ("POST", "/tasks") => per_resource(TASK_CREATE),
+        ("POST", "/tasks" | "/features/materialize") => per_resource(TASK_CREATE),
         ("POST", "/tasks/{task_id}/proposals/{proposal_id}/accept")
         | ("PATCH", "/tasks/{task_id}")
         | ("POST", "/tasks/{task_id}/split")
@@ -426,7 +426,8 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ) => everywhere(CATALOG_READ),
         (
             "PUT" | "POST",
-            "/documents/{kind}/{name}"
+            "/features/{name}/answer"
+            | "/documents/{kind}/{name}"
             | "/documents/{kind}/{name}/rollback"
             | "/documents/{kind}/{name}/status"
             | "/documents/{kind}/{name}/proposals"

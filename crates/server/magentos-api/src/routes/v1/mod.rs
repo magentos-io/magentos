@@ -10,6 +10,7 @@ mod delete;
 mod documents;
 mod environments;
 mod events;
+mod features;
 mod groups;
 mod guardrails;
 mod instructions;
@@ -117,6 +118,8 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(documents::answer),
         )
         .route("/blueprints", get(documents::blueprints))
+        .route("/features/materialize", post(features::materialize))
+        .route("/features/{name}/answer", post(features::answer))
         .route("/documents/{kind}", get(documents::list))
         .route("/documents/{kind}/proposals", get(documents::proposals))
         .route(

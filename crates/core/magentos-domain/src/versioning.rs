@@ -47,7 +47,8 @@ pub fn rules(kind: DocumentKind) -> &'static dyn Rules {
         DocumentKind::DutyMatrix => &crate::matrix::MatrixRules,
         DocumentKind::Limits => &crate::limits::LimitsRules,
         DocumentKind::Flow => &crate::flow::FlowRules,
-        DocumentKind::Blueprint | DocumentKind::FeatureBrief => &Open,
+        DocumentKind::FeatureBrief => &crate::brief::BriefRules,
+        DocumentKind::Blueprint => &Open,
     }
 }
 

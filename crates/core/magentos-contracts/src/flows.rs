@@ -100,3 +100,58 @@ pub struct FlowRunResponse {
 pub fn validate_flow_name(name: &str) -> Result<(), ValidationError> {
     validate_document_name(name)
 }
+
+/// Event queued when a feature brief becomes tasks.
+pub const FEATURE_MATERIALIZED: &str = "io.magentos.feature.materialized.v1";
+
+/// `POST /v1/features/materialize`: turns an approved feature brief into a
+/// root task with its subtasks, in one idempotent step.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct MaterializeFeatureRequest {
+    /// The repository the tasks are in.
+    pub repository_id: crate::RepositoryId,
+    /// The scope the brief is saved at: a scope that covers the repository.
+    pub scope: ScopeRef,
+    /// The brief's document name.
+    pub name: String,
+    /// The revision to materialize, which must be the latest and approved.
+    pub revision: i64,
+    /// The Git baseline of every task.
+    pub base_sha: String,
+}
+
+/// What a materialized brief became.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct MaterializeFeatureResponse {
+    /// The root task, a container that completes with its subtasks.
+    pub root: crate::TaskResponse,
+    /// The subtasks, in the brief's order.
+    pub children: Vec<crate::TaskResponse>,
+    /// The revision of the brief that was used.
+    pub brief_revision: i64,
+    /// The revision of the limits that applied.
+    pub limits_revision: i64,
+}
+
+/// `POST /v1/features/{name}/answer`: a person answers one decision of a
+/// feature brief, which saves the brief's next revision.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AnswerDecisionRequest {
+    /// The scope the brief is saved at.
+    pub scope: ScopeRef,
+    /// The decision's id.
+    pub decision_id: String,
+    /// The label of the option chosen; free text when the decision lists no
+    /// options.
+    pub choice: String,
+    /// Why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    /// The revision the person read.
+    pub expected_revision: i64,
+}

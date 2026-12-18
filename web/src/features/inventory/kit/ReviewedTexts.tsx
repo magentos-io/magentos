@@ -316,7 +316,9 @@ function Detail<T extends ReviewedText>({
         steps={[
           `Version ${item.version}`,
           item.status === "approved" ? "this text" : "not yet",
-          assignments.held.length === 0 ? "nowhere yet" : `${assignments.held.length} place(s)`,
+          assignments.held.length === 0
+            ? "nowhere yet"
+            : `${assignments.held.length} ${assignments.held.length === 1 ? "place" : "places"}`,
         ]}
         caption={caption}
         // While an edit is unsaved, the bar under the editor is the one action.

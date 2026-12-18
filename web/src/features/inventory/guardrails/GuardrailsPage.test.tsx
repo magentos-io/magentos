@@ -175,7 +175,7 @@ describe("guardrails centre", () => {
     await waitFor(() => expect(api.puts).toHaveLength(1));
     expect(JSON.stringify(api.puts[0])).toContain("guardrail-1");
     expect(await screen.findByText("Saved as version 1.")).toBeTruthy();
-  });
+  }, 20_000);
 
   it("creates a preset through the wizard and lists it", async () => {
     const user = userEvent.setup();

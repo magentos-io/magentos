@@ -258,8 +258,8 @@ describe("instructions", () => {
       content_hash: "hash-1",
     });
 
-    await user.click(screen.getByRole("checkbox", { name: "Assign to organization Acme" }));
-    const lock = await screen.findByRole("checkbox", {
+    await user.click(screen.getByRole("switch", { name: "Assign to organization Acme" }));
+    const lock = await screen.findByRole("button", {
       name: "Lock security at the organization",
     });
     await user.click(lock);
@@ -275,7 +275,7 @@ describe("instructions", () => {
     // A second block of the same name cannot go to a project.
     await user.click(screen.getByRole("button", { name: "New instruction" }));
     await write(user, "security", "Push what you like.");
-    await user.click(screen.getByRole("checkbox", { name: "Assign to project app" }));
+    await user.click(screen.getByRole("switch", { name: "Assign to project app" }));
     const refusal = await screen.findByRole("alert");
     expect(refusal.textContent).toMatch(/`security` is locked at the organi[sz]ation/);
   }, 20_000);

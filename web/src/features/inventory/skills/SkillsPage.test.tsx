@@ -201,7 +201,7 @@ describe("skills centre", () => {
 
     // Approved and assigned nowhere: the next step is to choose where it goes.
     await user.click(screen.getByRole("button", { name: "Choose where it goes" }));
-    await user.click(screen.getByRole("checkbox", { name: "Assign to project app" }));
+    await user.click(screen.getByRole("switch", { name: "Assign to project app" }));
     await waitFor(() =>
       expect(api.calls.find((call) => call.path.endsWith("/assignments"))?.body).toEqual({
         scope: "project",
@@ -209,6 +209,10 @@ describe("skills centre", () => {
       }),
     );
     // Assigned directly now: the tree says so.
-    expect(await screen.findByText("assigned")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assign to project app" }).getAttribute("aria-checked"),
+      ).toBe("true"),
+    );
   });
 });

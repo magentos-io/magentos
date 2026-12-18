@@ -63,7 +63,7 @@ h2 { font-size:28px; margin:2.2em 0 .3em; }
 .chrome i { width:10px; height:10px; border-radius:50%; background:var(--border-strong); }
 .chrome span { margin-left:10px; font:12px var(--mono); color:var(--faint); }
 .tour { display:flex; gap:8px; padding:10px 12px; flex-wrap:wrap; border-bottom:1px solid var(--border); }
-.hint { margin:0; padding:8px 14px; color:var(--muted); font-size:13px; border-bottom:1px solid var(--border); }
+.hint { display:flex; gap:12px; align-items:center; justify-content:space-between; margin:0; padding:8px 14px; color:var(--muted); font-size:13px; border-bottom:1px solid var(--border); }
 iframe { width:100%; border:0; display:block; background:var(--background); }
 .bar { display:flex; justify-content:space-between; align-items:center; padding:12px 0; }
 .badge { font:12px var(--mono); color:var(--accent-foreground); background:var(--accent); padding:4px 10px; border-radius:999px; }
@@ -192,3 +192,6 @@ iframe { width:100%; border:0; display:block; background:var(--background); }
 .review-bar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 14px; border-top:1px solid #2a2d37; font-size:13px; color:#9aa0ad; flex-wrap:wrap; }
 @media (max-width:820px) { .diff { grid-template-columns:1fr; } .diff > div + div { border-left:0; border-top:1px solid #2a2d37; } }
 section[id] { scroll-margin-top:72px; }
+
+.steps { display:flex; gap:8px; flex-shrink:0; }
+.chip:disabled { opacity:.4; cursor:default; }

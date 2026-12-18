@@ -16,9 +16,13 @@ src/
 ├── main.tsx            Entry point: mounts the providers and the router
 ├── architecture.test.ts  Checks the rules below on every `npm test`
 ├── app/                The shell: wiring only, no screen of its own
-│   ├── router.tsx      Every route and the URL state it keeps
+│   ├── router.tsx      Every route and the URL state it keeps; translates scoped addresses
+│   ├── manifests.ts    Every page's place: entry, tabs, hotkeys, capability, route (the one list the shell draws from)
+│   ├── widgets.ts      What features offer to one another's slots
+│   ├── prefs-store.ts  The navigation preferences, behind a seam (browser first)
+│   ├── attention/      The bell and its inbox, the tab count and notifications
 │   ├── globals.css     Tailwind and the console's design tokens
-│   └── layout/         AppShell, Sidebar (with the switcher), CreateDialog, CommandPalette
+│   └── layout/         AppShell, Sidebar (with the switcher), BottomBar, NavEditor, CreateDialog, CommandPalette
 ├── features/           One folder per screen; a screen's own parts stay with it
 │   ├── auth/           LoginPage
 │   ├── atelier/        AtelierPage: the home, one card per agent
@@ -46,18 +50,19 @@ src/
 │   ├── ChangeStanding.tsx  A change's pull request, checks, approvals, and policy
 │   ├── LogEntry.tsx    Actor badge and history line of a change log entry
 │   └── Logo.tsx
-├── workspace/          Who is signed in, their capabilities, the current project, what the navigation offers them
+├── workspace/          Who is signed in, their capabilities, the current project, the scope the address names
 ├── api/                Everything that talks to magentos-api
 │   ├── client.ts       Typed calls and the error envelope (ApiError)
 │   ├── queries.ts      Every read, under one set of query keys
 │   ├── live.ts         The change log stream, which invalidates those keys
 │   ├── query-client.ts Cache and retry policy
+│   ├── persist.ts      The query cache kept across reloads: which lists, per user, and its clearing
 │   ├── session.ts      Token, user label, and project kept in the browser
 │   ├── shell.ts        The web shell's WebSocket (docs/SHELL.md)
 │   ├── analytics.ts    The optional analytics service: alerts and metric queries, null when away
 │   ├── waiting.ts      The silent leases the operator chose to wait for, kept in the browser
 │   └── idempotency.ts  Keys for mutations
-├── domain/             Pure functions reading API data: status, format, describe, leases, diff, integration, attention, agents, atelier, navigation, placement, commands, shell
+├── domain/             Pure functions reading API data: status, format, describe, leases, diff, integration, attention, agents, atelier, workspace-map, layout-prefs, placement, commands, shell
 ├── hooks/              Generic React hooks: use-now, use-hotkeys
 ├── lib/                Framework-free helpers: utils (cn), clipboard
 ├── testing/            Fixtures shared by tests

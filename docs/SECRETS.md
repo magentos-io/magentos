@@ -178,6 +178,12 @@ task needs. A token used from a machine that is not an enrolled, trusted host
 therefore receives no secret. Base-layer secrets, which belong to no
 environment, do not ask for this.
 
+If a machine loses its key file, the server refuses the new key for that host
+(it keeps the first), and the old host stays trusted for a key nobody holds.
+Delete both `host-id` and `host-key` in the runner's state directory
+(`~/.local/state/magentos/runner`): the next run registers a new host, which an
+operator trusts afresh, and the old one can be left to age out.
+
 Still to come: the encrypted cache, the refusal to push a delivered value, and
 sealing values at rest through OpenBao Transit.
 

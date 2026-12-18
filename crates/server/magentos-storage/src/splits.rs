@@ -46,7 +46,7 @@ async fn facts(connection: &mut PgConnection, task: Uuid) -> Result<Facts, Stora
          )
          SELECT task.repository_id, repository.project_id, task.base_sha, task.priority,
                 task.status,
-                (SELECT max(depth) FROM up),
+                (SELECT max(depth) FROM up)::bigint,
                 (SELECT count(*) FROM tasks child WHERE child.parent_task_id = task.id),
                 (SELECT count(*) FROM tasks open
                    WHERE open.id IN (SELECT id FROM down)

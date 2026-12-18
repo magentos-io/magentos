@@ -3379,7 +3379,7 @@ async fn check_parent(
              SELECT task.id, task.parent_task_id, ancestors.depth + 1
              FROM tasks task JOIN ancestors ON task.id = ancestors.parent_task_id
          )
-         SELECT parent.repository_id, parent.status, (SELECT max(depth) FROM ancestors)
+         SELECT parent.repository_id, parent.status, (SELECT max(depth) FROM ancestors)::bigint
          FROM tasks parent WHERE parent.id = $1",
     )
     .bind(parent.0)

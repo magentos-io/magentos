@@ -23,6 +23,7 @@ mod discussions;
 mod events;
 mod groups;
 mod guardrails;
+mod instructions;
 mod kits;
 mod oauth;
 mod operations;
@@ -58,6 +59,7 @@ pub use discussions::*;
 pub use events::*;
 pub use groups::*;
 pub use guardrails::*;
+pub use instructions::*;
 pub use kits::*;
 pub use oauth::*;
 pub use operations::*;
@@ -1245,6 +1247,9 @@ pub enum ValidationError {
     /// A skill or its document was malformed or over a limit.
     #[error("{0}")]
     InvalidSkill(String),
+    /// An instruction, its assignment, or its document was malformed or over a limit.
+    #[error("{0}")]
+    InvalidInstruction(String),
     /// A guardrail or its document was malformed or over a limit.
     #[error("{0}")]
     InvalidGuardrail(String),

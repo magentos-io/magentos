@@ -17,6 +17,7 @@ mod credentials;
 mod dependencies;
 mod groups;
 mod guardrails;
+mod instructions;
 mod integration;
 mod interventions;
 mod kits;

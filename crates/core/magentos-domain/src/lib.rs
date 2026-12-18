@@ -15,6 +15,8 @@ mod change_status;
 mod eligibility;
 pub mod guardrails;
 pub mod image;
+pub mod instructions;
+pub mod inventory;
 pub mod matching;
 pub mod placement;
 pub mod planner;

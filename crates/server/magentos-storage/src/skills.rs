@@ -9,23 +9,19 @@ use magentos_contracts::{
     validate_skill_name,
 };
 use magentos_domain::skills::{self, Candidate};
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
+pub use crate::inventory::content_hash;
 use crate::{
-    LeaseRow, StorageError, Store, TASK_LEASE_RESOURCE_TYPE,
+    StorageError, Store,
     command::{Audited, Executed, NewEvent, request_hash},
-    ensure_task_in_project, organization_exists, verify_lease_holder,
+    inventory::{held_task, target_in_organization},
+    organization_exists,
 };
 
 const COLUMNS: &str = "id, organization_id, name, description, body, version, content_hash, \
                        status, source, approved_by, created_at, updated_at";
-
-/// SHA-256 of a skill's body, in hex.
-pub fn content_hash(body: &str) -> String {
-    format!("{:x}", Sha256::digest(body.as_bytes()))
-}
 
 #[derive(sqlx::FromRow)]
 struct SkillRow {
@@ -320,7 +316,13 @@ impl Store {
             200,
             async |transaction| {
                 let skill = lock(transaction, id).await?;
-                if !target_in_organization(transaction, assignment, skill.organization_id.0).await?
+                if !target_in_organization(
+                    transaction,
+                    assignment.scope.as_str(),
+                    assignment.scope_id,
+                    skill.organization_id.0,
+                )
+                .await?
                 {
                     return Err(StorageError::InvalidRequest(ValidationError::InvalidSkill(
                         format!(
@@ -439,23 +441,7 @@ impl Store {
         lease_epoch: i64,
     ) -> Result<TaskSkillsResponse, StorageError> {
         let mut transaction = self.begin_read().await?;
-        ensure_task_in_project(&mut transaction, task_id, agent.project_id).await?;
-        let lease = sqlx::query_as::<_, LeaseRow>(
-            "SELECT holder_id, epoch, expires_at, holder_harness, holder_model FROM leases
-             WHERE resource_type = $1 AND resource_id = $2",
-        )
-        .bind(TASK_LEASE_RESOURCE_TYPE)
-        .bind(task_id.0)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let lease = verify_lease_holder(lease, agent.agent_id.0, lease_epoch)?;
-        if lease.expires_at <= Utc::now() {
-            return Err(StorageError::LeaseExpired);
-        }
-        let repository: Uuid = sqlx::query_scalar("SELECT repository_id FROM tasks WHERE id = $1")
-            .bind(task_id.0)
-            .fetch_one(&mut *transaction)
-            .await?;
+        let scopes = held_task(&mut transaction, task_id, agent, lease_epoch).await?;
         let rows: Vec<(Uuid, String, i32, String, String, String)> = sqlx::query_as(
             "SELECT skill.id, skill.name, skill.version, skill.content_hash, skill.body,
                     assignment.scope
@@ -467,9 +453,9 @@ impl Store {
                  OR (assignment.scope = 'repository' AND assignment.scope_id = $2)
                  OR (assignment.scope = 'agent' AND assignment.scope_id = $3))",
         )
-        .bind(agent.project_id.0)
-        .bind(repository)
-        .bind(agent.agent_id.0)
+        .bind(scopes.project_id)
+        .bind(scopes.repository_id)
+        .bind(scopes.agent_id)
         .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -586,30 +572,4 @@ fn scope_of(scope: &str) -> SkillScope {
         "agent" => SkillScope::Agent,
         _ => SkillScope::Project,
     }
-}
-
-/// Whether the assignment's target exists in the organisation.
-async fn target_in_organization(
-    connection: &mut PgConnection,
-    assignment: SkillAssignment,
-    organization_id: Uuid,
-) -> Result<bool, StorageError> {
-    let query = match assignment.scope {
-        SkillScope::Project => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND organization_id = $2)"
-        }
-        SkillScope::Repository => {
-            "SELECT EXISTS(SELECT 1 FROM repositories r JOIN projects p ON p.id = r.project_id
-                           WHERE r.id = $1 AND p.organization_id = $2)"
-        }
-        SkillScope::Agent => {
-            "SELECT EXISTS(SELECT 1 FROM agents a JOIN projects p ON p.id = a.project_id
-                           WHERE a.id = $1 AND p.organization_id = $2)"
-        }
-    };
-    Ok(sqlx::query_scalar(query)
-        .bind(assignment.scope_id)
-        .bind(organization_id)
-        .fetch_one(&mut *connection)
-        .await?)
 }

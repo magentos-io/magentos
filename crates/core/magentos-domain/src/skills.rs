@@ -1,9 +1,9 @@
 //! Skills: which ones a task's agent receives, and what a scan of a skill's
 //! text finds. Pure, no I/O.
 
-use std::collections::BTreeMap;
-
 use magentos_contracts::{MAX_TASK_SKILLS, SkillFinding, SkillScope, TaskSkill};
+
+use crate::inventory::{Assigned, resolve_by_name};
 
 /// A skill assigned to something that applies to a task.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -18,23 +18,19 @@ pub struct Candidate {
 /// assignment winning (an agent's over a repository's over a project's), by
 /// name and at most [`MAX_TASK_SKILLS`].
 pub fn resolve(candidates: Vec<Candidate>) -> Vec<TaskSkill> {
-    let mut winners: BTreeMap<String, Candidate> = BTreeMap::new();
-    for candidate in candidates {
-        match winners.get(&candidate.skill.name) {
-            Some(held) if held.scope >= candidate.scope => {}
-            _ => {
-                winners.insert(candidate.skill.name.clone(), candidate);
-            }
-        }
-    }
-    winners
-        .into_values()
-        .take(MAX_TASK_SKILLS)
-        .map(|candidate| TaskSkill {
-            scope: candidate.scope,
-            ..candidate.skill
-        })
-        .collect()
+    resolve_by_name(candidates.into_iter().map(|candidate| Assigned {
+        name: candidate.skill.name.clone(),
+        item: candidate.skill,
+        scope: candidate.scope,
+        locked: false,
+    }))
+    .into_values()
+    .take(MAX_TASK_SKILLS)
+    .map(|resolved| TaskSkill {
+        scope: resolved.winner.scope,
+        ..resolved.winner.item
+    })
+    .collect()
 }
 
 /// What a scan looks for: text a skill has no business holding. Findings

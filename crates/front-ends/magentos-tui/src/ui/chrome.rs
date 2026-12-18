@@ -914,6 +914,25 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("holders"),
             Span::raw("none: a role still given cannot be deleted"),
         ])],
+        Operation::ApproveInstruction { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("every task of its nodes receives it, from its next claim"),
+        ])],
+        Operation::DeleteInstruction { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("its block leaves every prompt; a block it replaced comes back"),
+        ])],
+        Operation::AssignInstruction { assignment, .. } if assignment.locked => {
+            vec![Line::from(vec![
+                label("lock"),
+                Span::raw("no project, repository, or agent may replace this block"),
+            ])]
+        }
+        Operation::AssignInstruction { .. } => Vec::new(),
+        Operation::UnassignInstruction { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("tasks of the node stop receiving it from their next claim"),
+        ])],
         Operation::TakeBackRole { .. } => vec![Line::from(vec![
             label("holder"),
             Span::raw("loses it from their next request; other roles still allow what they allow"),

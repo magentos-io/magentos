@@ -145,6 +145,7 @@ impl IntoResponse for ApiError {
                 | StorageError::TagNotFound
                 | StorageError::SecretNotFound
                 | StorageError::SkillNotFound
+                | StorageError::InstructionNotFound
                 | StorageError::ChangeLogEntryNotFound
                 | StorageError::ChangeNotFound
                 | StorageError::AgentNotFound
@@ -159,6 +160,15 @@ impl IntoResponse for ApiError {
                 | StorageError::RoleBindingNotFound,
             ) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Storage(StorageError::StaleLeaseEpoch) => (StatusCode::CONFLICT, "STALE_LEASE"),
+            Self::Storage(StorageError::InstructionLocked { .. }) => {
+                (StatusCode::CONFLICT, "INSTRUCTION_LOCKED")
+            }
+            Self::Storage(StorageError::InstructionNameTakenAtScope { .. }) => {
+                (StatusCode::CONFLICT, "INSTRUCTION_NAME_TAKEN")
+            }
+            Self::Storage(StorageError::InstructionsTooLarge(_)) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "INSTRUCTIONS_TOO_LARGE")
+            }
             Self::Storage(
                 StorageError::TaskAlreadyClaimed
                 | StorageError::TaskNotClaimable
@@ -498,6 +508,41 @@ mod tests {
             "result_sha must differ from the task's base_sha"
         );
         assert_eq!(body["retryable"], false);
+    }
+
+    #[tokio::test]
+    async fn instruction_refusals_have_their_own_codes() {
+        let name = || "security".to_owned();
+        for (error, status, code) in [
+            (
+                StorageError::InstructionLocked { name: name() },
+                StatusCode::CONFLICT,
+                "INSTRUCTION_LOCKED",
+            ),
+            (
+                StorageError::InstructionNameTakenAtScope { name: name() },
+                StatusCode::CONFLICT,
+                "INSTRUCTION_NAME_TAKEN",
+            ),
+            (
+                StorageError::InstructionsTooLarge(magentos_domain::instructions::TooLarge {
+                    blocks: 40,
+                    bytes: 1,
+                }),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INSTRUCTIONS_TOO_LARGE",
+            ),
+            (
+                StorageError::InstructionNotFound,
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+            ),
+        ] {
+            let (got, body) = render(error.into()).await;
+            assert_eq!(got, status);
+            assert_eq!(body["code"], code);
+            assert_eq!(body["retryable"], false);
+        }
     }
 
     #[tokio::test]

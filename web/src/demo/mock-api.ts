@@ -461,6 +461,13 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/v1\/projects$/, () => ({ projects: [state.project, ...state.otherProjects] })],
   ["GET", /^\/v1\/repositories$/, () => ({ repositories: state.repositories })],
   ["GET", /^\/v1\/projects\/[^/]+\/agents$/, () => ({ agents: state.agents })],
+  // Instructions: the demo keeps none; the screens read an empty inventory.
+  ["GET", /^\/v1\/organizations\/[^/]+\/instructions$/, () => ({ instructions: [] })],
+  [
+    "GET",
+    /^\/v1\/instructions\/effective$/,
+    () => ({ entries: [], rendered_bytes: 0, limit_bytes: 32 * 1024 }),
+  ],
   [
     "GET",
     /^\/v1\/organizations\/[^/]+\/skills$/,

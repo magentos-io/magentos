@@ -1,7 +1,8 @@
 # Skills
 
 A skill is a `SKILL.md` an organisation keeps and agents receive when they
-work: instructions in plain text, never code that Magentos runs. Skills are
+work: instructions in plain text, never code that Magentos runs. A block that
+must always be in the prompt is an [instruction](INSTRUCTIONS.md) instead. Skills are
 managed by operators, through the API, the CLI (`magentos skills`) and, for
 the people who prefer it, the same calls from anywhere.
 

@@ -114,7 +114,7 @@ export const MANIFESTS: Manifest[] = [
   {
     id: "inventory",
     segment: "inventory",
-    label: "Skills and guardrails",
+    label: "Inventory",
     section: "project",
     scope: "project",
     keys: "G E",

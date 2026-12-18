@@ -1106,6 +1106,26 @@ issued, and the server rejects any other epoch.
   repository, or agent. `GET /v1/tasks/{id}/skills?lease_epoch=` is the
   agent's: the approved skills of its project, repository, and own, one per
   name, the most specific winning, never cached. See [SKILLS.md](SKILLS.md).
+- **Instructions.** Operators keep an organisation's blocks of the system
+  prompt at `/v1/organizations/{id}/instructions` (`GET`, `POST` with `name`,
+  `description`, `body`) and `/v1/instructions/{id}` (`GET`, `PUT` with
+  `description` and `body`, `DELETE`). A body is plain Markdown of at most
+  16 KiB; the name is not unique in the organisation and never changes. It
+  starts as a `draft`; `GET .../scan`, `POST .../approve` with the
+  `content_hash` that was read, and a new body making it a draft again work
+  as for skills. `POST /v1/instructions/{id}/assignments` with `scope`
+  (`organization`, `project`, `repository`, `agent`), `scope_id`, and
+  `locked` (only at the organisation) assigns, locks, or unlocks it; `DELETE
+  .../assignments/{scope}/{scope_id}` takes it off. A lower block of a locked
+  name, or a lock over lower ones, is `409 INSTRUCTION_LOCKED`; a second block
+  of a name at a node, `409 INSTRUCTION_NAME_TAKEN`; a node over 32 blocks or
+  32 KiB of preamble, `422 INSTRUCTIONS_TOO_LARGE`. `GET
+  /v1/instructions/effective?scope=&scope_id=` answers what a node's tasks
+  receive and where each block comes from. `GET
+  /v1/tasks/{id}/instructions?lease_epoch=` is the agent's: the approved
+  blocks in the order of delivery and their rendered size, never cached. All
+  but the last need `io.magentos.catalog.manage`. See
+  [INSTRUCTIONS.md](INSTRUCTIONS.md).
 - **Guardrails.** `GET` and `PUT /v1/guardrails/{scope}/{id}` (`scope` is
   `organization`, `project`, or `repository`; operators, `PUT` with an
   `Idempotency-Key`) read and set the rules enforced on what agents may do.

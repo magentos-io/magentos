@@ -2428,7 +2428,11 @@ impl App {
             | Operation::EditRole { .. }
             | Operation::DeleteRole { .. }
             | Operation::GiveRole(_)
-            | Operation::TakeBackRole { .. } => None,
+            | Operation::TakeBackRole { .. }
+            | Operation::ApproveInstruction { .. }
+            | Operation::DeleteInstruction { .. }
+            | Operation::AssignInstruction { .. }
+            | Operation::UnassignInstruction { .. } => None,
             Operation::AddDependency { task_id, .. }
             | Operation::RemoveDependency { task_id, .. } => {
                 self.store

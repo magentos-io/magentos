@@ -222,7 +222,8 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
 
         // Skills of an organization belong to it; what a skill is assigned to
         // and the guardrails and verification settings stay with the deployment.
-        ("GET" | "POST", "/organizations/{organization_id}/skills") => {
+        ("GET" | "POST", "/organizations/{organization_id}/skills")
+        | ("GET" | "POST", "/organizations/{organization_id}/instructions") => {
             on(CATALOG_MANAGE, Target::Organization)
         }
         // Importing reads through a connection, which holds credentials and
@@ -233,6 +234,11 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         | ("POST", "/skills/{skill_id}/approve")
         | ("GET" | "POST", "/skills/{skill_id}/assignments")
         | ("DELETE", "/skills/{skill_id}/assignments/{scope}/{scope_id}")
+        | ("GET" | "PUT" | "DELETE", "/instructions/{instruction_id}")
+        | ("GET", "/instructions/{instruction_id}/scan" | "/instructions/effective")
+        | ("POST", "/instructions/{instruction_id}/approve")
+        | ("GET" | "POST", "/instructions/{instruction_id}/assignments")
+        | ("DELETE", "/instructions/{instruction_id}/assignments/{scope}/{scope_id}")
         | ("GET" | "PUT", "/guardrails/{scope}/{id}")
         | ("GET" | "PUT", "/verification/{scope}/{id}")
         | ("GET", "/verification/{scope}/{id}/effective")
@@ -348,6 +354,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
                 | ("GET", "/tasks/{task_id}/skills")
+                | ("GET", "/tasks/{task_id}/instructions")
                 | ("GET", "/agents/me/signals")
                 | ("PUT", "/runner-hosts/{host_id}")
                 | ("PUT", "/runner-hosts/{host_id}/availability")

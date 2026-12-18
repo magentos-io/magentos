@@ -881,6 +881,35 @@ impl Session {
         }
     }
 
+    /// The preamble of the task's instructions, empty when it has none.
+    /// Unlike skills they are required: `Err` says why the task goes back. An
+    /// API older than instructions has none to give.
+    async fn read_instructions(&self, task: &Task) -> Result<String, String> {
+        let api = self.api.clone();
+        let received = match retry(None, || api.task_instructions(task.id, task.epoch)).await {
+            Ok(received) => received,
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {
+                self.emit(SessionEvent::Warning {
+                    message: "the API serves no instructions; the prompt goes without them"
+                        .to_owned(),
+                });
+                return Ok(String::new());
+            }
+            Err(error) => return Err(format!("cannot read the task's instructions: {error}")),
+        };
+        let preamble = crate::instructions::preamble(&received)?;
+        if !received.instructions.is_empty() {
+            self.emit(SessionEvent::Instructions {
+                blocks: received
+                    .instructions
+                    .iter()
+                    .map(|block| format!("{}@{}", block.name, block.version))
+                    .collect(),
+            });
+        }
+        Ok(preamble)
+    }
+
     /// What is kept out of the output that leaves the host: the task's
     /// secrets, the agent's token, and configured variables long enough to
     /// be credentials.
@@ -1039,6 +1068,10 @@ impl Session {
         let config = &checkout.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
+        let preamble = match self.read_instructions(task).await {
+            Ok(preamble) => preamble,
+            Err(reason) => return Finish::release(reason),
+        };
         self.deliver_skills(task, worktree).await;
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
@@ -1069,7 +1102,10 @@ impl Session {
                 Err(error) => return Finish::release(error.to_string()),
             };
             let failure_block = values.get("check_failure").map_or("", String::as_str);
-            let text = prompt::with_failure(rendered, &checkout.template, failure_block);
+            let text = crate::instructions::prepend(
+                &preamble,
+                prompt::with_failure(rendered, &checkout.template, failure_block),
+            );
             let text = with_questions(text, reply_wait);
             let mail = mailbox.take();
             let text = with_messages(text, &mail);

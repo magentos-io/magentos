@@ -19,6 +19,7 @@ import type { EffectiveVerificationResponse } from "@/gen/EffectiveVerificationR
 import type { GrantListResponse } from "@/gen/GrantListResponse";
 import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
+import type { InstructionScope } from "@/gen/InstructionScope";
 import type { KitCatalogResponse } from "@/gen/KitCatalogResponse";
 import type { KitImageList } from "@/gen/KitImageList";
 import type { KitLayersResponse } from "@/gen/KitLayersResponse";
@@ -30,6 +31,8 @@ import type { ListConnectionsResponse } from "@/gen/ListConnectionsResponse";
 import type { ListDeadLettersResponse } from "@/gen/ListDeadLettersResponse";
 import type { ListGroupMembersResponse } from "@/gen/ListGroupMembersResponse";
 import type { ListGroupsResponse } from "@/gen/ListGroupsResponse";
+import type { ListInstructionAssignmentsResponse } from "@/gen/ListInstructionAssignmentsResponse";
+import type { ListInstructionsResponse } from "@/gen/ListInstructionsResponse";
 import type { ListOrganizationsResponse } from "@/gen/ListOrganizationsResponse";
 import type { ListProjectsResponse } from "@/gen/ListProjectsResponse";
 import type { ListRepositoriesResponse } from "@/gen/ListRepositoriesResponse";
@@ -48,6 +51,7 @@ import type { RequestListResponse } from "@/gen/RequestListResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { RunnerHostList } from "@/gen/RunnerHostList";
+import type { ScopeInstructionsResponse } from "@/gen/ScopeInstructionsResponse";
 import type { ScopeRef } from "@/gen/ScopeRef";
 import type { SkillScanResponse } from "@/gen/SkillScanResponse";
 import type { TaskDetailResponse } from "@/gen/TaskDetailResponse";
@@ -73,6 +77,7 @@ export const scopes = {
   organizations: ["organizations"],
   secrets: ["secrets"],
   skills: ["skills"],
+  instructions: ["instructions"],
   guardrails: ["guardrails"],
   groups: ["groups"],
   /** Roles and the bindings that give them. */
@@ -121,6 +126,12 @@ export const keys = {
   skills: (organization: string) => [...scopes.skills, organization] as const,
   skillScan: (skill: string) => [...scopes.skills, "scan", skill] as const,
   skillAssignments: (skill: string) => [...scopes.skills, "assignments", skill] as const,
+  instructions: (organization: string) => [...scopes.instructions, organization] as const,
+  instructionScan: (id: string) => [...scopes.instructions, "scan", id] as const,
+  instructionAssignments: (id: string) => [...scopes.instructions, "assignments", id] as const,
+  /** Under `instructions`, so any change to one shows on every scope's view. */
+  scopeInstructions: (scope: InstructionScope, id: string) =>
+    [...scopes.instructions, "effective", scope, id] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
   groups: (organization: string) => [...scopes.groups, organization] as const,
   /** Under `groups`, so a change to a group refreshes its members. */
@@ -647,6 +658,62 @@ export function useSkillAssignments(skill: string | null) {
     queryFn: ({ signal }) =>
       api.get<ListSkillAssignmentsResponse>(`/v1/skills/${skill}/assignments`, undefined, signal),
     enabled: skill !== null,
+    retry: false,
+  });
+}
+
+/** An organization's instructions, by name. Operators only. */
+export function useInstructions(organization: string | null) {
+  return useQuery({
+    queryKey: keys.instructions(organization ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListInstructionsResponse>(
+        `/v1/organizations/${organization}/instructions`,
+        undefined,
+        signal,
+      ),
+    enabled: organization !== null,
+    retry: false,
+  });
+}
+
+/** What the scan finds in one instruction as it reads now. */
+export function useInstructionScan(id: string | null) {
+  return useQuery({
+    queryKey: keys.instructionScan(id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<SkillScanResponse>(`/v1/instructions/${id}/scan`, undefined, signal),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/** What one instruction is assigned to, and whether it is locked. */
+export function useInstructionAssignments(id: string | null) {
+  return useQuery({
+    queryKey: keys.instructionAssignments(id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListInstructionAssignmentsResponse>(
+        `/v1/instructions/${id}/assignments`,
+        undefined,
+        signal,
+      ),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/** What the tasks of a node receive, and where each block comes from. */
+export function useScopeInstructions(scope: InstructionScope, id: string | null) {
+  return useQuery({
+    queryKey: keys.scopeInstructions(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ScopeInstructionsResponse>(
+        "/v1/instructions/effective",
+        { scope, scope_id: id ?? "" },
+        signal,
+      ),
+    enabled: id !== null,
     retry: false,
   });
 }

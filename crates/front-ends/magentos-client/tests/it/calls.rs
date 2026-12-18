@@ -789,3 +789,63 @@ async fn giving_a_role_posts_the_binding_under_a_key() {
     assert_eq!(given.id.0, binding);
     assert_eq!(given.role, RoleRef::Predefined(PredefinedRole::Member));
 }
+
+#[tokio::test]
+async fn instruction_calls_send_their_keys_and_read_an_empty_answer() {
+    use magentos_contracts::{InstructionAssignment, InstructionScope};
+
+    let server = MockServer::start().await;
+    let instruction = Uuid::new_v4();
+    let organization = Uuid::nil();
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/instructions/{instruction}/assignments")))
+        .and(header("Idempotency-Key", "assign-1"))
+        .and(body_json(json!({
+            "scope": "organization", "scope_id": organization, "locked": true
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "scope": "organization", "scope_id": organization, "locked": true
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/instructions/{instruction}")))
+        .and(header("Idempotency-Key", "delete-1"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/instructions/effective"))
+        .and(query_param("scope", "project"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "entries": [], "rendered_bytes": 0, "limit_bytes": 32768
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = client(&server.uri());
+
+    let assigned = api
+        .assign_instruction(
+            instruction,
+            &InstructionAssignment {
+                scope: InstructionScope::Organization,
+                scope_id: organization,
+                locked: true,
+            },
+            "assign-1",
+        )
+        .await
+        .unwrap();
+    assert!(assigned.locked);
+    api.delete_instruction(instruction, "delete-1")
+        .await
+        .unwrap();
+    let view = api
+        .scope_instructions(InstructionScope::Project, Uuid::new_v4())
+        .await
+        .unwrap();
+    assert_eq!(view.limit_bytes, 32768);
+}

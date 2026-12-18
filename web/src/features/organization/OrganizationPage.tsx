@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useLive } from "@/api/live";
 import { useConnections, useProjectsData, useSecrets } from "@/api/queries";
 import { useWaiting } from "@/api/waiting";
+import { ScopeInstructions } from "@/components/ScopeInstructions";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -367,6 +368,20 @@ export function OrganizationPage() {
                   ))}
                 </ul>
               </Card>
+            )}
+            {can(CATALOG_MANAGE) && organization && (
+              <section aria-labelledby="instructions-title" className="flex flex-col gap-2">
+                <h2 id="instructions-title" className="m-0 text-[13px] font-semibold">
+                  Instructions
+                </h2>
+                <ScopeInstructions
+                  scope="organization"
+                  id={organization.id}
+                  nameOf={(scope, id) =>
+                    scope === "organization" && id === organization.id ? organization.name : null
+                  }
+                />
+              </section>
             )}
             <Activity />
           </div>

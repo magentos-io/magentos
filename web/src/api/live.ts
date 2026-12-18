@@ -100,6 +100,10 @@ export function invalidationsFor(commit: ChangeLogCommit): QueryKey[] {
       case "skill_assignments":
         add(scopes.skills);
         break;
+      case "instructions":
+      case "instruction_assignments":
+        add(scopes.instructions);
+        break;
       case "guardrail_sets":
         add(scopes.guardrails);
         break;

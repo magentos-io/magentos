@@ -1641,6 +1641,160 @@ impl ApiClient {
         self.send(request).await
     }
 
+    /// `GET /v1/tasks/{task_id}/instructions?lease_epoch=`: the approved
+    /// blocks the agent holding the task's lease always receives, in order.
+    pub async fn task_instructions(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+    ) -> Result<magentos_contracts::TaskInstructionsResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.route(&format!("tasks/{}/instructions", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        self.send(request).await
+    }
+
+    /// `GET /v1/organizations/{id}/instructions`.
+    pub async fn list_instructions(
+        &self,
+        organization_id: magentos_contracts::OrganizationId,
+    ) -> Result<magentos_contracts::ListInstructionsResponse, ApiError> {
+        let url = self.route(&format!("organizations/{}/instructions", organization_id.0));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/instructions/{id}`.
+    pub async fn get_instruction(
+        &self,
+        instruction_id: Uuid,
+    ) -> Result<magentos_contracts::InstructionResponse, ApiError> {
+        let url = self.route(&format!("instructions/{instruction_id}"));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `POST /v1/organizations/{id}/instructions`: a draft.
+    pub async fn create_instruction(
+        &self,
+        organization_id: magentos_contracts::OrganizationId,
+        request: &magentos_contracts::CreateInstructionRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::InstructionResponse, ApiError> {
+        self.mutate(
+            &format!("organizations/{}/instructions", organization_id.0),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `PUT /v1/instructions/{id}`: a new body is a new version and a draft.
+    pub async fn update_instruction(
+        &self,
+        instruction_id: Uuid,
+        request: &magentos_contracts::UpdateInstructionRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::InstructionResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("instructions/{instruction_id}")))
+            .json(request);
+        self.keyed(request, key).await
+    }
+
+    /// `DELETE /v1/instructions/{id}`.
+    pub async fn delete_instruction(
+        &self,
+        instruction_id: Uuid,
+        key: &str,
+    ) -> Result<(), ApiError> {
+        let request = self
+            .http
+            .delete(self.route(&format!("instructions/{instruction_id}")));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/instructions/{id}/scan`.
+    pub async fn scan_instruction(
+        &self,
+        instruction_id: Uuid,
+    ) -> Result<magentos_contracts::SkillScanResponse, ApiError> {
+        let url = self.route(&format!("instructions/{instruction_id}/scan"));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `POST /v1/instructions/{id}/approve`: the body whose hash is
+    /// `content_hash`, as the operator read it.
+    pub async fn approve_instruction(
+        &self,
+        instruction_id: Uuid,
+        content_hash: &str,
+        key: &str,
+    ) -> Result<magentos_contracts::InstructionResponse, ApiError> {
+        self.mutate(
+            &format!("instructions/{instruction_id}/approve"),
+            &magentos_contracts::ApproveInstructionRequest {
+                content_hash: content_hash.to_owned(),
+            },
+            key,
+        )
+        .await
+    }
+
+    /// `GET /v1/instructions/{id}/assignments`.
+    pub async fn instruction_assignments(
+        &self,
+        instruction_id: Uuid,
+    ) -> Result<magentos_contracts::ListInstructionAssignmentsResponse, ApiError> {
+        let url = self.route(&format!("instructions/{instruction_id}/assignments"));
+        self.send(self.http.get(url)).await
+    }
+
+    /// `POST /v1/instructions/{id}/assignments`: assigns it, or locks or
+    /// unlocks it at the organisation.
+    pub async fn assign_instruction(
+        &self,
+        instruction_id: Uuid,
+        assignment: &magentos_contracts::InstructionAssignment,
+        key: &str,
+    ) -> Result<magentos_contracts::InstructionAssignment, ApiError> {
+        self.mutate(
+            &format!("instructions/{instruction_id}/assignments"),
+            assignment,
+            key,
+        )
+        .await
+    }
+
+    /// `DELETE /v1/instructions/{id}/assignments/{scope}/{scope_id}`.
+    pub async fn unassign_instruction(
+        &self,
+        instruction_id: Uuid,
+        scope: magentos_contracts::InstructionScope,
+        scope_id: Uuid,
+        key: &str,
+    ) -> Result<magentos_contracts::InstructionAssignment, ApiError> {
+        let request = self.http.delete(self.route(&format!(
+            "instructions/{instruction_id}/assignments/{}/{scope_id}",
+            scope.as_str()
+        )));
+        self.keyed(request, key).await
+    }
+
+    /// `GET /v1/instructions/effective?scope=&scope_id=`: what the tasks of a
+    /// node receive, and where each block comes from.
+    pub async fn scope_instructions(
+        &self,
+        scope: magentos_contracts::InstructionScope,
+        scope_id: Uuid,
+    ) -> Result<magentos_contracts::ScopeInstructionsResponse, ApiError> {
+        let request = self.http.get(self.route("instructions/effective")).query(&[
+            ("scope", scope.as_str().to_owned()),
+            ("scope_id", scope_id.to_string()),
+        ]);
+        self.send(request).await
+    }
+
     /// `GET /v1/access/capabilities`: every capability the deployment offers.
     pub async fn access_capabilities(
         &self,
@@ -1955,7 +2109,9 @@ impl ApiClient {
             .bytes()
             .await
             .map_err(|error| ApiError::unreachable(error.is_timeout()))?;
-        serde_json::from_slice(&body)
+        // A `204 No Content` reads as `null`, which `()` accepts.
+        let body: &[u8] = if body.is_empty() { b"null" } else { &body };
+        serde_json::from_slice(body)
             .map_err(|_| ApiError::undecodable(status, "a body this client does not understand"))
     }
 }

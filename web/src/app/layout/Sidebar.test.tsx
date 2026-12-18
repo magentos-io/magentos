@@ -165,7 +165,7 @@ describe("sidebar", () => {
       "Reviews",
       "Agents",
       "Insights",
-      "Skills and guardrails",
+      "Inventory",
       "Project settings",
       "Members and roles",
       "Connections",

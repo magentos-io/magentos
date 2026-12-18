@@ -133,6 +133,25 @@ impl Redactor {
         Self::from_patterns(std::mem::take(&mut patterns))
     }
 
+    /// The names of the secrets whose values appear in `text`, each once, in
+    /// the order of their replacements. Empty when `text` holds none.
+    pub fn leaks(&self, text: &str) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (pattern, replacement) in &self.patterns {
+            if text.contains(pattern.as_str()) {
+                let name = replacement
+                    .strip_prefix("[secret ")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .unwrap_or(replacement)
+                    .to_owned();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
     /// A redactor of named values besides the task's secrets, such as the
     /// agent's token.
     pub fn of_values<'a>(values: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
@@ -330,6 +349,42 @@ mod tests {
         assert_eq!(
             redactor.redact("log=debug-level token=s3cret-token"),
             "log=debug-level token=[secret TOKEN]"
+        );
+    }
+
+    #[test]
+    fn leaks_names_the_secrets_whose_values_appear_and_never_the_values() {
+        let environment = TaskEnvironment::with_variables(
+            vec![variable("RUST_LOG", "debug-level", SecretExposure::Harness)],
+            vec![
+                secret("TOKEN", "s3cret-token", SecretExposure::Checks),
+                secret("OTHER", "another-value", SecretExposure::Harness),
+            ],
+        );
+        let redactor = environment.redactor();
+
+        assert_eq!(
+            redactor.leaks("key = s3cret-token\nand s3cret-token again"),
+            ["TOKEN"]
+        );
+        let mut both = redactor.leaks("a=another-value b=s3cret-token");
+        both.sort();
+        assert_eq!(both, ["OTHER", "TOKEN"]);
+        // A variable is not secret, and unrelated text holds nothing.
+        assert!(redactor.leaks("RUST_LOG=debug-level").is_empty());
+        assert!(redactor.leaks("nothing to see").is_empty());
+    }
+
+    #[test]
+    fn a_multi_line_secret_leaks_through_any_one_of_its_lines() {
+        let environment = TaskEnvironment::new(vec![secret(
+            "PEM",
+            "-----BEGIN KEY-----\nabcdefghijkl\n-----END KEY-----",
+            SecretExposure::Harness,
+        )]);
+        assert_eq!(
+            environment.redactor().leaks("committed: abcdefghijkl"),
+            ["PEM"]
         );
     }
 }

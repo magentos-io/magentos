@@ -184,8 +184,19 @@ Delete both `host-id` and `host-key` in the runner's state directory
 (`~/.local/state/magentos/runner`): the next run registers a new host, which an
 operator trusts afresh, and the old one can be left to age out.
 
-Still to come: the encrypted cache, the refusal to push a delivered value, and
-sealing values at rest through OpenBao Transit.
+#### A delivered value never reaches the repository
+
+Before it pushes, the runner looks at what the change adds, the lines the
+commits introduce and their messages, for the value of any secret the task was
+given (and the agent's own token). If one is there it **pushes nothing** and
+releases the task, naming the secrets and never their values, so a harness that
+copies a credential into a file or a commit message cannot publish it. Lines a
+commit removes or leaves alone do not count, so a value already in the
+repository does not block a task. Values shorter than four characters are not
+looked for, as in the redaction of output.
+
+Still to come: the encrypted cache and sealing values at rest through OpenBao
+Transit.
 
 ### Sync with GitHub
 

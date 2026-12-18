@@ -136,6 +136,11 @@ impl Live {
         self.state().redactor = redactor;
     }
 
+    /// The redactor of this attempt: every value it must keep out of output.
+    pub fn redactor(&self) -> Redactor {
+        self.state().redactor.clone()
+    }
+
     /// Says in the next report that the model got message `id`.
     pub fn delivered(&self, id: Uuid) {
         let mut state = self.state();

@@ -664,6 +664,28 @@ impl Worktree {
         Ok(())
     }
 
+    /// What the commits beyond `base` add: the lines they introduce and their
+    /// messages, which is what a push would publish. Lines they remove or
+    /// leave alone are not included, so a value already in the repository
+    /// does not count.
+    pub async fn added_text_since(&self, base: &str) -> Result<String, GitError> {
+        let range = format!("{base}..HEAD");
+        let messages = self.git(&["log", "--format=%B", &range]).await?;
+        let diff = self
+            .git(&["diff", "--no-color", "--unified=0", &range])
+            .await?;
+        let added = diff
+            .lines()
+            .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+            .map(|line| &line[1..]);
+        let mut text = messages;
+        for line in added {
+            text.push('\n');
+            text.push_str(line);
+        }
+        Ok(text)
+    }
+
     /// How many commits the head has beyond `base`.
     pub async fn commits_since(&self, base: &str) -> Result<u32, GitError> {
         let count = self

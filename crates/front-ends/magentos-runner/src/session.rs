@@ -1953,6 +1953,7 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
+                    self.refuse_leaks(task, worktree).await?;
                     checkout
                         .repo
                         .push(worktree, &task.base_sha, &credential)
@@ -2091,6 +2092,33 @@ impl Session {
         Ending::Released
     }
 
+    /// Refuses to publish a change that contains the value of a secret the
+    /// task was given: a harness that copies one into a file or a commit
+    /// message would otherwise leak it to the repository (ADR 0019). Nothing is
+    /// pushed; the message names the secrets, never their values.
+    async fn refuse_leaks(
+        &self,
+        task: &Task,
+        worktree: &crate::git::Worktree,
+    ) -> Result<(), crate::git::GitError> {
+        let Some(live) = self.shared.live_of(&self.credentials.name) else {
+            return Ok(());
+        };
+        let added = worktree.added_text_since(&task.base_sha).await?;
+        let leaked = live.redactor().leaks(&added);
+        if leaked.is_empty() {
+            return Ok(());
+        }
+        Err(crate::git::GitError::Failed {
+            args: "push".to_owned(),
+            message: format!(
+                "the change contains the value of {}: remove it and commit again; \
+                 nothing was pushed",
+                leaked.join(", ")
+            ),
+        })
+    }
+
     /// Commits and pushes what a session that stops leaves, so the work is not
     /// lost; returns the commit pushed.
     async fn push_work(&self, task: &Task, checkout: &Checkout) -> Option<String> {
@@ -2114,6 +2142,7 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
+            self.refuse_leaks(task, worktree).await?;
             checkout
                 .repo
                 .push(worktree, &task.base_sha, &credential)

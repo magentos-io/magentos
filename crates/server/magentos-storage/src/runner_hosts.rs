@@ -178,7 +178,7 @@ impl Store {
                 sqlx::query(
                     "UPDATE runner_hosts
                      SET trusted_at = CASE WHEN $2 THEN now() ELSE NULL END,
-                         trusted_by = CASE WHEN $2 THEN $3 ELSE NULL END
+                         trusted_by = CASE WHEN $2 THEN $3::uuid ELSE NULL END
                      WHERE id = $1",
                 )
                 .bind(host_id.0)

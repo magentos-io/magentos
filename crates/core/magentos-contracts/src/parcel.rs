@@ -133,7 +133,7 @@ pub fn parse_signature(hex: &str) -> Option<[u8; 64]> {
 
 /// Decodes hexadecimal text, or `None` when it is not an even run of hex digits.
 pub fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if !hex.is_ascii() || hex.len() % 2 != 0 {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
         return None;
     }
     hex.as_bytes()

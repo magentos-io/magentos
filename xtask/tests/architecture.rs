@@ -350,6 +350,45 @@ fn every_crate_inherits_the_workspace_lints() {
     );
 }
 
+/// The cryptographic primitives. Only `magentos-crypto` uses them, so there is
+/// one place to review and one format to migrate (docs/adr/0020).
+const PRIMITIVES: [&str; 6] = [
+    "aes-gcm",
+    "chacha20poly1305",
+    "ed25519-dalek",
+    "hkdf",
+    "hmac",
+    "x25519-dalek",
+];
+
+/// Crates that used a primitive before `magentos-crypto` existed. They move to
+/// it when their formats do; none may be added.
+const LEGACY_PRIMITIVE_USERS: [&str; 3] = [
+    // Signs and verifies access tokens (Ed25519).
+    "magentos-auth-token",
+    // Signs access tokens and seals its own keys.
+    "magentos-identity",
+    // `SecretCipher` seals connection credentials (AES-GCM).
+    "magentos-storage",
+];
+
+#[test]
+fn only_the_crypto_component_uses_cryptographic_primitives() {
+    let workspace = Workspace::load();
+    let others: Vec<&str> = workspace
+        .dependencies
+        .keys()
+        .map(String::as_str)
+        .filter(|name| *name != "magentos-crypto" && !LEGACY_PRIMITIVE_USERS.contains(name))
+        .collect();
+    let violations = workspace.violations(&others, &PRIMITIVES);
+    assert!(
+        violations.is_empty(),
+        "use magentos-crypto for envelopes, sealing, signatures, and keyed digests \
+         instead of a primitive (docs/adr/0020-one-crypto-component.md): {violations:?}"
+    );
+}
+
 /// Crates allowed more than one integration test binary, and why.
 const SEVERAL_TEST_BINARIES: [&str; 1] = [
     // `stdio` and `http` run one suite over each transport: the suite reads

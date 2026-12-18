@@ -5,14 +5,17 @@ import { useState } from "react";
 import { useAlerts } from "@/api/analytics";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
 import { needsYou, weekOf } from "@/domain/atelier";
+import { arrange, isFolded, toggleFolded } from "@/domain/layout-prefs";
 import { initials, ownedBy } from "@/domain/organizations";
 import { locateRoute, type MapEntry } from "@/domain/workspace-map";
 import { cn } from "@/lib/utils";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { ICONS } from "../manifests";
+import { useLayoutPrefs } from "../prefs-store";
 import { useWorkspaceMap } from "../use-workspace-map";
 import { CreateDialog, type Creating } from "./CreateDialog";
+import { NavEditor } from "./NavEditor";
 
 const NAV =
   "flex w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm no-underline transition-colors";
@@ -23,30 +26,9 @@ const SCREEN = "min-h-11";
 /** An entry of a section: set up or looked into now and then, so smaller. */
 const ITEM = "min-h-9 text-[13px] [&_svg]:size-4";
 
-/** The sections folded by default: what is opened only to look closer. */
-const FOLDED_BY_DEFAULT = ["activity"];
-const FOLDED_KEY = "magentos.nav.folded";
-
 function useFolded(): [(id: string) => boolean, (id: string) => void] {
-  const [folded, setFolded] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem(FOLDED_KEY);
-      return stored ? (JSON.parse(stored) as string[]) : FOLDED_BY_DEFAULT;
-    } catch {
-      return FOLDED_BY_DEFAULT;
-    }
-  });
-  const toggle = (id: string) =>
-    setFolded((current) => {
-      const next = current.includes(id) ? current.filter((one) => one !== id) : [...current, id];
-      try {
-        localStorage.setItem(FOLDED_KEY, JSON.stringify(next));
-      } catch {
-        // Private mode: the choice lasts until the page reloads.
-      }
-      return next;
-    });
-  return [(id) => folded.includes(id), toggle];
+  const [prefs, change] = useLayoutPrefs();
+  return [(id) => isFolded(prefs, id), (id) => change((current) => toggleFolded(current, id))];
 }
 
 /** The logo of the design: an M on a magenta square. */
@@ -114,12 +96,23 @@ function Entry({
  * deliveries, and your account.
  */
 export function Sidebar({ pathname }: { pathname: string }) {
+  return (
+    <aside className="relative z-[2] box-border hidden w-[260px] flex-none flex-col gap-[18px] overflow-y-auto overscroll-contain border-r border-border bg-panel px-3.5 py-5 [scrollbar-gutter:stable] md:flex">
+      <NavContent pathname={pathname} />
+    </aside>
+  );
+}
+
+/** What the sidebar holds, shared with the phone's More sheet. */
+export function NavContent({ pathname }: { pathname: string }) {
   const map = useWorkspaceMap();
+  const [prefs] = useLayoutPrefs();
+  const [editing, setEditing] = useState(false);
+  const arranged = arrange(map, prefs).sections;
   const { views, tasks, changes, openChanges, now } = useAtelier();
   const alerts = useAlerts();
   const current = locateRoute(pathname, map)?.entry.id ?? null;
-  const entriesOf = (id: string) =>
-    map.sections.find((section) => section.id === id)?.entries ?? [];
+  const entriesOf = (id: string) => arranged.find((section) => section.id === id)?.entries ?? [];
   const account = map.entries.find((entry) => entry.id === "account");
   const [isFolded, toggle] = useFolded();
 
@@ -153,7 +146,7 @@ export function Sidebar({ pathname }: { pathname: string }) {
   const weekTotal = week.shipped + week.open;
 
   return (
-    <aside className="relative z-[2] box-border flex max-h-[40dvh] w-full flex-none flex-col gap-[18px] overflow-y-auto overscroll-contain border-b border-border bg-panel px-3.5 py-5 [scrollbar-gutter:stable] md:max-h-none md:w-[260px] md:border-r md:border-b-0">
+    <>
       <Brand />
       <Switcher />
       <nav aria-label="Main" className="flex flex-col gap-4">
@@ -168,8 +161,11 @@ export function Sidebar({ pathname }: { pathname: string }) {
             />
           ))}
         </div>
-        {map.sections
-          .filter((section) => section.id !== "screens" && section.id !== "account")
+        {arranged
+          .filter(
+            (section) =>
+              section.id !== "screens" && section.id !== "account" && section.entries.length > 0,
+          )
           .map((section) => {
             const holdsCurrent = section.entries.some((entry) => entry.id === current);
             // The section of the page shown stays open, whatever was chosen.
@@ -217,7 +213,15 @@ export function Sidebar({ pathname }: { pathname: string }) {
         </section>
         {account && <Entry entry={account} on={current === account.id} size={SCREEN} />}
       </div>
-    </aside>
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="cursor-pointer self-start border-0 bg-transparent px-3 py-1 text-left font-[inherit] text-xs text-faint hover:text-soft"
+      >
+        Edit navigation
+      </button>
+      <NavEditor open={editing} onOpenChange={setEditing} />
+    </>
   );
 }
 

@@ -9,6 +9,7 @@ import { TASK_CREATE } from "@/gen/ops";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useWorkspace } from "@/workspace/context";
 import { useWorkspaceMap } from "../use-workspace-map";
+import { BottomBar } from "./BottomBar";
 import { CommandPalette } from "./CommandPalette";
 import { Sidebar } from "./Sidebar";
 
@@ -118,6 +119,7 @@ function Shell({ children }: { children: ReactNode }) {
         )}
         {children}
       </main>
+      <BottomBar pathname={pathname} />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

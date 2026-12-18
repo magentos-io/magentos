@@ -1,5 +1,5 @@
 //! The parcel: everything a task's agent receives under its lease, in one
-//! answer made of typed parts (ADR 0014). A new deliverable is a new part,
+//! answer made of typed parts (ADR 0018). A new deliverable is a new part,
 //! not a new route.
 
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,7 @@ pub enum ParcelSecrets {
         /// The secrets, by name.
         secrets: Vec<TaskSecret>,
     },
-    /// Sealed to the public key the runner gave (ADR 0015). Opening it takes
+    /// Sealed to the public key the runner gave (ADR 0019). Opening it takes
     /// the private key, which never leaves the runner.
     Sealed {
         /// The server's one-use public key, 64 hexadecimal characters.
@@ -111,7 +111,7 @@ pub struct TaskParcelQuery {
     pub recipient: Option<String>,
     /// The host's signature over [`recipient_message`], 128 hexadecimal
     /// characters. A trusted host's signature is what lets the server seal
-    /// secrets to `recipient` (ADR 0015).
+    /// secrets to `recipient` (ADR 0019).
     #[serde(default)]
     pub signature: Option<String>,
 }

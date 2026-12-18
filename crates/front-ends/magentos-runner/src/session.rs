@@ -801,7 +801,7 @@ impl Session {
     /// Reads what the task receives, which lives in memory only: one call for
     /// the parcel, with the secrets sealed to a key made for this attempt, so
     /// that the token alone, used from another machine, opens nothing
-    /// (ADR 0014, 0015). An API older than parcels is asked for the
+    /// (ADR 0018, 0019). An API older than parcels is asked for the
     /// environment, and an older one still for secrets alone.
     async fn fetch_secrets(
         &self,

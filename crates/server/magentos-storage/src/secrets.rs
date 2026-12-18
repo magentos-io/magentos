@@ -212,10 +212,15 @@ impl Store {
         agent: AgentPrincipal,
         lease_epoch: i64,
     ) -> Result<Vec<TaskSecretRef>, StorageError> {
-        Ok(self
-            .task_environment(task_id, agent, lease_epoch)
-            .await?
-            .secrets)
+        let delivered = self.task_environment(task_id, agent, lease_epoch).await?;
+        // The older route cannot prove a trusted host: secrets of an
+        // environment that asks for one go only through the parcel.
+        if delivered.secrets_need_trusted_host && !delivered.secrets.is_empty() {
+            return Err(StorageError::AccessForbidden(
+                "this environment sends its secrets only through the task's parcel".to_owned(),
+            ));
+        }
+        Ok(delivered.secrets)
     }
 
     /// Records that the agent read the values of these secrets of the task,

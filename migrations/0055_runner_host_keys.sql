@@ -1,4 +1,4 @@
--- A runner host's identity key and whether an operator trusts it (ADR 0015).
+-- A runner host's identity key and whether an operator trusts it (ADR 0019).
 --
 -- The host makes an Ed25519 key once and registers the public half; the first
 -- key registered for a host id is kept and cannot be replaced by a later

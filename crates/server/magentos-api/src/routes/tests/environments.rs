@@ -355,7 +355,7 @@ async fn the_parcel_seals_secrets_to_the_runners_key(pool: PgPool) {
     for (path, body) in [
         (
             format!("/v1/projects/{project_id}/environments/test"),
-            json!({"agent_variables": "read", "agent_secrets": "read"}),
+            json!({"agent_variables": "read", "agent_secrets": "read", "require_trusted_host": false}),
         ),
         (
             format!("/v1/projects/{project_id}/variables/RUST_LOG?environment=test"),
@@ -519,4 +519,52 @@ async fn secrets_go_only_to_a_key_a_trusted_host_certified(pool: PgPool) {
     let (_, answer) = parcel(Some(signed(&host))).await;
     assert_eq!(secrets_part(&answer)["status"], "ok");
     assert_eq!(answer["secrets"]["mode"], "sealed");
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn the_older_routes_do_not_bypass_the_trusted_host_rule(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool);
+    let (project_id, task_id, token, epoch) = claimed_task(&app, Some("test")).await;
+    for (path, body) in [
+        (
+            format!("/v1/projects/{project_id}/environments/test"),
+            json!({"agent_variables": "read", "agent_secrets": "read"}),
+        ),
+        (
+            format!("/v1/projects/{project_id}/secrets/API_KEY?environment=test"),
+            json!({"value": "s3cret-value"}),
+        ),
+    ] {
+        let (status, answer) = put(&app, &path, &path, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    for route in ["environment", "secrets"] {
+        let (status, answer) = get_as(
+            &app,
+            &token,
+            &format!("/v1/tasks/{task_id}/{route}?lease_epoch={epoch}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}: {answer}");
+        assert!(!answer.to_string().contains("s3cret-value"));
+    }
+
+    // An environment that does not ask for a trusted host serves them as before.
+    let (status, _) = put(
+        &app,
+        &format!("/v1/projects/{project_id}/environments/test"),
+        "relax",
+        json!({"require_trusted_host": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, answer) = get_as(
+        &app,
+        &token,
+        &format!("/v1/tasks/{task_id}/environment?lease_epoch={epoch}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["secrets"][0]["value"], "s3cret-value");
 }

@@ -1,4 +1,4 @@
-//! Sealing to a public key (ADR 0015): the sender needs only the recipient's
+//! Sealing to a public key (ADR 0019): the sender needs only the recipient's
 //! public key, and only the holder of the private key can open the result.
 //!
 //! The sender makes an ephemeral X25519 key per message, derives a one-use

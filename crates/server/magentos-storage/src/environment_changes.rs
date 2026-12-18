@@ -1,5 +1,5 @@
 //! Edits an agent proposes to its task's environment, and the decision of the
-//! person who approves or rejects them (ADR 0013). A proposal changes nothing
+//! person who approves or rejects them (ADR 0017). A proposal changes nothing
 //! until approved: approving applies it and raises the environment's
 //! revision like any other edit, so it shows in the history.
 
@@ -170,6 +170,36 @@ impl Store {
         .into_iter()
         .map(EnvironmentChangeResponse::try_from)
         .collect()
+    }
+
+    /// Where the environment a change targets sits, for authorization: its
+    /// project and organization, or none for a user's own environment.
+    /// `None` when there is no such change.
+    pub async fn environment_change_location(
+        &self,
+        change: EnvironmentChangeId,
+    ) -> Result<Option<magentos_domain::authorization::Location>, StorageError> {
+        let row: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT COALESCE(e.organization_id, project.organization_id,
+                             repository_project.organization_id),
+                    COALESCE(e.project_id, repository.project_id)
+             FROM environment_changes c
+             JOIN environments e ON e.id = c.environment_id
+             LEFT JOIN projects project ON project.id = e.project_id
+             LEFT JOIN repositories repository ON repository.id = e.repository_id
+             LEFT JOIN projects repository_project ON repository_project.id = repository.project_id
+             WHERE c.id = $1",
+        )
+        .bind(change.0)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(
+            |(organization, project)| magentos_domain::authorization::Location {
+                organization: organization.map(OrganizationId),
+                project: project.map(ProjectId),
+                agent: None,
+            },
+        ))
     }
 
     /// Approves or rejects a pending change. Approving applies it to the

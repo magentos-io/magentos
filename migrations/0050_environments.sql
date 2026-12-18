@@ -1,5 +1,5 @@
 -- Environments: named sets of variables and secrets (`test`, `staging`) that an
--- organisation, a user, a project, or a repository defines (ADR 0013).
+-- organisation, a user, a project, or a repository defines (ADR 0017).
 --
 -- A row holds what the name means at one scope: how far agents may use it and
 -- its revision, which every change to its contents raises. The same name at

@@ -1,8 +1,8 @@
 //! `GET /v1/tasks/{task_id}/parcel?lease_epoch=&recipient=` handler.
 //!
 //! Everything the agent holding a task's lease receives, in one answer made of
-//! typed parts (ADR 0014). With `recipient`, the runner's public key for the
-//! attempt, the secrets come sealed to it (ADR 0015): a token used from
+//! typed parts (ADR 0018). With `recipient`, the runner's public key for the
+//! attempt, the secrets come sealed to it (ADR 0019): a token used from
 //! another machine receives values it cannot open. Never cached.
 
 use axum::{
@@ -55,7 +55,7 @@ pub(crate) async fn handler(
     )];
 
     // An environment that asks for a trusted host gets its secrets only
-    // sealed to a key that host certified (ADR 0015); the vault is not even
+    // sealed to a key that host certified (ADR 0019); the vault is not even
     // read otherwise.
     let withheld = if delivered.secrets_need_trusted_host && !delivered.secrets.is_empty() {
         certificate_problem(&state, task_id, agent.agent_id, &query, recipient.as_ref()).await?

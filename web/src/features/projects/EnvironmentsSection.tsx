@@ -1,6 +1,6 @@
 /**
  * The environments and variables of the project, which its agents may read as
- * far as each environment allows (docs/SECRETS.md, ADR 0013).
+ * far as each environment allows (docs/SECRETS.md, ADR 0017).
  */
 import { EnvironmentsEditor } from "@/components/operations/EnvironmentsEditor";
 import { Section } from "@/components/Section";

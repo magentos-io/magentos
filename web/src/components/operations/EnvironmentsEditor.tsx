@@ -2,7 +2,7 @@
  * The environments and variables of one scope (an organization, a user, a
  * project, or a repository): which environments exist and what agents may
  * read of each, and the variables, which are values that are not secret
- * (docs/SECRETS.md, ADR 0013). Secrets of an environment are edited with the
+ * (docs/SECRETS.md, ADR 0017). Secrets of an environment are edited with the
  * secrets above; their values never come back.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";

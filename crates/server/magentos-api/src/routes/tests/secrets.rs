@@ -363,7 +363,7 @@ async fn a_repository_environment_reaches_the_lease_holder_once_agents_may_read_
         .unwrap();
     // The environment exists, but agents may not read it yet.
     assert_eq!(delivered().await, "base-value");
-    sqlx::query("UPDATE environments SET agent_secrets = 'read'")
+    sqlx::query("UPDATE environments SET agent_secrets = 'read', require_trusted_host = FALSE")
         .execute(&pool)
         .await
         .unwrap();

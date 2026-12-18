@@ -1,5 +1,5 @@
 //! Environments and variables: what each scope defines, and what a task
-//! receives from them (ADR 0013). The values of secrets live in the vault;
+//! receives from them (ADR 0017). The values of secrets live in the vault;
 //! this module never sees one. A variable's value is not secret and is kept
 //! here.
 
@@ -42,7 +42,7 @@ pub struct TaskEnvironment {
     /// The secrets, by name, without their values.
     pub secrets: Vec<TaskSecretRef>,
     /// Whether the selected environment sends its secrets only to a runner
-    /// host an operator trusts (ADR 0015). Base-layer secrets do not ask.
+    /// host an operator trusts (ADR 0019). Base-layer secrets do not ask.
     pub secrets_need_trusted_host: bool,
 }
 
@@ -482,7 +482,7 @@ impl Store {
     }
 
     /// What the agent holding the task's lease at `lease_epoch` receives from
-    /// the task's repository, project, and project owner (ADR 0013).
+    /// the task's repository, project, and project owner (ADR 0017).
     ///
     /// The base layers always apply. The task's environment (its own, else its
     /// repository's) applies only as far as the narrowest scope that defines

@@ -57,6 +57,8 @@ pub(crate) enum Target {
     Task,
     /// `{change_id}`.
     Change,
+    /// `{change_id}` of an environment change: where its environment's scope sits.
+    EnvironmentChange,
     /// `{repository_id}`.
     Repository,
     /// `{project_id}`.
@@ -327,6 +329,10 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             everywhere(ENVIRONMENT_MANAGE)
         }
 
+        (
+            "POST",
+            "/environment-changes/{change_id}/approve" | "/environment-changes/{change_id}/reject",
+        ) => on(ENVIRONMENT_MANAGE, Target::EnvironmentChange),
         ("GET", "/organizations/{organization_id}/environment-changes") => {
             on(ENVIRONMENT_MANAGE, Target::Organization)
         }

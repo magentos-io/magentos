@@ -1,5 +1,5 @@
 //! `/v1/{organizations|users|projects|repositories}/{id}/environments` and
-//! `/variables` handlers (ADR 0013).
+//! `/variables` handlers (ADR 0017).
 //!
 //! Variables are plain settings kept in the database. An environment's
 //! secrets keep their values in the vault, so deleting an environment deletes

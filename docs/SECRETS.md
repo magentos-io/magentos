@@ -47,7 +47,7 @@ environment is part of its scope's **base layer**, which every environment
 includes. A task runs with one environment: its own, else its repository's
 `agent_environment`, else none, and receives, last wins: owner base, project
 base, repository base, owner environment, project environment, repository
-environment (ADR 0013).
+environment (ADR 0017).
 
 An environment is delivered to agents only when its **agent access** allows
 it. Creating one gives agents no access, so a secret put in `production` never
@@ -139,7 +139,7 @@ request; from the CLI, `magentos environments changes|approve|reject`.
 ### The parcel and sealed delivery
 
 A runner reads everything its task receives in **one** call,
-`GET /v1/tasks/{id}/parcel?lease_epoch=N&recipient=<hex>` (ADR 0014): the
+`GET /v1/tasks/{id}/parcel?lease_epoch=N&recipient=<hex>` (ADR 0018): the
 environment and its variables, the secrets, and the approved skills, as typed
 parts. Each part says whether the task **needs** it, how it may be **cached**
 (`never` for secrets), and whether it **arrived** (`ok`, `disabled` when the
@@ -148,7 +148,7 @@ needed part failed and only warns about the others. The older
 `/environment`, `/secrets`, and `/skills` routes remain for older runners.
 
 `recipient` is a public key (64 hexadecimal characters) the runner makes in
-memory for one attempt. With it the secrets arrive **sealed** (ADR 0015): the
+memory for one attempt. With it the secrets arrive **sealed** (ADR 0019): the
 server makes a one-use X25519 key, derives a symmetric key from the shared
 secret and both public keys, and seals the list with the same authenticated
 envelope as everything else, bound to the task and the lease. The private key

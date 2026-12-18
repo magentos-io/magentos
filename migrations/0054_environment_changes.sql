@@ -1,5 +1,5 @@
 -- Environment changes: edits an agent proposes while it holds a task's lease
--- (ADR 0013). They take effect only when a person approves them, so an agent
+-- (ADR 0017). They take effect only when a person approves them, so an agent
 -- that may write an environment still cannot change what the next agent
 -- receives on its own.
 --

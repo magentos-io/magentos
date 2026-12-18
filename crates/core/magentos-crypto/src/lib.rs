@@ -1,4 +1,4 @@
-//! The one crypto component of Magentos (ADR 0016).
+//! The one crypto component of Magentos (ADR 0020).
 //!
 //! Pure: no I/O but the operating system's random numbers. Adapters that need
 //! I/O (OpenBao Transit, the OS keystore) live in the crates that own it and

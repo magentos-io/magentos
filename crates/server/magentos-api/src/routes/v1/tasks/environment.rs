@@ -29,6 +29,13 @@ pub(crate) async fn handler(
         .store
         .task_environment(task_id, agent, query.lease_epoch)
         .await?;
+    // This route cannot prove a trusted host: an environment that asks for
+    // one sends its secrets only through the parcel (ADR 0019).
+    if delivered.secrets_need_trusted_host && !delivered.secrets.is_empty() {
+        return Err(ApiError::Forbidden(
+            "this environment sends its secrets only through the task's parcel".to_owned(),
+        ));
+    }
     let secrets = read_values(&state, task_id, agent, query.lease_epoch, delivered.secrets).await?;
     Ok((
         [(CACHE_CONTROL, "no-store")],

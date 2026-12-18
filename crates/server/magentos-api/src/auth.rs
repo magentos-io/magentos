@@ -238,6 +238,14 @@ async fn locate(
             Some(id) => store.change_location(ChangeId(id)).await?,
             None => None,
         },
+        Target::EnvironmentChange => match find("change_id") {
+            Some(id) => {
+                store
+                    .environment_change_location(magentos_contracts::EnvironmentChangeId(id))
+                    .await?
+            }
+            None => None,
+        },
         Target::Repository => match find("repository_id") {
             Some(id) => store.repository_location(RepositoryId(id)).await?,
             None => None,

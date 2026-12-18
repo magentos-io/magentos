@@ -1,7 +1,7 @@
 //! `magentos environments` and `magentos variables` implementations.
 //!
 //! An environment is a named set of variables and secrets, such as `test`,
-//! that a scope defines and its agents may receive (ADR 0013). A variable's
+//! that a scope defines and its agents may receive (ADR 0017). A variable's
 //! value is not secret, so it may be given on the command line.
 
 use std::path::PathBuf;
@@ -90,6 +90,10 @@ pub(crate) struct PutArgs {
     /// What agents may do with its secrets; a new environment gives none.
     #[arg(long, value_enum)]
     agent_secrets: Option<SecretsAccess>,
+    /// Send its secrets only to runner hosts an operator trusts (the default
+    /// for a new environment); `false` also serves untrusted hosts.
+    #[arg(long)]
+    require_trusted_host: Option<bool>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -218,7 +222,7 @@ impl Command {
                         SecretsAccess::Write => SecretAccess::Write,
                         SecretsAccess::ReadWrite => SecretAccess::ReadWrite,
                     }),
-                    require_trusted_host: None,
+                    require_trusted_host: args.require_trusted_host,
                 };
                 validate_put_environment(&request)?;
                 let operation = Operation::PutEnvironment {

@@ -1,4 +1,4 @@
-//! A runner host's identity key (ADR 0015): Ed25519, made once on the machine,
+//! A runner host's identity key (ADR 0019): Ed25519, made once on the machine,
 //! its public half registered with the server and trusted by an operator.
 //! The host signs what it asks the server to seal to, so a stolen agent token
 //! used from another machine, which holds no trusted host key, receives no

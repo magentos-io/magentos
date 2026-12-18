@@ -148,7 +148,7 @@ impl Store {
     }
 
     /// Trusts a host, or stops: only a trusted host's signature lets the
-    /// server seal secrets to a key its runner made (ADR 0015). A host with no
+    /// server seal secrets to a key its runner made (ADR 0019). A host with no
     /// key cannot be trusted.
     pub async fn trust_runner_host(
         &self,

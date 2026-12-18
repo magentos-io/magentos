@@ -1,6 +1,6 @@
 //! Environments and variables: named sets of values (`test`, `staging`) that
 //! an organisation, a user, a project, or a repository defines, and the
-//! agents working on its tasks may receive (ADR 0013).
+//! agents working on its tasks may receive (ADR 0017).
 //!
 //! A variable is a secret that is not secret: its value is stored and listed
 //! like any setting. Secrets of an environment are in [`crate::secrets`].

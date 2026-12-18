@@ -696,7 +696,7 @@ pub struct UpdateRepositoryRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_method: Option<String>,
     /// The environment the repository's tasks run with unless a task names
-    /// one (ADR 0013); an empty string clears it, leaving only the base layers.
+    /// one (ADR 0017); an empty string clears it, leaving only the base layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_environment: Option<String>,
 }
@@ -817,7 +817,7 @@ pub struct CreateTaskRequest {
     /// and no `external_link`. `work` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<TaskKind>,
-    /// The environment the task runs with (ADR 0013), instead of its
+    /// The environment the task runs with (ADR 0017), instead of its
     /// repository's. Agents receive only the base layers when neither names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentName>,

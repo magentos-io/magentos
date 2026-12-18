@@ -18,7 +18,7 @@ import { SidePanel } from "@/components/ui/dialog";
 import { Empty } from "@/components/ui/empty";
 import { Select } from "@/components/ui/input";
 import { APPROVAL_CHOICES, eligibleConnections, MERGE_METHODS } from "@/domain/project-settings";
-import { REPOSITORY_UPDATE } from "@/gen/ops";
+import { ENVIRONMENT_PUT, REPOSITORY_UPDATE } from "@/gen/ops";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
 import type { RepositoryResponse } from "@/gen/RepositoryResponse";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
@@ -38,7 +38,7 @@ export function RepositoriesSection({ project }: { project: ProjectResponse }) {
   const { can, offers, organizations } = useWorkspace();
   const queryClient = useQueryClient();
   const repositories = useRepositories(project.id);
-  const environments = useEnvironments("projects", project.id, true);
+  const environments = useEnvironments("projects", project.id, offers(ENVIRONMENT_PUT));
   const environmentNames = environments.data?.environments.map(({ name }) => name) ?? [];
   const manages = can(CATALOG_MANAGE);
   const connections = useConnections(manages);

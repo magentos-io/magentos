@@ -1,5 +1,5 @@
 //! Which values a task receives from the layers of its environments
-//! (ADR 0013).
+//! (ADR 0017).
 //!
 //! Layers, last wins: owner base, project base, repository base, owner
 //! environment, project environment, repository environment. The environment

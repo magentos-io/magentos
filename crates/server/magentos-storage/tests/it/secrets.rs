@@ -486,11 +486,14 @@ async fn an_environment_reaches_agents_only_when_its_access_says_so(pool: PgPool
         ("read_write", true),
         ("none", false),
     ] {
-        sqlx::query("UPDATE environments SET agent_secrets = $1 WHERE name = 'test'")
-            .bind(access)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE environments SET agent_secrets = $1, require_trusted_host = FALSE
+             WHERE name = 'test'",
+        )
+        .bind(access)
+        .execute(&pool)
+        .await
+        .unwrap();
         let expected: Vec<(String, bool)> = if reaches {
             vec![("BASE".to_owned(), true), ("DATABASE_URL".to_owned(), true)]
         } else {
@@ -508,7 +511,7 @@ async fn the_task_chooses_its_environment_over_the_repositorys(pool: PgPool) {
     let here = SecretScope::Project(project_id);
     set_in(&store, here, Some("test"), "FROM_TEST").await;
     set_in(&store, here, Some("ci"), "FROM_CI").await;
-    sqlx::query("UPDATE environments SET agent_secrets = 'read'")
+    sqlx::query("UPDATE environments SET agent_secrets = 'read', require_trusted_host = FALSE")
         .execute(&pool)
         .await
         .unwrap();

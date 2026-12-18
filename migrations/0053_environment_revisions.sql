@@ -1,4 +1,4 @@
--- The history of an environment (ADR 0013): every change to its settings, its
+-- The history of an environment (ADR 0017): every change to its settings, its
 -- variables, or the list of its secrets leaves a revision, so a person can see
 -- what changed and roll the variables and settings back.
 --

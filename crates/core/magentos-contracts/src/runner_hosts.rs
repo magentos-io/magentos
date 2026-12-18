@@ -56,7 +56,7 @@ pub struct RegisterRunnerHostRequest {
     /// What the host accepts: hard limits on what is reserved for it.
     #[serde(default)]
     pub offer: RunnerOffer,
-    /// The host's identity key, 64 hexadecimal characters (ADR 0015). The
+    /// The host's identity key, 64 hexadecimal characters (ADR 0019). The
     /// first key registered for a host is kept: a later registration with
     /// another key is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]

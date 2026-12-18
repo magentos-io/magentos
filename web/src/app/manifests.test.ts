@@ -113,6 +113,7 @@ describe("the addresses before the map", () => {
     "/inventory",
     "/verification",
     "/kits",
+    "/governance",
     "/log",
     "/dead-letters",
     "/shell",

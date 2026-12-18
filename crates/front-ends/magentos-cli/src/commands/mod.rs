@@ -8,6 +8,7 @@ pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod dead_letters;
 pub(crate) mod delete;
+pub(crate) mod documents;
 pub(crate) mod enroll;
 pub(crate) mod environments;
 pub(crate) mod get;
@@ -137,6 +138,22 @@ pub(crate) enum Command {
     /// Language packs, and what each scope allows of them.
     #[command(subcommand)]
     Kits(kits::Command),
+    /// Versioned documents (duty matrix, flows, limits, blueprints, feature
+    /// briefs): save, history, diff, rollback, approve, and proposals.
+    #[command(subcommand)]
+    Documents(documents::DocumentCommand),
+    /// The blueprints a deployment starts from, and installing them.
+    #[command(subcommand)]
+    Blueprints(documents::BlueprintCommand),
+    /// Run a flow on a task, and approve its gated steps.
+    #[command(subcommand)]
+    Flows(documents::FlowCommand),
+    /// Split a task into subtasks within the limits.
+    #[command(subcommand)]
+    Subtasks(documents::SubtaskCommand),
+    /// Answer a feature brief's decisions and turn it into tasks.
+    #[command(subcommand)]
+    Features(documents::FeatureCommand),
     /// Manage the rules enforced on what agents may do: set, validate, and
     /// try them on a change (operator token required).
     #[command(subcommand)]
@@ -226,6 +243,11 @@ impl Command {
             Self::Skills(command) => command.run(client).await,
             Self::Instructions(command) => command.run(client).await,
             Self::Guardrails(command) => command.run(client).await,
+            Self::Documents(command) => command.run(client).await,
+            Self::Blueprints(command) => command.run(client).await,
+            Self::Flows(command) => command.run(client).await,
+            Self::Subtasks(command) => command.run(client).await,
+            Self::Features(command) => command.run(client).await,
             Self::Verification(command) => command.run(client).await,
             Self::ServiceKeys(command) => command.run(client).await,
             Self::RunnerHosts(command) => command.run(client).await,

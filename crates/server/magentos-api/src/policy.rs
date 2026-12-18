@@ -415,7 +415,8 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ) => everywhere(CATALOG_READ),
         (
             "GET",
-            "/blueprints"
+            "/limits"
+            | "/blueprints"
             | "/documents/{kind}"
             | "/documents/{kind}/proposals"
             | "/documents/{kind}/{name}"

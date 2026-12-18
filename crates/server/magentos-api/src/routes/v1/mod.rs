@@ -15,6 +15,7 @@ mod groups;
 mod guardrails;
 mod instructions;
 mod kits;
+mod limits;
 mod logs;
 mod me;
 mod operations;
@@ -557,6 +558,11 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route("/tasks/{task_id}/split", post(tasks::split::handler))
+        .route(
+            "/tasks/{task_id}/needs-split",
+            post(tasks::split::needs_split),
+        )
+        .route("/limits", get(limits::effective))
         .route(
             "/tasks/{task_id}/flow",
             get(tasks::flow::get).post(tasks::flow::start),

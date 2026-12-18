@@ -8,6 +8,8 @@ export const SHELL_USE = "io.magentos.shell.use";
 export const ATTEMPT_WATCH = "io.magentos.attempt.watch";
 /** Grant capabilities, answer agents' requests, and switch requests on or off. */
 export const ACCESS_MANAGE = "io.magentos.access.manage";
+/** Save, approve, and roll back versioned documents: duties, flows, limits. */
+export const DOCUMENT_MANAGE = "io.magentos.document.manage";
 /** Set a scope's kit settings. */
 export const KIT_MANAGE = "io.magentos.kit.manage";
 /** Ask for an image of a kit. */

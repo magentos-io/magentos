@@ -133,6 +133,7 @@ export const MANIFESTS: Manifest[] = [
       { segment: "settings", label: "Settings and repositories", keys: "G P", legacy: "/project" },
       { segment: "verification", label: "Tests and reviews", legacy: "/verification" },
       { segment: "kits", label: "Languages (kits) and access", legacy: "/kits" },
+      { segment: "governance", label: "Duties, flows, and limits", legacy: "/governance" },
     ],
   },
 

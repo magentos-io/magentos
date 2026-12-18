@@ -49,6 +49,7 @@ use crate::{
     lease::{Decision, EXPIRY_MARGIN, Lease, Policy, StopReason},
     live::Live,
     messages::{Mailbox, tail_asks_for_reply, with_messages, with_questions},
+    planning,
     process::Process,
     prompt,
     retry::retry,
@@ -1709,6 +1710,9 @@ impl Session {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
         let proposed = std::sync::atomic::AtomicU32::new(0);
+        // Set once a split the model proposed was made, which ends a plan task.
+        let split_done = std::sync::atomic::AtomicBool::new(false);
+        let split_signal = tokio::sync::Notify::new();
         let delivered = |message: &PendingMessage| {
             said_so_far().push(Said::Person(message.body.clone()));
             self.emit(SessionEvent::Message {
@@ -1732,7 +1736,11 @@ impl Session {
                 mail.iter()
                     .map(|message| Said::Person(message.body.clone())),
             );
-            let text = discussion::prompt(&task.detail, &said);
+            let text = if task.detail.task.kind == TaskKind::Discussion {
+                discussion::prompt(&task.detail, &said)
+            } else {
+                planning::prompt(&task.detail)
+            };
             let prompt_file = task.run_dir.join("prompt.md");
             if let Err(error) = tokio::fs::write(&prompt_file, &text).await {
                 return Finish::release(format!("cannot write the prompt: {error}"));
@@ -1800,6 +1808,12 @@ impl Session {
                                 if let Some(ticket) = discussion::ticket_in(&reply) {
                                     self.propose_ticket(task, ticket, &proposed).await;
                                 }
+                                if let Some(split) = planning::split_in(&reply)
+                                    && self.apply_split(task, split).await
+                                {
+                                    split_done.store(true, Ordering::Relaxed);
+                                    split_signal.notify_one();
+                                }
                             }
                             std::future::pending::<()>().await;
                         };
@@ -1809,6 +1823,10 @@ impl Session {
                                 unreachable!()
                             }
                             () = answering => unreachable!(),
+                            () = split_signal.notified() => {
+                                process.terminate(GRACE).await;
+                                process.wait().await
+                            }
                         }
                     }
                     None => process.wait().await,
@@ -1822,6 +1840,10 @@ impl Session {
             let succeeded = matches!(&waited, Ok(Ok(status)) if status.success());
             task.phase(AttemptPhase::Harness, started_at, succeeded);
             metering.finish().await;
+            if split_done.load(Ordering::Relaxed) {
+                // The server ended the plan task with the split.
+                return Finish::Reported;
+            }
             let status = match waited {
                 Err(interrupt) => return Finish::from(interrupt),
                 Ok(Err(error)) => return Finish::release(format!("lost the harness: {error}")),
@@ -1857,6 +1879,11 @@ impl Session {
                 if let Some(ticket) = discussion::ticket_in_output(&output) {
                     self.propose_ticket(task, ticket, &proposed).await;
                 }
+                if let Some(split) = planning::split_in_output(&output)
+                    && self.apply_split(task, split).await
+                {
+                    return Finish::Reported;
+                }
                 if !mailbox.has_mail() {
                     asking(reply_wait);
                     match keeper
@@ -1876,6 +1903,108 @@ impl Session {
         Finish::release(format!(
             "the discussion ended: no reply in {minutes} minutes"
         ))
+    }
+
+    /// Splits the task a plan task is for into the subtasks its model wrote,
+    /// with the lease of the plan task. Says why, and returns `false`, when
+    /// the server refuses: the model may answer again.
+    async fn apply_split(
+        &self,
+        task: &Task,
+        split: Result<Vec<magentos_contracts::SubtaskSpec>, String>,
+    ) -> bool {
+        let subtasks = match split {
+            Ok(subtasks) => subtasks,
+            Err(problem) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!("the model proposed a split that is not valid: {problem}"),
+                });
+                return false;
+            }
+        };
+        // A plan task splits the task it was made for.
+        let target = task.detail.task.parent_task_id.unwrap_or(task.id);
+        let request = magentos_contracts::SplitTaskRequest {
+            subtasks,
+            reason: Some(format!("planned by task {}", task.id.0)),
+            dry_run: false,
+            planning_task_id: Some(task.id),
+            lease_epoch: Some(task.epoch),
+        };
+        let key = derived_key(
+            "runner-split",
+            &[&task.id.0.to_string(), &task.epoch.to_string()],
+        );
+        let api = self.api.clone();
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        match retry(Some(deadline), || api.split_task(target, &request, &key)).await {
+            Ok(response) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!("split into {} subtasks", response.children.len()),
+                });
+                true
+            }
+            Err(error) => {
+                self.emit(SessionEvent::Warning {
+                    message: format!("could not split the task: {error}"),
+                });
+                false
+            }
+        }
+    }
+
+    /// Whether the work is too big or spread too wide to be one change, by the
+    /// limits of its repository: when it is, and the server agrees by making a
+    /// plan task for a planner, the reason to release the task with. `None`
+    /// lets the work go on.
+    async fn needs_split(&self, task: &Task, checkout: &Checkout) -> Option<String> {
+        let limits = self
+            .api
+            .effective_limits(task.detail.repository.id)
+            .await
+            .ok()?;
+        let detection = limits.limits.get("detection")?;
+        if !detection
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)?
+        {
+            return None;
+        }
+        let at_most = |name: &str| -> Option<u32> {
+            detection
+                .get(name)?
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+        };
+        let stats = checkout.worktree.diff_stats(&task.base_sha).await.ok()?;
+        if stats.files <= at_most("max_files")?
+            && stats.lines <= at_most("max_lines")?
+            && stats.top_level_dirs <= at_most("max_top_level_dirs")?
+        {
+            return None;
+        }
+        let reason = format!(
+            "the change touches {} files and {} lines across {} top-level directories",
+            stats.files, stats.lines, stats.top_level_dirs
+        );
+        let request = magentos_contracts::NeedsSplitRequest {
+            lease_epoch: task.epoch,
+            reason: reason.clone(),
+            files: stats.files,
+            lines: stats.lines,
+            top_level_dirs: stats.top_level_dirs,
+        };
+        let key = derived_key(
+            "runner-needs-split",
+            &[&task.id.0.to_string(), &task.epoch.to_string()],
+        );
+        let response = self.api.needs_split(task.id, &request, &key).await.ok()?;
+        response.plan_task.map(|plan| {
+            format!(
+                "needs_split: {reason}; a planner was asked to split it (task {})",
+                plan.id.0
+            )
+        })
     }
 
     /// Proposes the ticket a discussion's model wrote, or says why it cannot.
@@ -1937,7 +2066,14 @@ impl Session {
             (Finish::Propose, Some(checkout))
                 if !task.discussion() && task.verifies().is_none() =>
             {
-                self.publish(keeper, task, checkout, &mut pushed).await
+                if let Some(reason) = self.needs_split(task, checkout).await {
+                    // Keep the work on the task's branch for the planner and
+                    // the next attempt to read, then hand the task back.
+                    pushed = self.push_work(task, checkout).await;
+                    self.release(keeper, task, reason).await
+                } else {
+                    self.publish(keeper, task, checkout, &mut pushed).await
+                }
             }
             (finish, checkout) => {
                 // A discussion is read-only: what it left is not kept.
@@ -2272,7 +2408,7 @@ struct Task {
 impl Task {
     /// Whether the task is a discussion, worked read-only.
     fn discussion(&self) -> bool {
-        self.detail.task.kind == TaskKind::Discussion
+        self.detail.task.kind.is_read_only()
     }
 
     /// The change the task tests or reviews, when it does.

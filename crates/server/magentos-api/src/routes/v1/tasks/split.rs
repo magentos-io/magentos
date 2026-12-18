@@ -38,3 +38,26 @@ pub(crate) async fn handler(
         Json(response),
     ))
 }
+
+/// `POST /v1/tasks/{task_id}/needs-split`: the holder of the lease says the
+/// work is too big. When the limits allow it, a plan task is made for a
+/// planner; otherwise nothing is made and the work goes on.
+pub(crate) async fn needs_split(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+    Caller(caller): Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<magentos_contracts::NeedsSplitRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let magentos_contracts::Principal::Agent(agent) = caller else {
+        return Err(ApiError::Forbidden(
+            "only the agent that holds the lease says a task needs splitting".into(),
+        ));
+    };
+    Ok(Json(
+        state
+            .store
+            .request_split(agent, task_id, request, &idempotency_key)
+            .await?,
+    ))
+}

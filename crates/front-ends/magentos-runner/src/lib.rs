@@ -30,6 +30,7 @@ pub mod lease;
 pub mod live;
 pub mod load;
 pub mod messages;
+pub mod planning;
 pub mod presets;
 pub mod process;
 pub mod prompt;

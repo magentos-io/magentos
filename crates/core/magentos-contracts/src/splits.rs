@@ -163,3 +163,55 @@ mod tests {
         assert!(validate_split(&r).is_err());
     }
 }
+
+/// Event queued when a runner asks for a task to be split.
+pub const TASK_SPLIT_REQUESTED: &str = "io.magentos.task.split_requested.v1";
+
+/// `POST /v1/tasks/{task_id}/needs-split`: the holder of a task's lease says
+/// the work is too big or has drifted, and a plan task is made for a planner.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct NeedsSplitRequest {
+    /// The epoch of the lease the agent holds.
+    pub lease_epoch: i64,
+    /// What the runner saw, in a sentence.
+    pub reason: String,
+    /// Files the change touches.
+    pub files: u32,
+    /// Lines it adds and removes.
+    pub lines: u32,
+    /// Top-level directories it spreads over.
+    pub top_level_dirs: u32,
+}
+
+/// What a needs-split request did.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct NeedsSplitResponse {
+    /// The plan task made for a planner, or none when splitting is off and
+    /// the work goes on.
+    pub plan_task: Option<TaskResponse>,
+}
+
+/// `GET /v1/limits`: the limits that apply at a repository.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EffectiveLimitsResponse {
+    /// The limits document, with the built-in values filled in.
+    pub limits: serde_json::Value,
+    /// The revision of the narrowest limits document that applied; 0 for the
+    /// built-in limits.
+    pub revision: i64,
+}
+
+/// Verifies a needs-split request.
+pub fn validate_needs_split(request: &NeedsSplitRequest) -> Result<(), ValidationError> {
+    validate_required("reason", &request.reason)?;
+    if request.reason.chars().count() > 500 {
+        return Err(ValidationError::InvalidSubtask(
+            "the reason has at most 500 characters".to_owned(),
+        ));
+    }
+    Ok(())
+}

@@ -643,3 +643,32 @@ per-agent state machine and `supervisor` starts the sessions. The integration
 tests in `crates/front-ends/magentos-runner/tests/session.rs` run sessions against a
 wiremock API, real bare repositories standing in for the proxy, and a shell
 script as the harness.
+
+## Planning tasks and splitting work
+
+An agent with the `planner`, `architect`, or `orchestrator` duty takes `plan`,
+`design`, and `orchestrate` tasks (`docs/DUTIES.md`). The runner works them
+read-only, like a discussion: no push, no secrets, and the harness needs
+`read_only_args`. A **plan** task asks for the split of the task it was made
+for, and the model answers with one fenced block:
+
+````text
+```magentos-split
+[{"title": "Add the table"}, {"title": "Expose it", "depends_on": [0]}]
+```
+````
+
+The runner sends it to `POST /v1/tasks/{parent}/split` with the lease of the
+plan task. The server checks the duty, the limits mode (`direct`), and the
+lease; when it accepts, the plan task ends with the split and the runner is
+done. A refusal is shown as a warning and the model may answer again.
+
+**Detecting work that is too big.** Before a work task proposes its change, the
+runner reads the limits of the repository (`GET /v1/limits`) and measures the
+change against `detection` (files, lines, and top-level directories, counting
+untracked files). Over a threshold it calls `POST /v1/tasks/{id}/needs-split`;
+when the limits allow agents to split (mode `propose` or `direct`) the server
+makes a plan task under the task, for a planner, and the runner keeps the work
+on the task's branch and releases it with a reason that starts `needs_split`.
+When splitting is off, nothing happens and the change is proposed as before.
+

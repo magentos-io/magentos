@@ -314,6 +314,29 @@ impl Store {
                     events.push(event);
                     children.push(child);
                 }
+                // A plan task under the task ends with the split it made: its
+                // lease ends and it completes, so the runner is done.
+                if let (Principal::Agent(_), Some(planning)) = (&by, request.planning_task_id)
+                    && planning != task_id
+                {
+                    sqlx::query(
+                        "UPDATE leases SET expires_at = LEAST(expires_at, now()),
+                             ended_at = COALESCE(ended_at, now()),
+                             ending = COALESCE(ending, 'released')
+                         WHERE resource_type = $1 AND resource_id = $2",
+                    )
+                    .bind(TASK_LEASE_RESOURCE_TYPE)
+                    .bind(planning.0)
+                    .execute(&mut **transaction)
+                    .await?;
+                    sqlx::query(
+                        "UPDATE tasks SET status = 'completed', version = version + 1
+                         WHERE id = $1 AND kind = 'plan'",
+                    )
+                    .bind(planning.0)
+                    .execute(&mut **transaction)
+                    .await?;
+                }
                 let parent = parent_in(transaction, task_id).await?;
                 events.push(NewEvent::new(
                     "task",
@@ -372,4 +395,155 @@ async fn parent_in(
     .fetch_one(&mut **transaction)
     .await?;
     Ok(TaskResponse::from(row))
+}
+
+const TASK_NEEDS_SPLIT_SCOPE: &str = "tasks.needs_split";
+
+impl Store {
+    /// The limits that apply at a repository, as a document, and the revision
+    /// of the narrowest document among them.
+    pub async fn effective_limits(
+        &self,
+        repository: RepositoryId,
+    ) -> Result<(serde_json::Value, i64), StorageError> {
+        let mut connection = self.pool.acquire().await?;
+        let (limits, revision) =
+            effective_limits(&mut connection, ScopeRef::repository(repository.0)).await?;
+        Ok((limits.to_document(), revision))
+    }
+
+    /// A runner says a task is too big: when the limits allow agents to split
+    /// and the numbers pass the detection thresholds, makes a plan task under
+    /// the task, for a planner, and says so. Otherwise it makes nothing and
+    /// the work goes on.
+    pub async fn request_split(
+        &self,
+        agent: magentos_contracts::AgentPrincipal,
+        task_id: TaskId,
+        request: magentos_contracts::NeedsSplitRequest,
+        idempotency_key: &str,
+    ) -> Result<magentos_contracts::NeedsSplitResponse, StorageError> {
+        magentos_contracts::validate_needs_split(&request).map_err(StorageError::InvalidRequest)?;
+        let hash = request_hash(TASK_NEEDS_SPLIT_SCOPE, &(task_id, agent.agent_id, &request))?;
+        self.run_command(
+            TASK_NEEDS_SPLIT_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                crate::ensure_task_in_project(transaction, task_id, agent.project_id).await?;
+                lock_task(transaction, task_id).await?;
+                let held: Option<(Uuid, i64, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+                    "SELECT holder_id, epoch, expires_at FROM leases
+                     WHERE resource_type = $1 AND resource_id = $2",
+                )
+                .bind(TASK_LEASE_RESOURCE_TYPE)
+                .bind(task_id.0)
+                .fetch_optional(&mut **transaction)
+                .await?;
+                let now = database_now_in(transaction).await?;
+                match held {
+                    Some((holder, epoch, expires))
+                        if holder == agent.agent_id.0
+                            && epoch == request.lease_epoch
+                            && expires > now => {}
+                    _ => return Err(StorageError::LeaseNotHeld),
+                }
+                let facts = facts(transaction, task_id.0).await?;
+                let (limits, revision) =
+                    effective_limits(transaction, ScopeRef::repository(facts.repository_id))
+                        .await?;
+                let over = request.files > limits.detection.max_files
+                    || request.lines > limits.detection.max_lines
+                    || request.top_level_dirs > limits.detection.max_top_level_dirs;
+                let allowed = limits.detection.enabled
+                    && limits.subtasks.mode != SubtaskMode::Off
+                    && facts.ancestors < i64::from(limits.subtasks.max_depth)
+                    && over;
+                let already: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM tasks
+                     WHERE parent_task_id = $1 AND kind = 'plan'
+                       AND status NOT IN ('completed', 'cancelled')",
+                )
+                .bind(task_id.0)
+                .fetch_one(&mut **transaction)
+                .await?;
+                if !allowed || already > 0 {
+                    return Ok(Executed {
+                        response: magentos_contracts::NeedsSplitResponse { plan_task: None },
+                        events: Vec::new(),
+                    });
+                }
+                let title = task_title(transaction, task_id).await?;
+                let (plan, created) = insert_task(
+                    transaction,
+                    CreateTaskRequest {
+                        repository_id: RepositoryId(facts.repository_id),
+                        title: format!("Split: {title}"),
+                        base_sha: facts.base_sha.clone(),
+                        description: Some(format!(
+                            "{}\n\nThe change touches {} files and {} lines across {} top-level \
+                             directories; the limits are {}, {} and {}.",
+                            request.reason,
+                            request.files,
+                            request.lines,
+                            request.top_level_dirs,
+                            limits.detection.max_files,
+                            limits.detection.max_lines,
+                            limits.detection.max_top_level_dirs
+                        )),
+                        priority: Some(facts.priority),
+                        external_link: None,
+                        assigned_agent_id: None,
+                        kind: Some(TaskKind::Plan),
+                        environment: None,
+                        parent_task_id: Some(task_id),
+                    },
+                )
+                .await?;
+                sqlx::query(
+                    "INSERT INTO resource_tags (id, task_id, key, value) VALUES ($1, $2, $3, '')",
+                )
+                .bind(Uuid::new_v4())
+                .bind(plan.id.0)
+                .bind(format!(
+                    "io.magentos.task.requires.label.duty.{}",
+                    magentos_contracts::DUTY_PLANNER
+                ))
+                .execute(&mut **transaction)
+                .await?;
+                let requested = NewEvent::new(
+                    "task",
+                    task_id.0,
+                    magentos_contracts::TASK_SPLIT_REQUESTED,
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "plan_task_id": plan.id,
+                        "agent_id": agent.agent_id,
+                        "files": request.files,
+                        "lines": request.lines,
+                        "top_level_dirs": request.top_level_dirs,
+                        "limits_revision": revision,
+                    }),
+                )?;
+                Ok(Executed {
+                    response: magentos_contracts::NeedsSplitResponse {
+                        plan_task: Some(plan),
+                    },
+                    events: vec![created, requested],
+                })
+            },
+        )
+        .await
+    }
+}
+
+async fn task_title(
+    connection: &mut PgConnection,
+    task_id: TaskId,
+) -> Result<String, StorageError> {
+    Ok(sqlx::query_scalar("SELECT title FROM tasks WHERE id = $1")
+        .bind(task_id.0)
+        .fetch_one(connection)
+        .await?)
 }

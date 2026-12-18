@@ -510,6 +510,43 @@ impl ApiClient {
             .await
     }
 
+    /// `POST /v1/tasks/{task_id}/split`: splits a task into subtasks within
+    /// the limits. An agent names the plan task whose lease it holds.
+    pub async fn split_task(
+        &self,
+        task_id: TaskId,
+        request: &magentos_contracts::SplitTaskRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::SplitTaskResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/split", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/needs-split`: the holder of a task's lease
+    /// says it is too big; a plan task is made when the limits allow it.
+    pub async fn needs_split(
+        &self,
+        task_id: TaskId,
+        request: &magentos_contracts::NeedsSplitRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::NeedsSplitResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/needs-split", task_id.0), request, key)
+            .await
+    }
+
+    /// `GET /v1/limits?repository_id=`: the limits in force at a repository.
+    pub async fn effective_limits(
+        &self,
+        repository_id: magentos_contracts::RepositoryId,
+    ) -> Result<magentos_contracts::EffectiveLimitsResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route("limits"))
+                .query(&[("repository_id", repository_id.0)]),
+        )
+        .await
+    }
+
     /// `GET /v1/changes/{change_id}`.
     pub async fn get_change(&self, change_id: ChangeId) -> Result<ChangeResponse, ApiError> {
         self.send(

@@ -19,6 +19,7 @@ magentos-tui = { workspace = true, optional = true }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 toml = { workspace = true, features = ["display"] }

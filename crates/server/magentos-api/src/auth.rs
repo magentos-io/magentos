@@ -109,6 +109,8 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("POST", "/tasks/{task_id}/changes")
             | ("POST", "/tasks/{task_id}/proposals")
             | ("POST", "/tasks/{task_id}/split")
+            | ("POST", "/tasks/{task_id}/needs-split")
+            | ("GET", "/limits")
             | ("POST", "/tasks/{task_id}/verification")
             | ("PUT", "/runner-hosts/{host_id}")
             | ("PUT", "/runner-hosts/{host_id}/availability")
@@ -431,6 +433,8 @@ mod tests {
             // A planner splits a task from the plan task it holds; storage
             // checks the duty, the limits, and the lease.
             (Method::POST, "/v1/tasks/{task_id}/split"),
+            (Method::POST, "/v1/tasks/{task_id}/needs-split"),
+            (Method::GET, "/v1/limits"),
             // A tester or a reviewer reports its result here: without it no
             // agent approval or test can be recorded.
             (Method::POST, "/v1/tasks/{task_id}/verification"),

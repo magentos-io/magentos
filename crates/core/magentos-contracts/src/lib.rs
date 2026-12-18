@@ -629,6 +629,10 @@ pub struct RepositoryResponse {
     /// `rebase`.
     #[serde(default = "default_merge_method")]
     pub merge_method: String,
+    /// The environment its tasks run with unless a task names one; `None`
+    /// gives agents only the base layers.
+    #[serde(default)]
+    pub agent_environment: Option<EnvironmentName>,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
 }
@@ -688,6 +692,10 @@ pub struct UpdateRepositoryRequest {
     /// `merge`, `squash`, or `rebase`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_method: Option<String>,
+    /// The environment the repository's tasks run with unless a task names
+    /// one (ADR 0013); an empty string clears it, leaving only the base layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_environment: Option<String>,
 }
 
 /// Verifies a repository policy update.
@@ -707,6 +715,11 @@ pub fn validate_update_repository(
     {
         return Err(ValidationError::InvalidMergeMethod);
     }
+    if let Some(environment) = request.agent_environment.as_deref()
+        && !environment.is_empty()
+    {
+        EnvironmentName::new(environment)?;
+    }
     if let Some(name) = &request.name {
         validate_name(name)?;
     }
@@ -722,9 +735,10 @@ pub fn validate_update_repository(
         && request.name.is_none()
         && request.git_remote_url.is_none()
         && request.default_ref.is_none()
+        && request.agent_environment.is_none()
     {
         return Err(ValidationError::Required(
-            "name, git_remote_url, default_ref, required_approvals, or merge_method",
+            "name, git_remote_url, default_ref, required_approvals, merge_method, or agent_environment",
         ));
     }
     Ok(())

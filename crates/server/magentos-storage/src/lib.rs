@@ -3240,7 +3240,7 @@ pub(crate) const TASK_DESCRIPTION_EXCERPT: &str = "CASE WHEN char_length(descrip
          THEN left(description, 279) || '…' ELSE description END AS description";
 
 const REPOSITORY_COLUMNS: &str = "id, project_id, name, git_remote_url, default_ref, connection_id, \
-     created_at, required_approvals, merge_method";
+     created_at, required_approvals, merge_method, agent_environment";
 
 #[derive(FromRow)]
 struct RepositoryRow {
@@ -3253,6 +3253,7 @@ struct RepositoryRow {
     created_at: DateTime<Utc>,
     required_approvals: i32,
     merge_method: String,
+    agent_environment: Option<String>,
 }
 
 impl TryFrom<RepositoryRow> for RepositoryResponse {
@@ -3270,6 +3271,11 @@ impl TryFrom<RepositoryRow> for RepositoryResponse {
             created_at: row.created_at,
             required_approvals: count(row.required_approvals),
             merge_method: row.merge_method,
+            agent_environment: row
+                .agent_environment
+                .map(magentos_contracts::EnvironmentName::new)
+                .transpose()
+                .map_err(|_| StorageError::InvalidSecret)?,
         })
     }
 }

@@ -136,8 +136,11 @@ one must be present.
 change needs before the worker merges it. With `0`, a change merges as soon as
 its checks pass, so nothing a person read stands between an agent and the
 target branch. `merge_method` is `merge` (default), `squash`, or `rebase`.
-Repository responses carry both fields. An out-of-range value or another
-method is `400 VALIDATION_FAILED`. The event
+`agent_environment` names the [environment](SECRETS.md) the repository's tasks
+run with unless a task names one; an empty string clears it, leaving agents
+only the base layers. Repository responses carry all three fields
+(`agent_environment` is `null` when none is set). An out-of-range value,
+another method, or an invalid environment name is `400 VALIDATION_FAILED`. The event
 `io.magentos.repository.updated.v1` carries the updated repository. This is an
 operator action: agent tokens get `403 FORBIDDEN`.
 

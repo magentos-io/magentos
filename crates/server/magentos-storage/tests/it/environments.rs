@@ -185,3 +185,67 @@ async fn variable_changes_are_logged_with_their_repository(pool: PgPool) {
     .unwrap();
     assert_eq!(logged, 1);
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_repository_sets_keeps_and_clears_its_agent_environment(pool: PgPool) {
+    use magentos_contracts::UpdateRepositoryRequest;
+
+    let store = store(&pool).await;
+    let project_id = project(&store, "alpha").await;
+    let repository_id = repository(&store, project_id, "a").await;
+    let update = |request: UpdateRepositoryRequest, key: &'static str| {
+        let store = store.clone();
+        async move {
+            store
+                .update_repository(repository_id, request, None, key)
+                .await
+                .unwrap()
+        }
+    };
+
+    let set = update(
+        UpdateRepositoryRequest {
+            agent_environment: Some("test".to_owned()),
+            ..UpdateRepositoryRequest::default()
+        },
+        "set",
+    )
+    .await;
+    assert_eq!(set.agent_environment.unwrap().as_str(), "test");
+
+    // An update that does not mention it keeps it.
+    let kept = update(
+        UpdateRepositoryRequest {
+            required_approvals: Some(2),
+            ..UpdateRepositoryRequest::default()
+        },
+        "keep",
+    )
+    .await;
+    assert_eq!(kept.agent_environment.unwrap().as_str(), "test");
+
+    // An empty value clears it.
+    let cleared = update(
+        UpdateRepositoryRequest {
+            agent_environment: Some(String::new()),
+            ..UpdateRepositoryRequest::default()
+        },
+        "clear",
+    )
+    .await;
+    assert!(cleared.agent_environment.is_none());
+
+    // A name that is no environment name is refused.
+    let refused = store
+        .update_repository(
+            repository_id,
+            UpdateRepositoryRequest {
+                agent_environment: Some("Not Valid".to_owned()),
+                ..UpdateRepositoryRequest::default()
+            },
+            None,
+            "bad",
+        )
+        .await;
+    assert!(refused.is_err());
+}

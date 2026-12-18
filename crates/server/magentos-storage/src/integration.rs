@@ -795,7 +795,9 @@ impl Store {
                          merge_method = COALESCE($3, merge_method),
                          name = COALESCE($4, name),
                          git_remote_url = COALESCE($5, git_remote_url),
-                         default_ref = COALESCE($6, default_ref)
+                         default_ref = COALESCE($6, default_ref),
+                         agent_environment = CASE WHEN $7::text IS NULL THEN agent_environment
+                                                  ELSE NULLIF($7, '') END
                      WHERE id = $1
                      RETURNING {}",
                     crate::REPOSITORY_COLUMNS
@@ -810,6 +812,7 @@ impl Store {
                 .bind(&request.name)
                 .bind(request.git_remote_url.as_ref().map(ToString::to_string))
                 .bind(request.default_ref.as_deref().map(full_ref))
+                .bind(request.agent_environment.as_deref())
                 .fetch_optional(&mut **transaction)
                 .await
                 .map_err(|error| crate::catalog::unique_as(error, || StorageError::NameTaken))?

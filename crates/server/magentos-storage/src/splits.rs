@@ -30,8 +30,20 @@ struct Facts {
     tree_open: i64,
 }
 
+/// Repository, project, baseline, priority, status, ancestors, subtasks, and
+/// open tasks in the tree.
+type FactsRow = (Uuid, Uuid, String, i32, String, i64, i64, i64);
+/// The holder, epoch, and expiry of a lease, and its task's parent and kind.
+type HeldRow = (
+    Uuid,
+    i64,
+    chrono::DateTime<chrono::Utc>,
+    Option<Uuid>,
+    String,
+);
+
 async fn facts(connection: &mut PgConnection, task: Uuid) -> Result<Facts, StorageError> {
-    let row: Option<(Uuid, Uuid, String, i32, String, i64, i64, i64)> = sqlx::query_as(
+    let row: Option<FactsRow> = sqlx::query_as(
         "WITH RECURSIVE up AS (
              SELECT id, parent_task_id, 0 AS depth FROM tasks WHERE id = $1
              UNION ALL
@@ -128,13 +140,7 @@ async fn check(
                 "an agent splits a task from the plan task it holds the lease of".to_owned(),
             ));
         };
-        let held: Option<(
-            Uuid,
-            i64,
-            chrono::DateTime<chrono::Utc>,
-            Option<Uuid>,
-            String,
-        )> = sqlx::query_as(
+        let held: Option<HeldRow> = sqlx::query_as(
             "SELECT lease.holder_id, lease.epoch, lease.expires_at,
                         task.parent_task_id, task.kind
                  FROM leases lease JOIN tasks task ON task.id = lease.resource_id

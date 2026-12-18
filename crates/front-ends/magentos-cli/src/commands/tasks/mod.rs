@@ -53,7 +53,7 @@ impl DescriptionArgs {
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create a task.
-    Create(create::Args),
+    Create(Box<create::Args>),
     /// Change a task's title, description, or priority (operator token required).
     Update(update::Args),
     /// Read a task with its repository, owner, Git connection, lease, and the
@@ -90,7 +90,7 @@ impl Command {
     /// Runs one task operation.
     pub(crate) async fn run(self, client: &ApiClient) -> Result<(), CliError> {
         match self {
-            Self::Create(args) => create::run(client, args).await,
+            Self::Create(args) => create::run(client, *args).await,
             Self::Update(args) => update::run(client, args).await,
             Self::Get(args) => get::run(client, args).await,
             Self::List(args) => list::run(client, args).await,

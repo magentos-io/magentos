@@ -98,17 +98,21 @@ struct Root {
     parent: Option<Uuid>,
 }
 
+/// A root task's columns: repository, project, title, description, baseline,
+/// priority, status, parent.
+type RootRow = (
+    Uuid,
+    Uuid,
+    String,
+    String,
+    String,
+    i32,
+    String,
+    Option<Uuid>,
+);
+
 async fn root_in(connection: &mut PgConnection, task: Uuid) -> Result<Root, StorageError> {
-    let row: Option<(
-        Uuid,
-        Uuid,
-        String,
-        String,
-        String,
-        i32,
-        String,
-        Option<Uuid>,
-    )> = sqlx::query_as(
+    let row: Option<RootRow> = sqlx::query_as(
         "SELECT task.repository_id, repository.project_id, task.title, task.description,
                     task.base_sha, task.priority, task.status, task.parent_task_id
              FROM tasks task JOIN repositories repository ON repository.id = task.repository_id

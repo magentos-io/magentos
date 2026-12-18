@@ -88,7 +88,7 @@ The agent holding a task's lease reads everything it receives in one call,
 `GET /v1/tasks/{id}/environment?lease_epoch=N`: the environment it runs with,
 its variables, and its secrets with their values. Choose a repository's environment with
 `magentos repositories update --repository-id <id> --agent-environment test`
-(an empty value clears it). Without a vault it still
+(an empty value clears it), or one task's with `magentos tasks create --environment test`. Without a vault it still
 serves the variables. `GET /v1/tasks/{id}/secrets` stays for older runners.
 
 ## Names and values

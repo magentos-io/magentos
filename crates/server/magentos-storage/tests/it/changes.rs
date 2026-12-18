@@ -756,6 +756,7 @@ async fn a_tasks_changes_are_listed_oldest_first(pool: PgPool) {
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             "other-task",
         )

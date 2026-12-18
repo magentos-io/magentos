@@ -1038,6 +1038,11 @@ the planner leaves the task alone. The task keeps waiting for its agent after a
 release; deleting the agent frees it for anyone. Tasks carry
 `assigned_agent_id` when one was named.
 
+`environment` (optional) names the [environment](SECRETS.md) the task runs
+with, instead of its repository's `agent_environment`. Agents receive only the
+base layers when neither names one. An invalid name is
+`400 VALIDATION_FAILED`.
+
 `PATCH /v1/tasks/{task_id}` changes what a task asks for: any of `title`,
 `description` (an empty string removes it), and `priority`, at least one. It is
 operator-only, needs an `Idempotency-Key`, works in any state, and returns the

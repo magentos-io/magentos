@@ -34,7 +34,7 @@ async fn put(app: &Router, path: &str, key: &str, body: Value) -> (StatusCode, V
 }
 
 /// `(project_id, task_id, agent token, lease epoch)` of a claimed task.
-async fn claimed_task(app: &Router) -> (String, String, String, i64) {
+async fn claimed_task(app: &Router, environment: Option<&str>) -> (String, String, String, i64) {
     let (_, project) = post(app, "/v1/projects", Some("project"), project_body("alpha")).await;
     let project_id = project["id"].as_str().unwrap().to_owned();
     let (_, repository) = post(
@@ -54,7 +54,7 @@ async fn claimed_task(app: &Router) -> (String, String, String, i64) {
         app,
         "/v1/tasks",
         Some("task"),
-        json!({"repository_id": repository["id"], "title": "t", "base_sha": BASE_SHA}),
+        json!({"repository_id": repository["id"], "title": "t", "base_sha": BASE_SHA, "environment": environment}),
     )
     .await;
     let task_id = task["id"].as_str().unwrap().to_owned();
@@ -138,7 +138,7 @@ async fn an_environment_starts_closed_to_agents_and_lists_its_variables(pool: Pg
 async fn the_lease_holder_gets_the_base_layer_and_an_open_environment_only(pool: PgPool) {
     seed_owner(&pool).await;
     let (app, _) = app_with_vault(pool.clone());
-    let (project_id, task_id, token, epoch) = claimed_task(&app).await;
+    let (project_id, task_id, token, epoch) = claimed_task(&app, None).await;
     let variables = format!("/v1/projects/{project_id}/variables");
     for (key, path, value) in [
         ("v1", format!("{variables}/BASE_ONLY"), "base"),
@@ -240,4 +240,34 @@ async fn deleting_an_environment_removes_its_variables_and_secret_values(pool: P
     assert!(list["variables"].as_array().unwrap().is_empty());
     let (status, _) = send(&app, Method::DELETE, &path, None, Some("d2"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_task_naming_its_environment_gets_it_without_a_repository_default(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool);
+    let (project_id, task_id, token, epoch) = claimed_task(&app, Some("test")).await;
+    for (path, body) in [
+        (
+            format!("/v1/projects/{project_id}/environments/test"),
+            json!({"agent_variables": "read"}),
+        ),
+        (
+            format!("/v1/projects/{project_id}/variables/RUST_LOG?environment=test"),
+            json!({"value": "debug"}),
+        ),
+    ] {
+        let (status, answer) = put(&app, &path, &path, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    let (status, delivered) = get_as(
+        &app,
+        &token,
+        &format!("/v1/tasks/{task_id}/environment?lease_epoch={epoch}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{delivered}");
+    assert_eq!(delivered["environment"], "test");
+    assert_eq!(delivered["variables"][0]["name"], "RUST_LOG");
 }

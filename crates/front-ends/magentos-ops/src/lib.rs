@@ -1262,6 +1262,7 @@ impl Operation {
                         url: issue.url.clone(),
                     }),
                     assigned_agent_id: None,
+                    environment: None,
                 };
                 json(api.create_task(&request, key).await)
             }

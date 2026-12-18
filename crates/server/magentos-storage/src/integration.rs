@@ -1348,6 +1348,7 @@ pub(crate) async fn spawn_verification(
                 external_link: None,
                 assigned_agent_id: None,
                 kind: Some(kind),
+                environment: None,
             },
         )
         .await?;

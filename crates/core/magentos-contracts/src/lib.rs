@@ -814,6 +814,10 @@ pub struct CreateTaskRequest {
     /// and no `external_link`. `work` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<TaskKind>,
+    /// The environment the task runs with (ADR 0013), instead of its
+    /// repository's. Agents receive only the base layers when neither names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentName>,
 }
 
 /// Request-side link between a task and a ticket in an external tracker.

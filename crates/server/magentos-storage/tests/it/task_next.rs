@@ -41,6 +41,7 @@ async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i
                 description: None,
                 priority: Some(priority),
                 external_link: None,
+                environment: None,
             },
             &format!("task-{key}"),
         )
@@ -948,6 +949,7 @@ async fn assigned(
                 priority: None,
                 external_link: None,
                 assigned_agent_id: Some(agent.agent_id),
+                environment: None,
             },
             &format!("task-{key}"),
         )

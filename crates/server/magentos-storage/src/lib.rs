@@ -3290,8 +3290,8 @@ pub(crate) async fn insert_task(
     let row = sqlx::query_as::<_, TaskRow>(
         "INSERT INTO tasks
             (id, repository_id, title, base_sha, status, description, priority,
-             assigned_agent_id, kind)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             assigned_agent_id, kind, environment)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, repository_id, title, base_sha, status, version, created_at,
                    attempts, max_attempts, description, priority,
                    assigned_agent_id, kind",
@@ -3305,6 +3305,12 @@ pub(crate) async fn insert_task(
     .bind(request.priority.unwrap_or_default())
     .bind(request.assigned_agent_id.map(|agent| agent.0))
     .bind(request.kind.unwrap_or_default().as_str())
+    .bind(
+        request
+            .environment
+            .as_ref()
+            .map(magentos_contracts::EnvironmentName::as_str),
+    )
     .fetch_one(&mut **transaction)
     .await?;
 

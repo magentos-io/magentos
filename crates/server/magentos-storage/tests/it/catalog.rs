@@ -80,6 +80,7 @@ async fn task(store: &Store, repository_id: RepositoryId, title: &str) -> TaskId
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             &format!("task-{title}"),
         )

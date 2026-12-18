@@ -107,6 +107,38 @@ export const SECRET_DELETE: OperationSpec = {
   intervention: false,
 };
 
+export const VARIABLE_SET: OperationSpec = {
+  id: "io.magentos.variable.set",
+  title: "Set variable",
+  capability: "io.magentos.secret.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const VARIABLE_DELETE: OperationSpec = {
+  id: "io.magentos.variable.delete",
+  title: "Delete variable",
+  capability: "io.magentos.secret.manage",
+  danger: "destructive",
+  intervention: false,
+};
+
+export const ENVIRONMENT_PUT: OperationSpec = {
+  id: "io.magentos.environment.put",
+  title: "Save environment",
+  capability: "io.magentos.secret.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const ENVIRONMENT_DELETE: OperationSpec = {
+  id: "io.magentos.environment.delete",
+  title: "Delete environment",
+  capability: "io.magentos.secret.manage",
+  danger: "destructive",
+  intervention: false,
+};
+
 export const AGENT_DISABLE: OperationSpec = {
   id: "io.magentos.agent.disable",
   title: "Disable agent",
@@ -323,4 +355,4 @@ export const ROLE_TAKE_BACK: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, VARIABLE_SET, VARIABLE_DELETE, ENVIRONMENT_PUT, ENVIRONMENT_DELETE, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK];

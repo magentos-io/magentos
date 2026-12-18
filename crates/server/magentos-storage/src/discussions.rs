@@ -215,6 +215,7 @@ impl Store {
             .map_err(|error| StorageError::InvalidTaskState(format!("stored ticket: {error}")))?;
         let spec = request.spec.clone().unwrap_or(proposed);
         let create = CreateTaskRequest {
+            parent_task_id: None,
             repository_id: RepositoryId(repository_id),
             title: spec.title.trim().to_owned(),
             base_sha: request.base_sha.clone().unwrap_or(base_sha),

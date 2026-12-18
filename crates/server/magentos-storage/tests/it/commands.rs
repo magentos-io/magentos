@@ -129,6 +129,7 @@ async fn force_deleting_a_project_removes_its_owned_context_and_keeps_audit_even
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id: repository.id,
@@ -187,6 +188,7 @@ async fn resource_trees_follow_project_repository_task_ownership(pool: PgPool) {
     let task = store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id: repository.id,
@@ -413,6 +415,7 @@ fn task_request(
     link: Option<TaskExternalLinkRequest>,
 ) -> CreateTaskRequest {
     CreateTaskRequest {
+        parent_task_id: None,
         kind: None,
         assigned_agent_id: None,
         repository_id,

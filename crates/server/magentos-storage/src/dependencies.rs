@@ -178,7 +178,7 @@ impl Store {
         let tasks = sqlx::query_as::<_, TaskRow>(&format!(
             "SELECT id, repository_id, title, base_sha, status, version, created_at,
                     attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority,
-                    assigned_agent_id, kind
+                    assigned_agent_id, kind, parent_task_id
              FROM tasks WHERE id = ANY($1) ORDER BY created_at, id",
         ))
         .bind(&ids)
@@ -206,8 +206,13 @@ pub(crate) fn unfinished_prerequisites(task: &str) -> String {
     format!(
         "SELECT 1 FROM task_dependencies dependency
          JOIN tasks prerequisite ON prerequisite.id = dependency.depends_on_task_id
-         WHERE dependency.task_id = {task} AND prerequisite.status <> '{completed}'",
+         WHERE dependency.task_id = {task} AND prerequisite.status <> '{completed}'
+         UNION ALL
+         SELECT 1 FROM tasks subtask
+         WHERE subtask.parent_task_id = {task}
+           AND subtask.status NOT IN ('{completed}', '{cancelled}')",
         completed = TaskStatus::Completed.as_str(),
+        cancelled = TaskStatus::Cancelled.as_str(),
     )
 }
 

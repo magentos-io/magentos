@@ -74,6 +74,7 @@ pub async fn task(store: &Store, project_id: ProjectId, key: &str) -> TaskId {
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id,
@@ -126,6 +127,7 @@ pub async fn seeded(store: &Store) -> Seeded {
     let task = store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id: repository,

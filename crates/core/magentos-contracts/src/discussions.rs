@@ -45,9 +45,30 @@ pub enum TaskKind {
     /// Read a change and approve or reject it. Only agents that offer the
     /// `review` role take it, and never the change's author.
     Review,
+    /// Read the repository and the goal and propose design options, asking a
+    /// person where several are viable. Read-only, like a discussion; only an
+    /// agent with the `architect` duty takes it.
+    Design,
+    /// Size and order a goal into subtasks. Read-only; only an agent with the
+    /// `planner` duty takes it.
+    Plan,
+    /// Drive a flow: advance its steps and gather their results. Read-only;
+    /// only an agent with the `orchestrator` duty takes it.
+    Orchestrate,
 }
 
 impl TaskKind {
+    /// Every kind.
+    pub const ALL: [Self; 7] = [
+        Self::Work,
+        Self::Discussion,
+        Self::Test,
+        Self::Review,
+        Self::Design,
+        Self::Plan,
+        Self::Orchestrate,
+    ];
+
     /// The stored form.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -55,6 +76,9 @@ impl TaskKind {
             Self::Discussion => "discussion",
             Self::Test => "test",
             Self::Review => "review",
+            Self::Design => "design",
+            Self::Plan => "plan",
+            Self::Orchestrate => "orchestrate",
         }
     }
 
@@ -63,11 +87,18 @@ impl TaskKind {
         matches!(self, Self::Test | Self::Review)
     }
 
+    /// Whether the task is worked read-only: the agent proposes something to
+    /// a person and pushes nothing.
+    pub fn is_read_only(self) -> bool {
+        matches!(
+            self,
+            Self::Discussion | Self::Design | Self::Plan | Self::Orchestrate
+        )
+    }
+
     /// The kind stored as `value`.
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Work, Self::Discussion, Self::Test, Self::Review]
-            .into_iter()
-            .find(|kind| kind.as_str() == value)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 }
 

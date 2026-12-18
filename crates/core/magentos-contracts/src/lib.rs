@@ -828,6 +828,12 @@ pub struct CreateTaskRequest {
     /// repository's. Agents receive only the base layers when neither names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentName>,
+    /// The task this one is a subtask of. It must be in the same repository,
+    /// the parent must still be open, and the tree may go at most
+    /// [`MAX_SUBTASK_DEPTH`] levels deep. A parent that has open subtasks is
+    /// not claimable and completes when its subtasks do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<TaskId>,
 }
 
 /// Request-side link between a task and a ticket in an external tracker.
@@ -905,6 +911,10 @@ pub struct TaskResponse {
     /// read-only and end in a proposed ticket, not a change.
     #[serde(default)]
     pub kind: TaskKind,
+    /// The task this one is a subtask of, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub parent_task_id: Option<TaskId>,
 }
 
 /// Attempts a task allows unless created with another limit; also what an
@@ -1123,6 +1133,8 @@ pub struct ListTasksQuery {
     /// Restrict to one kind. Absent, work tasks only: discussions stay off
     /// boards and lists unless asked for.
     pub kind: Option<TaskKind>,
+    /// Restrict to the subtasks of one task.
+    pub parent: Option<TaskId>,
     /// Continue after the previous page: its `next_after`.
     pub after: Option<String>,
     /// Maximum number of tasks to return; the server applies a default and a cap.
@@ -1290,6 +1302,9 @@ pub enum ValidationError {
     /// A language pack, kit, tool, or run profile was malformed.
     #[error("{0}")]
     InvalidKit(String),
+    /// A subtask was refused: its parent, its repository, or its depth.
+    #[error("{0}")]
+    InvalidSubtask(String),
     /// A versioned document or its request was malformed.
     #[error("{0}")]
     InvalidDocument(String),

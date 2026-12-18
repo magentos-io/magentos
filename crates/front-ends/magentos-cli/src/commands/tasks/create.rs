@@ -47,6 +47,10 @@ pub(crate) struct Args {
     /// repository's.
     #[arg(long)]
     environment: Option<String>,
+    /// Make this a subtask of another task of the same repository. The parent
+    /// is not claimable until its subtasks finish.
+    #[arg(long)]
+    parent: Option<Uuid>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -55,6 +59,7 @@ pub(crate) struct Args {
 /// Calls the selected API version's task creation endpoint.
 pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> {
     let request = CreateTaskRequest {
+        parent_task_id: args.parent.map(magentos_contracts::TaskId),
         kind: None,
         assigned_agent_id: args.assigned_agent_id.map(AgentId),
         repository_id: RepositoryId(args.repository_id),

@@ -748,6 +748,7 @@ async fn a_tasks_changes_are_listed_oldest_first(pool: PgPool) {
     let other_task = store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id,

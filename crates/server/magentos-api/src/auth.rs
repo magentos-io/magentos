@@ -481,6 +481,7 @@ mod tests {
             (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, "/v1/runner-hosts"),
             (Method::GET, "/v1/runner-hosts/{host_id}"),
+            (Method::PUT, "/v1/runner-hosts/{host_id}/trust"),
             (Method::GET, "/v1/projects/{project_id}/placement-policy"),
             (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
             (Method::POST, "/v1/projects/{project_id}/placement/simulate"),

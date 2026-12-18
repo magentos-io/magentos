@@ -17,10 +17,10 @@ use magentos_contracts::{
     EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId, MoveGroupRequest,
     MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
     PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest,
-    ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName,
-    SecretScope, SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
-    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
+    ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RunnerHostId,
+    SecretExposure, SecretName, SecretScope, SendMessageRequest, SetKitSettingsRequest,
+    SetSecretRequest, SetVariableRequest, TaskExternalLinkRequest, TaskId, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -158,6 +158,15 @@ pub const REJECT_ENVIRONMENT_CHANGE: Spec = Spec {
     title: "Reject environment change",
     capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Safe,
+    intervention: false,
+};
+/// Trusts a runner host, or stops: only a trusted host's signature lets the
+/// server seal secrets to a key its runner made.
+pub const TRUST_RUNNER_HOST: Spec = Spec {
+    id: "io.magentos.runner_host.trust",
+    title: "Trust runner host",
+    capability: capability::AGENT_MANAGE,
+    danger: Danger::Confirm,
     intervention: false,
 };
 /// Deletes an environment with its variables and secrets.
@@ -452,7 +461,7 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 46] = [
+pub const CATALOG: [&Spec; 47] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -472,6 +481,7 @@ pub const CATALOG: [&Spec; 46] = [
     &ROLLBACK_ENVIRONMENT,
     &APPROVE_ENVIRONMENT_CHANGE,
     &REJECT_ENVIRONMENT_CHANGE,
+    &TRUST_RUNNER_HOST,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -571,6 +581,11 @@ pub enum Operation {
     /// Decline a change an agent proposed to an environment.
     RejectEnvironmentChange {
         change_id: EnvironmentChangeId,
+    },
+    /// Trust a runner host, or stop.
+    TrustRunnerHost {
+        host_id: RunnerHostId,
+        trusted: bool,
     },
     /// Delete an environment with its variables and secrets.
     DeleteEnvironment {
@@ -821,6 +836,7 @@ impl Operation {
             Self::RollbackEnvironment { .. } => &ROLLBACK_ENVIRONMENT,
             Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
             Self::RejectEnvironmentChange { .. } => &REJECT_ENVIRONMENT_CHANGE,
+            Self::TrustRunnerHost { .. } => &TRUST_RUNNER_HOST,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1158,6 +1174,7 @@ impl Operation {
             | Self::RollbackEnvironment { .. }
             | Self::ApproveEnvironmentChange { .. }
             | Self::RejectEnvironmentChange { .. }
+            | Self::TrustRunnerHost { .. }
             | Self::DeleteEnvironment { .. } => None,
         }
     }
@@ -1242,6 +1259,9 @@ impl Operation {
             }
             Self::RejectEnvironmentChange { change_id } => {
                 json(api.decide_environment_change(*change_id, false, key).await)
+            }
+            Self::TrustRunnerHost { host_id, trusted } => {
+                json(api.trust_runner_host(*host_id, *trusted, key).await)
             }
             Self::DeleteEnvironment { scope, name } => {
                 json(api.delete_environment(*scope, name, key).await)
@@ -1635,6 +1655,12 @@ impl fmt::Display for Operation {
             Self::RejectEnvironmentChange { change_id } => {
                 write!(formatter, "reject environment change {}", change_id.0)
             }
+            Self::TrustRunnerHost { host_id, trusted } => write!(
+                formatter,
+                "{} runner host {}",
+                if *trusted { "trust" } else { "stop trusting" },
+                host_id.0
+            ),
             Self::DeleteEnvironment { scope, name } => write!(
                 formatter,
                 "delete environment {name} of {} {} with its variables and secrets",

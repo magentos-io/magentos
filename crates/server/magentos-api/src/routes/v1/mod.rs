@@ -235,6 +235,19 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/tasks/{task_id}/environment",
             get(tasks::environment::handler),
         )
+        .route("/tasks/{task_id}/parcel", get(tasks::parcel::handler))
+        .route(
+            "/tasks/{task_id}/environment/changes",
+            post(environments::propose_change),
+        )
+        .route(
+            "/environment-changes/{change_id}/approve",
+            post(environments::approve_change),
+        )
+        .route(
+            "/environment-changes/{change_id}/reject",
+            post(environments::reject_change),
+        )
         .route("/tasks/{task_id}/skills", get(skills::task_skills))
         .route(
             "/organizations/{organization_id}/skills",
@@ -479,6 +492,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/runner-hosts/{host_id}/availability",
             put(runner_hosts::report_availability),
         )
+        .route("/runner-hosts/{host_id}/trust", put(runner_hosts::trust))
         .route("/agents/{agent_id}/disable", post(agents::disable))
         .route("/roles", get(roles::list).post(roles::create))
         .route(

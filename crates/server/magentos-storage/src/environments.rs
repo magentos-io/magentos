@@ -41,6 +41,9 @@ pub struct TaskEnvironment {
     pub variables: Vec<TaskVariable>,
     /// The secrets, by name, without their values.
     pub secrets: Vec<TaskSecretRef>,
+    /// Whether the selected environment sends its secrets only to a runner
+    /// host an operator trusts (ADR 0015). Base-layer secrets do not ask.
+    pub secrets_need_trusted_host: bool,
 }
 
 impl Store {
@@ -532,9 +535,10 @@ impl Store {
         let mut variables_from: Option<&str> = None;
         let mut secrets_from: Option<&str> = None;
         let mut selected_name = None;
+        let mut secrets_need_trusted_host = false;
         if let Some(name) = selected {
-            let access: Option<(String, String)> = sqlx::query_as(
-                "SELECT agent_variables, agent_secrets FROM environments
+            let access: Option<(String, String, bool)> = sqlx::query_as(
+                "SELECT agent_variables, agent_secrets, require_trusted_host FROM environments
                  WHERE name = $1
                    AND (repository_id = $2 OR project_id = $3
                         OR organization_id = $4 OR user_id = $5)
@@ -548,13 +552,14 @@ impl Store {
             .bind(user_id)
             .fetch_optional(&mut *transaction)
             .await?;
-            if let Some((variables, secrets)) = access {
+            if let Some((variables, secrets, require_trusted)) = access {
                 selected_name = EnvironmentName::new(name).ok();
                 if VariableAccess::parse(&variables).is_some_and(VariableAccess::delivers) {
                     variables_from = Some(name);
                 }
                 if SecretAccess::parse(&secrets).is_some_and(SecretAccess::delivers) {
                     secrets_from = Some(name);
+                    secrets_need_trusted_host = require_trusted;
                 }
             }
         }
@@ -618,6 +623,7 @@ impl Store {
         }
         Ok(TaskEnvironment {
             selected: selected_name,
+            secrets_need_trusted_host,
             variables: resolve(&variable_entries, variables_from)
                 .into_iter()
                 .map(|resolved| resolved.entry.value)

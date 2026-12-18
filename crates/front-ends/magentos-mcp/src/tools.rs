@@ -11,11 +11,10 @@
 
 use magentos_contracts::{
     ChangeId, ChangeIntegrationResponse, ChangeResponse, ClaimTaskRequest, ClaimTaskResponse,
-    EnvironmentChangeKind, EnvironmentChangeResponse, ListChangesResponse, ListTasksResponse,
-    NextTaskRequest, NextTaskResponse, ProposeChangeRequest, ProposeEnvironmentChangeRequest,
-    ReleaseTaskRequest, RenewTaskRequest, RepositoryId, SecretExposure, SecretName,
-    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskResponse, VerificationCheck,
-    VerificationSubmission,
+    EnvironmentChangeKind, ListChangesResponse, ListTasksResponse, NextTaskRequest,
+    NextTaskResponse, ProposeChangeRequest, ProposeEnvironmentChangeRequest, ReleaseTaskRequest,
+    RenewTaskRequest, RepositoryId, SecretExposure, SecretName, SubmitVerificationRequest,
+    TaskDetailResponse, TaskId, TaskResponse, VerificationCheck, VerificationSubmission,
 };
 use rmcp::{
     ErrorData as McpError, Json, RoleServer, ServerHandler,

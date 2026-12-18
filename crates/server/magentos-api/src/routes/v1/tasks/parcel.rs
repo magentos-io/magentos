@@ -13,9 +13,10 @@ use axum::{
 };
 use magentos_contracts::{
     ParcelCache, ParcelPart, ParcelPartName, ParcelPartStatus, ParcelSecrets, TaskId,
-    TaskParcelQuery, TaskParcelResponse, TaskSecret, parse_recipient, validate_lease_epoch,
+    TaskParcelQuery, TaskParcelResponse, TaskSecret, parse_recipient, parse_signature,
+    recipient_message, validate_lease_epoch,
 };
-use magentos_crypto::{Context, seal_to};
+use magentos_crypto::{Context, seal_to, verify_host_signature};
 use magentos_storage::StorageError;
 
 use super::secrets::read_values;
@@ -53,18 +54,29 @@ pub(crate) async fn handler(
         None,
     )];
 
-    let (secrets, secrets_status) =
+    // An environment that asks for a trusted host gets its secrets only
+    // sealed to a key that host certified (ADR 0015); the vault is not even
+    // read otherwise.
+    let withheld = if delivered.secrets_need_trusted_host && !delivered.secrets.is_empty() {
+        certificate_problem(&state, task_id, agent.agent_id, &query, recipient.as_ref()).await?
+    } else {
+        None
+    };
+    let (secrets, secrets_status, secrets_message) = if let Some(reason) = withheld {
+        (Vec::new(), ParcelPartStatus::Withheld, Some(reason))
+    } else {
         match read_values(&state, task_id, agent, query.lease_epoch, delivered.secrets).await {
-            Ok(secrets) => (secrets, ParcelPartStatus::Ok),
-            Err(ApiError::SecretsDisabled) => (Vec::new(), ParcelPartStatus::Disabled),
+            Ok(secrets) => (secrets, ParcelPartStatus::Ok, None),
+            Err(ApiError::SecretsDisabled) => (Vec::new(), ParcelPartStatus::Disabled, None),
             Err(error) => return Err(error),
-        };
+        }
+    };
     parts.push(part(
         ParcelPartName::Secrets,
         true,
         ParcelCache::Never,
         secrets_status,
-        None,
+        secrets_message,
     ));
 
     // Skills help and are not required: a failure leaves the task to go on.
@@ -98,6 +110,44 @@ pub(crate) async fn handler(
             parts,
         }),
     ))
+}
+
+/// Why the secrets cannot go to this caller, or `None` when its key is
+/// certified by a trusted host: the runner signed the key it asks to seal to
+/// with the identity key of the host its agent runs on, and an operator trusts
+/// that host.
+async fn certificate_problem(
+    state: &AppState,
+    task_id: TaskId,
+    agent: magentos_contracts::AgentId,
+    query: &TaskParcelQuery,
+    recipient: Option<&[u8; 32]>,
+) -> Result<Option<String>, ApiError> {
+    let (Some(recipient_hex), Some(_), Some(signature)) = (
+        query.recipient.as_deref(),
+        recipient,
+        query.signature.as_deref().and_then(parse_signature),
+    ) else {
+        return Ok(Some(
+            "this environment sends secrets only to a trusted host: ask with a key the host signed"
+                .to_owned(),
+        ));
+    };
+    let Some((host_key, trusted)) = state.store.agent_host_key(agent).await? else {
+        return Ok(Some(
+            "the agent's host has registered no identity key".to_owned(),
+        ));
+    };
+    if !trusted {
+        return Ok(Some("the agent's host is not trusted".to_owned()));
+    }
+    let message = recipient_message(task_id, query.lease_epoch, recipient_hex);
+    if verify_host_signature(&host_key, &message, &signature).is_err() {
+        return Ok(Some(
+            "the key was not signed by the agent's host".to_owned(),
+        ));
+    }
+    Ok(None)
 }
 
 fn part(

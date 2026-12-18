@@ -542,6 +542,7 @@ async fn on_host(store: &Store, agent: AgentPrincipal, host: Uuid, memory: &str)
                 capacity: [("memory".to_owned(), memory.to_owned())].into(),
                 software: [("rust".to_owned(), "1.90".to_owned())].into(),
                 offer: Default::default(),
+                public_key: None,
             },
             &format!("host-{}", agent.agent_id.0),
         )
@@ -922,6 +923,7 @@ async fn a_host_only_pulls_the_repositories_it_offers_to_take(pool: PgPool) {
                     repositories: vec![app],
                     ..RunnerOffer::default()
                 },
+                public_key: None,
             },
             "host",
         )

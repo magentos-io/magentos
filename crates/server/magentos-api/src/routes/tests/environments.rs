@@ -406,3 +406,117 @@ async fn the_parcel_seals_secrets_to_the_runners_key(pool: PgPool) {
     let (status, _) = get_as(&app, &token, &format!("{base}&recipient=nothex")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn secrets_go_only_to_a_key_a_trusted_host_certified(pool: PgPool) {
+    use magentos_contracts::{TaskId, recipient_message};
+    use magentos_crypto::{HostKey, RecipientKey};
+
+    seed_owner(&pool).await;
+    let (app, vault) = app_with_vault(pool);
+    let (project_id, task_id, token, epoch) = claimed_task(&app, Some("test")).await;
+    for (path, body) in [
+        (
+            format!("/v1/projects/{project_id}/environments/test"),
+            json!({"agent_variables": "read", "agent_secrets": "read"}),
+        ),
+        (
+            format!("/v1/projects/{project_id}/secrets/API_KEY?environment=test"),
+            json!({"value": "s3cret-value"}),
+        ),
+    ] {
+        let (status, answer) = put(&app, &path, &path, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    assert!(
+        vault
+            .value(&format!("projects/{project_id}/env/test/API_KEY"))
+            .is_some()
+    );
+
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let host = HostKey::generate();
+    let attempt = RecipientKey::generate();
+    let recipient = hex(&attempt.public());
+    let task = TaskId(task_id.parse().unwrap());
+    let signed = |key: &HostKey| hex(&key.sign(&recipient_message(task, epoch, &recipient)));
+    let parcel = |signature: Option<String>| {
+        let (app, token) = (app.clone(), token.clone());
+        let (task_id, recipient) = (task_id.clone(), recipient.clone());
+        async move {
+            let signature = signature
+                .map(|s| format!("&signature={s}"))
+                .unwrap_or_default();
+            get_as(
+                &app,
+                &token,
+                &format!(
+                    "/v1/tasks/{task_id}/parcel?lease_epoch={epoch}&recipient={recipient}{signature}"
+                ),
+            )
+            .await
+        }
+    };
+    let secrets_part = |parcel: &Value| {
+        parcel["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["name"] == "secrets")
+            .unwrap()
+            .clone()
+    };
+
+    // No signature: withheld, and no value in the answer.
+    let (status, answer) = parcel(None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(secrets_part(&answer)["status"], "withheld");
+    assert!(!answer.to_string().contains("s3cret-value"));
+
+    // Signed, but the host registered no key.
+    let (_, answer) = parcel(Some(signed(&host))).await;
+    assert_eq!(secrets_part(&answer)["status"], "withheld");
+
+    // The host registers its key; still not trusted.
+    let host_id = uuid::Uuid::new_v4();
+    let (status, registered) = send(
+        &app,
+        Method::PUT,
+        &format!("/v1/runner-hosts/{host_id}"),
+        Some(&token),
+        Some("register"),
+        Some(json!({"name": "box", "public_key": hex(&host.public())})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{registered}");
+    let (_, answer) = parcel(Some(signed(&host))).await;
+    assert_eq!(secrets_part(&answer)["status"], "withheld");
+
+    // Another key cannot replace the registered one.
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/v1/runner-hosts/{host_id}"),
+        Some(&token),
+        Some("swap"),
+        Some(json!({"name": "box", "public_key": hex(&HostKey::generate().public())})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // An operator trusts the host. A signature by another key still fails;
+    // the host's own opens the way.
+    let (status, trusted) = put(
+        &app,
+        &format!("/v1/runner-hosts/{host_id}/trust"),
+        "trust",
+        json!({"trusted": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{trusted}");
+    let (_, answer) = parcel(Some(signed(&HostKey::generate()))).await;
+    assert_eq!(secrets_part(&answer)["status"], "withheld");
+    let (_, answer) = parcel(Some(signed(&host))).await;
+    assert_eq!(secrets_part(&answer)["status"], "ok");
+    assert_eq!(answer["secrets"]["mode"], "sealed");
+}

@@ -26,6 +26,7 @@ fn report(memory: &str) -> RegisterRunnerHostRequest {
         ]),
         software: BTreeMap::new(),
         offer: Default::default(),
+        public_key: None,
     }
 }
 

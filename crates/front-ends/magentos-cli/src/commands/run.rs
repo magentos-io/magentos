@@ -205,7 +205,18 @@ fn host_report(args: &Args, offer: &RunnerOffer) -> Result<Option<HostReport>, C
     })?;
     let id = host::load_or_create_id(&path)
         .map_err(|error| CliError::Context(format!("{}: {error}", path.display())))?;
+    let key_path = host::default_key_file().ok_or_else(|| {
+        CliError::Context("no home directory for the host's key: pass --no-host".to_owned())
+    })?;
+    let key = host::load_or_create_key(&key_path)
+        .map_err(|error| CliError::Context(format!("{}: {error}", key_path.display())))?;
     let mut request = host::detect();
+    request.public_key = Some(
+        key.public()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    );
     if let Some(name) = &args.host_name {
         request.name.clone_from(name);
     }
@@ -215,7 +226,11 @@ fn host_report(args: &Args, offer: &RunnerOffer) -> Result<Option<HostReport>, C
     request.offer.clone_from(offer);
     validate_register_runner_host(&request)
         .map_err(|error| CliError::Context(format!("the runner host: {error}")))?;
-    Ok(Some(HostReport { id, request }))
+    Ok(Some(HostReport {
+        id,
+        request,
+        key: Some(std::sync::Arc::new(key)),
+    }))
 }
 
 /// Parses `key=value`.

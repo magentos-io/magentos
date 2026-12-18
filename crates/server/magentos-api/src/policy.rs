@@ -175,6 +175,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             on(AGENT_MANAGE, Target::Agent)
         }
         ("GET", "/runner-hosts" | "/runner-hosts/{host_id}") => everywhere(AGENT_MANAGE),
+        ("PUT", "/runner-hosts/{host_id}/trust") => everywhere(AGENT_MANAGE),
 
         // The catalog. Creating the first things in a place, and moving them
         // between places, stay with the deployment; changing what sits in a

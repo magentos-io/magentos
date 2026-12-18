@@ -2917,6 +2917,12 @@ pub enum StorageError {
     /// The scope defines no environment of that name.
     #[error("environment does not exist")]
     EnvironmentNotFound,
+    /// A host already registered another identity key.
+    #[error("runner host already has a different key")]
+    RunnerHostKeyChanged,
+    /// A host with no identity key cannot be trusted.
+    #[error("runner host has no key to trust")]
+    RunnerHostHasNoKey,
     /// No environment change has that identifier.
     #[error("environment change does not exist")]
     EnvironmentChangeNotFound,

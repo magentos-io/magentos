@@ -116,6 +116,7 @@ impl IntoResponse for ApiError {
             | Self::Storage(
                 StorageError::RunnerHostOwnedElsewhere
                 | StorageError::NotOnRunnerHost
+                | StorageError::RunnerHostKeyChanged
                 | StorageError::AccessForbidden(_),
             ) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::IdentityUnavailable => {
@@ -196,6 +197,7 @@ impl IntoResponse for ApiError {
                 | StorageError::AccessConflict(_)
                 | StorageError::ProposalNotPending
                 | StorageError::EnvironmentChangeDecided
+                | StorageError::RunnerHostHasNoKey
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists
                 | StorageError::AgentNotOwned,

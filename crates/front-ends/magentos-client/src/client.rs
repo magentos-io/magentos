@@ -1003,6 +1003,21 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
+    /// `PUT /v1/runner-hosts/{host_id}/trust`: an operator trusts a host, or
+    /// stops.
+    pub async fn trust_runner_host(
+        &self,
+        host_id: RunnerHostId,
+        trusted: bool,
+        key: &str,
+    ) -> Result<RunnerHostResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}/trust", host_id.0)))
+            .json(&magentos_contracts::TrustRunnerHostRequest { trusted });
+        self.keyed(request, key).await
+    }
+
     /// `PUT /v1/runner-hosts/{host_id}/availability`: what the host's slots
     /// are doing. Agent tokens of the host's own agents only.
     pub async fn report_availability(
@@ -1809,6 +1824,7 @@ impl ApiClient {
         task_id: TaskId,
         lease_epoch: i64,
         recipient: Option<&str>,
+        signature: Option<&str>,
     ) -> Result<magentos_contracts::TaskParcelResponse, ApiError> {
         let mut request = self
             .http
@@ -1816,6 +1832,9 @@ impl ApiClient {
             .query(&[("lease_epoch", lease_epoch)]);
         if let Some(recipient) = recipient {
             request = request.query(&[("recipient", recipient)]);
+        }
+        if let Some(signature) = signature {
+            request = request.query(&[("signature", signature)]);
         }
         self.send(request).await
     }

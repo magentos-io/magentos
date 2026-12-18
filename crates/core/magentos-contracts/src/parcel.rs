@@ -41,6 +41,9 @@ pub enum ParcelPartStatus {
     Disabled,
     /// It could not be assembled; `message` says why.
     Failed,
+    /// Held back on purpose, such as secrets for a host nobody trusts;
+    /// `message` says why.
+    Withheld,
 }
 
 /// What the parcel says about one of its parts.
@@ -106,6 +109,26 @@ pub struct TaskParcelQuery {
     /// The runner's public key for this attempt, to seal the secrets to.
     #[serde(default)]
     pub recipient: Option<String>,
+    /// The host's signature over [`recipient_message`], 128 hexadecimal
+    /// characters. A trusted host's signature is what lets the server seal
+    /// secrets to `recipient` (ADR 0015).
+    #[serde(default)]
+    pub signature: Option<String>,
+}
+
+/// What a host signs to certify the key it asks the server to seal to: the
+/// task and lease it is for, so the signature opens nothing elsewhere.
+pub fn recipient_message(task_id: crate::TaskId, lease_epoch: i64, recipient: &str) -> Vec<u8> {
+    format!(
+        "magentos parcel recipient v1\n{}\n{lease_epoch}\n{recipient}",
+        task_id.0
+    )
+    .into_bytes()
+}
+
+/// Decodes a 64-byte signature written as 128 hexadecimal characters.
+pub fn parse_signature(hex: &str) -> Option<[u8; 64]> {
+    decode_hex(hex)?.try_into().ok()
 }
 
 /// Decodes hexadecimal text, or `None` when it is not an even run of hex digits.

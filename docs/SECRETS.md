@@ -156,9 +156,30 @@ never leaves the runner, so an agent token used from another machine receives
 values it cannot open, and an access log or proxy never sees one. Without
 `recipient` the values travel as TLS carries them.
 
-What this does not yet cover: certifying the key with the enrolled host's key
-(so a token on a machine that makes its own key still receives secrets), the
-encrypted cache, and the refusal to push a delivered value. Those follow.
+#### Trusted hosts
+
+An environment's `require_trusted_host` (on by default) sends its secrets only
+to a runner whose host an operator trusts. `magentos run` makes an Ed25519
+identity key once, keeps it in its state directory (readable by its owner
+only), and registers the public half with the host. The **first key a host
+registers is kept**; a later registration with another key is refused, so a
+stolen agent token cannot swap in its own. After comparing the key the server
+shows (`magentos runner-hosts get`) with the machine's, an operator runs:
+
+```bash
+magentos runner-hosts trust --host-id <host-id>            # --revoke to stop
+```
+
+For each attempt the runner signs the key it asks the server to seal to, for
+that task and lease. The server reads the vault and seals only when the
+signature is a trusted host's; otherwise the secrets part comes back
+`withheld` with a reason, and the runner stops, because secrets are a part the
+task needs. A token used from a machine that is not an enrolled, trusted host
+therefore receives no secret. Base-layer secrets, which belong to no
+environment, do not ask for this.
+
+Still to come: the encrypted cache, the refusal to push a delivered value, and
+sealing values at rest through OpenBao Transit.
 
 ## Names and values
 

@@ -297,6 +297,7 @@ async fn run_tasks(
                 name: "test-host".to_owned(),
                 ..RegisterRunnerHostRequest::default()
             },
+            key: None,
         }),
     };
     let retired = tokio::time::timeout(

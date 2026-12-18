@@ -121,6 +121,8 @@ pub struct Shared {
     pub user_agent: String,
     /// Tasks each session handles before it stops; unlimited when `None`.
     pub max_tasks: Option<u32>,
+    /// The host's identity key, to certify the key of each attempt.
+    pub host_key: Option<Arc<magentos_crypto::HostKey>>,
     /// What each agent's session works on, for the host's availability.
     pub slots: std::sync::Mutex<std::collections::HashMap<AgentId, Slot>>,
     /// The live feed of each agent's attempt, by agent name.
@@ -813,8 +815,15 @@ impl Session {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
+        let signature = self.shared.host_key.as_ref().map(|host| {
+            let message = magentos_contracts::recipient_message(task.id, task.epoch, &recipient);
+            host.sign(&message)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
         match retry(Some(deadline), || {
-            api.task_parcel(task.id, task.epoch, Some(&recipient))
+            api.task_parcel(task.id, task.epoch, Some(&recipient), signature.as_deref())
         })
         .await
         {
@@ -2502,13 +2511,16 @@ fn open_parcel(
 ) -> Result<TaskEnvironment, String> {
     use magentos_contracts::{ParcelPartStatus, ParcelSecrets};
 
-    if let Some(part) = parcel
-        .parts
-        .iter()
-        .find(|part| part.needed && part.status == ParcelPartStatus::Failed)
-    {
+    if let Some(part) = parcel.parts.iter().find(|part| {
+        part.needed
+            && matches!(
+                part.status,
+                ParcelPartStatus::Failed | ParcelPartStatus::Withheld
+            )
+    }) {
         return Err(format!(
-            "the task's parcel is missing a part it needs ({:?}): {}",
+            "the task's parcel is missing a part it needs ({:?}): {}. \
+             Trust this host with `magentos runner-hosts trust` if it should receive secrets",
             part.name,
             part.message.as_deref().unwrap_or("no reason given")
         ));

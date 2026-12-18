@@ -1438,6 +1438,9 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// A host key was not 64 hexadecimal characters.
+    #[error("a host key is 64 hexadecimal characters")]
+    InvalidHostKey,
     /// An environment description was too long or held control characters.
     #[error("an environment description must be at most 500 characters on one line")]
     InvalidEnvironmentDescription,

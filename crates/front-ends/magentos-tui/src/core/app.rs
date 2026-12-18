@@ -2422,6 +2422,7 @@ impl App {
             | Operation::RollbackEnvironment { .. }
             | Operation::ApproveEnvironmentChange { .. }
             | Operation::RejectEnvironmentChange { .. }
+            | Operation::TrustRunnerHost { .. }
             | Operation::DeleteEnvironment { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }

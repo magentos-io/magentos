@@ -887,6 +887,10 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("effect"),
             Span::raw("nothing is applied; the agent is not told why"),
         ])],
+        Operation::TrustRunnerHost { .. } => vec![Line::from(vec![
+            label("secrets"),
+            Span::raw("go to this host's runners, sealed to a key the host signed"),
+        ])],
         Operation::RollbackEnvironment { .. } => vec![Line::from(vec![
             label("restores"),
             Span::raw("its settings and variables; secrets stay as they are"),

@@ -14,11 +14,11 @@ use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
-    EnvironmentName, GrantRequest, GroupId, MoveGroupRequest, MoveProjectRequest,
-    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
-    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName, SecretScope,
-    SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
+    EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId, MoveGroupRequest,
+    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
+    PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest,
+    ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName,
+    SecretScope, SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
     TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
     UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
@@ -142,6 +142,22 @@ pub const ROLLBACK_ENVIRONMENT: Spec = Spec {
     title: "Roll back environment",
     capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Confirm,
+    intervention: false,
+};
+/// Applies a change an agent proposed to an environment.
+pub const APPROVE_ENVIRONMENT_CHANGE: Spec = Spec {
+    id: "io.magentos.environment.change.approve",
+    title: "Approve environment change",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Declines a change an agent proposed to an environment.
+pub const REJECT_ENVIRONMENT_CHANGE: Spec = Spec {
+    id: "io.magentos.environment.change.reject",
+    title: "Reject environment change",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Safe,
     intervention: false,
 };
 /// Deletes an environment with its variables and secrets.
@@ -436,7 +452,7 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 44] = [
+pub const CATALOG: [&Spec; 46] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -454,6 +470,8 @@ pub const CATALOG: [&Spec; 44] = [
     &PUT_ENVIRONMENT,
     &DELETE_ENVIRONMENT,
     &ROLLBACK_ENVIRONMENT,
+    &APPROVE_ENVIRONMENT_CHANGE,
+    &REJECT_ENVIRONMENT_CHANGE,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -545,6 +563,14 @@ pub enum Operation {
         scope: SecretScope,
         name: EnvironmentName,
         revision: i64,
+    },
+    /// Apply a change an agent proposed to an environment.
+    ApproveEnvironmentChange {
+        change_id: EnvironmentChangeId,
+    },
+    /// Decline a change an agent proposed to an environment.
+    RejectEnvironmentChange {
+        change_id: EnvironmentChangeId,
     },
     /// Delete an environment with its variables and secrets.
     DeleteEnvironment {
@@ -793,6 +819,8 @@ impl Operation {
             Self::PutEnvironment { .. } => &PUT_ENVIRONMENT,
             Self::DeleteEnvironment { .. } => &DELETE_ENVIRONMENT,
             Self::RollbackEnvironment { .. } => &ROLLBACK_ENVIRONMENT,
+            Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
+            Self::RejectEnvironmentChange { .. } => &REJECT_ENVIRONMENT_CHANGE,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1128,6 +1156,8 @@ impl Operation {
             | Self::DeleteVariable { .. }
             | Self::PutEnvironment { .. }
             | Self::RollbackEnvironment { .. }
+            | Self::ApproveEnvironmentChange { .. }
+            | Self::RejectEnvironmentChange { .. }
             | Self::DeleteEnvironment { .. } => None,
         }
     }
@@ -1207,6 +1237,12 @@ impl Operation {
                 name,
                 revision,
             } => json(api.rollback_environment(*scope, name, *revision, key).await),
+            Self::ApproveEnvironmentChange { change_id } => {
+                json(api.decide_environment_change(*change_id, true, key).await)
+            }
+            Self::RejectEnvironmentChange { change_id } => {
+                json(api.decide_environment_change(*change_id, false, key).await)
+            }
             Self::DeleteEnvironment { scope, name } => {
                 json(api.delete_environment(*scope, name, key).await)
             }
@@ -1593,6 +1629,12 @@ impl fmt::Display for Operation {
                 scope.resource().aggregate_type(),
                 scope.id()
             ),
+            Self::ApproveEnvironmentChange { change_id } => {
+                write!(formatter, "approve environment change {}", change_id.0)
+            }
+            Self::RejectEnvironmentChange { change_id } => {
+                write!(formatter, "reject environment change {}", change_id.0)
+            }
             Self::DeleteEnvironment { scope, name } => write!(
                 formatter,
                 "delete environment {name} of {} {} with its variables and secrets",

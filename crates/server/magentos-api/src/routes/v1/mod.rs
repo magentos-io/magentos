@@ -302,6 +302,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(environments::rollback),
         )
         .route(
+            "/organizations/{organization_id}/environment-changes",
+            get(environments::list_changes),
+        )
+        .route(
             "/organizations/{organization_id}/variables",
             get(environments::list_variables),
         )
@@ -325,6 +329,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}/environments/{name}/rollback",
             post(environments::rollback),
+        )
+        .route(
+            "/users/{user_id}/environment-changes",
+            get(environments::list_changes),
         )
         .route(
             "/users/{user_id}/variables",
@@ -355,6 +363,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             post(environments::rollback),
         )
         .route(
+            "/projects/{project_id}/environment-changes",
+            get(environments::list_changes),
+        )
+        .route(
             "/projects/{project_id}/variables",
             get(environments::list_variables),
         )
@@ -381,6 +393,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/repositories/{repository_id}/environments/{name}/rollback",
             post(environments::rollback),
+        )
+        .route(
+            "/repositories/{repository_id}/environment-changes",
+            get(environments::list_changes),
         )
         .route(
             "/repositories/{repository_id}/variables",

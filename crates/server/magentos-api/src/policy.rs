@@ -326,6 +326,17 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             everywhere(ENVIRONMENT_MANAGE)
         }
 
+        ("GET", "/organizations/{organization_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Organization)
+        }
+        ("GET", "/projects/{project_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Project)
+        }
+        ("GET", "/repositories/{repository_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Repository)
+        }
+        ("GET", "/users/{user_id}/environment-changes") => everywhere(ENVIRONMENT_MANAGE),
+
         // The deployment.
         (
             "GET",
@@ -417,6 +428,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
                 | ("GET", "/tasks/{task_id}/environment")
+                | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/agents/me/signals")
                 | ("PUT", "/runner-hosts/{host_id}")

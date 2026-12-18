@@ -109,6 +109,7 @@ id_type!(ConnectionId);
 id_type!(GroupId);
 id_type!(ChangeId);
 id_type!(ProposalId);
+id_type!(EnvironmentChangeId);
 id_type!(RoleBindingId);
 id_type!(RoleId);
 

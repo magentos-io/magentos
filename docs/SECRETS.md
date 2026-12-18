@@ -117,6 +117,25 @@ revision; history is never rewritten. Secrets are not restored, because their
 values live in the vault and the history never held one. Deleting an
 environment deletes its history.
 
+### Changes agents propose
+
+An environment that lets agents write (`agent_variables: read_write`, or
+`agent_secrets: write` / `read_write`) lets the agent holding a task's lease
+**propose** an edit, never make one. Nothing changes until a person approves.
+
+```text
+POST /v1/tasks/{id}/environment/changes     agent: {"lease_epoch": 3, "kind": "set_variable", "name": "RUST_LOG", "value": "trace", "note": "…"}
+GET  /v1/{scope}/{id}/environment-changes?pending=true
+POST /v1/environment-changes/{id}/approve   applies it as a new revision
+POST /v1/environment-changes/{id}/reject
+```
+
+`kind` is `set_variable`, `delete_variable`, or `request_secret`. A secret is
+asked for by name only: an agent never supplies a value, and approving the
+request only acknowledges it for a person to set. A decided change is final
+(`409 CONFLICT`). The MCP adapter's `environment_change_propose` tool makes the
+request; from the CLI, `magentos environments changes|approve|reject`.
+
 ## Names and values
 
 A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names

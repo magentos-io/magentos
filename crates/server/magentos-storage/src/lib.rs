@@ -15,6 +15,7 @@ mod changes;
 mod command;
 mod dependencies;
 mod discussions;
+mod environment_changes;
 mod environments;
 mod groups;
 mod guardrails;
@@ -2916,6 +2917,12 @@ pub enum StorageError {
     /// The scope defines no environment of that name.
     #[error("environment does not exist")]
     EnvironmentNotFound,
+    /// No environment change has that identifier.
+    #[error("environment change does not exist")]
+    EnvironmentChangeNotFound,
+    /// The change was already approved or rejected.
+    #[error("environment change was already decided")]
+    EnvironmentChangeDecided,
     /// The environment has no such revision.
     #[error("environment revision does not exist")]
     EnvironmentRevisionNotFound,

@@ -1723,6 +1723,49 @@ impl ApiClient {
         .await
     }
 
+    /// `POST /v1/tasks/{task_id}/environment/changes`: an agent proposes an
+    /// edit to its task's environment.
+    pub async fn propose_environment_change(
+        &self,
+        task_id: TaskId,
+        request: &magentos_contracts::ProposeEnvironmentChangeRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentChangeResponse, ApiError> {
+        let url = self.route(&format!("tasks/{}/environment/changes", task_id.0));
+        self.keyed(self.http.post(url).json(request), key).await
+    }
+
+    /// `GET /v1/{scope}/{id}/environment-changes`.
+    pub async fn list_environment_changes(
+        &self,
+        scope: SecretScope,
+        pending_only: bool,
+    ) -> Result<magentos_contracts::ListEnvironmentChangesResponse, ApiError> {
+        let path = format!(
+            "{}/{}/environment-changes",
+            scope.resource().path(),
+            scope.id()
+        );
+        self.send(
+            self.http
+                .get(self.route(&path))
+                .query(&[("pending", pending_only)]),
+        )
+        .await
+    }
+
+    /// `POST /v1/environment-changes/{id}/approve` or `/reject`.
+    pub async fn decide_environment_change(
+        &self,
+        change_id: magentos_contracts::EnvironmentChangeId,
+        approve: bool,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentChangeResponse, ApiError> {
+        let verb = if approve { "approve" } else { "reject" };
+        let url = self.route(&format!("environment-changes/{}/{verb}", change_id.0));
+        self.keyed(self.http.post(url), key).await
+    }
+
     /// `GET /v1/{organizations|users|projects|repositories}/{id}/variables`.
     pub async fn list_variables(
         &self,

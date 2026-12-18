@@ -879,6 +879,14 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agents"),
             Span::raw("what they may read of it changes with their next fetch"),
         ])],
+        Operation::ApproveEnvironmentChange { .. } => vec![Line::from(vec![
+            label("applies"),
+            Span::raw("the edit the agent proposed, as a new revision of the environment"),
+        ])],
+        Operation::RejectEnvironmentChange { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("nothing is applied; the agent is not told why"),
+        ])],
         Operation::RollbackEnvironment { .. } => vec![Line::from(vec![
             label("restores"),
             Span::raw("its settings and variables; secrets stay as they are"),

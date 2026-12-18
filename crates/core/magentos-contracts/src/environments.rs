@@ -363,6 +363,160 @@ pub struct RollbackEnvironmentRequest {
     pub revision: i64,
 }
 
+/// What an agent proposes to change in its task's environment.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum EnvironmentChangeKind {
+    /// Set a variable to a value.
+    SetVariable,
+    /// Delete a variable.
+    DeleteVariable,
+    /// Ask a person to add a secret; the agent never supplies its value.
+    RequestSecret,
+}
+
+impl EnvironmentChangeKind {
+    /// The name stored and sent.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SetVariable => "set_variable",
+            Self::DeleteVariable => "delete_variable",
+            Self::RequestSecret => "request_secret",
+        }
+    }
+
+    /// Parses the stored name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "set_variable" => Some(Self::SetVariable),
+            "delete_variable" => Some(Self::DeleteVariable),
+            "request_secret" => Some(Self::RequestSecret),
+            _ => None,
+        }
+    }
+}
+
+/// Where a proposed change stands.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum EnvironmentChangeStatus {
+    /// Waiting for a person.
+    Pending,
+    /// Applied (a requested secret: acknowledged, to be set by a person).
+    Approved,
+    /// Declined.
+    Rejected,
+}
+
+impl EnvironmentChangeStatus {
+    /// The name stored and sent.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    /// Parses the stored name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "approved" => Some(Self::Approved),
+            "rejected" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+}
+
+/// `POST /v1/tasks/{task_id}/environment/changes`: an agent holding the
+/// task's lease proposes one edit to the task's environment.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ProposeEnvironmentChangeRequest {
+    /// The epoch of the lease the agent holds.
+    pub lease_epoch: i64,
+    /// What to do.
+    pub kind: EnvironmentChangeKind,
+    /// The variable or secret.
+    pub name: SecretName,
+    /// A variable's new value; required for `set_variable`, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Who receives it on the runner; `harness` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<SecretExposure>,
+    /// Why, for the person who decides; at most 500 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Verifies a proposal: a value exactly for `set_variable`, within the size
+/// limit and free of NUL; a note short and on one line.
+pub fn validate_propose_environment_change(
+    request: &ProposeEnvironmentChangeRequest,
+) -> Result<(), ValidationError> {
+    match (request.kind, request.value.as_deref()) {
+        (EnvironmentChangeKind::SetVariable, Some(value))
+            if value.len() <= MAX_SECRET_VALUE_BYTES && !value.contains('\0') => {}
+        (EnvironmentChangeKind::SetVariable, _) => return Err(ValidationError::InvalidSecretValue),
+        (_, None) => {}
+        (_, Some(_)) => return Err(ValidationError::InvalidSecretValue),
+    }
+    if request.note.as_ref().is_some_and(|note| {
+        note.chars().count() > MAX_ENVIRONMENT_DESCRIPTION_LENGTH
+            || note.chars().any(char::is_control)
+    }) {
+        return Err(ValidationError::InvalidEnvironmentDescription);
+    }
+    Ok(())
+}
+
+/// A proposed change.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EnvironmentChangeResponse {
+    /// Its identifier.
+    pub id: crate::EnvironmentChangeId,
+    /// The environment it targets.
+    pub environment: EnvironmentName,
+    /// The scope that defines the environment.
+    pub scope: SecretScope,
+    /// The task whose agent proposed it.
+    pub task_id: crate::TaskId,
+    /// The agent that proposed it.
+    pub agent_id: crate::AgentId,
+    /// What it does.
+    pub kind: EnvironmentChangeKind,
+    /// The variable or secret.
+    pub name: SecretName,
+    /// A variable's proposed value.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// Who receives it on the runner.
+    pub exposure: SecretExposure,
+    /// Why.
+    pub note: String,
+    /// Where it stands.
+    pub status: EnvironmentChangeStatus,
+    /// When it was proposed.
+    pub created_at: DateTime<Utc>,
+    /// When a person decided it.
+    #[serde(default)]
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
+/// The changes proposed for one scope's environments, newest first.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListEnvironmentChangesResponse {
+    /// The changes.
+    pub changes: Vec<EnvironmentChangeResponse>,
+}
+
 /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: what the agent holding
 /// the task's lease receives from the task's scopes and environment.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -413,6 +567,24 @@ mod tests {
         assert!(VariableAccess::Read.delivers() && !VariableAccess::Read.may_propose());
         assert!(VariableAccess::ReadWrite.may_propose());
         assert!(!VariableAccess::None.delivers());
+    }
+
+    #[test]
+    fn a_proposal_carries_a_value_only_to_set_a_variable() {
+        let request = |kind, value: Option<&str>| ProposeEnvironmentChangeRequest {
+            lease_epoch: 1,
+            kind,
+            name: SecretName::new("RUST_LOG").unwrap(),
+            value: value.map(str::to_owned),
+            exposure: None,
+            note: None,
+        };
+        use EnvironmentChangeKind::{DeleteVariable, RequestSecret, SetVariable};
+        assert!(validate_propose_environment_change(&request(SetVariable, Some("x"))).is_ok());
+        assert!(validate_propose_environment_change(&request(SetVariable, None)).is_err());
+        assert!(validate_propose_environment_change(&request(DeleteVariable, None)).is_ok());
+        assert!(validate_propose_environment_change(&request(DeleteVariable, Some("x"))).is_err());
+        assert!(validate_propose_environment_change(&request(RequestSecret, Some("x"))).is_err());
     }
 
     #[test]

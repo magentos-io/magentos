@@ -145,6 +145,7 @@ impl IntoResponse for ApiError {
                 | StorageError::TagNotFound
                 | StorageError::SecretNotFound
                 | StorageError::EnvironmentNotFound
+                | StorageError::EnvironmentChangeNotFound
                 | StorageError::EnvironmentRevisionNotFound
                 | StorageError::VariableNotFound
                 | StorageError::SkillNotFound
@@ -194,6 +195,7 @@ impl IntoResponse for ApiError {
                 | StorageError::DiscussionTakesNoChange
                 | StorageError::AccessConflict(_)
                 | StorageError::ProposalNotPending
+                | StorageError::EnvironmentChangeDecided
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists
                 | StorageError::AgentNotOwned,
@@ -293,6 +295,7 @@ mod tests {
             StorageError::TagNotFound,
             StorageError::SecretNotFound,
             StorageError::EnvironmentNotFound,
+            StorageError::EnvironmentChangeNotFound,
             StorageError::EnvironmentRevisionNotFound,
             StorageError::VariableNotFound,
             StorageError::ChangeLogEntryNotFound,

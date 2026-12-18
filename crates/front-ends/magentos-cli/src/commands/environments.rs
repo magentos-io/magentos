@@ -29,6 +29,12 @@ pub(crate) enum Command {
     History(NamedArgs),
     /// Show what an environment held at one revision.
     Show(ShowArgs),
+    /// List what agents proposed to change in a scope's environments.
+    Changes(ChangesArgs),
+    /// Apply a change an agent proposed.
+    Approve(DecideArgs),
+    /// Decline a change an agent proposed.
+    Reject(DecideArgs),
     /// Return an environment's settings and variables to a revision, as a new
     /// one. Secrets are not restored: their values live in the vault.
     Rollback(RollbackArgs),
@@ -84,6 +90,24 @@ pub(crate) struct PutArgs {
     /// What agents may do with its secrets; a new environment gives none.
     #[arg(long, value_enum)]
     agent_secrets: Option<SecretsAccess>,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
+}
+
+#[derive(ClapArgs)]
+pub(crate) struct ChangesArgs {
+    #[command(flatten)]
+    scope: Scope,
+    /// Only the changes still waiting for a decision.
+    #[arg(long)]
+    pending: bool,
+}
+
+#[derive(ClapArgs)]
+pub(crate) struct DecideArgs {
+    /// The change's identifier.
+    change_id: uuid::Uuid,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -201,6 +225,26 @@ impl Command {
                     scope: args.scope.scope(),
                     name: EnvironmentName::new(args.name)?,
                     request,
+                };
+                client.run_operation(operation, args.idempotency_key).await
+            }
+            Self::Changes(args) => {
+                let changes = client
+                    .api()
+                    .list_environment_changes(args.scope.scope(), args.pending)
+                    .await?;
+                println!("{}", serde_json::to_string(&changes)?);
+                Ok(())
+            }
+            Self::Approve(args) => {
+                let operation = Operation::ApproveEnvironmentChange {
+                    change_id: magentos_contracts::EnvironmentChangeId(args.change_id),
+                };
+                client.run_operation(operation, args.idempotency_key).await
+            }
+            Self::Reject(args) => {
+                let operation = Operation::RejectEnvironmentChange {
+                    change_id: magentos_contracts::EnvironmentChangeId(args.change_id),
                 };
                 client.run_operation(operation, args.idempotency_key).await
             }

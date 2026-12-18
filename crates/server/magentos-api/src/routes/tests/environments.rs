@@ -271,3 +271,75 @@ async fn a_task_naming_its_environment_gets_it_without_a_repository_default(pool
     assert_eq!(delivered["environment"], "test");
     assert_eq!(delivered["variables"][0]["name"], "RUST_LOG");
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn an_agent_proposes_and_a_person_decides(pool: PgPool) {
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool);
+    let (project_id, task_id, token, epoch) = claimed_task(&app, Some("test")).await;
+    let propose = |key: &'static str, body: Value| {
+        let (app, token, task_id) = (app.clone(), token.clone(), task_id.clone());
+        async move {
+            post_as(
+                &app,
+                &token,
+                &format!("/v1/tasks/{task_id}/environment/changes"),
+                key,
+                body,
+            )
+            .await
+        }
+    };
+    let set = json!({
+        "lease_epoch": epoch, "kind": "set_variable", "name": "RUST_LOG",
+        "value": "trace", "note": "the failing test needs it",
+    });
+
+    // The environment is closed to agents: they may not propose.
+    put(
+        &app,
+        &format!("/v1/projects/{project_id}/environments/test"),
+        "env",
+        json!({}),
+    )
+    .await;
+    let (status, refused) = propose("p0", set.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+
+    // Opened for read and write, it takes the proposal and applies nothing yet.
+    put(
+        &app,
+        &format!("/v1/projects/{project_id}/environments/test"),
+        "open",
+        json!({"agent_variables": "read_write", "agent_secrets": "write"}),
+    )
+    .await;
+    let (status, change) = propose("p1", set).await;
+    assert_eq!(status, StatusCode::CREATED, "{change}");
+    assert_eq!(change["status"], "pending");
+    let variables = format!("/v1/projects/{project_id}/variables");
+    let (_, list) = send(&app, Method::GET, &variables, None, None, None).await;
+    assert!(list["variables"].as_array().unwrap().is_empty());
+
+    // A secret is requested by name; a value is refused.
+    let (status, _) = propose(
+        "p2",
+        json!({"lease_epoch": epoch, "kind": "request_secret", "name": "API_KEY", "value": "x"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The person sees it pending, approves it, and it is applied once.
+    let changes = format!("/v1/projects/{project_id}/environment-changes?pending=true");
+    let (_, waiting) = send(&app, Method::GET, &changes, None, None, None).await;
+    assert_eq!(waiting["changes"].as_array().unwrap().len(), 1);
+    let id = change["id"].as_str().unwrap();
+    let approve = format!("/v1/environment-changes/{id}/approve");
+    let (status, approved) = post(&app, &approve, Some("a1"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["status"], "approved");
+    let (_, list) = send(&app, Method::GET, &variables, None, None, None).await;
+    assert_eq!(list["variables"][0]["value"], "trace");
+    let (status, _) = post(&app, &approve, Some("a2"), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a decided change is final");
+}

@@ -7,18 +7,25 @@
 
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{Path, Query, State},
+    http::StatusCode,
     response::IntoResponse,
 };
 use magentos_contracts::{
-    EnvironmentQuery, ListEnvironmentRevisionsResponse, ListEnvironmentsResponse,
-    ListVariablesResponse, PutEnvironmentRequest, RollbackEnvironmentRequest, SetVariableRequest,
+    EnvironmentChangeId, EnvironmentQuery, ListEnvironmentChangesResponse,
+    ListEnvironmentRevisionsResponse, ListEnvironmentsResponse, ListVariablesResponse,
+    ProposeEnvironmentChangeRequest, PutEnvironmentRequest, RollbackEnvironmentRequest,
+    SetVariableRequest, TaskId, validate_lease_epoch, validate_propose_environment_change,
     validate_put_environment, validate_set_variable,
 };
 
 use super::secrets::ScopePath;
 use crate::{
-    auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::{ActingUser, AgentCaller},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
+    state::AppState,
 };
 
 /// Lists the environments a scope defines.
@@ -182,4 +189,71 @@ pub(crate) async fn rollback(
             )
             .await?,
     ))
+}
+
+/// An agent holding a task's lease proposes an edit to its environment.
+pub(crate) async fn propose_change(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+    AgentCaller(agent): AgentCaller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<ProposeEnvironmentChangeRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    validate_lease_epoch(request.lease_epoch).map_err(ApiError::validation)?;
+    validate_propose_environment_change(&request).map_err(ApiError::validation)?;
+    let change = state
+        .store
+        .propose_environment_change(task_id, agent, request, &idempotency_key)
+        .await?;
+    Ok((StatusCode::CREATED, Json(change)))
+}
+
+/// The changes agents proposed for a scope's environments.
+pub(crate) async fn list_changes(
+    State(state): State<AppState>,
+    path: ScopePath,
+    Query(query): Query<ChangesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(ListEnvironmentChangesResponse {
+        changes: state
+            .store
+            .list_environment_changes(path.scope(), query.pending.unwrap_or(false))
+            .await?,
+    }))
+}
+
+/// Approves a proposed change: it is applied and the revision rises.
+pub(crate) async fn approve_change(
+    State(state): State<AppState>,
+    Path(change_id): Path<EnvironmentChangeId>,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .decide_environment_change(change_id, true, actor, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// Rejects a proposed change: nothing is applied.
+pub(crate) async fn reject_change(
+    State(state): State<AppState>,
+    Path(change_id): Path<EnvironmentChangeId>,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .decide_environment_change(change_id, false, actor, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// `?pending=true` lists only the changes still waiting.
+#[derive(serde::Deserialize)]
+pub(crate) struct ChangesQuery {
+    pending: Option<bool>,
 }

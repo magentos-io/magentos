@@ -2420,6 +2420,8 @@ impl App {
             | Operation::DeleteVariable { .. }
             | Operation::PutEnvironment { .. }
             | Operation::RollbackEnvironment { .. }
+            | Operation::ApproveEnvironmentChange { .. }
+            | Operation::RejectEnvironmentChange { .. }
             | Operation::DeleteEnvironment { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }

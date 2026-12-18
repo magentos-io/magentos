@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildMap,
   hrefOf,
+  externalOf,
+  internalOf,
   legacyTarget,
   locate,
   type Manifest,
@@ -11,7 +13,7 @@ import {
 
 const access = (granted: string[]): WorkspaceAccess => ({
   can: (capability) => granted.includes(capability),
-  offers: (operation) => granted.includes(operation),
+  readsCatalog: granted.includes("catalog.read"),
 });
 
 const MANIFESTS: Manifest[] = [
@@ -67,7 +69,14 @@ const MANIFESTS: Manifest[] = [
       { segment: "log", label: "Change log", needs: (a) => a.can("log.read"), legacy: "/log" },
     ],
   },
-  { id: "account", segment: "account", label: "Your account", section: "account", scope: "none" },
+  {
+    id: "account",
+    segment: "account",
+    label: "Your account",
+    section: "account",
+    scope: "none",
+    legacy: "/account",
+  },
 ];
 
 const ids = (entries: { id: string }[]) => entries.map((entry) => entry.id);
@@ -207,10 +216,10 @@ describe("locate", () => {
 
 describe("legacyTarget", () => {
   it("sends each old flat path to its entry and tab", () => {
-    expect(legacyTarget("/capacity", MANIFESTS)).toEqual({ path: "agents/capacity", rest: "" });
-    expect(legacyTarget("/agents", MANIFESTS)).toEqual({ path: "agents/enrolled", rest: "" });
-    expect(legacyTarget("/access", MANIFESTS)).toEqual({ path: "members/roles", rest: "" });
-    expect(legacyTarget("/tasks/0198", MANIFESTS)).toEqual({ path: "tasks", rest: "0198" });
+    expect(legacyTarget("/capacity", MANIFESTS)).toMatchObject({ path: "agents/capacity", rest: "" });
+    expect(legacyTarget("/agents", MANIFESTS)).toMatchObject({ path: "agents/enrolled", rest: "" });
+    expect(legacyTarget("/access", MANIFESTS)).toMatchObject({ path: "members/roles", rest: "" });
+    expect(legacyTarget("/tasks/0198", MANIFESTS)).toMatchObject({ path: "tasks", rest: "0198" });
   });
 
   it("knows nothing of a path that was never there, or of a prefix by accident", () => {
@@ -219,6 +228,42 @@ describe("legacyTarget", () => {
   });
 
   it("redirects whatever the caller may open: the target page decides", () => {
-    expect(legacyTarget("/log", MANIFESTS)).toEqual({ path: "history/log", rest: "" });
+    expect(legacyTarget("/log", MANIFESTS)).toMatchObject({ path: "history/log", rest: "" });
+  });
+});
+
+describe("externalOf and internalOf", () => {
+  const scope = { org: "acme", project: "web" };
+
+  it("shows an in-app route at its scoped, nested address", () => {
+    expect(externalOf("/", scope, MANIFESTS)).toBe("/o/acme/p/web");
+    expect(externalOf("/capacity", scope, MANIFESTS)).toBe("/o/acme/p/web/agents/capacity");
+    expect(externalOf("/tasks/0198", scope, MANIFESTS)).toBe("/o/acme/p/web/tasks/0198");
+    expect(externalOf("/access", scope, MANIFESTS)).toBe("/o/acme/members/roles");
+    expect(externalOf("/account", scope, MANIFESTS)).toBe("/account");
+  });
+
+  it("leaves a route alone when it is no page, or the scope is short", () => {
+    expect(externalOf("/setup", scope, MANIFESTS)).toBeNull();
+    expect(externalOf("/tasks", { org: "acme" }, MANIFESTS)).toBeNull();
+  });
+
+  it("goes back from an address to the in-app route and its scope", () => {
+    expect(internalOf("/o/acme/p/web", MANIFESTS)).toEqual({ to: "/", scope });
+    expect(internalOf("/o/acme/p/web/agents/enrolled", MANIFESTS)).toEqual({ to: "/agents", scope });
+    expect(internalOf("/o/acme/p/web/tasks/0198", MANIFESTS)).toEqual({
+      to: "/tasks/0198",
+      scope,
+    });
+    expect(internalOf("/o/acme/members/roles", MANIFESTS)).toEqual({
+      to: "/access",
+      scope: { org: "acme" },
+    });
+    expect(internalOf("/account", MANIFESTS)).toEqual({ to: "/account", scope: {} });
+  });
+
+  it("does not take an old flat path for a scoped one", () => {
+    expect(internalOf("/tasks", MANIFESTS)).toBeNull();
+    expect(internalOf("/o/acme/p/web/nowhere", MANIFESTS)).toBeNull();
   });
 });

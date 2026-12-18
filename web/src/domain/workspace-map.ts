@@ -18,7 +18,8 @@
 /** What the caller may do, as the workspace answers it. */
 export type WorkspaceAccess = {
   can: (capability: string) => boolean;
-  offers: (operation: string) => boolean;
+  /** An operator or a user: everything but an agent, which sees its project only. */
+  readsCatalog: boolean;
 };
 
 export type Needs = (access: WorkspaceAccess) => boolean;
@@ -44,8 +45,10 @@ export type TabManifest = {
   /** The `g` hotkey, as the palette prints it. */
   keys?: string;
   needs?: Needs;
-  /** The flat path the page lived at before the map, so old links still work. */
+  /** The route the page is mounted at inside the app, and where old links led. */
   legacy?: string;
+  /** Search the page opens with when reached by its hotkey or the palette. */
+  search?: Record<string, string>;
 };
 
 /** One feature's place in the console. */
@@ -62,7 +65,9 @@ export type Manifest = {
   needs?: Needs;
   /** The pages of the entry, when it has several; its own `segment` is then only a folder. */
   tabs?: TabManifest[];
+  /** The route the entry is mounted at inside the app, and where old links led. */
   legacy?: string;
+  search?: Record<string, string>;
 };
 
 /** One page the caller may open. */
@@ -70,6 +75,9 @@ export type MapPage = {
   entryId: string;
   /** The path below the scope, e.g. `agents/capacity`. */
   path: string;
+  /** The route inside the app that shows it, e.g. `/capacity`. */
+  to: string;
+  search?: Record<string, string>;
   scope: PageScope;
   /** The entry's label, then the tab's if the entry has tabs. */
   label: string;
@@ -119,11 +127,22 @@ export function buildMap(manifests: readonly Manifest[], access: WorkspaceAccess
           .map((tab) => ({
             ...base,
             path: join(manifest.segment, tab.segment),
+            to: tab.legacy ?? `/${join(manifest.segment, tab.segment)}`,
+            search: tab.search,
             label: `${manifest.label} · ${tab.label}`,
             tabLabel: tab.label,
             keys: tab.keys,
           }))
-      : [{ ...base, path: manifest.segment, label: manifest.label, keys: manifest.keys }];
+      : [
+          {
+            ...base,
+            path: manifest.segment,
+            to: manifest.legacy ?? `/${manifest.segment}`,
+            search: manifest.search,
+            label: manifest.label,
+            keys: manifest.keys,
+          },
+        ];
     if (pages.length === 0) continue;
     entries.push({
       id: manifest.id,
@@ -242,27 +261,97 @@ export function locate(pathname: string, map: WorkspaceMap): Located | null {
   };
 }
 
+type Row = { legacy: string; path: string; scope: PageScope };
+
+/** Every page of every feature, whatever the caller may open: the router's table. */
+function rowsOf(manifests: readonly Manifest[]): Row[] {
+  const rows: Row[] = [];
+  for (const manifest of manifests) {
+    if (manifest.legacy !== undefined) {
+      rows.push({ legacy: manifest.legacy, path: manifest.segment, scope: manifest.scope });
+    }
+    for (const tab of manifest.tabs ?? []) {
+      if (tab.legacy !== undefined) {
+        rows.push({
+          legacy: tab.legacy,
+          path: join(manifest.segment, tab.segment),
+          scope: manifest.scope,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+const owns = (prefix: string, pathname: string) =>
+  prefix === "/" ? pathname === "/" : pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+/** The longest `prefix` that owns `pathname` among `rows`, by `key`. */
+function longest(rows: Row[], key: (row: Row) => string, pathname: string): Row | undefined {
+  return rows
+    .filter((row) => owns(key(row), pathname))
+    .sort((a, b) => key(b).length - key(a).length)[0];
+}
+
 /** Where an old flat path now lives, below the scope; null for a path that never was. */
 export function legacyTarget(
   pathname: string,
   manifests: readonly Manifest[],
-): { path: string; rest: string } | null {
+): { path: string; rest: string; scope: PageScope } | null {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
-  const candidates: { legacy: string; path: string }[] = [];
-  for (const manifest of manifests) {
-    if (manifest.legacy !== undefined) {
-      candidates.push({ legacy: manifest.legacy, path: manifest.segment });
-    }
-    for (const tab of manifest.tabs ?? []) {
-      if (tab.legacy !== undefined) {
-        candidates.push({ legacy: tab.legacy, path: join(manifest.segment, tab.segment) });
-      }
-    }
+  const row = longest(rowsOf(manifests), (candidate) => candidate.legacy, trimmed);
+  if (row === undefined) return null;
+  return {
+    path: row.path,
+    rest: trimmed.slice(row.legacy.length).replace(/^\//, ""),
+    scope: row.scope,
+  };
+}
+
+/**
+ * The address of an in-app route in `scope`: `/capacity` becomes
+ * `/o/<org>/p/<project>/agents/capacity`. Null when the route is not a page
+ * of the map, or the scope lacks the organization or project it needs.
+ */
+export function externalOf(
+  pathname: string,
+  scope: ScopeNames,
+  manifests: readonly Manifest[],
+): string | null {
+  const target = legacyTarget(pathname, manifests);
+  if (target === null) return null;
+  const page: MapPage = {
+    entryId: "",
+    path: join(target.path, target.rest),
+    to: pathname,
+    scope: target.scope,
+    label: "",
+  };
+  return hrefOf(page, scope);
+}
+
+/**
+ * The in-app route of an address, and the scope it names: the way back from
+ * `externalOf`. Null for an address that is not scoped (an old flat path, the
+ * sign-in callback), which the router takes as it is.
+ */
+export function internalOf(
+  pathname: string,
+  manifests: readonly Manifest[],
+): { to: string; scope: ScopeNames } | null {
+  const parts = split(pathname);
+  if (parts === null || parts.shape === "none") {
+    // Pages of no scope live at their own path.
+    const rows = rowsOf(manifests).filter((row) => row.scope === "none");
+    const below = (parts?.below ?? []).join("/");
+    const row = longest(rows, (candidate) => `/${candidate.path}`, `/${below}`);
+    if (row === undefined) return null;
+    return { to: `${row.legacy}${below.slice(row.path.length)}`, scope: {} };
   }
-  // The longest old path that owns the pathname wins.
-  const owner = candidates
-    .filter(({ legacy }) => trimmed === legacy || trimmed.startsWith(`${legacy}/`))
-    .sort((a, b) => b.legacy.length - a.legacy.length)[0];
-  if (owner === undefined) return null;
-  return { path: owner.path, rest: trimmed.slice(owner.legacy.length).replace(/^\//, "") };
+  const rows = rowsOf(manifests).filter((row) => row.scope === parts.shape);
+  const below = parts.below.join("/");
+  const row = longest(rows, (candidate) => `/${candidate.path}`, `/${below}`);
+  if (row === undefined) return null;
+  const rest = below.slice(row.path.length).replace(/^\//, "");
+  return { to: rest === "" ? row.legacy : `${row.legacy.replace(/\/$/, "")}/${rest}`, scope: parts.scope };
 }

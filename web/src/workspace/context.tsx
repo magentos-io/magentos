@@ -26,6 +26,7 @@ import type { OrganizationResponse } from "@/gen/OrganizationResponse";
 import type { OperationSpec } from "@/gen/ops";
 import type { ProjectResponse } from "@/gen/ProjectResponse";
 import { AGENT_MANAGE, LOG_READ } from "./capabilities";
+import { getUrlScope, onUrlScopeChange, setUrlScope } from "./url-scope";
 
 export type Workspace = {
   me: MeResponse;
@@ -77,9 +78,23 @@ export function WorkspaceProvider({
   const readsCatalog = principal?.kind === "operator" || principal?.kind === "user";
   const projects = useProjects(readsCatalog);
   const organizations = useOrganizations(readsCatalog);
-  const [selected, setSelected] = useState<string | null>(() => getStoredProject());
-  const [selectedOrganization, setSelectedOrganization] = useState<string | null>(() =>
-    getStoredOrganization(),
+  // The address names the scope when it can; the browser's memory only fills in.
+  const [selected, setSelected] = useState<string | null>(
+    () => getUrlScope().project ?? getStoredProject(),
+  );
+  const [selectedOrganization, setSelectedOrganization] = useState<string | null>(
+    () => getUrlScope().org ?? getStoredOrganization(),
+  );
+  // A link, or the back button, may bring another organization or project.
+  useEffect(
+    () =>
+      onUrlScopeChange((source) => {
+        if (source !== "address") return;
+        const { org, project: named } = getUrlScope();
+        if (org !== undefined) setSelectedOrganization(org);
+        if (named !== undefined) setSelected(named);
+      }),
+    [],
   );
 
   const allProjects = projects.data?.projects ?? [];
@@ -112,11 +127,25 @@ export function WorkspaceProvider({
   const setProject = useCallback((id: string) => {
     setStoredProject(id);
     setSelected(id);
+    setUrlScope({ project: id }, "selection");
   }, []);
   const setOrganization = useCallback((id: string | null) => {
     setStoredOrganization(id ?? ALL_PROJECTS);
     setSelectedOrganization(id ?? ALL_PROJECTS);
+    setUrlScope({ org: id ?? ALL_PROJECTS }, "selection");
   }, []);
+
+  // Whatever the scope turned out to be, the links and the address say so.
+  const shownOrganization = organization?.id ?? ALL_PROJECTS;
+  useEffect(() => {
+    if (!me.data) return;
+    setUrlScope(
+      projectId === null
+        ? { org: shownOrganization }
+        : { org: shownOrganization, project: projectId },
+      "selection",
+    );
+  }, [me.data, shownOrganization, projectId]);
 
   const agentList = agents.data?.agents ?? [];
   const value = useMemo<Workspace | null>(() => {

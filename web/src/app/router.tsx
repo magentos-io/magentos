@@ -25,10 +25,13 @@ import { inventorySearch } from "@/domain/inventory";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { CHANGE_FILTERS, type ChangeFilter } from "@/features/changes/search-params";
 import type { CodeSearch } from "@/features/code/search-params";
+import { externalOf, internalOf } from "@/domain/workspace-map";
 import { validateInsightsSearch } from "@/features/insights/search-params";
 import { ACTOR_FILTERS, type ActorFilter } from "@/features/log/search-params";
 import { TASK_TABS, type TaskTab } from "@/features/tasks/search-params";
 import { WorkspaceProvider } from "@/workspace/context";
+import { clearUrlScope, getUrlScope, onUrlScopeChange, setUrlScope } from "@/workspace/url-scope";
+import { MANIFESTS } from "./manifests";
 
 function useToken() {
   return useSyncExternalStore(onTokenChange, getToken);
@@ -66,7 +69,10 @@ function Root() {
     void refreshSession().finally(() => setRestoring(false));
   }, [restoring]);
   useEffect(() => {
-    if (!token) queryClient.clear();
+    if (!token) {
+      queryClient.clear();
+      clearUrlScope();
+    }
   }, [token]);
   if (pathname === CALLBACK_PATH) return <SignInCallback />;
   if (restoring) return <Empty className="py-24">Connecting to the Magentos API…</Empty>;
@@ -406,15 +412,51 @@ const routeTree = rootRoute.addChildren([
   shellRoute,
 ]);
 
+// The demo build lives in an iframe of a static site: hash URLs need no rewrites.
+const demo = import.meta.env.MODE === "demo";
+
 export const router = createRouter({
   routeTree,
-  // The demo build lives in an iframe of a static site: hash URLs need no rewrites.
-  history: import.meta.env.MODE === "demo" ? createHashHistory() : undefined,
+  history: demo ? createHashHistory() : undefined,
+  // The address says where a page is: /o/<org>/p/<project>/agents/capacity.
+  // Inside the app a page keeps its route (/capacity), so links stay typed;
+  // the router translates at its edge, with the table of the manifests.
+  rewrite: demo
+    ? undefined
+    : {
+        input: ({ url }) => {
+          const found = internalOf(url.pathname, MANIFESTS);
+          if (!found) return url;
+          setUrlScope(found.scope, "address");
+          url.pathname = found.to;
+          return url;
+        },
+        output: ({ url }) => {
+          const address = externalOf(url.pathname, getUrlScope(), MANIFESTS);
+          if (address) url.pathname = address;
+          return url;
+        },
+      },
   defaultPreload: "intent",
   scrollRestoration: true,
   // The main column scrolls, not the window (app/layout/AppShell.tsx).
   scrollToTopSelectors: ["#main-scroll"],
 });
+
+// Picking another organization or project, or the workspace settling on its
+// default, re-commits the page shown: same entry and tab, new scope.
+if (!demo) {
+  onUrlScopeChange((source) => {
+    if (source !== "selection") return;
+    const { pathname, search, hash } = router.state.location;
+    void router.navigate({
+      to: pathname as never,
+      search: search as never,
+      hash,
+      replace: true,
+    });
+  });
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

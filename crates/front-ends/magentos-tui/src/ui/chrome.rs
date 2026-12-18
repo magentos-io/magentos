@@ -879,6 +879,10 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agents"),
             Span::raw("what they may read of it changes with their next fetch"),
         ])],
+        Operation::RollbackEnvironment { .. } => vec![Line::from(vec![
+            label("restores"),
+            Span::raw("its settings and variables; secrets stay as they are"),
+        ])],
         Operation::DeleteEnvironment { .. } => vec![Line::from(vec![
             label("contents"),
             Span::raw("its variables and secrets go too, secret values from the vault"),

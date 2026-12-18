@@ -2916,6 +2916,9 @@ pub enum StorageError {
     /// The scope defines no environment of that name.
     #[error("environment does not exist")]
     EnvironmentNotFound,
+    /// The environment has no such revision.
+    #[error("environment revision does not exist")]
+    EnvironmentRevisionNotFound,
     /// The scope and environment hold no variable of that name.
     #[error("variable does not exist")]
     VariableNotFound,

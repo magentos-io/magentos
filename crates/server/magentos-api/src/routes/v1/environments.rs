@@ -11,8 +11,9 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    EnvironmentQuery, ListEnvironmentsResponse, ListVariablesResponse, PutEnvironmentRequest,
-    SetVariableRequest, validate_put_environment, validate_set_variable,
+    EnvironmentQuery, ListEnvironmentRevisionsResponse, ListEnvironmentsResponse,
+    ListVariablesResponse, PutEnvironmentRequest, RollbackEnvironmentRequest, SetVariableRequest,
+    validate_put_environment, validate_set_variable,
 };
 
 use super::secrets::ScopePath;
@@ -124,6 +125,61 @@ pub(crate) async fn delete_variable(
         state
             .store
             .delete_variable(path.scope(), environment, name, actor, &idempotency_key)
+            .await?,
+    ))
+}
+
+/// Lists the revisions of an environment, newest first.
+pub(crate) async fn history(
+    State(state): State<AppState>,
+    mut path: ScopePath,
+) -> Result<impl IntoResponse, ApiError> {
+    let name = path.environment()?;
+    Ok(Json(ListEnvironmentRevisionsResponse {
+        revisions: state
+            .store
+            .list_environment_revisions(path.scope(), &name)
+            .await?,
+    }))
+}
+
+/// What an environment held at one revision.
+pub(crate) async fn revision(
+    State(state): State<AppState>,
+    mut path: ScopePath,
+) -> Result<impl IntoResponse, ApiError> {
+    let name = path.environment()?;
+    let revision = path.revision()?;
+    Ok(Json(
+        state
+            .store
+            .get_environment_revision(path.scope(), &name, revision)
+            .await?,
+    ))
+}
+
+/// Returns an environment's settings and variables to a revision.
+pub(crate) async fn rollback(
+    State(state): State<AppState>,
+    mut path: ScopePath,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<RollbackEnvironmentRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let name = path.environment()?;
+    if request.revision < 1 {
+        return Err(ApiError::validation("a revision is a positive number"));
+    }
+    Ok(Json(
+        state
+            .store
+            .rollback_environment(
+                path.scope(),
+                name,
+                request.revision,
+                actor,
+                &idempotency_key,
+            )
             .await?,
     ))
 }

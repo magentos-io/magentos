@@ -136,6 +136,14 @@ pub const PUT_ENVIRONMENT: Spec = Spec {
     danger: Danger::Confirm,
     intervention: false,
 };
+/// Returns an environment's settings and variables to an earlier revision.
+pub const ROLLBACK_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.rollback",
+    title: "Roll back environment",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
 /// Deletes an environment with its variables and secrets.
 pub const DELETE_ENVIRONMENT: Spec = Spec {
     id: "io.magentos.environment.delete",
@@ -428,7 +436,7 @@ pub const TAKE_BACK_ROLE: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 43] = [
+pub const CATALOG: [&Spec; 44] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -445,6 +453,7 @@ pub const CATALOG: [&Spec; 43] = [
     &DELETE_VARIABLE,
     &PUT_ENVIRONMENT,
     &DELETE_ENVIRONMENT,
+    &ROLLBACK_ENVIRONMENT,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -530,6 +539,12 @@ pub enum Operation {
         scope: SecretScope,
         name: EnvironmentName,
         request: PutEnvironmentRequest,
+    },
+    /// Return an environment's settings and variables to a revision.
+    RollbackEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
+        revision: i64,
     },
     /// Delete an environment with its variables and secrets.
     DeleteEnvironment {
@@ -777,6 +792,7 @@ impl Operation {
             Self::DeleteVariable { .. } => &DELETE_VARIABLE,
             Self::PutEnvironment { .. } => &PUT_ENVIRONMENT,
             Self::DeleteEnvironment { .. } => &DELETE_ENVIRONMENT,
+            Self::RollbackEnvironment { .. } => &ROLLBACK_ENVIRONMENT,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1111,6 +1127,7 @@ impl Operation {
             | Self::SetVariable { .. }
             | Self::DeleteVariable { .. }
             | Self::PutEnvironment { .. }
+            | Self::RollbackEnvironment { .. }
             | Self::DeleteEnvironment { .. } => None,
         }
     }
@@ -1185,6 +1202,11 @@ impl Operation {
                 name,
                 request,
             } => json(api.put_environment(*scope, name, request, key).await),
+            Self::RollbackEnvironment {
+                scope,
+                name,
+                revision,
+            } => json(api.rollback_environment(*scope, name, *revision, key).await),
             Self::DeleteEnvironment { scope, name } => {
                 json(api.delete_environment(*scope, name, key).await)
             }
@@ -1558,6 +1580,16 @@ impl fmt::Display for Operation {
             Self::PutEnvironment { scope, name, .. } => write!(
                 formatter,
                 "save environment {name} of {} {}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::RollbackEnvironment {
+                scope,
+                name,
+                revision,
+            } => write!(
+                formatter,
+                "roll environment {name} of {} {} back to revision {revision}",
                 scope.resource().aggregate_type(),
                 scope.id()
             ),

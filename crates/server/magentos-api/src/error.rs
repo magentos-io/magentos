@@ -145,6 +145,7 @@ impl IntoResponse for ApiError {
                 | StorageError::TagNotFound
                 | StorageError::SecretNotFound
                 | StorageError::EnvironmentNotFound
+                | StorageError::EnvironmentRevisionNotFound
                 | StorageError::VariableNotFound
                 | StorageError::SkillNotFound
                 | StorageError::ChangeLogEntryNotFound
@@ -292,6 +293,7 @@ mod tests {
             StorageError::TagNotFound,
             StorageError::SecretNotFound,
             StorageError::EnvironmentNotFound,
+            StorageError::EnvironmentRevisionNotFound,
             StorageError::VariableNotFound,
             StorageError::ChangeLogEntryNotFound,
             StorageError::ChangeNotFound,

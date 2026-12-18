@@ -293,6 +293,39 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "/users/{user_id}/environments/{name}" | "/users/{user_id}/variables/{name}",
         ) => everywhere(ENVIRONMENT_MANAGE),
 
+        (
+            "GET",
+            "/organizations/{organization_id}/environments/{name}/history"
+            | "/organizations/{organization_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/organizations/{organization_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Organization)
+        }
+        (
+            "GET",
+            "/projects/{project_id}/environments/{name}/history"
+            | "/projects/{project_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/projects/{project_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Project)
+        }
+        (
+            "GET",
+            "/repositories/{repository_id}/environments/{name}/history"
+            | "/repositories/{repository_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/repositories/{repository_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Repository)
+        }
+        (
+            "GET",
+            "/users/{user_id}/environments/{name}/history"
+            | "/users/{user_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/users/{user_id}/environments/{name}/rollback") => {
+            everywhere(ENVIRONMENT_MANAGE)
+        }
+
         // The deployment.
         (
             "GET",

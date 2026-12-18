@@ -268,6 +268,101 @@ pub struct TaskVariable {
     pub environment: Option<EnvironmentName>,
 }
 
+/// One revision of an environment in a listing.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EnvironmentRevisionSummary {
+    /// The revision number.
+    pub revision: i64,
+    /// How many variables it held.
+    pub variables: u32,
+    /// How many secrets it listed.
+    pub secrets: u32,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// The revisions of one environment, newest first.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListEnvironmentRevisionsResponse {
+    /// The revisions.
+    pub revisions: Vec<EnvironmentRevisionSummary>,
+}
+
+/// What an environment's settings were at a revision.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SnapshotSettings {
+    /// What it is for.
+    pub description: String,
+    /// What agents may do with its variables.
+    pub agent_variables: VariableAccess,
+    /// What agents may do with its secrets.
+    pub agent_secrets: SecretAccess,
+    /// Whether secrets go only to trusted runner hosts.
+    pub require_trusted_host: bool,
+}
+
+/// A variable at a revision.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SnapshotVariable {
+    /// Its name.
+    pub name: SecretName,
+    /// Its value.
+    pub value: String,
+    /// Who receives it on the runner.
+    pub exposure: SecretExposure,
+}
+
+/// A secret at a revision: never its value, which stays in the vault.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SnapshotSecret {
+    /// Its name.
+    pub name: SecretName,
+    /// Who receives it on the runner.
+    pub exposure: SecretExposure,
+    /// Its version in the vault.
+    pub version: i64,
+}
+
+/// Everything an environment held at a revision.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EnvironmentSnapshot {
+    /// Its settings.
+    pub settings: SnapshotSettings,
+    /// Its variables, by name.
+    pub variables: Vec<SnapshotVariable>,
+    /// Its secrets, by name.
+    pub secrets: Vec<SnapshotSecret>,
+}
+
+/// `GET /v1/{scope}/{id}/environments/{name}/history/{revision}`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct EnvironmentRevisionResponse {
+    /// The revision number.
+    pub revision: i64,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// What the environment held.
+    pub snapshot: EnvironmentSnapshot,
+}
+
+/// `POST /v1/{scope}/{id}/environments/{name}/rollback`: restores the
+/// settings and variables of a revision as a new revision. Secrets are not
+/// restored: their values live in the vault, which the history never held.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct RollbackEnvironmentRequest {
+    /// The revision to return to.
+    pub revision: i64,
+}
+
 /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: what the agent holding
 /// the task's lease receives from the task's scopes and environment.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

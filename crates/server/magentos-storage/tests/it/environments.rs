@@ -249,3 +249,99 @@ async fn a_repository_sets_keeps_and_clears_its_agent_environment(pool: PgPool) 
         .await;
     assert!(refused.is_err());
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn every_change_leaves_a_revision_and_a_rollback_restores_variables(pool: PgPool) {
+    use magentos_contracts::{
+        EnvironmentName, PutEnvironmentRequest, SecretExposure, SecretName, SecretScope,
+        SetVariableRequest, VariableAccess,
+    };
+
+    let store = store(&pool).await;
+    let project_id = project(&store, "alpha").await;
+    let scope = SecretScope::Project(project_id);
+    let test = EnvironmentName::new("test").unwrap();
+    let set = |name: &'static str, value: &'static str, key: &'static str| {
+        let (store, test) = (store.clone(), test.clone());
+        async move {
+            store
+                .set_variable(
+                    scope,
+                    Some(test),
+                    SecretName::new(name).unwrap(),
+                    SetVariableRequest {
+                        value: value.to_owned(),
+                        exposure: SecretExposure::Harness,
+                    },
+                    None,
+                    key,
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    // Revision 1: the environment exists, closed to agents.
+    store
+        .put_environment(
+            scope,
+            test.clone(),
+            PutEnvironmentRequest::default(),
+            None,
+            "put",
+        )
+        .await
+        .unwrap();
+    // Revision 2: one variable. Revision 3: its value changes.
+    set("RUST_LOG", "info", "v1").await;
+    set("RUST_LOG", "debug", "v2").await;
+    // Revision 4: a second variable, and agents may read.
+    set("EXTRA", "x", "v3").await;
+    store
+        .put_environment(
+            scope,
+            test.clone(),
+            PutEnvironmentRequest {
+                agent_variables: Some(VariableAccess::Read),
+                ..PutEnvironmentRequest::default()
+            },
+            None,
+            "open",
+        )
+        .await
+        .unwrap();
+
+    let revisions = store
+        .list_environment_revisions(scope, &test)
+        .await
+        .unwrap();
+    let numbers: Vec<i64> = revisions.iter().map(|r| r.revision).collect();
+    assert_eq!(numbers, [5, 4, 3, 2, 1], "newest first");
+
+    let second = store
+        .get_environment_revision(scope, &test, 2)
+        .await
+        .unwrap();
+    assert_eq!(second.snapshot.variables.len(), 1);
+    assert_eq!(second.snapshot.variables[0].value, "info");
+
+    // Rolling back to revision 3 drops EXTRA, restores the value, and closes
+    // the environment again, as a new revision.
+    let restored = store
+        .rollback_environment(scope, test.clone(), 3, None, "rollback")
+        .await
+        .unwrap();
+    assert_eq!(restored.revision, 6);
+    assert_eq!(restored.agent_variables, VariableAccess::None);
+    let variables = store.list_variables(scope).await.unwrap();
+    assert_eq!(variables.len(), 1);
+    assert_eq!(variables[0].name.as_str(), "RUST_LOG");
+    assert_eq!(variables[0].value, "debug");
+
+    assert!(
+        store
+            .rollback_environment(scope, test, 99, None, "missing")
+            .await
+            .is_err()
+    );
+}

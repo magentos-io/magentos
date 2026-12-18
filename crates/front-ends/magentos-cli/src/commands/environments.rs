@@ -25,6 +25,13 @@ pub(crate) enum Command {
     Put(PutArgs),
     /// Delete an environment with its variables and secrets.
     Delete(DeleteArgs),
+    /// List an environment's revisions, newest first.
+    History(NamedArgs),
+    /// Show what an environment held at one revision.
+    Show(ShowArgs),
+    /// Return an environment's settings and variables to a revision, as a new
+    /// one. Secrets are not restored: their values live in the vault.
+    Rollback(RollbackArgs),
 }
 
 /// The variables a scope defines: values that are not secret.
@@ -77,6 +84,39 @@ pub(crate) struct PutArgs {
     /// What agents may do with its secrets; a new environment gives none.
     #[arg(long, value_enum)]
     agent_secrets: Option<SecretsAccess>,
+    /// Stable key used to safely retry this mutation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
+}
+
+#[derive(ClapArgs)]
+pub(crate) struct NamedArgs {
+    /// The environment's name.
+    name: String,
+    #[command(flatten)]
+    scope: Scope,
+}
+
+#[derive(ClapArgs)]
+pub(crate) struct ShowArgs {
+    /// The environment's name.
+    name: String,
+    #[command(flatten)]
+    scope: Scope,
+    /// The revision to show.
+    #[arg(long)]
+    revision: i64,
+}
+
+#[derive(ClapArgs)]
+pub(crate) struct RollbackArgs {
+    /// The environment's name.
+    name: String,
+    #[command(flatten)]
+    scope: Scope,
+    /// The revision to return to.
+    #[arg(long)]
+    revision: i64,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -161,6 +201,32 @@ impl Command {
                     scope: args.scope.scope(),
                     name: EnvironmentName::new(args.name)?,
                     request,
+                };
+                client.run_operation(operation, args.idempotency_key).await
+            }
+            Self::History(args) => {
+                let name = EnvironmentName::new(args.name)?;
+                let history = client
+                    .api()
+                    .environment_history(args.scope.scope(), &name)
+                    .await?;
+                println!("{}", serde_json::to_string(&history)?);
+                Ok(())
+            }
+            Self::Show(args) => {
+                let name = EnvironmentName::new(args.name)?;
+                let revision = client
+                    .api()
+                    .environment_revision(args.scope.scope(), &name, args.revision)
+                    .await?;
+                println!("{}", serde_json::to_string(&revision)?);
+                Ok(())
+            }
+            Self::Rollback(args) => {
+                let operation = Operation::RollbackEnvironment {
+                    scope: args.scope.scope(),
+                    name: EnvironmentName::new(args.name)?,
+                    revision: args.revision,
                 };
                 client.run_operation(operation, args.idempotency_key).await
             }

@@ -1668,6 +1668,61 @@ impl ApiClient {
         self.keyed(self.http.delete(url), key).await
     }
 
+    /// `GET /v1/{scope}/{id}/environments/{name}/history`: the revisions of an
+    /// environment, newest first.
+    pub async fn environment_history(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+    ) -> Result<magentos_contracts::ListEnvironmentRevisionsResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/history", name.as_str()),
+            None,
+        );
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/{scope}/{id}/environments/{name}/history/{revision}`.
+    pub async fn environment_revision(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        revision: i64,
+    ) -> Result<magentos_contracts::EnvironmentRevisionResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/history/{revision}", name.as_str()),
+            None,
+        );
+        self.send(self.http.get(url)).await
+    }
+
+    /// `POST /v1/{scope}/{id}/environments/{name}/rollback`.
+    pub async fn rollback_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        revision: i64,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/rollback", name.as_str()),
+            None,
+        );
+        self.keyed(
+            self.http
+                .post(url)
+                .json(&magentos_contracts::RollbackEnvironmentRequest { revision }),
+            key,
+        )
+        .await
+    }
+
     /// `GET /v1/{organizations|users|projects|repositories}/{id}/variables`.
     pub async fn list_variables(
         &self,
@@ -1970,7 +2025,7 @@ impl ApiClient {
         ));
         url.path_segments_mut()
             .expect("an http URL has path segments")
-            .push(name);
+            .extend(name.split('/'));
         if let Some(environment) = environment {
             url.query_pairs_mut()
                 .append_pair("environment", environment.as_str());

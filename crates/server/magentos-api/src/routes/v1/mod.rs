@@ -290,6 +290,18 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             put(environments::put).delete(environments::delete),
         )
         .route(
+            "/organizations/{organization_id}/environments/{name}/history",
+            get(environments::history),
+        )
+        .route(
+            "/organizations/{organization_id}/environments/{name}/history/{revision}",
+            get(environments::revision),
+        )
+        .route(
+            "/organizations/{organization_id}/environments/{name}/rollback",
+            post(environments::rollback),
+        )
+        .route(
             "/organizations/{organization_id}/variables",
             get(environments::list_variables),
         )
@@ -301,6 +313,18 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}/environments/{name}",
             put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/users/{user_id}/environments/{name}/history",
+            get(environments::history),
+        )
+        .route(
+            "/users/{user_id}/environments/{name}/history/{revision}",
+            get(environments::revision),
+        )
+        .route(
+            "/users/{user_id}/environments/{name}/rollback",
+            post(environments::rollback),
         )
         .route(
             "/users/{user_id}/variables",
@@ -319,6 +343,18 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             put(environments::put).delete(environments::delete),
         )
         .route(
+            "/projects/{project_id}/environments/{name}/history",
+            get(environments::history),
+        )
+        .route(
+            "/projects/{project_id}/environments/{name}/history/{revision}",
+            get(environments::revision),
+        )
+        .route(
+            "/projects/{project_id}/environments/{name}/rollback",
+            post(environments::rollback),
+        )
+        .route(
             "/projects/{project_id}/variables",
             get(environments::list_variables),
         )
@@ -333,6 +369,18 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/repositories/{repository_id}/environments/{name}",
             put(environments::put).delete(environments::delete),
+        )
+        .route(
+            "/repositories/{repository_id}/environments/{name}/history",
+            get(environments::history),
+        )
+        .route(
+            "/repositories/{repository_id}/environments/{name}/history/{revision}",
+            get(environments::revision),
+        )
+        .route(
+            "/repositories/{repository_id}/environments/{name}/rollback",
+            post(environments::rollback),
         )
         .route(
             "/repositories/{repository_id}/variables",

@@ -29,6 +29,7 @@ use crate::{
 pub(crate) struct ScopePath {
     scope: SecretScope,
     name: Option<String>,
+    revision: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
@@ -53,6 +54,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
         Ok(Self {
             scope,
             name: params.remove("name"),
+            revision: params.remove("revision"),
         })
     }
 }
@@ -66,6 +68,17 @@ impl ScopePath {
     /// The route's `name` as a secret or variable name.
     pub(crate) fn secret_name(&mut self) -> Result<SecretName, ApiError> {
         self.name()
+    }
+
+    /// The route's `revision` as a number.
+    pub(crate) fn revision(&mut self) -> Result<i64, ApiError> {
+        self.revision
+            .take()
+            .unwrap_or_default()
+            .parse::<i64>()
+            .ok()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(|| ApiError::validation("a revision is a positive number"))
     }
 
     /// The route's `name` as an environment name.

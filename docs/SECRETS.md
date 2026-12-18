@@ -92,6 +92,31 @@ its variables, and its secrets with their values. Choose a repository's environm
 (an empty value clears it), or one task's with `magentos tasks create --environment test`. Without a vault it still
 serves the variables. `GET /v1/tasks/{id}/secrets` stays for older runners.
 
+### History and rollback
+
+Every change to an environment's settings, its variables, or the list of its
+secrets makes a **revision**, written by a database trigger in the same
+transaction as the change, so no route can skip it. A revision holds the
+settings, the variables with their values, and the secrets by name, exposure,
+and version, never a value.
+
+```text
+GET  /v1/{scope}/{id}/environments/{name}/history              newest first
+GET  /v1/{scope}/{id}/environments/{name}/history/{revision}   what it held
+POST /v1/{scope}/{id}/environments/{name}/rollback             {"revision": 3}
+```
+
+```bash
+magentos environments history test --project <project-id>
+magentos environments show test --project <project-id> --revision 3
+magentos environments rollback test --project <project-id> --revision 3
+```
+
+A rollback restores the settings and variables of that revision as a **new**
+revision; history is never rewritten. Secrets are not restored, because their
+values live in the vault and the history never held one. Deleting an
+environment deletes its history.
+
 ## Names and values
 
 A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names

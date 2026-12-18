@@ -210,7 +210,10 @@ export function simulate() {
       running.status = "failed";
       running.version += 1;
       fates.delete(running.id);
-      commit("tasks", running.id, "update", "task.fail", running, { kind: "agent", name: "runner" });
+      commit("tasks", running.id, "update", "task.fail", running, {
+        kind: "agent",
+        name: "runner",
+      });
       return;
     }
     if (held) held.renewed_at = new Date().toISOString();

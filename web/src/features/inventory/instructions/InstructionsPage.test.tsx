@@ -244,14 +244,15 @@ describe("instructions", () => {
     expect(await screen.findByText(/Draft: no agent receives it/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Approve this text" }));
     expect(await screen.findByText(/Approved: agents receive this block/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Choose where it goes" }));
   }
 
   it("writes a block, locks it at the organization, and shows a lower one refused", async () => {
     const user = userEvent.setup();
-    renderAt("/inventory?kind=instructions&tab=manage", () => <InventoryPage />);
+    renderAt("/inventory?kind=instructions", () => <InventoryPage />);
 
     expect(await screen.findByText("No instructions yet.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add an instruction" }));
+    await user.click(screen.getByRole("button", { name: "New instruction" }));
     await write(user, "security", "Never push secrets.");
     expect(api.calls.find((call) => call.path.endsWith("/approve"))?.body).toEqual({
       content_hash: "hash-1",
@@ -272,7 +273,7 @@ describe("instructions", () => {
     expect(await screen.findByText(/Locked: no project, repository, or agent/)).toBeTruthy();
 
     // A second block of the same name cannot go to a project.
-    await user.click(screen.getByRole("button", { name: "Add an instruction" }));
+    await user.click(screen.getByRole("button", { name: "New instruction" }));
     await write(user, "security", "Push what you like.");
     await user.click(screen.getByRole("checkbox", { name: "Assign to project app" }));
     const refusal = await screen.findByRole("alert");

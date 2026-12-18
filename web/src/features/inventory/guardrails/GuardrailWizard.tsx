@@ -24,7 +24,7 @@ import type { GuardrailSet } from "@/gen/GuardrailSet";
 import type { ValidateGuardrailsResponse } from "@/gen/ValidateGuardrailsResponse";
 import { type Language, sniff } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { GuardrailCard, TryChange } from "./GuardrailsPage";
+import { GuardrailCard, TryChange } from "./parts";
 
 const VALIDATE_DELAY_MS = 400;
 const STEPS = [{ label: "Start" }, { label: "Rule" }, { label: "Try" }, { label: "Add" }];

@@ -64,7 +64,7 @@ export function ScopeInstructions({
       {entries.length === 0 ? (
         <p className="m-0 text-xs text-muted-foreground">
           No instruction reaches this {scope}. Assign one from the{" "}
-          <Link to="/inventory" search={{ kind: "instructions", tab: "list" }}>
+          <Link to="/inventory" search={{ kind: "instructions" }}>
             inventory
           </Link>
           .

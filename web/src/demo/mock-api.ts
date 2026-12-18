@@ -592,7 +592,15 @@ const routes: [string, RegExp, Handler][] = [
     "POST",
     /^\/v1\/guardrails\/validate$/,
     (_m, _q, body) => {
-      const document = body.document;
+      // The API takes the document as text, JSON or YAML; the demo reads JSON.
+      let document = body.document;
+      if (typeof document === "string") {
+        try {
+          document = JSON.parse(document);
+        } catch {
+          document = null;
+        }
+      }
       const valid = Array.isArray(document?.guardrails);
       return {
         valid,

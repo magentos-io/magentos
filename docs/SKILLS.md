@@ -68,8 +68,11 @@ skill, and nothing here claims it did.
 
 ## In the console
 
-Skills are in **Inventory** (`/inventory?kind=skills`), with three tabs.
+Skills are in **Inventory** (`/inventory?kind=skills`). The page opens on every skill as a card (what it is for, its status, version, source, and use) with a search box and an All / Drafts / Approved filter. Opening one puts the list in a narrow column beside it; the address keeps the skill and the panel open (`&id=…&panel=…`).
 
-- **List** shows a card per skill (what it is for, its status, version and source) with a search box and a Drafts / Approved filter.
-- **Create** is one page: choose a source (write from a template, paste text, upload a `SKILL.md`, or import a folder from a repository), fill it in an editor with syntax highlighting (Markdown with YAML front matter), and create a draft. A summary beside it shows the name and description read from the front matter. The scan of the new draft follows. It makes the same requests as `create` and `import`, and approves or assigns nothing.
-- **Manage** shows the skills beside the one open. The open skill has its status and why it cannot be approved yet, the text with the lines the scan flagged shaded, the scan, and where it is assigned, as a tree: the organization, its projects, and under each project its repositories and agents. A checkbox assigns the skill at that node; a repository or agent under an assigned project is marked "via its project", and the buttons above assign it to every project or remove every assignment. Delete asks first.
+- **New skill** opens the form in the same place: choose a source (write from a template, paste text, upload a `SKILL.md`, or import a folder from a repository), fill it in an editor with syntax highlighting (Markdown with YAML front matter), and create a draft. A summary beside it shows the name and description read from the front matter. It makes the same requests as `create` and `import`, approves or assigns nothing, and opens the new draft.
+- An open skill shows its lifecycle, Written, Approved, Assigned, with one sentence on what is missing and the one next action: **Approve this text** for a draft whose scan blocks nothing, **Choose where it goes** for an approved skill assigned nowhere.
+- **Text** holds the editor, with the lines the scan flagged shaded, and the scan. Changes wait in a bar under the editor that says saving makes a new version, a draft again.
+- **Assignments** is a tree: the organization, its projects, and under each project its repositories and agents. A checkbox assigns the skill at that node; a repository or agent under an assigned project is marked "from above", and the buttons above assign it to every project or remove every assignment.
+- **Usage**, for an approved skill, shows how each version was delivered and how its tasks ended.
+- Delete asks first.

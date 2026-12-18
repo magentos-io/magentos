@@ -90,17 +90,17 @@ lease adds no delivery event.
 
 ## In the console
 
-Instructions are in **Inventory** (`/inventory?kind=instructions`), with the
-tabs of skills.
+Instructions are in **Inventory** (`/inventory?kind=instructions`), laid out
+as skills are: cards with a search box and an All / Drafts / Approved filter,
+then the open instruction beside the list.
 
-- **List** shows a card per instruction, with a search box and a Drafts /
-  Approved filter.
-- **Create** takes a name, a description, and the Markdown of the block.
-- **Manage** shows the instructions beside the one open: its status, its text
-  and description, the scan, and where it is assigned, as a tree whose root is
-  the organisation. At the organisation, a **Lock** box locks the name. A
-  refusal is shown as the API answers it; a lock reads "Locked at the
-  organization".
+- **New instruction** takes a name, a description, and the Markdown of the
+  block, then opens the draft.
+- The open instruction shows its lifecycle and its next action, its text and
+  description with the scan in **Text**, and in **Assignments** a tree whose
+  root is the organisation. At the organisation, a lock box locks the name. A
+  refusal is shown as the API answers it; a lock reads "Locked: no project,
+  repository, or agent may replace this block."
 
 The organisation's home and the project's settings show what a node's tasks
 receive: one line per block in the order of delivery, with *Inherited from…*,

@@ -201,7 +201,7 @@ describe("inventory analytics", () => {
     });
 
     it("says on each approved skill how often it was delivered and how it went", async () => {
-      renderPage("kind=skills&tab=list");
+      renderPage("kind=skills");
       expect(
         await screen.findByText("Delivered 12× in 30 days · 67% of attempts integrated"),
       ).toBeTruthy();
@@ -210,8 +210,9 @@ describe("inventory analytics", () => {
     });
 
     it("breaks one skill down by version, and says it is a correlation", async () => {
-      renderPage("kind=skills&tab=manage");
+      renderPage("kind=skills");
       await userEvent.click(await screen.findByRole("button", { name: /^review/ }));
+      await userEvent.click(await screen.findByRole("tab", { name: "Usage" }));
       const usage = await screen.findByRole("region", { name: "Usage" });
       const rows = within(usage).getAllByRole("row");
       // Header, then the newest version first.
@@ -223,13 +224,13 @@ describe("inventory analytics", () => {
     });
 
     it("lists how often a guardrail was judged and held, and how judgements ended", async () => {
-      renderPage("kind=guardrails&tab=list");
+      renderPage("kind=guardrails");
       expect(await screen.findByText("40 / 40")).toBeTruthy();
       expect((await screen.findByTestId("verdicts")).textContent).toContain("30 allow · 10 deny");
     });
 
     it("marks the nodes that never held or always did", async () => {
-      renderPage("kind=guardrails&tab=manage");
+      renderPage("kind=guardrails&id=no-force-push");
       // The root and its first child both held every time.
       expect(await screen.findAllByText(/held 40\/40 · always held/)).toHaveLength(2);
       expect(await screen.findByText(/held 0\/40 · never held/)).toBeTruthy();
@@ -242,20 +243,20 @@ describe("inventory analytics", () => {
     });
 
     it("lists skills and guardrails without a figure, and without an error", async () => {
-      renderPage("kind=skills&tab=list");
+      renderPage("kind=skills");
       expect(await screen.findByText("review")).toBeTruthy();
       expect(screen.queryByText(/Delivered|Not delivered/)).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();
       cleanup();
 
-      renderPage("kind=guardrails&tab=list");
+      renderPage("kind=guardrails");
       expect(await screen.findByText("no-force-push")).toBeTruthy();
       expect(screen.queryByText("Judged / held")).toBeNull();
       expect(screen.queryByTestId("verdicts")).toBeNull();
     });
 
     it("shows the tree without badges", async () => {
-      renderPage("kind=guardrails&tab=manage");
+      renderPage("kind=guardrails&id=no-force-push");
       expect(await screen.findByLabelText("Kind of when")).toBeTruthy();
       expect(screen.queryByText(/held \d+\/\d+|not looked at/)).toBeNull();
     });

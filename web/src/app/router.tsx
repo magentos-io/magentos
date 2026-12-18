@@ -353,7 +353,7 @@ const skillsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/skills",
   beforeLoad: () => {
-    throw redirect({ to: "/inventory", search: { kind: "skills", tab: "manage" } });
+    throw redirect({ to: "/inventory", search: { kind: "skills" } });
   },
 });
 
@@ -361,7 +361,7 @@ const guardrailsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/guardrails",
   beforeLoad: () => {
-    throw redirect({ to: "/inventory", search: { kind: "guardrails", tab: "manage" } });
+    throw redirect({ to: "/inventory", search: { kind: "guardrails" } });
   },
 });
 

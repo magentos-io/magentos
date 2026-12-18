@@ -124,7 +124,7 @@ function renderPage() {
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ["/inventory?kind=guardrails&tab=manage"] }),
+    history: createMemoryHistory({ initialEntries: ["/inventory?kind=guardrails"] }),
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -154,11 +154,8 @@ describe("guardrails centre", () => {
     expect(await screen.findByText("No guardrails yet.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Blank rule" }));
 
-    // The tree and the text are one document.
+    // The new rule opens beside the list.
     expect(await screen.findByLabelText("Name of guardrail-1")).toBeTruthy();
-    expect((screen.getByLabelText("Document") as HTMLTextAreaElement).value).toContain(
-      '"name": "guardrail-1"',
-    );
 
     // Judging a change paints what the root node found.
     await user.click(screen.getByRole("button", { name: "Judge the change" }));
@@ -167,6 +164,12 @@ describe("guardrails centre", () => {
       "matched",
     );
     expect(api.simulations).toHaveLength(1);
+
+    // The rules and the text are one document.
+    await user.click(screen.getByRole("button", { name: /Whole document/ }));
+    expect((screen.getByLabelText("Document") as HTMLTextAreaElement).value).toContain(
+      '"name": "guardrail-1"',
+    );
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.puts).toHaveLength(1));
@@ -178,7 +181,7 @@ describe("guardrails centre", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("No guardrails yet.");
-    await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
+    await user.click(screen.getByRole("button", { name: "New guardrail" }));
 
     await user.click(await screen.findByRole("button", { name: /Protect a branch/ }));
     await user.click(screen.getByRole("button", { name: "Next" }));
@@ -189,17 +192,17 @@ describe("guardrails centre", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Create guardrail" }));
 
-    // It was saved, and the list shows it.
+    // It was saved, and it opens.
     await waitFor(() => expect(api.puts).toHaveLength(1));
     expect(JSON.stringify(api.puts[0])).toContain("protect-main");
-    expect(await screen.findByRole("button", { name: "protect-main" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "protect-main" })).toBeTruthy();
   });
 
   it("imports a document through the wizard once the API calls it valid", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("No guardrails yet.");
-    await user.click(screen.getByRole("button", { name: "Add a guardrail" }));
+    await user.click(screen.getByRole("button", { name: "New guardrail" }));
     await user.click(screen.getByRole("button", { name: /Import a document/ }));
     await user.click(screen.getByRole("button", { name: "Next" }));
 
@@ -218,6 +221,7 @@ describe("guardrails centre", () => {
     renderPage();
     await screen.findByText("No guardrails yet.");
     await user.click(screen.getByRole("button", { name: "Blank rule" }));
+    await user.click(await screen.findByRole("button", { name: /Whole document/ }));
     const text = screen.getByLabelText("Document");
     await user.clear(text);
     await user.type(text, "nope");

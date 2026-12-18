@@ -1,19 +1,18 @@
 /**
  * Creating a skill: one page rather than steps. Pick where the text comes
- * from, fill it in, and create a draft; the scan of that draft is shown right
- * after. Nothing is approved or assigned here (docs/SKILLS.md).
+ * from, fill it in, and create a draft, which then opens with its scan.
+ * Nothing is approved or assigned here (docs/SKILLS.md).
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, describeError } from "@/api/client";
-import { keys, useConnections, useSkillScan } from "@/api/queries";
+import { keys, useConnections } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { CodeEditor } from "@/components/ui/code-editor";
 import { Input, Select } from "@/components/ui/input";
 import { CARD } from "@/components/ui/layout";
 import { Segmented } from "@/components/ui/segmented";
 import {
-  blocksApproval,
   frontMatterField,
   nameFromFile,
   SKILL_SOURCES,
@@ -26,11 +25,11 @@ import { useIntentKeys } from "@/hooks/use-intent-keys";
 
 export function SkillCreate({
   organization,
-  onOpen,
+  onCreated,
 }: {
   organization: string;
-  /** Called with the new draft when the operator opens it. */
-  onOpen: (id: string) => void;
+  /** Called with the new draft, which then opens. */
+  onCreated: (id: string) => void;
 }) {
   const client = useQueryClient();
   const connections = useConnections(true);
@@ -42,7 +41,6 @@ export function SkillCreate({
   const [repository, setRepository] = useState("");
   const [path, setPath] = useState("");
   const [branch, setBranch] = useState("main");
-  const [made, setMade] = useState<SkillResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -92,7 +90,7 @@ export function SkillCreate({
             ),
           );
       await client.invalidateQueries({ queryKey: keys.skills(organization) });
-      setMade(response);
+      onCreated(response.id);
     } catch (error) {
       setFailure(describeError(error));
     } finally {
@@ -100,21 +98,8 @@ export function SkillCreate({
     }
   }
 
-  if (made) {
-    return (
-      <Created
-        skill={made}
-        onOpen={() => onOpen(made.id)}
-        onAnother={() => {
-          setMade(null);
-          choose("write");
-        }}
-      />
-    );
-  }
-
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_17rem]">
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-3">
         <Segmented<SkillSource>
           label="Source"
@@ -194,7 +179,7 @@ export function SkillCreate({
         )}
       </div>
       <aside className={`${CARD} flex h-fit flex-col gap-3 p-3.5`} aria-label="Summary">
-        <h3 className="m-0 text-[13px] font-semibold">Draft</h3>
+        <h3 className="m-0 text-[13px] font-semibold">Summary</h3>
         <dl className="m-0 grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 text-xs">
           <dt className="text-muted-foreground">Name</dt>
           <dd className="m-0 break-words">{effectiveName || "the folder's"}</dd>
@@ -215,9 +200,6 @@ export function SkillCreate({
             </>
           )}
         </dl>
-        <p className="m-0 text-[11px] text-muted-foreground">
-          It starts as a draft: no agent receives it until you approve it.
-        </p>
         {problem && <p className="m-0 text-[11px] text-muted-foreground">{problem}</p>}
         <Button variant="primary" disabled={problem !== null || busy} onClick={create}>
           {source === "import" ? "Import draft" : "Create draft"}
@@ -229,51 +211,5 @@ export function SkillCreate({
         )}
       </aside>
     </div>
-  );
-}
-
-/** What was created, and what its scan found. */
-function Created({
-  skill,
-  onOpen,
-  onAnother,
-}: {
-  skill: SkillResponse;
-  onOpen: () => void;
-  onAnother: () => void;
-}) {
-  const scan = useSkillScan(skill.id);
-  const findings = scan.data?.findings ?? [];
-  return (
-    <section aria-label="Scan" className={`${CARD} flex max-w-xl flex-col gap-2 p-4`}>
-      <h3 className="m-0 text-[15px] font-semibold">{skill.name} is a draft</h3>
-      <p className="m-0 text-xs text-muted-foreground">
-        Version {skill.version}. Read the scan, then approve the text.
-      </p>
-      {scan.isPending && <p className="m-0 text-xs text-muted-foreground">Scanning…</p>}
-      {scan.data && findings.length === 0 && (
-        <p className="m-0 text-xs text-muted-foreground">The scan found nothing.</p>
-      )}
-      {findings.map((finding) => (
-        <p
-          key={`${finding.line}:${finding.message}`}
-          className={`m-0 text-xs ${finding.severity === "block" ? "text-destructive" : "text-status-validating"}`}
-        >
-          {finding.severity === "block" ? "Blocks approval" : "Look at"}: line {finding.line ?? "?"}{" "}
-          {finding.message}
-        </p>
-      ))}
-      {blocksApproval(findings) && (
-        <p className="m-0 text-[11px] text-muted-foreground">
-          Edit the text in Manage; a new version is scanned again.
-        </p>
-      )}
-      <div className="flex gap-2 pt-1">
-        <Button variant="primary" onClick={onOpen}>
-          Open skill
-        </Button>
-        <Button onClick={onAnother}>Add another</Button>
-      </div>
-    </section>
   );
 }

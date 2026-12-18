@@ -214,6 +214,7 @@ mod tests {
                 capability::CATALOG_MANAGE,
                 capability::CATALOG_READ,
                 capability::SECRET_MANAGE,
+                capability::ENVIRONMENT_MANAGE,
                 capability::ROLE_MANAGE,
             ]
         );

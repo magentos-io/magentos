@@ -215,6 +215,7 @@ impl IntoResponse for ApiError {
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists
                 | StorageError::DocumentConflict(_)
+                | StorageError::DutyCannotClaim(_)
                 | StorageError::SplitLimit(_)
                 | StorageError::AgentNotOwned,
             ) => (StatusCode::CONFLICT, "CONFLICT"),

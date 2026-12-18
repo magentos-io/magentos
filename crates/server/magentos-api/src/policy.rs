@@ -501,6 +501,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/tasks/{task_id}/instructions")
+                | ("POST", "/tasks/{task_id}/needs-split")
                 | ("GET", "/agents/me/signals")
                 | ("POST", "/access/requests")
                 | ("POST", "/kits/profile")

@@ -27,6 +27,7 @@ pub mod run_profile;
 pub mod skills;
 pub mod sync;
 pub mod verification;
+pub mod versioning;
 
 pub use base_url::{BaseUrlPolicy, host_is_public, ip_is_public, validate_base_url};
 pub use change_delta::field_delta;

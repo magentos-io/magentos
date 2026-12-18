@@ -24,7 +24,7 @@ use crate::{
 
 /// Every permission a person can be given, in the order `GET /v1/me` lists
 /// them.
-pub const USER_PERMISSIONS: [&str; 26] = [
+pub const USER_PERMISSIONS: [&str; 27] = [
     capability::TASK_READ,
     capability::TASK_CREATE,
     capability::TASK_DELETE,
@@ -50,6 +50,7 @@ pub const USER_PERMISSIONS: [&str; 26] = [
     capability::SHELL_USE,
     capability::SECRET_MANAGE,
     capability::ENVIRONMENT_MANAGE,
+    capability::DOCUMENT_MANAGE,
     capability::ROLE_MANAGE,
 ];
 
@@ -108,6 +109,7 @@ const ADMIN: &[&str] = &[
     capability::CATALOG_MANAGE,
     capability::SECRET_MANAGE,
     capability::ENVIRONMENT_MANAGE,
+    capability::DOCUMENT_MANAGE,
     capability::LOG_READ,
     capability::EVENTS_EXPORT,
     capability::DELIVERY_MANAGE,

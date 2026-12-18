@@ -45,6 +45,7 @@ mod task_events;
 mod tasks;
 mod tracker;
 mod verification;
+mod versioning;
 
 pub use access::*;
 pub use accounts::*;
@@ -91,6 +92,7 @@ pub use tracker::{
     validate_tracker_external_id, validate_tracker_page, validate_tracker_target,
 };
 pub use verification::*;
+pub use versioning::*;
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -1288,6 +1290,9 @@ pub enum ValidationError {
     /// A language pack, kit, tool, or run profile was malformed.
     #[error("{0}")]
     InvalidKit(String),
+    /// A versioned document or its request was malformed.
+    #[error("{0}")]
+    InvalidDocument(String),
     /// A service key request was refused.
     #[error("{0}")]
     InvalidServiceKey(&'static str),

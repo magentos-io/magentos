@@ -411,6 +411,24 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             | "/kits/images/{image_id}",
         ) => everywhere(CATALOG_READ),
         (
+            "GET",
+            "/documents/{kind}"
+            | "/documents/{kind}/proposals"
+            | "/documents/{kind}/{name}"
+            | "/documents/{kind}/{name}/layers"
+            | "/documents/{kind}/{name}/revisions"
+            | "/documents/{kind}/{name}/revisions/{revision}"
+            | "/documents/{kind}/{name}/diff",
+        ) => everywhere(CATALOG_READ),
+        (
+            "PUT" | "POST",
+            "/documents/{kind}/{name}"
+            | "/documents/{kind}/{name}/rollback"
+            | "/documents/{kind}/{name}/status"
+            | "/documents/{kind}/{name}/proposals"
+            | "/documents/proposals/{proposal_id}/answer",
+        ) => everywhere(DOCUMENT_MANAGE),
+        (
             "GET" | "POST" | "PUT" | "DELETE",
             "/access/grants"
             | "/access/grants/{grant_id}"

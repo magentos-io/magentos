@@ -7,6 +7,7 @@ mod catalog;
 mod changes;
 mod connections;
 mod delete;
+mod documents;
 mod environments;
 mod events;
 mod groups;
@@ -110,6 +111,38 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
+        )
+        .route(
+            "/documents/proposals/{proposal_id}/answer",
+            post(documents::answer),
+        )
+        .route("/documents/{kind}", get(documents::list))
+        .route("/documents/{kind}/proposals", get(documents::proposals))
+        .route(
+            "/documents/{kind}/{name}",
+            get(documents::get).put(documents::save),
+        )
+        .route("/documents/{kind}/{name}/layers", get(documents::layers))
+        .route(
+            "/documents/{kind}/{name}/revisions",
+            get(documents::revisions),
+        )
+        .route(
+            "/documents/{kind}/{name}/revisions/{revision}",
+            get(documents::revision),
+        )
+        .route("/documents/{kind}/{name}/diff", get(documents::diff))
+        .route(
+            "/documents/{kind}/{name}/rollback",
+            post(documents::rollback),
+        )
+        .route(
+            "/documents/{kind}/{name}/status",
+            post(documents::set_status),
+        )
+        .route(
+            "/documents/{kind}/{name}/proposals",
+            post(documents::propose),
         )
         .route("/kits/catalog", get(kits::catalog))
         .route("/kits/reload", post(kits::reload))

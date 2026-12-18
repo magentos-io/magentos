@@ -41,6 +41,7 @@ mod tags;
 mod tasks;
 mod tracker_issues;
 mod verification;
+mod versioned;
 pub use access::AccessSnapshot;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
@@ -2857,6 +2858,16 @@ pub enum StorageError {
     /// Another service's event did not hold what its type promises.
     #[error("the event is not valid: {0}")]
     InvalidEvent(String),
+    /// The versioned document or revision is absent.
+    #[error("document or revision does not exist")]
+    DocumentNotFound,
+    /// The document changed since the caller read it, or a proposal was
+    /// already answered.
+    #[error("{0}")]
+    DocumentConflict(String),
+    /// A scope's rules refuse the document.
+    #[error("{0}")]
+    DocumentRefused(String),
     /// The requested task is absent.
     #[error("task does not exist")]
     TaskNotFound,

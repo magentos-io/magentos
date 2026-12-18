@@ -131,10 +131,12 @@ impl IntoResponse for ApiError {
                 | StorageError::OAuthAuthorizationInvalid
                 | StorageError::AgentNotAssignable
                 | StorageError::InvalidChange(_)
+                | StorageError::DocumentRefused(_)
                 | StorageError::InvalidRequest(_),
             ) => (StatusCode::BAD_REQUEST, "VALIDATION_FAILED"),
             Self::Storage(
-                StorageError::TaskNotFound
+                StorageError::DocumentNotFound
+                | StorageError::TaskNotFound
                 | StorageError::UserNotFound
                 | StorageError::OrganizationNotFound
                 | StorageError::ProjectNotFound
@@ -211,6 +213,7 @@ impl IntoResponse for ApiError {
                 | StorageError::RunnerHostHasNoKey
                 | StorageError::RoleInUse
                 | StorageError::RoleBindingExists
+                | StorageError::DocumentConflict(_)
                 | StorageError::AgentNotOwned,
             ) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::Storage(StorageError::IdempotencyKeyReused) => {

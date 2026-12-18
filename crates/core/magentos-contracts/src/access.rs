@@ -355,14 +355,14 @@ pub const ALWAYS_ON_MODULES: [&str; 4] = ["core", MODULE_ACCESS, MODULE_EXEC, MO
 /// declared with the others in [`crate::capability`].
 pub mod access_capability {
     pub use crate::capability::{
-        ACCESS_MANAGE, ACCESS_REQUEST, DELEGATION_MANAGE, EXEC_ANY, EXEC_NETWORK, EXEC_RUN,
-        KIT_ENABLE, KIT_IMAGE_BUILD, KIT_MANAGE, PACK_DEFINE, TOOL_REGISTRY_MANAGE,
+        ACCESS_MANAGE, ACCESS_REQUEST, DELEGATION_MANAGE, DOCUMENT_MANAGE, EXEC_ANY, EXEC_NETWORK,
+        EXEC_RUN, KIT_ENABLE, KIT_IMAGE_BUILD, KIT_MANAGE, PACK_DEFINE, TOOL_REGISTRY_MANAGE,
     };
 }
 
 /// Every capability the deployment knows, in the order `GET /v1/me` lists
 /// them.
-pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 34] = [
+pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 35] = [
     core_capability(capability::TASK_READ, defaults(true, true, true)),
     core_capability(capability::TASK_CREATE, defaults(true, false, false)),
     core_capability(capability::TASK_DELETE, defaults(true, false, false)),
@@ -398,6 +398,17 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 34] = [
         module: MODULE_SECRETS,
         defaults: defaults(true, false, false),
         scopes: NARROW_SCOPES,
+        risk: Risk::High,
+        agent_grantable: false,
+        requestable: false,
+        max_ttl_seconds: 0,
+        params: &[],
+    },
+    CapabilityDescriptor {
+        name: capability::DOCUMENT_MANAGE,
+        module: "core",
+        defaults: defaults(true, false, false),
+        scopes: ALL_SCOPES,
         risk: Risk::High,
         agent_grantable: false,
         requestable: false,

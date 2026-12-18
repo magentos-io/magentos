@@ -8,6 +8,7 @@
 
 mod adapter;
 mod context;
+mod environment_target;
 mod error;
 mod git_host;
 mod github;
@@ -17,6 +18,11 @@ mod secrets;
 
 pub use adapter::{TrackerAdapter, TrackerRegistry};
 pub use context::TrackerContext;
+#[cfg(feature = "testing")]
+pub use environment_target::InMemoryEnvironmentTarget;
+pub use environment_target::{
+    EnvironmentTargetAdapter, EnvironmentTargetRegistry, RemoteState, RemoteTarget, RemoteVariable,
+};
 pub use error::ProviderError;
 pub use git_host::{
     BaseRelation, BranchCheckError, BranchInspection, ChangedFile, CheckConclusion, CheckRun,

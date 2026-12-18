@@ -15,25 +15,25 @@ use magentos_contracts::{
     CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
     CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest,
     DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, Estimate, EstimateName, EstimateQuery, Freshness, GroupId,
-    GroupMemberResponse, GroupResponse, InterventionReportQuery, InterventionReportResponse,
-    IssueAgentTokenRequest, ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse,
-    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
-    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
-    ListProjectsResponse, ListRepositoriesResponse, ListRoleBindingsQuery,
-    ListRoleBindingsResponse, ListRolesResponse, ListSecretsResponse, ListTagsResponse,
-    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MeResponse, MetricCatalog,
-    MetricQuery, MetricResult, MoveGroupRequest, MoveProjectRequest, MoveReport,
-    MoveRepositoryRequest, NextTaskRequest, NextTaskResponse, OrganizationResponse, PlacementPlan,
-    PlacementPolicy, PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price,
-    PriceDefinition, PriceList, ProjectId, ProjectOwner, ProjectResponse, ProposeChangeRequest,
-    ProposeTicketRequest, RegisterRunnerHostRequest, ReleaseTaskRequest, RenameRequest,
-    RenewTaskRequest, ReportAttemptRequest, ReportAttemptResponse, ReportAvailabilityRequest,
-    ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
-    ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId, RoleResponse,
-    RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse, SecretName,
-    SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
+    DeviceAuthorizationResponse, EnvironmentName, Estimate, EstimateName, EstimateQuery, Freshness,
+    GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
+    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
+    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
+    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
+    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
+    ListRepositoriesResponse, ListRoleBindingsQuery, ListRoleBindingsResponse, ListRolesResponse,
+    ListSecretsResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
+    ListUsersResponse, MeResponse, MetricCatalog, MetricQuery, MetricResult, MoveGroupRequest,
+    MoveProjectRequest, MoveReport, MoveRepositoryRequest, NextTaskRequest, NextTaskResponse,
+    OrganizationResponse, PlacementPlan, PlacementPolicy, PlacementPolicyResponse,
+    PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList, ProjectId, ProjectOwner,
+    ProjectResponse, ProposeChangeRequest, ProposeTicketRequest, RegisterRunnerHostRequest,
+    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
+    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
+    ResourceTreeResponse, ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId,
+    RoleResponse, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
+    SecretName, SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
     SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
     StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
     TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
@@ -1003,6 +1003,21 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
+    /// `PUT /v1/runner-hosts/{host_id}/trust`: an operator trusts a host, or
+    /// stops.
+    pub async fn trust_runner_host(
+        &self,
+        host_id: RunnerHostId,
+        trusted: bool,
+        key: &str,
+    ) -> Result<RunnerHostResponse, ApiError> {
+        let request = self
+            .http
+            .put(self.route(&format!("runner-hosts/{}/trust", host_id.0)))
+            .json(&magentos_contracts::TrustRunnerHostRequest { trusted });
+        self.keyed(request, key).await
+    }
+
     /// `PUT /v1/runner-hosts/{host_id}/availability`: what the host's slots
     /// are doing. Agent tokens of the host's own agents only.
     pub async fn report_availability(
@@ -1582,34 +1597,41 @@ impl ApiClient {
         self.keyed(request, key).await
     }
 
-    /// `GET /v1/{organizations|users|projects}/{id}/secrets`: a scope's
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/secrets`: a scope's
     /// secrets, without their values.
     pub async fn list_secrets(&self, scope: SecretScope) -> Result<ListSecretsResponse, ApiError> {
         let path = format!("{}/{}/secrets", scope.resource().path(), scope.id());
         self.send(self.http.get(self.route(&path))).await
     }
 
-    /// `PUT /v1/{organizations|users|projects}/{id}/secrets/{name}`: sets a
+    /// `PUT /v1/{organizations|users|projects|repositories}/{id}/secrets/{name}`: sets a
     /// secret's value, which never comes back.
     pub async fn set_secret(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         request: &SetSecretRequest,
         key: &str,
     ) -> Result<SecretResponse, ApiError> {
-        let request = self.http.put(self.secret_route(scope, name)).json(request);
+        let request = self
+            .http
+            .put(self.secret_route(scope, environment, name))
+            .json(request);
         self.keyed(request, key).await
     }
 
-    /// `DELETE /v1/{organizations|users|projects}/{id}/secrets/{name}`.
+    /// `DELETE /v1/{organizations|users|projects|repositories}/{id}/secrets/{name}`.
     pub async fn delete_secret(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         key: &str,
     ) -> Result<DeleteSecretResponse, ApiError> {
-        let request = self.http.delete(self.secret_route(scope, name));
+        let request = self
+            .http
+            .delete(self.secret_route(scope, environment, name));
         self.keyed(request, key).await
     }
 
@@ -1623,6 +1645,264 @@ impl ApiClient {
         let request = self
             .http
             .get(self.route(&format!("tasks/{}/secrets", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        self.send(request).await
+    }
+
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/environments`.
+    pub async fn list_environments(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListEnvironmentsResponse, ApiError> {
+        let path = format!("{}/{}/environments", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `PUT /v1/{scope}/{id}/environments/{name}`: creates an environment or
+    /// changes its settings.
+    pub async fn put_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        request: &magentos_contracts::PutEnvironmentRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentResponse, ApiError> {
+        let url = self.scoped_route(scope, "environments", name.as_str(), None);
+        self.keyed(self.http.put(url).json(request), key).await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/environments/{name}`: the environment, its
+    /// variables, and its secrets.
+    pub async fn delete_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteEnvironmentResponse, ApiError> {
+        let url = self.scoped_route(scope, "environments", name.as_str(), None);
+        self.keyed(self.http.delete(url), key).await
+    }
+
+    /// `GET /v1/{scope}/{id}/environments/{name}/history`: the revisions of an
+    /// environment, newest first.
+    pub async fn environment_history(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+    ) -> Result<magentos_contracts::ListEnvironmentRevisionsResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/history", name.as_str()),
+            None,
+        );
+        self.send(self.http.get(url)).await
+    }
+
+    /// `GET /v1/{scope}/{id}/environments/{name}/history/{revision}`.
+    pub async fn environment_revision(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        revision: i64,
+    ) -> Result<magentos_contracts::EnvironmentRevisionResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/history/{revision}", name.as_str()),
+            None,
+        );
+        self.send(self.http.get(url)).await
+    }
+
+    /// `POST /v1/{scope}/{id}/environments/{name}/rollback`.
+    pub async fn rollback_environment(
+        &self,
+        scope: SecretScope,
+        name: &EnvironmentName,
+        revision: i64,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentResponse, ApiError> {
+        let url = self.scoped_route(
+            scope,
+            "environments",
+            &format!("{}/rollback", name.as_str()),
+            None,
+        );
+        self.keyed(
+            self.http
+                .post(url)
+                .json(&magentos_contracts::RollbackEnvironmentRequest { revision }),
+            key,
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/environment/changes`: an agent proposes an
+    /// edit to its task's environment.
+    pub async fn propose_environment_change(
+        &self,
+        task_id: TaskId,
+        request: &magentos_contracts::ProposeEnvironmentChangeRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentChangeResponse, ApiError> {
+        let url = self.route(&format!("tasks/{}/environment/changes", task_id.0));
+        self.keyed(self.http.post(url).json(request), key).await
+    }
+
+    /// `GET /v1/{scope}/{id}/environment-changes`.
+    pub async fn list_environment_changes(
+        &self,
+        scope: SecretScope,
+        pending_only: bool,
+    ) -> Result<magentos_contracts::ListEnvironmentChangesResponse, ApiError> {
+        let path = format!(
+            "{}/{}/environment-changes",
+            scope.resource().path(),
+            scope.id()
+        );
+        self.send(
+            self.http
+                .get(self.route(&path))
+                .query(&[("pending", pending_only)]),
+        )
+        .await
+    }
+
+    /// `POST /v1/environment-changes/{id}/approve` or `/reject`.
+    pub async fn decide_environment_change(
+        &self,
+        change_id: magentos_contracts::EnvironmentChangeId,
+        approve: bool,
+        key: &str,
+    ) -> Result<magentos_contracts::EnvironmentChangeResponse, ApiError> {
+        let verb = if approve { "approve" } else { "reject" };
+        let url = self.route(&format!("environment-changes/{}/{verb}", change_id.0));
+        self.keyed(self.http.post(url), key).await
+    }
+
+    /// `GET /v1/{scope}/{id}/sync-links`.
+    pub async fn list_sync_links(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListSyncLinksResponse, ApiError> {
+        let path = format!("{}/{}/sync-links", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links`.
+    pub async fn create_sync_link(
+        &self,
+        scope: SecretScope,
+        request: &magentos_contracts::CreateSyncLinkRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::SyncLinkResponse, ApiError> {
+        let path = format!("{}/{}/sync-links", scope.resource().path(), scope.id());
+        self.keyed(self.http.post(self.route(&path)).json(request), key)
+            .await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/sync-links/{link_id}`.
+    pub async fn delete_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteSyncLinkResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &link_id.0.to_string(), None);
+        self.keyed(self.http.delete(url), key).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links/{link_id}/plan`: what a run would do.
+    pub async fn plan_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+    ) -> Result<magentos_contracts::SyncPlanResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &format!("{}/plan", link_id.0), None);
+        self.send(self.http.post(url)).await
+    }
+
+    /// `POST /v1/{scope}/{id}/sync-links/{link_id}/run`.
+    pub async fn run_sync_link(
+        &self,
+        scope: SecretScope,
+        link_id: magentos_contracts::SyncLinkId,
+        key: &str,
+    ) -> Result<magentos_contracts::SyncRunResponse, ApiError> {
+        let url = self.scoped_route(scope, "sync-links", &format!("{}/run", link_id.0), None);
+        self.keyed(self.http.post(url), key).await
+    }
+
+    /// `GET /v1/{organizations|users|projects|repositories}/{id}/variables`.
+    pub async fn list_variables(
+        &self,
+        scope: SecretScope,
+    ) -> Result<magentos_contracts::ListVariablesResponse, ApiError> {
+        let path = format!("{}/{}/variables", scope.resource().path(), scope.id());
+        self.send(self.http.get(self.route(&path))).await
+    }
+
+    /// `PUT /v1/{scope}/{id}/variables/{name}`: sets a variable.
+    pub async fn set_variable(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+        request: &magentos_contracts::SetVariableRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::VariableResponse, ApiError> {
+        let url = self.scoped_route(scope, "variables", name.as_str(), environment);
+        self.keyed(self.http.put(url).json(request), key).await
+    }
+
+    /// `DELETE /v1/{scope}/{id}/variables/{name}`.
+    pub async fn delete_variable(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+        key: &str,
+    ) -> Result<magentos_contracts::DeleteVariableResponse, ApiError> {
+        let url = self.scoped_route(scope, "variables", name.as_str(), environment);
+        self.keyed(self.http.delete(url), key).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/parcel?lease_epoch=&recipient=`: everything the
+    /// task's agent receives, in one call. With `recipient`, the runner's
+    /// public key for the attempt (64 hexadecimal characters), the secrets
+    /// come sealed to it.
+    pub async fn task_parcel(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+        recipient: Option<&str>,
+        signature: Option<&str>,
+    ) -> Result<magentos_contracts::TaskParcelResponse, ApiError> {
+        let mut request = self
+            .http
+            .get(self.route(&format!("tasks/{}/parcel", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        if let Some(recipient) = recipient {
+            request = request.query(&[("recipient", recipient)]);
+        }
+        if let Some(signature) = signature {
+            request = request.query(&[("signature", signature)]);
+        }
+        self.send(request).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: the variables and
+    /// the secrets, with their values, of the task's scopes and environment,
+    /// for the agent holding its lease.
+    pub async fn task_environment(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+    ) -> Result<magentos_contracts::TaskEnvironmentResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.route(&format!("tasks/{}/environment", task_id.0)))
             .query(&[("lease_epoch", lease_epoch)]);
         self.send(request).await
     }
@@ -2019,7 +2299,35 @@ impl ApiClient {
             .await
     }
 
-    fn secret_route(&self, scope: SecretScope, name: &SecretName) -> Url {
+    /// `…/{scope}/{id}/{collection}/{name}`, with the environment as a query.
+    fn scoped_route(
+        &self,
+        scope: SecretScope,
+        collection: &str,
+        name: &str,
+        environment: Option<&EnvironmentName>,
+    ) -> Url {
+        let mut url = self.route(&format!(
+            "{}/{}/{collection}",
+            scope.resource().path(),
+            scope.id()
+        ));
+        url.path_segments_mut()
+            .expect("an http URL has path segments")
+            .extend(name.split('/'));
+        if let Some(environment) = environment {
+            url.query_pairs_mut()
+                .append_pair("environment", environment.as_str());
+        }
+        url
+    }
+
+    fn secret_route(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+    ) -> Url {
         let mut url = self.route(&format!(
             "{}/{}/secrets",
             scope.resource().path(),
@@ -2028,6 +2336,10 @@ impl ApiClient {
         url.path_segments_mut()
             .expect("an http URL has path segments")
             .push(name.as_str());
+        if let Some(environment) = environment {
+            url.query_pairs_mut()
+                .append_pair("environment", environment.as_str());
+        }
         url
     }
 

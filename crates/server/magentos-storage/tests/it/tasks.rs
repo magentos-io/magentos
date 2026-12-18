@@ -59,6 +59,7 @@ fn create(
         description: description.map(str::to_owned),
         priority,
         external_link: None,
+        environment: None,
     }
 }
 

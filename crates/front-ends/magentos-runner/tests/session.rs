@@ -297,6 +297,7 @@ async fn run_tasks(
                 name: "test-host".to_owned(),
                 ..RegisterRunnerHostRequest::default()
             },
+            key: None,
         }),
     };
     let retired = tokio::time::timeout(
@@ -726,22 +727,69 @@ async fn checks_get_the_task_secrets_and_the_harness_only_its_own() {
         .expect(1)
         .mount(&server)
         .await;
-    let harness = fixture.harness(
-        "echo \"db=${DB_URL:-unset} key=${API_KEY:-unset}\" > seen.txt\n\
-         git add seen.txt\n\
-         git commit --quiet -m 'Record what the harness sees'\n",
-    );
+    // What the harness sees goes to a file outside the repository: committing
+    // a delivered value is exactly what the push guard refuses.
+    let seen_file = fixture.root.join("seen-env.txt");
+    let harness = fixture.harness(&format!(
+        "echo \"db=${{DB_URL:-unset}} key=${{API_KEY:-unset}}\" > '{}'\n\
+         echo done > done.txt\n\
+         git add done.txt\n\
+         git commit --quiet -m 'Say hello'\n",
+        seen_file.display()
+    ));
     fixture.configure("[[checks]]\nname = \"db\"\nrun = 'test \"$DB_URL\" = postgres://hidden'\n");
 
     let (retired, _) = run_one(&fixture, &server, &config(&harness, "")).await;
 
     assert_eq!(retired, [("fake-1".to_owned(), Retired::MaxTasks)]);
-    let seen = git(
-        &fixture.origin(Uuid::nil()),
-        &["show", &format!("magentos/{task_id}-e1:seen.txt")],
+    assert_eq!(
+        std::fs::read_to_string(&seen_file).unwrap().trim(),
+        "db=unset key=sk-shown"
     );
-    assert_eq!(seen, "db=unset key=sk-shown");
     assert!(requests_to(&server, "/release").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_change_that_contains_a_delivered_value_is_not_pushed() {
+    let fixture = Fixture::new();
+    let task_id = Uuid::new_v4();
+    let server = api(&fixture, task_id, fixture.claim(task_id, 300)).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/tasks/{task_id}/secrets")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"secrets": [
+            {"name": "API_KEY", "value": "sk-very-secret", "exposure": "harness",
+             "scope": {"kind": "project", "id": Uuid::nil()}},
+        ]})))
+        .mount(&server)
+        .await;
+    // The harness copies the secret into a file and commits it.
+    let harness = fixture.harness(
+        "echo \"key=$API_KEY\" > leaked.txt\n\
+         git add leaked.txt\n\
+         git commit --quiet -m 'Add config'\n",
+    );
+    fixture.configure("");
+
+    let (_, events) = run_one(&fixture, &server, &config(&harness, "")).await;
+
+    // Nothing was proposed, and the task went back with a reason that names the
+    // secret and never shows its value.
+    assert!(requests_to(&server, "/changes").await.is_empty());
+    assert_eq!(requests_to(&server, "/release").await.len(), 1);
+    assert!(events.has(|event| matches!(
+        event,
+        SessionEvent::Released { reason, .. }
+            if reason.contains("API_KEY") && !reason.contains("sk-very-secret")
+    )));
+    let pushed = std::process::Command::new("git")
+        .args(["branch", "--list", &format!("magentos/{task_id}-e1")])
+        .current_dir(fixture.origin(Uuid::nil()))
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&pushed.stdout).trim().is_empty(),
+        "the branch never reached the remote"
+    );
 }
 
 /// Analytics accepting every report.

@@ -12,7 +12,7 @@ use magentos_contracts::capability;
 /// on one project is enough to reach their routes.
 /// The `*_any` permissions are checked on other people's agents, which are
 /// resources too.
-pub(crate) const PER_RESOURCE: [&str; 17] = [
+pub(crate) const PER_RESOURCE: [&str; 18] = [
     capability::ATTEMPT_WATCH,
     capability::ATTEMPT_STEER,
     capability::AGENT_STOP,
@@ -30,6 +30,7 @@ pub(crate) const PER_RESOURCE: [&str; 17] = [
     capability::AGENT_MANAGE,
     capability::CATALOG_MANAGE,
     capability::SECRET_MANAGE,
+    capability::ENVIRONMENT_MANAGE,
 ];
 
 /// What a route needs of its caller.
@@ -56,6 +57,8 @@ pub(crate) enum Target {
     Task,
     /// `{change_id}`.
     Change,
+    /// `{change_id}` of an environment change: where its environment's scope sits.
+    EnvironmentChange,
     /// `{repository_id}`.
     Repository,
     /// `{project_id}`.
@@ -177,6 +180,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             on(AGENT_MANAGE, Target::Agent)
         }
         ("GET", "/runner-hosts" | "/runner-hosts/{host_id}") => everywhere(AGENT_MANAGE),
+        ("PUT", "/runner-hosts/{host_id}/trust") => everywhere(AGENT_MANAGE),
 
         // The catalog. Creating the first things in a place, and moving them
         // between places, stay with the deployment; changing what sits in a
@@ -263,8 +267,120 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         | ("PUT" | "DELETE", "/projects/{project_id}/secrets/{name}") => {
             on(SECRET_MANAGE, Target::Project)
         }
+        ("GET", "/repositories/{repository_id}/secrets")
+        | ("PUT" | "DELETE", "/repositories/{repository_id}/secrets/{name}") => {
+            on(SECRET_MANAGE, Target::Repository)
+        }
         ("GET", "/users/{user_id}/secrets")
         | ("PUT" | "DELETE", "/users/{user_id}/secrets/{name}") => everywhere(SECRET_MANAGE),
+        (
+            "GET",
+            "/organizations/{organization_id}/environments"
+            | "/organizations/{organization_id}/variables",
+        )
+        | (
+            "PUT" | "DELETE",
+            "/organizations/{organization_id}/environments/{name}"
+            | "/organizations/{organization_id}/variables/{name}",
+        ) => on(ENVIRONMENT_MANAGE, Target::Organization),
+        ("GET", "/projects/{project_id}/environments" | "/projects/{project_id}/variables")
+        | (
+            "PUT" | "DELETE",
+            "/projects/{project_id}/environments/{name}"
+            | "/projects/{project_id}/variables/{name}",
+        ) => on(ENVIRONMENT_MANAGE, Target::Project),
+        (
+            "GET",
+            "/repositories/{repository_id}/environments"
+            | "/repositories/{repository_id}/variables",
+        )
+        | (
+            "PUT" | "DELETE",
+            "/repositories/{repository_id}/environments/{name}"
+            | "/repositories/{repository_id}/variables/{name}",
+        ) => on(ENVIRONMENT_MANAGE, Target::Repository),
+        ("GET", "/users/{user_id}/environments" | "/users/{user_id}/variables")
+        | (
+            "PUT" | "DELETE",
+            "/users/{user_id}/environments/{name}" | "/users/{user_id}/variables/{name}",
+        ) => everywhere(ENVIRONMENT_MANAGE),
+
+        (
+            "GET",
+            "/organizations/{organization_id}/environments/{name}/history"
+            | "/organizations/{organization_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/organizations/{organization_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Organization)
+        }
+        (
+            "GET",
+            "/projects/{project_id}/environments/{name}/history"
+            | "/projects/{project_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/projects/{project_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Project)
+        }
+        (
+            "GET",
+            "/repositories/{repository_id}/environments/{name}/history"
+            | "/repositories/{repository_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/repositories/{repository_id}/environments/{name}/rollback") => {
+            on(ENVIRONMENT_MANAGE, Target::Repository)
+        }
+        (
+            "GET",
+            "/users/{user_id}/environments/{name}/history"
+            | "/users/{user_id}/environments/{name}/history/{revision}",
+        )
+        | ("POST", "/users/{user_id}/environments/{name}/rollback") => {
+            everywhere(ENVIRONMENT_MANAGE)
+        }
+
+        (
+            "POST",
+            "/environment-changes/{change_id}/approve" | "/environment-changes/{change_id}/reject",
+        ) => on(ENVIRONMENT_MANAGE, Target::EnvironmentChange),
+        ("GET", "/organizations/{organization_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Organization)
+        }
+        ("GET", "/projects/{project_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Project)
+        }
+        ("GET", "/repositories/{repository_id}/environment-changes") => {
+            on(ENVIRONMENT_MANAGE, Target::Repository)
+        }
+        ("GET", "/users/{user_id}/environment-changes") => everywhere(ENVIRONMENT_MANAGE),
+
+        ("GET" | "POST", "/organizations/{organization_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/organizations/{organization_id}/sync-links/{link_id}"
+            | "/organizations/{organization_id}/sync-links/{link_id}/plan"
+            | "/organizations/{organization_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Organization),
+        ("GET" | "POST", "/projects/{project_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/projects/{project_id}/sync-links/{link_id}"
+            | "/projects/{project_id}/sync-links/{link_id}/plan"
+            | "/projects/{project_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Project),
+        ("GET" | "POST", "/repositories/{repository_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/repositories/{repository_id}/sync-links/{link_id}"
+            | "/repositories/{repository_id}/sync-links/{link_id}/plan"
+            | "/repositories/{repository_id}/sync-links/{link_id}/run",
+        ) => on(ENVIRONMENT_MANAGE, Target::Repository),
+        ("GET" | "POST", "/users/{user_id}/sync-links")
+        | (
+            "DELETE" | "POST",
+            "/users/{user_id}/sync-links/{link_id}"
+            | "/users/{user_id}/sync-links/{link_id}/plan"
+            | "/users/{user_id}/sync-links/{link_id}/run",
+        ) => everywhere(ENVIRONMENT_MANAGE),
 
         // The deployment.
         (
@@ -356,6 +472,9 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/proposals")
                 | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
+                | ("GET", "/tasks/{task_id}/environment")
+                | ("GET", "/tasks/{task_id}/parcel")
+                | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/tasks/{task_id}/instructions")
                 | ("GET", "/agents/me/signals")

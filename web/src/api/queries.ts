@@ -29,6 +29,9 @@ import type { ListAgentTokensResponse } from "@/gen/ListAgentTokensResponse";
 import type { ListChangesResponse } from "@/gen/ListChangesResponse";
 import type { ListConnectionsResponse } from "@/gen/ListConnectionsResponse";
 import type { ListDeadLettersResponse } from "@/gen/ListDeadLettersResponse";
+import type { ListEnvironmentChangesResponse } from "@/gen/ListEnvironmentChangesResponse";
+import type { ListEnvironmentRevisionsResponse } from "@/gen/ListEnvironmentRevisionsResponse";
+import type { ListEnvironmentsResponse } from "@/gen/ListEnvironmentsResponse";
 import type { ListGroupMembersResponse } from "@/gen/ListGroupMembersResponse";
 import type { ListGroupsResponse } from "@/gen/ListGroupsResponse";
 import type { ListInstructionAssignmentsResponse } from "@/gen/ListInstructionAssignmentsResponse";
@@ -41,9 +44,11 @@ import type { ListRolesResponse } from "@/gen/ListRolesResponse";
 import type { ListSecretsResponse } from "@/gen/ListSecretsResponse";
 import type { ListSkillAssignmentsResponse } from "@/gen/ListSkillAssignmentsResponse";
 import type { ListSkillsResponse } from "@/gen/ListSkillsResponse";
+import type { ListSyncLinksResponse } from "@/gen/ListSyncLinksResponse";
 import type { ListTagsResponse } from "@/gen/ListTagsResponse";
 import type { ListTasksResponse } from "@/gen/ListTasksResponse";
 import type { ListUsersResponse } from "@/gen/ListUsersResponse";
+import type { ListVariablesResponse } from "@/gen/ListVariablesResponse";
 import type { MeResponse } from "@/gen/MeResponse";
 import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
 import type { RepositoryHeadResponse } from "@/gen/RepositoryHeadResponse";
@@ -133,6 +138,16 @@ export const keys = {
   scopeInstructions: (scope: InstructionScope, id: string) =>
     [...scopes.instructions, "effective", scope, id] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
+  environments: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "environments", scope, id] as const,
+  variables: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "variables", scope, id] as const,
+  environmentHistory: (scope: SecretOwner, id: string, name: string) =>
+    [...scopes.secrets, "history", scope, id, name] as const,
+  environmentChanges: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "changes", scope, id] as const,
+  syncLinks: (scope: SecretOwner, id: string) =>
+    [...scopes.secrets, "sync-links", scope, id] as const,
   groups: (organization: string) => [...scopes.groups, organization] as const,
   /** Under `groups`, so a change to a group refreshes its members. */
   groupMembers: (group: string) => [...scopes.groups, "members", group] as const,
@@ -160,7 +175,7 @@ export const keys = {
 
 /** The kinds of principal or project whose secrets the API lists, as the
  * path names them. */
-export type SecretOwner = "organizations" | "users" | "projects";
+export type SecretOwner = "organizations" | "users" | "projects" | "repositories";
 
 /** Pages the console reads at most from a list; the API caps a page at 200. */
 const MAX_PAGES = 5;
@@ -726,6 +741,74 @@ export function useSecrets(scope: SecretOwner, id: string | null, enabled: boole
     queryFn: ({ signal }) =>
       api.get<ListSecretsResponse>(`/v1/${scope}/${id}/secrets`, undefined, signal),
     enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The environments a scope defines. Same permission and store as secrets. */
+export function useEnvironments(scope: SecretOwner, id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.environments(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListEnvironmentsResponse>(`/v1/${scope}/${id}/environments`, undefined, signal),
+    enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The variables a scope defines, with their values: they are not secret. */
+export function useVariables(scope: SecretOwner, id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.variables(scope, id ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListVariablesResponse>(`/v1/${scope}/${id}/variables`, undefined, signal),
+    enabled: enabled && id !== null,
+    retry: false,
+  });
+}
+
+/** The revisions of one environment, newest first. */
+export function useEnvironmentHistory(
+  scope: SecretOwner,
+  id: string,
+  name: string | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: keys.environmentHistory(scope, id, name ?? ""),
+    queryFn: ({ signal }) =>
+      api.get<ListEnvironmentRevisionsResponse>(
+        `/v1/${scope}/${id}/environments/${name}/history`,
+        undefined,
+        signal,
+      ),
+    enabled: enabled && name !== null,
+    retry: false,
+  });
+}
+
+/** What agents proposed to change in a scope's environments, still waiting. */
+export function useEnvironmentChanges(scope: SecretOwner, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.environmentChanges(scope, id),
+    queryFn: ({ signal }) =>
+      api.get<ListEnvironmentChangesResponse>(
+        `/v1/${scope}/${id}/environment-changes`,
+        { pending: "true" },
+        signal,
+      ),
+    enabled,
+    retry: false,
+  });
+}
+
+/** The sync links of a scope. */
+export function useSyncLinks(scope: SecretOwner, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.syncLinks(scope, id),
+    queryFn: ({ signal }) =>
+      api.get<ListSyncLinksResponse>(`/v1/${scope}/${id}/sync-links`, undefined, signal),
+    enabled,
     retry: false,
   });
 }

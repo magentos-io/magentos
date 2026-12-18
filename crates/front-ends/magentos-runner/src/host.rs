@@ -31,6 +31,63 @@ pub fn default_id_file() -> Option<PathBuf> {
     default_state_dir().map(|dir| dir.join("host-id"))
 }
 
+/// The state file of the host's identity key, in [`default_state_dir`].
+pub fn default_key_file() -> Option<PathBuf> {
+    default_state_dir().map(|dir| dir.join("host-key"))
+}
+
+/// The identity key kept in `path`, or a new one written there, readable by
+/// its owner only. The public half is what a person compares with the one the
+/// server shows before trusting the host.
+pub fn load_or_create_key(path: &Path) -> io::Result<magentos_crypto::HostKey> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let bytes = magentos_contracts::decode_hex(text.trim())
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the host key is not 64 hex digits",
+                    )
+                })?;
+            Ok(magentos_crypto::HostKey::from_bytes(bytes))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let key = magentos_crypto::HostKey::generate();
+            let text: String = key
+                .to_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            write_private(path, &format!("{text}\n"))?;
+            Ok(key)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `text` to `path` readable by its owner only, where the platform has
+/// such a mode.
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, text)
+    }
+}
+
 /// The ID kept in `path`, or a new one written there.
 pub fn load_or_create_id(path: &Path) -> io::Result<RunnerHostId> {
     match std::fs::read_to_string(path) {
@@ -77,6 +134,7 @@ pub fn detect() -> RegisterRunnerHostRequest {
         capacity,
         software,
         offer: RunnerOffer::default(),
+        public_key: None,
     }
 }
 

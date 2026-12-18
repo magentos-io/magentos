@@ -14,7 +14,7 @@ pub const FRONT_ENDS: [&str; 7] = [
     "magentos-shell",
     "magentos-tui",
 ];
-pub const CORE: [&str; 2] = ["magentos-contracts", "magentos-domain"];
+pub const CORE: [&str; 3] = ["magentos-contracts", "magentos-crypto", "magentos-domain"];
 pub const SERVER: [&str; 4] = [
     "magentos-api",
     "magentos-providers",

@@ -7,16 +7,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { records, useMetrics } from "@/api/analytics";
-import { describeError, request } from "@/api/client";
+import { api, describeError, request } from "@/api/client";
 import { keys, usePlacementPolicy, useRunnerHosts } from "@/api/queries";
 import { AgentCharacter, tintOf } from "@/components/agent/AgentCharacter";
 import { useAtelier } from "@/components/atelier/AtelierProvider";
+import { ConfirmUpdate, type FieldUpdate } from "@/components/operations/ConfirmUpdate";
 import { Button } from "@/components/ui/button";
 import { CARD, H2, PAGE, PILL, PILL_ON } from "@/components/ui/layout";
 import { compact, type ModelAccount, modelAccounts } from "@/domain/atelier";
 import { age } from "@/domain/format";
 import { minutes, STRATEGIES, strategyLabel } from "@/domain/placement";
 import type { MetricQuery } from "@/gen/MetricQuery";
+import { RUNNER_HOST_TRUST } from "@/gen/ops";
 import type { PlacementPlan } from "@/gen/PlacementPlan";
 import type { PlacementPolicy } from "@/gen/PlacementPolicy";
 import type { PlacementPolicyResponse } from "@/gen/PlacementPolicyResponse";
@@ -333,6 +335,61 @@ function Meter({ label, percent }: { label: string; percent: number }) {
   );
 }
 
+/**
+ * Whether the host may receive secrets: its identity key, and the button that
+ * trusts it after a person has compared that key with the machine's
+ * (docs/SECRETS.md). Only a trusted host's runners get an environment's
+ * secrets.
+ */
+function Trust({ host }: { host: RunnerHostResponse }) {
+  const { offers } = useWorkspace();
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState<FieldUpdate[] | null>(null);
+  const [trusting, setTrusting] = useState(true);
+  if (!host.public_key) {
+    return <span className="text-xs text-muted-foreground">No identity key: gets no secrets</span>;
+  }
+  const trusted = host.trusted_at !== null && host.trusted_at !== undefined;
+  const change = (next: boolean) => {
+    setTrusting(next);
+    setAsking([
+      { label: "Host", from: host.name, to: host.name },
+      { label: "Key", from: host.public_key ?? "", to: host.public_key ?? "" },
+      { label: "Secrets", from: trusted ? "sent" : "withheld", to: next ? "sent" : "withheld" },
+    ]);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <span
+        className={trusted ? "font-semibold text-soft" : "text-muted-foreground"}
+        title={host.public_key}
+      >
+        {trusted ? "Trusted for secrets" : "Not trusted: gets no secrets"} · key{" "}
+        <span className="font-mono">{host.public_key.slice(0, 12)}…</span>
+      </span>
+      {offers(RUNNER_HOST_TRUST) && (
+        <Button size="sm" variant="ghost" onClick={() => change(!trusted)}>
+          {trusted ? "Stop trusting" : "Trust"}
+        </Button>
+      )}
+      <ConfirmUpdate
+        spec={RUNNER_HOST_TRUST}
+        title={trusting ? `Trust ${host.name}?` : `Stop trusting ${host.name}?`}
+        description="Compare the key with the one the runner keeps in its state directory before trusting: only a trusted host's runners receive an environment's secrets."
+        updates={asking}
+        command={`magentos runner-hosts trust --host-id ${host.id}${trusting ? "" : " --revoke"}`}
+        confirmLabel={trusting ? "Trust" : "Stop trusting"}
+        send={(key) => api.put(`/v1/runner-hosts/${host.id}/trust`, { trusted: trusting }, key)}
+        onSent={() => {
+          setAsking(null);
+          void queryClient.invalidateQueries({ queryKey: keys.runnerHosts() });
+        }}
+        onCancel={() => setAsking(null)}
+      />
+    </div>
+  );
+}
+
 function Machine({ host, now }: { host: RunnerHostResponse; now: number }) {
   const { agentName } = useWorkspace();
   const { view } = useAtelier();
@@ -411,6 +468,7 @@ function Machine({ host, now }: { host: RunnerHostResponse; now: number }) {
         )}
         <span>Reported {age(availability?.reported_at ?? host.reported_at, now)} ago</span>
       </div>
+      <Trust host={host} />
     </article>
   );
 }

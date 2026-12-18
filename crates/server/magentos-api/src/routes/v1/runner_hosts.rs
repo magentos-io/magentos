@@ -8,11 +8,15 @@ use axum::{
 };
 use magentos_contracts::{
     RegisterRunnerHostRequest, ReportAvailabilityRequest, RunnerHostId, RunnerHostList,
-    validate_register_runner_host, validate_report_availability,
+    TrustRunnerHostRequest, validate_register_runner_host, validate_report_availability,
 };
 
 use crate::{
-    auth::AgentCaller, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
+    auth::{ActingUser, AgentCaller},
+    error::ApiError,
+    idempotency::IdempotencyKey,
+    json::ApiJson,
+    state::AppState,
 };
 
 /// `PUT /v1/runner-hosts/{host_id}`: registers the host the calling agent
@@ -64,4 +68,22 @@ pub(crate) async fn get(
     Path(host_id): Path<RunnerHostId>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.store.get_runner_host(host_id).await?))
+}
+
+/// `PUT /v1/runner-hosts/{host_id}/trust`: an operator trusts a host, or
+/// stops. Only a trusted host's signature lets the server seal secrets to a
+/// key its runner made.
+pub(crate) async fn trust(
+    State(state): State<AppState>,
+    Path(host_id): Path<RunnerHostId>,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<TrustRunnerHostRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .trust_runner_host(host_id, request.trusted, actor, &idempotency_key)
+            .await?,
+    ))
 }

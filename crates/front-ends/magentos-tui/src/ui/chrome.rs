@@ -867,6 +867,50 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("value"),
             Span::raw("every version is deleted; runners keep what they already read"),
         ])],
+        Operation::SetVariable { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("the tasks of the scope receive the new value from their next fetch"),
+        ])],
+        Operation::DeleteVariable { .. } => vec![Line::from(vec![
+            label("variable"),
+            Span::raw("runners keep what they already read"),
+        ])],
+        Operation::PutEnvironment { .. } => vec![Line::from(vec![
+            label("agents"),
+            Span::raw("what they may read of it changes with their next fetch"),
+        ])],
+        Operation::ApproveEnvironmentChange { .. } => vec![Line::from(vec![
+            label("applies"),
+            Span::raw("the edit the agent proposed, as a new revision of the environment"),
+        ])],
+        Operation::RejectEnvironmentChange { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("nothing is applied; the agent is not told why"),
+        ])],
+        Operation::CreateSyncLink { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("nothing moves until the link is run"),
+        ])],
+        Operation::DeleteSyncLink { .. } => vec![Line::from(vec![
+            label("platform"),
+            Span::raw("keeps what it already holds"),
+        ])],
+        Operation::RunSyncLink { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("changes the destination of the link's direction; see its plan first"),
+        ])],
+        Operation::TrustRunnerHost { .. } => vec![Line::from(vec![
+            label("secrets"),
+            Span::raw("go to this host's runners, sealed to a key the host signed"),
+        ])],
+        Operation::RollbackEnvironment { .. } => vec![Line::from(vec![
+            label("restores"),
+            Span::raw("its settings and variables; secrets stay as they are"),
+        ])],
+        Operation::DeleteEnvironment { .. } => vec![Line::from(vec![
+            label("contents"),
+            Span::raw("its variables and secrets go too, secret values from the vault"),
+        ])],
         Operation::GrantAccess { request } => vec![Line::from(vec![
             label("grant"),
             Span::raw(format!(

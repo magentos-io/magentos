@@ -202,6 +202,7 @@ mod tests {
             priority: Some(priority),
             external_link: None,
             kind: None,
+            environment: None,
         };
         assert_eq!(validate_create_task(&request(5)), Ok(()));
         assert_eq!(
@@ -225,6 +226,7 @@ mod tests {
                 url: None,
             }),
             kind: Some(TaskKind::Discussion),
+            environment: None,
         };
         assert_eq!(validate_create_task(&request(true, false)), Ok(()));
         assert!(matches!(

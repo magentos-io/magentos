@@ -68,6 +68,9 @@ pub struct HostReport {
     pub id: RunnerHostId,
     /// What the host says about itself.
     pub request: RegisterRunnerHostRequest,
+    /// The host's identity key: it signs the key each attempt makes, so the
+    /// server seals secrets only to a key a trusted host certified.
+    pub key: Option<std::sync::Arc<magentos_crypto::HostKey>>,
 }
 
 /// Lists what keeps `settings` from running, without changing anything.
@@ -136,6 +139,7 @@ pub async fn run(
         sink,
         user_agent: settings.user_agent,
         max_tasks: settings.max_tasks,
+        host_key: settings.host.as_ref().and_then(|host| host.key.clone()),
         config: settings.config,
         slots: std::sync::Mutex::default(),
         live: std::sync::Mutex::default(),
@@ -547,6 +551,7 @@ mod tests {
             sink: Arc::new(Silent),
             user_agent: String::new(),
             max_tasks: None,
+            host_key: None,
             slots: std::sync::Mutex::default(),
             live: std::sync::Mutex::default(),
         };
@@ -571,6 +576,7 @@ mod tests {
                 ]),
                 ..RegisterRunnerHostRequest::default()
             },
+            key: None,
         };
 
         let report = availability(&shared, &host, &[busy, idle]);

@@ -5,7 +5,7 @@
 //! `{organizations|users|projects}/<uuid>/<NAME>`.
 
 use async_trait::async_trait;
-use magentos_contracts::{SecretName, SecretScope};
+use magentos_contracts::{EnvironmentName, SecretName, SecretScope};
 use thiserror::Error;
 
 /// A failed vault operation. No variant ever carries a secret value.
@@ -31,6 +31,7 @@ pub trait SecretStore: Send + Sync {
     async fn write(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         value: &str,
     ) -> Result<i64, SecretStoreError>;
@@ -39,16 +40,34 @@ pub trait SecretStore: Send + Sync {
     async fn read(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
     ) -> Result<Option<String>, SecretStoreError>;
 
     /// Deletes every version of a value. Deleting a missing one succeeds.
-    async fn delete(&self, scope: SecretScope, name: &SecretName) -> Result<(), SecretStoreError>;
+    async fn delete(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+    ) -> Result<(), SecretStoreError>;
 }
 
 /// Where a secret lives in the vault, relative to its mount.
-pub fn secret_path(scope: SecretScope, name: &SecretName) -> String {
-    format!("{}/{}/{name}", scope.resource().path(), scope.id())
+///
+/// A scope's base layer keeps the paths it always had, and an environment's
+/// secrets sit under `env/<environment>/`. A name is upper-case and an
+/// environment lower-case, so neither can shadow the other.
+pub fn secret_path(
+    scope: SecretScope,
+    environment: Option<&EnvironmentName>,
+    name: &SecretName,
+) -> String {
+    let owner = format!("{}/{}", scope.resource().path(), scope.id());
+    match environment {
+        Some(environment) => format!("{owner}/env/{environment}/{name}"),
+        None => format!("{owner}/{name}"),
+    }
 }
 
 #[cfg(feature = "testing")]
@@ -59,7 +78,7 @@ mod memory {
     use std::{collections::BTreeMap, sync::Mutex};
 
     use async_trait::async_trait;
-    use magentos_contracts::{SecretName, SecretScope};
+    use magentos_contracts::{EnvironmentName, SecretName, SecretScope};
 
     use super::{SecretStore, SecretStoreError, secret_path};
 
@@ -92,12 +111,13 @@ mod memory {
         async fn write(
             &self,
             scope: SecretScope,
+            environment: Option<&EnvironmentName>,
             name: &SecretName,
             value: &str,
         ) -> Result<i64, SecretStoreError> {
             let mut values = self.lock();
             let entry = values
-                .entry(secret_path(scope, name))
+                .entry(secret_path(scope, environment, name))
                 .or_insert_with(|| (String::new(), 0));
             *entry = (value.to_owned(), entry.1 + 1);
             Ok(entry.1)
@@ -106,17 +126,19 @@ mod memory {
         async fn read(
             &self,
             scope: SecretScope,
+            environment: Option<&EnvironmentName>,
             name: &SecretName,
         ) -> Result<Option<String>, SecretStoreError> {
-            Ok(self.value(&secret_path(scope, name)))
+            Ok(self.value(&secret_path(scope, environment, name)))
         }
 
         async fn delete(
             &self,
             scope: SecretScope,
+            environment: Option<&EnvironmentName>,
             name: &SecretName,
         ) -> Result<(), SecretStoreError> {
-            self.lock().remove(&secret_path(scope, name));
+            self.lock().remove(&secret_path(scope, environment, name));
             Ok(())
         }
     }
@@ -124,7 +146,9 @@ mod memory {
 
 #[cfg(test)]
 mod tests {
-    use magentos_contracts::{OrganizationId, SecretName, SecretScope};
+    use magentos_contracts::{
+        EnvironmentName, OrganizationId, RepositoryId, SecretName, SecretScope,
+    };
     use uuid::Uuid;
 
     use super::secret_path;
@@ -133,8 +157,23 @@ mod tests {
     fn a_secret_lives_under_its_scope() {
         let scope = SecretScope::Organization(OrganizationId(Uuid::nil()));
         assert_eq!(
-            secret_path(scope, &SecretName::new("KEY").unwrap()),
+            secret_path(scope, None, &SecretName::new("KEY").unwrap()),
             "organizations/00000000-0000-0000-0000-000000000000/KEY"
+        );
+    }
+
+    #[test]
+    fn an_environment_has_its_own_folder_and_the_base_keeps_its_path() {
+        let scope = SecretScope::Repository(RepositoryId(Uuid::nil()));
+        let name = SecretName::new("KEY").unwrap();
+        let test = EnvironmentName::new("test").unwrap();
+        assert_eq!(
+            secret_path(scope, Some(&test), &name),
+            "repositories/00000000-0000-0000-0000-000000000000/env/test/KEY"
+        );
+        assert_ne!(
+            secret_path(scope, Some(&test), &name),
+            secret_path(scope, None, &name)
         );
     }
 }

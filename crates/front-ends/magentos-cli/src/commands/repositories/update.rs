@@ -31,6 +31,10 @@ pub(crate) struct Args {
     /// How the worker merges: `merge`, `squash`, or `rebase`.
     #[arg(long)]
     merge_method: Option<String>,
+    /// The environment its tasks run with unless a task names one, such as
+    /// `test`; an empty value clears it.
+    #[arg(long)]
+    agent_environment: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -44,6 +48,7 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
         default_ref: args.default_ref,
         required_approvals: args.required_approvals,
         merge_method: args.merge_method,
+        agent_environment: args.agent_environment,
     };
     validate_update_repository(&request)?;
     let response = client

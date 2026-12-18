@@ -137,6 +137,7 @@ async fn force_deleting_a_project_removes_its_owned_context_and_keeps_audit_even
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             "force-task",
         )
@@ -194,6 +195,7 @@ async fn resource_trees_follow_project_repository_task_ownership(pool: PgPool) {
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             "tree-task",
         )
@@ -419,6 +421,7 @@ fn task_request(
         description: None,
         priority: None,
         external_link: link,
+        environment: None,
     }
 }
 

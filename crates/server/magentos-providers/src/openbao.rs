@@ -12,7 +12,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use magentos_contracts::{SecretName, SecretScope};
+use magentos_contracts::{EnvironmentName, SecretName, SecretScope};
 use reqwest::{Method, Response, StatusCode, redirect};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -193,6 +193,7 @@ impl SecretStore for OpenBaoStore {
     async fn write(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
         value: &str,
     ) -> Result<i64, SecretStoreError> {
@@ -200,7 +201,7 @@ impl SecretStore for OpenBaoStore {
         let response = self
             .call(
                 Method::POST,
-                &format!("data/{}", secret_path(scope, name)),
+                &format!("data/{}", secret_path(scope, environment, name)),
                 Some(&body),
             )
             .await?;
@@ -212,12 +213,13 @@ impl SecretStore for OpenBaoStore {
     async fn read(
         &self,
         scope: SecretScope,
+        environment: Option<&EnvironmentName>,
         name: &SecretName,
     ) -> Result<Option<String>, SecretStoreError> {
         let response = self
             .call(
                 Method::GET,
-                &format!("data/{}", secret_path(scope, name)),
+                &format!("data/{}", secret_path(scope, environment, name)),
                 None,
             )
             .await?;
@@ -235,11 +237,16 @@ impl SecretStore for OpenBaoStore {
         }
     }
 
-    async fn delete(&self, scope: SecretScope, name: &SecretName) -> Result<(), SecretStoreError> {
+    async fn delete(
+        &self,
+        scope: SecretScope,
+        environment: Option<&EnvironmentName>,
+        name: &SecretName,
+    ) -> Result<(), SecretStoreError> {
         let response = self
             .call(
                 Method::DELETE,
-                &format!("metadata/{}", secret_path(scope, name)),
+                &format!("metadata/{}", secret_path(scope, environment, name)),
                 None,
             )
             .await?;
@@ -374,9 +381,12 @@ mod tests {
             .await;
         let store = client(&server, approle());
 
-        assert_eq!(store.write(PROJECT, &name(), "s3cret").await.unwrap(), 3);
         assert_eq!(
-            store.read(PROJECT, &name()).await.unwrap().as_deref(),
+            store.write(PROJECT, None, &name(), "s3cret").await.unwrap(),
+            3
+        );
+        assert_eq!(
+            store.read(PROJECT, None, &name()).await.unwrap().as_deref(),
             Some("s3cret")
         );
     }
@@ -390,7 +400,7 @@ mod tests {
             .mount(&server)
             .await;
         let store = client(&server, OpenBaoAuth::Token("dev".into()));
-        assert_eq!(store.read(PROJECT, &name()).await.unwrap(), None);
+        assert_eq!(store.read(PROJECT, None, &name()).await.unwrap(), None);
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -401,7 +411,7 @@ mod tests {
             .mount(&server)
             .await;
         let store = client(&server, OpenBaoAuth::Token("dev".into()));
-        assert_eq!(store.read(PROJECT, &name()).await.unwrap(), None);
+        assert_eq!(store.read(PROJECT, None, &name()).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -416,7 +426,7 @@ mod tests {
             .mount(&server)
             .await;
         let store = client(&server, OpenBaoAuth::Token("dev".into()));
-        store.delete(PROJECT, &name()).await.unwrap();
+        store.delete(PROJECT, None, &name()).await.unwrap();
     }
 
     #[tokio::test]
@@ -453,7 +463,7 @@ mod tests {
         let store = client(&server, approle());
 
         assert_eq!(
-            store.read(PROJECT, &name()).await.unwrap().as_deref(),
+            store.read(PROJECT, None, &name()).await.unwrap().as_deref(),
             Some("v")
         );
     }
@@ -470,7 +480,7 @@ mod tests {
             .await;
         let store = client(&server, OpenBaoAuth::Token("dev".into()));
         let error = store
-            .write(PROJECT, &name(), "do-not-leak")
+            .write(PROJECT, None, &name(), "do-not-leak")
             .await
             .unwrap_err();
         assert!(matches!(error, SecretStoreError::Unavailable(ref m) if m == "Vault is sealed"));
@@ -484,7 +494,7 @@ mod tests {
             .await;
         let store = client(&server, OpenBaoAuth::Token("dev".into()));
         assert!(matches!(
-            store.write(PROJECT, &name(), "v").await,
+            store.write(PROJECT, None, &name(), "v").await,
             Err(SecretStoreError::Denied(_))
         ));
     }
@@ -530,14 +540,17 @@ mod tests {
         .unwrap();
         let scope = SecretScope::Project(ProjectId(Uuid::new_v4()));
 
-        let first = store.write(scope, &name(), "one").await.unwrap();
-        let second = store.write(scope, &name(), "two\nlines").await.unwrap();
+        let first = store.write(scope, None, &name(), "one").await.unwrap();
+        let second = store
+            .write(scope, None, &name(), "two\nlines")
+            .await
+            .unwrap();
         assert_eq!(second, first + 1);
         assert_eq!(
-            store.read(scope, &name()).await.unwrap().as_deref(),
+            store.read(scope, None, &name()).await.unwrap().as_deref(),
             Some("two\nlines")
         );
-        store.delete(scope, &name()).await.unwrap();
-        assert_eq!(store.read(scope, &name()).await.unwrap(), None);
+        store.delete(scope, None, &name()).await.unwrap();
+        assert_eq!(store.read(scope, None, &name()).await.unwrap(), None);
     }
 }

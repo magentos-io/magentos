@@ -53,7 +53,7 @@ use crate::{
     prompt,
     retry::retry,
     secrets::Redactor,
-    secrets::TaskSecrets,
+    secrets::TaskEnvironment,
     signals::{LeaseWatch, Signals},
     telemetry::{Metering, Reporter},
     verification,
@@ -121,6 +121,8 @@ pub struct Shared {
     pub user_agent: String,
     /// Tasks each session handles before it stops; unlimited when `None`.
     pub max_tasks: Option<u32>,
+    /// The host's identity key, to certify the key of each attempt.
+    pub host_key: Option<Arc<magentos_crypto::HostKey>>,
     /// What each agent's session works on, for the host's availability.
     pub slots: std::sync::Mutex<std::collections::HashMap<AgentId, Slot>>,
     /// The live feed of each agent's attempt, by agent name.
@@ -489,7 +491,7 @@ impl Session {
             task_id,
             lease.epoch,
             self.shared.config.runner.live_output,
-            self.redactor(&TaskSecrets::default(), None),
+            self.redactor(&TaskEnvironment::default(), None),
         );
         self.shared
             .watch_attempt(&self.credentials.name, Some(live));
@@ -796,15 +798,57 @@ impl Session {
         })
     }
 
-    /// Reads the task's secrets, which live in memory only. A deployment
-    /// without a secret store, or an API older than secrets, has none to give.
-    async fn fetch_secrets(&self, task: &Task, deadline: Instant) -> Result<TaskSecrets, String> {
+    /// Reads what the task receives, which lives in memory only: one call for
+    /// the parcel, with the secrets sealed to a key made for this attempt, so
+    /// that the token alone, used from another machine, opens nothing
+    /// (ADR 0018, 0019). An API older than parcels is asked for the
+    /// environment, and an older one still for secrets alone.
+    async fn fetch_secrets(
+        &self,
+        task: &Task,
+        deadline: Instant,
+    ) -> Result<TaskEnvironment, String> {
         let api = self.api.clone();
+        let key = magentos_crypto::RecipientKey::generate();
+        let recipient = key
+            .public()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let signature = self.shared.host_key.as_ref().map(|host| {
+            let message = magentos_contracts::recipient_message(task.id, task.epoch, &recipient);
+            host.sign(&message)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+        match retry(Some(deadline), || {
+            api.task_parcel(task.id, task.epoch, Some(&recipient), signature.as_deref())
+        })
+        .await
+        {
+            Ok(parcel) => return open_parcel(task, &key, parcel),
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {}
+            Err(error) => return Err(format!("cannot read the task's parcel: {error}")),
+        }
+        match retry(Some(deadline), || api.task_environment(task.id, task.epoch)).await {
+            Ok(response) => {
+                return Ok(TaskEnvironment::with_variables(
+                    response.variables,
+                    response.secrets,
+                ));
+            }
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {}
+            Err(error) if error.code == "SECRETS_DISABLED" => {
+                return Ok(TaskEnvironment::default());
+            }
+            Err(error) => return Err(format!("cannot read the task's environment: {error}")),
+        }
         match retry(Some(deadline), || api.task_secrets(task.id, task.epoch)).await {
-            Ok(response) => Ok(TaskSecrets::new(response.secrets)),
-            Err(error) if error.code == "SECRETS_DISABLED" => Ok(TaskSecrets::default()),
+            Ok(response) => Ok(TaskEnvironment::new(response.secrets)),
+            Err(error) if error.code == "SECRETS_DISABLED" => Ok(TaskEnvironment::default()),
             Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {
-                Ok(TaskSecrets::default())
+                Ok(TaskEnvironment::default())
             }
             Err(error) => Err(format!("cannot read the task's secrets: {error}")),
         }
@@ -814,12 +858,26 @@ impl Session {
     /// profile of the harness names where it looks for them. Skills help and
     /// are not required: an API that has none, or a failure, leaves the task
     /// to go on without them, and says so.
-    async fn deliver_skills(&self, task: &Task, worktree: &crate::git::Worktree) {
+    async fn deliver_skills(
+        &self,
+        task: &Task,
+        worktree: &crate::git::Worktree,
+        parcel: &TaskEnvironment,
+    ) {
         let Some(dir) = self.harness.skills_dir.as_deref() else {
             return;
         };
         let api = self.api.clone();
-        let received = match retry(None, || api.task_skills(task.id, task.epoch)).await {
+        // The parcel carried them, or did not and they are asked for alone.
+        let from_parcel = parcel
+            .skills()
+            .map(|skills| magentos_contracts::TaskSkillsResponse {
+                skills: skills.to_vec(),
+            });
+        let received = match match from_parcel {
+            Some(received) => Ok(received),
+            None => retry(None, || api.task_skills(task.id, task.epoch)).await,
+        } {
             Ok(received) => received,
             // An API older than skills.
             Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => return,
@@ -913,7 +971,7 @@ impl Session {
     /// What is kept out of the output that leaves the host: the task's
     /// secrets, the agent's token, and configured variables long enough to
     /// be credentials.
-    fn redactor(&self, secrets: &TaskSecrets, config: Option<&Config>) -> Redactor {
+    fn redactor(&self, secrets: &TaskEnvironment, config: Option<&Config>) -> Redactor {
         let configured = self
             .harness
             .env
@@ -931,7 +989,7 @@ impl Session {
     }
 
     /// Says which variables of the configuration a secret replaces, by name.
-    fn warn_overridden(&self, config: &Config, secrets: &TaskSecrets) {
+    fn warn_overridden(&self, config: &Config, secrets: &TaskEnvironment) {
         let configured = |name: &str| {
             self.harness.env.contains_key(name)
                 || config
@@ -1061,7 +1119,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
     ) -> Finish {
         let worktree = &checkout.worktree;
@@ -1072,7 +1130,7 @@ impl Session {
             Ok(preamble) => preamble,
             Err(reason) => return Finish::release(reason),
         };
-        self.deliver_skills(task, worktree).await;
+        self.deliver_skills(task, worktree, secrets).await;
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
         let mut mailbox = Mailbox::new(
@@ -1308,7 +1366,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
@@ -1331,7 +1389,7 @@ impl Session {
         keeper: &mut Keeper,
         task: &Task,
         checkout: &Checkout,
-        secrets: &TaskSecrets,
+        secrets: &TaskEnvironment,
         container: Option<&Container>,
         change: &VerifiedChange,
     ) -> Finish {
@@ -1454,7 +1512,7 @@ impl Session {
                 fast_crash: true,
             };
         }
-        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        static NO_SECRETS: TaskEnvironment = TaskEnvironment::NONE;
         let secrets = &NO_SECRETS;
         let worktree = &checkout.worktree;
         let task_id = task.id.0.to_string();
@@ -1631,7 +1689,7 @@ impl Session {
             };
         }
         // A discussion only reads and talks: it gets none of the task's secrets.
-        static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+        static NO_SECRETS: TaskEnvironment = TaskEnvironment::NONE;
         let secrets = &NO_SECRETS;
         let worktree = &checkout.worktree;
         let task_id = task.id.0.to_string();
@@ -1931,6 +1989,7 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
+                    self.refuse_leaks(task, worktree).await?;
                     checkout
                         .repo
                         .push(worktree, &task.base_sha, &credential)
@@ -2069,6 +2128,33 @@ impl Session {
         Ending::Released
     }
 
+    /// Refuses to publish a change that contains the value of a secret the
+    /// task was given: a harness that copies one into a file or a commit
+    /// message would otherwise leak it to the repository (ADR 0019). Nothing is
+    /// pushed; the message names the secrets, never their values.
+    async fn refuse_leaks(
+        &self,
+        task: &Task,
+        worktree: &crate::git::Worktree,
+    ) -> Result<(), crate::git::GitError> {
+        let Some(live) = self.shared.live_of(&self.credentials.name) else {
+            return Ok(());
+        };
+        let added = worktree.added_text_since(&task.base_sha).await?;
+        let leaked = live.redactor().leaks(&added);
+        if leaked.is_empty() {
+            return Ok(());
+        }
+        Err(crate::git::GitError::Failed {
+            args: "push".to_owned(),
+            message: format!(
+                "the change contains the value of {}: remove it and commit again; \
+                 nothing was pushed",
+                leaked.join(", ")
+            ),
+        })
+    }
+
     /// Commits and pushes what a session that stops leaves, so the work is not
     /// lost; returns the commit pushed.
     async fn push_work(&self, task: &Task, checkout: &Checkout) -> Option<String> {
@@ -2092,6 +2178,7 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
+            self.refuse_leaks(task, worktree).await?;
             checkout
                 .repo
                 .push(worktree, &task.base_sha, &credential)
@@ -2478,4 +2565,62 @@ fn reservation(requirements: &BTreeMap<String, String>) -> BTreeMap<String, Quan
         }
     }
     reserved
+}
+
+/// Opens a parcel into what the session holds. A part the task needs that did
+/// not arrive stops the attempt; one it does not need only goes missing.
+fn open_parcel(
+    task: &Task,
+    key: &magentos_crypto::RecipientKey,
+    parcel: magentos_contracts::TaskParcelResponse,
+) -> Result<TaskEnvironment, String> {
+    use magentos_contracts::{ParcelPartStatus, ParcelSecrets};
+
+    if let Some(part) = parcel.parts.iter().find(|part| {
+        part.needed
+            && matches!(
+                part.status,
+                ParcelPartStatus::Failed | ParcelPartStatus::Withheld
+            )
+    }) {
+        return Err(format!(
+            "the task's parcel is missing a part it needs ({:?}): {}. \
+             Trust this host with `magentos runner-hosts trust` if it should receive secrets",
+            part.name,
+            part.message.as_deref().unwrap_or("no reason given")
+        ));
+    }
+    let secrets = match parcel.secrets {
+        ParcelSecrets::Plain { secrets } => secrets,
+        ParcelSecrets::Sealed {
+            ephemeral_public,
+            envelope,
+        } => {
+            let sealed = magentos_crypto::SealedBox {
+                ephemeral_public: magentos_contracts::parse_recipient(&ephemeral_public)
+                    .ok_or("the parcel's sealing key is malformed")?,
+                envelope: magentos_crypto::Envelope::from_bytes(
+                    magentos_contracts::decode_hex(&envelope)
+                        .ok_or("the parcel's sealed secrets are malformed")?,
+                ),
+            };
+            let context = magentos_crypto::Context::new("parcel.secrets")
+                .with(task.id.0.to_string())
+                .with(task.epoch.to_string());
+            let plaintext = magentos_crypto::open_sealed(key, &context, &sealed)
+                .map_err(|error| format!("cannot open the task's sealed secrets: {error}"))?;
+            serde_json::from_slice(&plaintext)
+                .map_err(|error| format!("the task's secrets are malformed: {error}"))?
+        }
+    };
+    let skills_arrived = parcel.parts.iter().any(|part| {
+        part.name == magentos_contracts::ParcelPartName::Skills
+            && part.status == ParcelPartStatus::Ok
+    });
+    let environment = TaskEnvironment::with_variables(parcel.variables, secrets);
+    Ok(if skills_arrived {
+        environment.with_skills(parcel.skills)
+    } else {
+        environment
+    })
 }

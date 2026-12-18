@@ -82,6 +82,7 @@ pub async fn task(store: &Store, project_id: ProjectId, key: &str) -> TaskId {
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             &format!("task-{key}"),
         )
@@ -133,6 +134,7 @@ pub async fn seeded(store: &Store) -> Seeded {
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             "seed-task",
         )

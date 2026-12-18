@@ -40,6 +40,7 @@ async fn task(store: &Store, project_id: ProjectId) -> TaskId {
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             &format!("task-{}", project_id.0),
         )

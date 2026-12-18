@@ -618,9 +618,13 @@ the prompt says nothing about questions and the runner never waits.
   the prompt of every round, before the repository's template and outside it.
   They are required: a failure to read them, a wrong hash, or a set over the
   limits gives the task back. An API older than instructions is a warning.
-- The task's [scoped secrets](SECRETS.md) are fetched with the lease after
-  the worktree is ready and held in memory only. Every check gets them all;
-  the harness gets only those whose exposure is `harness`. Each process's
+- The task's [parcel](SECRETS.md) (variables, scoped secrets, and skills) comes
+  in one call, `GET /v1/tasks/{id}/parcel`, made with the lease after the
+  worktree is ready, with the secrets sealed to a key made for the attempt, and
+  is held in memory only. An API older than parcels is asked for the
+  environment, and an older one still for secrets alone. Every check gets them all; the harness gets only those
+  whose exposure is `harness`. A secret replaces a variable of the same name.
+  Variables are not secret and are not redacted. Each process's
   output is redacted line by line, so `harness.log`, `checks.log`, quoted
   failures, and fix-round prompts show `[secret NAME]` instead of a value of
   four characters or more. A secret replaces a variable of the same name from

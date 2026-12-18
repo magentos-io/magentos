@@ -24,8 +24,10 @@ use crate::{
 
 const RUNNER_HOST_REGISTER_SCOPE: &str = "runner_hosts.register";
 const RUNNER_HOST_AVAILABILITY_SCOPE: &str = "runner_hosts.report_availability";
+const RUNNER_HOST_TRUST_SCOPE: &str = "runner_hosts.trust";
 const RUNNER_HOST_COLUMNS: &str = "id, organization_id, user_id, project_id, name, hardware, \
-                                   capacity, software, offer, registered_at, reported_at";
+                                   capacity, software, offer, registered_at, reported_at, \
+                                   public_key, trusted_at";
 
 /// What `io.magentos.runner_host.registered.v1` carries: the host, and the
 /// agent that registered it.
@@ -69,6 +71,23 @@ impl Store {
                 if existing.is_some_and(|row| row.owner() != Some(owner.clone())) {
                     return Err(StorageError::RunnerHostOwnedElsewhere);
                 }
+                let public_key = request
+                    .public_key
+                    .as_deref()
+                    .and_then(magentos_contracts::parse_recipient);
+                // The first key a host registers is kept: a stolen token
+                // cannot swap in a key of its own.
+                let known: Option<Vec<u8>> =
+                    sqlx::query_scalar("SELECT public_key FROM runner_hosts WHERE id = $1")
+                        .bind(host_id.0)
+                        .fetch_optional(&mut **transaction)
+                        .await?
+                        .flatten();
+                if let (Some(known), Some(offered)) = (&known, &public_key)
+                    && known.as_slice() != offered.as_slice()
+                {
+                    return Err(StorageError::RunnerHostKeyChanged);
+                }
                 let (organization_id, user_id, project_id) = match &owner {
                     RunnerHostOwner::Organization(id) => (Some(id.0), None, None),
                     RunnerHostOwner::User(id) => (None, Some(id.0), None),
@@ -76,14 +95,15 @@ impl Store {
                 };
                 sqlx::query(
                     "INSERT INTO runner_hosts (id, organization_id, user_id, project_id, name,
-                                               hardware, capacity, software, offer)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                               hardware, capacity, software, offer, public_key)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                      ON CONFLICT (id) DO UPDATE SET
                          name = EXCLUDED.name,
                          hardware = EXCLUDED.hardware,
                          capacity = EXCLUDED.capacity,
                          software = EXCLUDED.software,
                          offer = EXCLUDED.offer,
+                         public_key = COALESCE(runner_hosts.public_key, EXCLUDED.public_key),
                          reported_at = now()",
                 )
                 .bind(host_id.0)
@@ -95,6 +115,7 @@ impl Store {
                 .bind(Json(&request.capacity))
                 .bind(Json(&request.software))
                 .bind(Json(&request.offer))
+                .bind(public_key.as_ref().map(<[u8; 32]>::as_slice))
                 .execute(&mut **transaction)
                 .await?;
                 sqlx::query(
@@ -124,6 +145,87 @@ impl Store {
             },
         )
         .await
+    }
+
+    /// Trusts a host, or stops: only a trusted host's signature lets the
+    /// server seal secrets to a key its runner made (ADR 0019). A host with no
+    /// key cannot be trusted.
+    pub async fn trust_runner_host(
+        &self,
+        host_id: RunnerHostId,
+        trusted: bool,
+        actor: Option<UserId>,
+        idempotency_key: &str,
+    ) -> Result<RunnerHostResponse, StorageError> {
+        let hash = request_hash(RUNNER_HOST_TRUST_SCOPE, &(host_id, trusted))?;
+        self.run_command(
+            RUNNER_HOST_TRUST_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                let key: Option<Option<Vec<u8>>> = sqlx::query_scalar(
+                    "SELECT public_key FROM runner_hosts WHERE id = $1 FOR UPDATE",
+                )
+                .bind(host_id.0)
+                .fetch_optional(&mut **transaction)
+                .await?;
+                match key {
+                    None => return Err(StorageError::RunnerHostNotFound),
+                    Some(None) if trusted => return Err(StorageError::RunnerHostHasNoKey),
+                    Some(_) => {}
+                }
+                sqlx::query(
+                    "UPDATE runner_hosts
+                     SET trusted_at = CASE WHEN $2 THEN now() ELSE NULL END,
+                         trusted_by = CASE WHEN $2 THEN $3::uuid ELSE NULL END
+                     WHERE id = $1",
+                )
+                .bind(host_id.0)
+                .bind(trusted)
+                .bind(actor.map(|user| user.0))
+                .execute(&mut **transaction)
+                .await?;
+                let response = load(transaction, host_id)
+                    .await?
+                    .ok_or(StorageError::RunnerHostNotFound)?;
+                let event = NewEvent::new(
+                    "runner_host",
+                    host_id.0,
+                    if trusted {
+                        "io.magentos.runner_host.trusted.v1"
+                    } else {
+                        "io.magentos.runner_host.untrusted.v1"
+                    },
+                    &crate::command::Audited::new(actor, &response),
+                )?;
+                Ok(Executed {
+                    response,
+                    events: vec![event],
+                })
+            },
+        )
+        .await
+    }
+
+    /// The identity key of the host an agent runs on, and whether an
+    /// operator trusts it; `None` when the agent has no host or the host no key.
+    pub async fn agent_host_key(
+        &self,
+        agent_id: AgentId,
+    ) -> Result<Option<([u8; 32], bool)>, StorageError> {
+        let row: Option<(Option<Vec<u8>>, bool)> = sqlx::query_as(
+            "SELECT host.public_key, host.trusted_at IS NOT NULL
+             FROM agents agent JOIN runner_hosts host ON host.id = agent.host_id
+             WHERE agent.id = $1",
+        )
+        .bind(agent_id.0)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.and_then(|(key, trusted)| {
+            key.and_then(|key| <[u8; 32]>::try_from(key).ok())
+                .map(|key| (key, trusted))
+        }))
     }
 
     /// Records what host `host_id`'s slots are doing, as `agent`, one of its
@@ -362,6 +464,8 @@ struct HostRow {
     offer: Json<RunnerOffer>,
     registered_at: DateTime<Utc>,
     reported_at: DateTime<Utc>,
+    public_key: Option<Vec<u8>>,
+    trusted_at: Option<DateTime<Utc>>,
 }
 
 impl HostRow {
@@ -381,6 +485,12 @@ impl HostRow {
             capacity: self.capacity.0,
             software: self.software.0,
             offer: self.offer.0,
+            public_key: self.public_key.map(|key| {
+                key.iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            }),
+            trusted_at: self.trusted_at,
             agents,
             registered_at: self.registered_at,
             reported_at: self.reported_at,

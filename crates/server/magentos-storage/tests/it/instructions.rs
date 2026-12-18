@@ -86,6 +86,7 @@ async fn task_in(store: &Store, repository_id: RepositoryId, key: &str) -> TaskI
                 description: None,
                 priority: None,
                 external_link: None,
+                environment: None,
             },
             &format!("task-{key}"),
         )

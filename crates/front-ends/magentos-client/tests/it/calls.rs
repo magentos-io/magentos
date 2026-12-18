@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use magentos_client::{ApiClient, ClientError};
 use magentos_contracts::{
-    AgentId, ClaimTaskRequest, CreateAgentRequest, IssueAgentTokenRequest, NextTaskRequest,
-    OrganizationId, ProjectId, RegisterRunnerHostRequest, RepositoryId, ResourceKind, RunnerHostId,
-    SecretExposure, SecretName, SecretScope, SetSecretRequest, TaskId, UpdateProjectRequest,
-    UpdateTaskRequest,
+    AgentId, ClaimTaskRequest, CreateAgentRequest, EnvironmentName, IssueAgentTokenRequest,
+    NextTaskRequest, OrganizationId, ProjectId, RegisterRunnerHostRequest, RepositoryId,
+    ResourceKind, RunnerHostId, SecretExposure, SecretName, SecretScope, SetSecretRequest, TaskId,
+    UpdateProjectRequest, UpdateTaskRequest,
 };
 use magentos_contracts::{CreateRoleBindingRequest, PredefinedRole, RoleRef, UserId};
 use serde_json::json;
@@ -360,6 +360,7 @@ async fn setting_a_secret_puts_its_value_under_a_key_and_reads_no_value_back() {
     let secret = client(&server.uri())
         .set_secret(
             SecretScope::Organization(OrganizationId(organization)),
+            None,
             &SecretName::new("TEST_DATABASE_URL").unwrap(),
             &SetSecretRequest {
                 value: "postgres://x".to_owned(),
@@ -372,6 +373,36 @@ async fn setting_a_secret_puts_its_value_under_a_key_and_reads_no_value_back() {
 
     assert_eq!(secret.version, 1);
     assert_eq!(secret.exposure, SecretExposure::Harness);
+}
+
+#[tokio::test]
+async fn a_repository_secret_names_its_environment_in_the_query() {
+    let server = MockServer::start().await;
+    let repository = Uuid::new_v4();
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/repositories/{repository}/secrets/KEY")))
+        .and(query_param("environment", "test"))
+        .and(header("idempotency-key", "delete-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "KEY",
+            "scope": {"kind": "repository", "id": repository},
+            "environment": "test",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let deleted = client(&server.uri())
+        .delete_secret(
+            SecretScope::Repository(RepositoryId(repository)),
+            Some(&EnvironmentName::new("test").unwrap()),
+            &SecretName::new("KEY").unwrap(),
+            "delete-1",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(deleted.environment.unwrap().as_str(), "test");
 }
 
 #[tokio::test]

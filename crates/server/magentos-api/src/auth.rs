@@ -101,6 +101,9 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
             | ("GET", "/access/requests/{request_id}")
             | ("POST", "/access/requests")
             | ("GET", "/tasks/{task_id}/secrets")
+            | ("GET", "/tasks/{task_id}/environment")
+            | ("GET", "/tasks/{task_id}/parcel")
+            | ("POST", "/tasks/{task_id}/environment/changes")
             | ("GET", "/tasks/{task_id}/skills")
             | ("GET", "/tasks/{task_id}/instructions")
             | ("POST", "/tasks/{task_id}/changes")
@@ -234,6 +237,14 @@ async fn locate(
         },
         Target::Change => match find("change_id") {
             Some(id) => store.change_location(ChangeId(id)).await?,
+            None => None,
+        },
+        Target::EnvironmentChange => match find("change_id") {
+            Some(id) => {
+                store
+                    .environment_change_location(magentos_contracts::EnvironmentChangeId(id))
+                    .await?
+            }
             None => None,
         },
         Target::Repository => match find("repository_id") {
@@ -409,6 +420,9 @@ mod tests {
             (Method::POST, "/v1/tasks/{task_id}/reports"),
             (Method::GET, "/v1/agents/me/signals"),
             (Method::GET, "/v1/tasks/{task_id}/secrets"),
+            (Method::GET, "/v1/tasks/{task_id}/environment"),
+            (Method::GET, "/v1/tasks/{task_id}/parcel"),
+            (Method::POST, "/v1/tasks/{task_id}/environment/changes"),
             (Method::GET, "/v1/tasks/{task_id}/skills"),
             (Method::GET, "/v1/tasks/{task_id}/instructions"),
             (Method::POST, "/v1/tasks/{task_id}/changes"),
@@ -477,6 +491,7 @@ mod tests {
             (Method::DELETE, "/v1/tags/{resource}/{id}/{key}"),
             (Method::GET, "/v1/runner-hosts"),
             (Method::GET, "/v1/runner-hosts/{host_id}"),
+            (Method::PUT, "/v1/runner-hosts/{host_id}/trust"),
             (Method::GET, "/v1/projects/{project_id}/placement-policy"),
             (Method::PUT, "/v1/projects/{project_id}/placement-policy"),
             (Method::POST, "/v1/projects/{project_id}/placement/simulate"),

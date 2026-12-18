@@ -82,6 +82,10 @@ pub mod capability {
     /// List, set, and delete the secrets of organisations, users, and
     /// projects. Listed only when the API has a secret store.
     pub const SECRET_MANAGE: &str = "io.magentos.secret.manage";
+    /// List, set, and delete the environments and variables of organisations,
+    /// users, projects, and repositories, and choose what agents may read of
+    /// them (ADR 0017). Listed only when the API has a secret store.
+    pub const ENVIRONMENT_MANAGE: &str = "io.magentos.environment.manage";
     /// Grant and revoke capabilities, and answer agents' requests.
     pub const ACCESS_MANAGE: &str = "io.magentos.access.manage";
     /// Ask for a capability or kit the agent lacks.

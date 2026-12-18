@@ -1,4 +1,4 @@
-//! `/v1/{organizations|users|projects}/{id}/secrets` handlers.
+//! `/v1/{organizations|users|projects|repositories}/{id}/secrets` handlers.
 //!
 //! The values go to the vault and never come back: listings show names. Every
 //! vault call happens outside the storage transaction, the vault first, so a
@@ -9,25 +9,28 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, State},
+    extract::{FromRequestParts, Path, Query, State},
     http::request::Parts,
     response::IntoResponse,
 };
 use magentos_contracts::{
-    ListSecretsResponse, OrganizationId, ProjectId, SecretName, SecretScope, SetSecretRequest,
-    UserId, validate_set_secret,
+    EnvironmentName, EnvironmentQuery, ListSecretsResponse, OrganizationId, ProjectId,
+    RepositoryId, SecretName, SecretScope, SetSecretRequest, UserId, validate_set_secret,
 };
+use magentos_storage::SecretKey;
 use uuid::Uuid;
 
 use crate::{
     auth::ActingUser, error::ApiError, idempotency::IdempotencyKey, json::ApiJson, state::AppState,
 };
 
-/// The scope a route names, from its `organization_id`, `user_id`, or
-/// `project_id`, and the secret's `name` when it names one.
+/// The scope a route names, from its `organization_id`, `user_id`,
+/// `project_id`, or `repository_id`, and the secret's `name` when it names one.
 pub(crate) struct ScopePath {
     scope: SecretScope,
     name: Option<String>,
+    revision: Option<String>,
+    link: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
@@ -44,17 +47,56 @@ impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
             SecretScope::User(UserId(id(value)?))
         } else if let Some(value) = params.remove("project_id") {
             SecretScope::Project(ProjectId(id(value)?))
+        } else if let Some(value) = params.remove("repository_id") {
+            SecretScope::Repository(RepositoryId(id(value)?))
         } else {
             return Err(ApiError::validation("the route names no secret scope"));
         };
         Ok(Self {
             scope,
             name: params.remove("name"),
+            revision: params.remove("revision"),
+            link: params.remove("link_id"),
         })
     }
 }
 
 impl ScopePath {
+    /// The scope the route names.
+    pub(crate) fn scope(&self) -> SecretScope {
+        self.scope
+    }
+
+    /// The route's `name` as a secret or variable name.
+    pub(crate) fn secret_name(&mut self) -> Result<SecretName, ApiError> {
+        self.name()
+    }
+
+    /// The route's `link_id` as a sync link identifier.
+    pub(crate) fn sync_link(&mut self) -> Result<magentos_contracts::SyncLinkId, ApiError> {
+        self.link
+            .take()
+            .and_then(|value| Uuid::parse_str(&value).ok())
+            .map(magentos_contracts::SyncLinkId)
+            .ok_or_else(|| ApiError::validation("a sync link identifier is a UUID"))
+    }
+
+    /// The route's `revision` as a number.
+    pub(crate) fn revision(&mut self) -> Result<i64, ApiError> {
+        self.revision
+            .take()
+            .unwrap_or_default()
+            .parse::<i64>()
+            .ok()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(|| ApiError::validation("a revision is a positive number"))
+    }
+
+    /// The route's `name` as an environment name.
+    pub(crate) fn environment(&mut self) -> Result<EnvironmentName, ApiError> {
+        EnvironmentName::new(self.name.take().unwrap_or_default()).map_err(ApiError::validation)
+    }
+
     fn name(&mut self) -> Result<SecretName, ApiError> {
         SecretName::new(self.name.take().unwrap_or_default()).map_err(ApiError::validation)
     }
@@ -75,6 +117,7 @@ pub(crate) async fn list(
 pub(crate) async fn set(
     State(state): State<AppState>,
     mut path: ScopePath,
+    Query(EnvironmentQuery { environment }): Query<EnvironmentQuery>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(request): ApiJson<SetSecretRequest>,
@@ -85,19 +128,30 @@ pub(crate) async fn set(
     let scope = path.scope;
     if let Some(replay) = state
         .store
-        .stored_secret_set(scope, &name, request.exposure, &idempotency_key)
+        .stored_secret_set(
+            scope,
+            environment.as_ref(),
+            &name,
+            request.exposure,
+            &idempotency_key,
+        )
         .await?
     {
         return Ok(Json(replay));
     }
     state.store.ensure_secret_scope(scope).await?;
-    let version = vault.write(scope, &name, &request.value).await?;
+    let version = vault
+        .write(scope, environment.as_ref(), &name, &request.value)
+        .await?;
     Ok(Json(
         state
             .store
             .set_secret(
-                scope,
-                name,
+                SecretKey {
+                    scope,
+                    environment,
+                    name,
+                },
                 request.exposure,
                 version,
                 actor,
@@ -111,6 +165,7 @@ pub(crate) async fn set(
 pub(crate) async fn delete(
     State(state): State<AppState>,
     mut path: ScopePath,
+    Query(EnvironmentQuery { environment }): Query<EnvironmentQuery>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -119,16 +174,16 @@ pub(crate) async fn delete(
     let scope = path.scope;
     if let Some(replay) = state
         .store
-        .stored_secret_delete(scope, &name, &idempotency_key)
+        .stored_secret_delete(scope, environment.as_ref(), &name, &idempotency_key)
         .await?
     {
         return Ok(Json(replay));
     }
-    vault.delete(scope, &name).await?;
+    vault.delete(scope, environment.as_ref(), &name).await?;
     Ok(Json(
         state
             .store
-            .delete_secret(scope, name, actor, &idempotency_key)
+            .delete_secret(scope, environment, name, actor, &idempotency_key)
             .await?,
     ))
 }
@@ -148,8 +203,10 @@ pub(crate) async fn purge(state: &AppState, scope: SecretScope) -> Result<(), Ap
         );
         return Ok(());
     };
-    for (owner, name) in secrets {
-        vault.delete(owner, &name).await?;
+    for secret in secrets {
+        vault
+            .delete(secret.scope, secret.environment.as_ref(), &secret.name)
+            .await?;
     }
     Ok(())
 }

@@ -72,6 +72,9 @@ pub(crate) async fn repository(
     Query(query): Query<DeleteQuery>,
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
+    if query.force {
+        secrets::purge(&state, SecretScope::Repository(id)).await?;
+    }
     Ok(Json(
         state.store.delete_repository(id, query.force, &key).await?,
     ))

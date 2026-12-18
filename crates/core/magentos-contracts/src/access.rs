@@ -362,7 +362,7 @@ pub mod access_capability {
 
 /// Every capability the deployment knows, in the order `GET /v1/me` lists
 /// them.
-pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 33] = [
+pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 34] = [
     core_capability(capability::TASK_READ, defaults(true, true, true)),
     core_capability(capability::TASK_CREATE, defaults(true, false, false)),
     core_capability(capability::TASK_DELETE, defaults(true, false, false)),
@@ -395,6 +395,17 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 33] = [
     },
     CapabilityDescriptor {
         name: capability::SECRET_MANAGE,
+        module: MODULE_SECRETS,
+        defaults: defaults(true, false, false),
+        scopes: NARROW_SCOPES,
+        risk: Risk::High,
+        agent_grantable: false,
+        requestable: false,
+        max_ttl_seconds: 0,
+        params: &[],
+    },
+    CapabilityDescriptor {
+        name: capability::ENVIRONMENT_MANAGE,
         module: MODULE_SECRETS,
         defaults: defaults(true, false, false),
         scopes: NARROW_SCOPES,

@@ -15,6 +15,8 @@ mod changes;
 mod command;
 mod dependencies;
 mod discussions;
+mod environment_changes;
+mod environments;
 mod groups;
 mod guardrails;
 mod history;
@@ -34,6 +36,7 @@ mod runner_hosts;
 mod secrets;
 mod signals;
 mod skills;
+mod sync_links;
 mod tags;
 mod tasks;
 mod tracker_issues;
@@ -44,6 +47,7 @@ pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_con
 pub use changes::{ChangeFilter, ChangeProposalTarget, PushTarget};
 use chrono::{DateTime, Duration, Utc};
 use command::{Audited, Executed, NewEvent, append_event, request_hash};
+pub use environments::TaskEnvironment;
 pub use integration::{Ending, IntegrationTarget, ObservedCheck, Standing, StoredCheck};
 pub use interventions::INTERVENTIONS;
 use magentos_contracts::{
@@ -64,7 +68,7 @@ use magentos_contracts::{
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
 pub use placement::{AgentFacts, BusyFacts, NewReservation, PLANNED_TASKS, PlacementFacts};
-pub use secrets::TaskSecretRef;
+pub use secrets::{SecretKey, TaskSecretRef};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
@@ -2313,15 +2317,17 @@ async fn has_dependents(
 ) -> Result<bool, StorageError> {
     let query = match resource {
         ResourceKind::Organization => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE organization_id=$1 UNION ALL SELECT 1 FROM secrets WHERE organization_id=$1 UNION ALL SELECT 1 FROM variables WHERE organization_id=$1 UNION ALL SELECT 1 FROM environments WHERE organization_id=$1 UNION ALL SELECT 1 FROM connections WHERE organization_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE organization_id=$1 UNION ALL SELECT 1 FROM groups WHERE organization_id=$1)"
         }
         ResourceKind::User => {
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1 UNION ALL SELECT 1 FROM agents WHERE owner_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 UNION ALL SELECT 1 FROM secrets WHERE user_id=$1 UNION ALL SELECT 1 FROM variables WHERE user_id=$1 UNION ALL SELECT 1 FROM environments WHERE user_id=$1 UNION ALL SELECT 1 FROM connections WHERE user_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE user_id=$1 UNION ALL SELECT 1 FROM agents WHERE owner_id=$1)"
         }
         ResourceKind::Project => {
-            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE project_id=$1 UNION ALL SELECT 1 FROM secrets WHERE project_id=$1 UNION ALL SELECT 1 FROM variables WHERE project_id=$1 UNION ALL SELECT 1 FROM environments WHERE project_id=$1 UNION ALL SELECT 1 FROM connections WHERE project_id=$1 UNION ALL SELECT 1 FROM oauth_authorizations WHERE project_id=$1 UNION ALL SELECT 1 FROM agents WHERE project_id=$1)"
         }
-        ResourceKind::Repository => "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1)",
+        ResourceKind::Repository => {
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE repository_id=$1 UNION ALL SELECT 1 FROM secrets WHERE repository_id=$1 UNION ALL SELECT 1 FROM variables WHERE repository_id=$1 UNION ALL SELECT 1 FROM environments WHERE repository_id=$1)"
+        }
         ResourceKind::Connection => {
             "SELECT EXISTS(SELECT 1 FROM repositories WHERE connection_id=$1 UNION ALL SELECT 1 FROM task_external_links WHERE connection_id=$1)"
         }
@@ -2409,8 +2415,10 @@ async fn remove_dependents(
             };
             // The API deleted their values from the vault before this
             // command (see `Store::secrets_under`).
-            sqlx::query(&format!("DELETE FROM secrets WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
-                .bind(id).execute(&mut **transaction).await?;
+            for table in ["secrets", "variables", "environments"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter}) OR repository_id IN (SELECT id FROM repositories WHERE project_id IN (SELECT id FROM projects WHERE {project_filter}))"))
+                    .bind(id).execute(&mut **transaction).await?;
+            }
             sqlx::query(&format!("DELETE FROM oauth_authorizations WHERE {owner_column}=$1 OR project_id IN (SELECT id FROM projects WHERE {project_filter})"))
                 .bind(id).execute(&mut **transaction).await?;
             sqlx::query(&format!("UPDATE repositories SET connection_id=NULL WHERE connection_id IN ({connection_ids})"))
@@ -2497,7 +2505,16 @@ async fn remove_dependents(
                 .execute(&mut **transaction)
                 .await?;
         }
-        ResourceKind::Repository | ResourceKind::Task => {}
+        ResourceKind::Repository => {
+            // The API deleted the values of its secrets from the vault first.
+            for table in ["secrets", "variables", "environments"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE repository_id=$1"))
+                    .bind(id)
+                    .execute(&mut **transaction)
+                    .await?;
+            }
+        }
+        ResourceKind::Task => {}
     }
     sqlx::query(
         "DELETE FROM encrypted_secrets secret WHERE NOT EXISTS (SELECT 1 FROM connections WHERE secret_id=secret.id)
@@ -2922,6 +2939,30 @@ pub enum StorageError {
     /// The scope holds no secret of that name.
     #[error("secret does not exist")]
     SecretNotFound,
+    /// The scope defines no environment of that name.
+    #[error("environment does not exist")]
+    EnvironmentNotFound,
+    /// A host already registered another identity key.
+    #[error("runner host already has a different key")]
+    RunnerHostKeyChanged,
+    /// A host with no identity key cannot be trusted.
+    #[error("runner host has no key to trust")]
+    RunnerHostHasNoKey,
+    /// The scope has no sync link with that identifier.
+    #[error("sync link does not exist")]
+    SyncLinkNotFound,
+    /// No environment change has that identifier.
+    #[error("environment change does not exist")]
+    EnvironmentChangeNotFound,
+    /// The change was already approved or rejected.
+    #[error("environment change was already decided")]
+    EnvironmentChangeDecided,
+    /// The environment has no such revision.
+    #[error("environment revision does not exist")]
+    EnvironmentRevisionNotFound,
+    /// The scope and environment hold no variable of that name.
+    #[error("variable does not exist")]
+    VariableNotFound,
     /// A persisted secret violates the secret contract.
     #[error("stored secret is invalid")]
     InvalidSecret,
@@ -3243,7 +3284,7 @@ pub(crate) const TASK_DESCRIPTION_EXCERPT: &str = "CASE WHEN char_length(descrip
          THEN left(description, 279) || '…' ELSE description END AS description";
 
 const REPOSITORY_COLUMNS: &str = "id, project_id, name, git_remote_url, default_ref, connection_id, \
-     created_at, required_approvals, merge_method";
+     created_at, required_approvals, merge_method, agent_environment";
 
 #[derive(FromRow)]
 struct RepositoryRow {
@@ -3256,6 +3297,7 @@ struct RepositoryRow {
     created_at: DateTime<Utc>,
     required_approvals: i32,
     merge_method: String,
+    agent_environment: Option<String>,
 }
 
 impl TryFrom<RepositoryRow> for RepositoryResponse {
@@ -3273,6 +3315,11 @@ impl TryFrom<RepositoryRow> for RepositoryResponse {
             created_at: row.created_at,
             required_approvals: count(row.required_approvals),
             merge_method: row.merge_method,
+            agent_environment: row
+                .agent_environment
+                .map(magentos_contracts::EnvironmentName::new)
+                .transpose()
+                .map_err(|_| StorageError::InvalidSecret)?,
         })
     }
 }
@@ -3287,8 +3334,8 @@ pub(crate) async fn insert_task(
     let row = sqlx::query_as::<_, TaskRow>(
         "INSERT INTO tasks
             (id, repository_id, title, base_sha, status, description, priority,
-             assigned_agent_id, kind)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             assigned_agent_id, kind, environment)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, repository_id, title, base_sha, status, version, created_at,
                    attempts, max_attempts, description, priority,
                    assigned_agent_id, kind",
@@ -3302,6 +3349,12 @@ pub(crate) async fn insert_task(
     .bind(request.priority.unwrap_or_default())
     .bind(request.assigned_agent_id.map(|agent| agent.0))
     .bind(request.kind.unwrap_or_default().as_str())
+    .bind(
+        request
+            .environment
+            .as_ref()
+            .map(magentos_contracts::EnvironmentName::as_str),
+    )
     .fetch_one(&mut **transaction)
     .await?;
 

@@ -43,6 +43,10 @@ pub(crate) struct Args {
     /// The only agent that may take the task; it is told at once.
     #[arg(long)]
     assigned_agent_id: Option<Uuid>,
+    /// The environment the task runs with, such as `test`, instead of its
+    /// repository's.
+    #[arg(long)]
+    environment: Option<String>,
     /// Stable key used to safely retry this mutation.
     #[arg(long)]
     idempotency_key: Option<String>,
@@ -65,6 +69,10 @@ pub(crate) async fn run(client: &ApiClient, args: Args) -> Result<(), CliError> 
                 url: args.external_url,
             },
         ),
+        environment: args
+            .environment
+            .map(magentos_contracts::EnvironmentName::new)
+            .transpose()?,
     };
     validate_create_task(&request)?;
     let response = client

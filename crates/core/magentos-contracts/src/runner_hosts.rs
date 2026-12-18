@@ -56,6 +56,22 @@ pub struct RegisterRunnerHostRequest {
     /// What the host accepts: hard limits on what is reserved for it.
     #[serde(default)]
     pub offer: RunnerOffer,
+    /// The host's identity key, 64 hexadecimal characters (ADR 0019). The
+    /// first key registered for a host is kept: a later registration with
+    /// another key is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
+}
+
+/// `PUT /v1/runner-hosts/{host_id}/trust`: an operator trusts a host, or stops.
+/// Only a trusted host's signature lets the server seal secrets to a key the
+/// runner made.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TrustRunnerHostRequest {
+    /// Whether the host is trusted.
+    pub trusted: bool,
 }
 
 /// Who a runner host belongs to: the owner of the project of the agent that
@@ -92,6 +108,12 @@ pub struct RunnerHostResponse {
     /// What the host accepts.
     #[serde(default)]
     pub offer: RunnerOffer,
+    /// Its identity key, 64 hexadecimal characters, when it has registered one.
+    #[serde(default)]
+    pub public_key: Option<String>,
+    /// When an operator trusted it; absent while it is not trusted.
+    #[serde(default)]
+    pub trusted_at: Option<DateTime<Utc>>,
     /// The enabled agents that last said they run on it.
     pub agents: Vec<AgentId>,
     /// When the host first registered.
@@ -279,6 +301,11 @@ pub const MAX_LOAD_MEASURES: usize = 8;
 pub fn validate_register_runner_host(
     request: &RegisterRunnerHostRequest,
 ) -> Result<(), ValidationError> {
+    if let Some(key) = &request.public_key
+        && crate::parse_recipient(key).is_none()
+    {
+        return Err(ValidationError::InvalidHostKey);
+    }
     let name = request.name.trim();
     if name.is_empty()
         || name.chars().count() > MAX_RUNNER_HOST_NAME_LENGTH
@@ -334,6 +361,7 @@ mod tests {
             capacity: BTreeMap::from([("memory".to_owned(), "16gb".to_owned())]),
             software: BTreeMap::new(),
             offer: RunnerOffer::default(),
+            public_key: None,
         }
     }
 

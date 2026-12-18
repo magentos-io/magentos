@@ -223,6 +223,7 @@ impl Store {
             external_link: request.external_link.clone(),
             assigned_agent_id: request.assigned_agent_id,
             kind: Some(TaskKind::Work),
+            environment: None,
         };
         magentos_contracts::validate_create_task(&create).map_err(StorageError::InvalidRequest)?;
         self.check_new_task(&create).await?;

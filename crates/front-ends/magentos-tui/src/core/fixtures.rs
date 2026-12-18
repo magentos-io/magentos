@@ -84,6 +84,7 @@ pub fn repository(project: ProjectId, name: &str) -> RepositoryResponse {
         created_at: now(),
         required_approvals: 1,
         merge_method: "merge".to_owned(),
+        agent_environment: None,
     }
 }
 
@@ -336,6 +337,7 @@ pub fn catalog() -> Catalog {
             connection_id: Some(ConnectionId(Uuid::from_u128(6))),
             required_approvals: 1,
             merge_method: "merge".to_owned(),
+            agent_environment: None,
             created_at: now(),
         }],
         connections: vec![ConnectionResponse {

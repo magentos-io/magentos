@@ -18,6 +18,7 @@ futures-util.workspace = true
 magentos-analytics-client.workspace = true
 magentos-auth-token.workspace = true
 magentos-contracts.workspace = true
+magentos-crypto.workspace = true
 magentos-domain.workspace = true
 magentos-providers.workspace = true
 magentos-storage.workspace = true

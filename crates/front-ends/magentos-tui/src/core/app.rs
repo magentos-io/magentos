@@ -2415,7 +2415,18 @@ impl App {
             | Operation::AnswerRequest { .. }
             | Operation::SetDelegation { .. }
             | Operation::SetKitSettings { .. }
-            | Operation::DeleteSecret { .. } => None,
+            | Operation::DeleteSecret { .. }
+            | Operation::SetVariable { .. }
+            | Operation::DeleteVariable { .. }
+            | Operation::PutEnvironment { .. }
+            | Operation::RollbackEnvironment { .. }
+            | Operation::ApproveEnvironmentChange { .. }
+            | Operation::RejectEnvironmentChange { .. }
+            | Operation::TrustRunnerHost { .. }
+            | Operation::CreateSyncLink { .. }
+            | Operation::DeleteSyncLink { .. }
+            | Operation::RunSyncLink { .. }
+            | Operation::DeleteEnvironment { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }
             | Operation::SendMessage { task_id, .. } => Some(*task_id),

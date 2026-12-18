@@ -23,6 +23,7 @@ async fn a_round_reserves_the_ready_task_for_the_idle_slot(pool: PgPool) {
         description: None,
         priority: None,
         external_link: None,
+        environment: None,
     };
     let running = store
         .create_task(create("running"), "t-1")

@@ -20,6 +20,7 @@ mod changes;
 mod code;
 mod dependencies;
 mod discussions;
+mod environments;
 mod events;
 mod groups;
 mod guardrails;
@@ -28,6 +29,7 @@ mod kits;
 mod oauth;
 mod operations;
 mod packs;
+mod parcel;
 mod placement;
 mod runner_hosts;
 mod secrets;
@@ -37,6 +39,7 @@ mod shell;
 mod sign_in;
 mod signals;
 mod skills;
+mod sync;
 mod tags;
 mod task_events;
 mod tasks;
@@ -56,6 +59,7 @@ pub use changes::*;
 pub use code::*;
 pub use dependencies::*;
 pub use discussions::*;
+pub use environments::*;
 pub use events::*;
 pub use groups::*;
 pub use guardrails::*;
@@ -64,6 +68,7 @@ pub use kits::*;
 pub use oauth::*;
 pub use operations::*;
 pub use packs::*;
+pub use parcel::*;
 pub use placement::*;
 pub use runner_hosts::*;
 pub use secrets::*;
@@ -73,6 +78,7 @@ pub use shell::*;
 pub use sign_in::*;
 pub use signals::*;
 pub use skills::*;
+pub use sync::*;
 pub use tags::*;
 pub use task_events::*;
 pub use tasks::*;
@@ -109,6 +115,8 @@ id_type!(ConnectionId);
 id_type!(GroupId);
 id_type!(ChangeId);
 id_type!(ProposalId);
+id_type!(EnvironmentChangeId);
+id_type!(SyncLinkId);
 id_type!(RoleBindingId);
 id_type!(RoleId);
 
@@ -629,6 +637,10 @@ pub struct RepositoryResponse {
     /// `rebase`.
     #[serde(default = "default_merge_method")]
     pub merge_method: String,
+    /// The environment its tasks run with unless a task names one; `None`
+    /// gives agents only the base layers.
+    #[serde(default)]
+    pub agent_environment: Option<EnvironmentName>,
     /// Server-assigned creation timestamp.
     pub created_at: DateTime<Utc>,
 }
@@ -688,6 +700,10 @@ pub struct UpdateRepositoryRequest {
     /// `merge`, `squash`, or `rebase`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_method: Option<String>,
+    /// The environment the repository's tasks run with unless a task names
+    /// one (ADR 0017); an empty string clears it, leaving only the base layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_environment: Option<String>,
 }
 
 /// Verifies a repository policy update.
@@ -707,6 +723,11 @@ pub fn validate_update_repository(
     {
         return Err(ValidationError::InvalidMergeMethod);
     }
+    if let Some(environment) = request.agent_environment.as_deref()
+        && !environment.is_empty()
+    {
+        EnvironmentName::new(environment)?;
+    }
     if let Some(name) = &request.name {
         validate_name(name)?;
     }
@@ -722,9 +743,10 @@ pub fn validate_update_repository(
         && request.name.is_none()
         && request.git_remote_url.is_none()
         && request.default_ref.is_none()
+        && request.agent_environment.is_none()
     {
         return Err(ValidationError::Required(
-            "name, git_remote_url, default_ref, required_approvals, or merge_method",
+            "name, git_remote_url, default_ref, required_approvals, merge_method, or agent_environment",
         ));
     }
     Ok(())
@@ -800,6 +822,10 @@ pub struct CreateTaskRequest {
     /// and no `external_link`. `work` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<TaskKind>,
+    /// The environment the task runs with (ADR 0017), instead of its
+    /// repository's. Agents receive only the base layers when neither names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentName>,
 }
 
 /// Request-side link between a task and a ticket in an external tracker.
@@ -1420,6 +1446,20 @@ pub enum ValidationError {
     /// A secret value was too large or held a NUL byte.
     #[error("a secret value must be at most 64 KiB without NUL bytes")]
     InvalidSecretValue,
+    /// A sync link's repository or remote environment was malformed.
+    #[error("a sync target is `owner/name`, with a plain remote environment name")]
+    InvalidSyncTarget,
+    /// A host key was not 64 hexadecimal characters.
+    #[error("a host key is 64 hexadecimal characters")]
+    InvalidHostKey,
+    /// An environment description was too long or held control characters.
+    #[error("an environment description must be at most 500 characters on one line")]
+    InvalidEnvironmentDescription,
+    /// An environment name was not a lower-case label.
+    #[error(
+        "an environment name must be 1 to 63 lower-case letters, digits, or '-', starting with a letter"
+    )]
+    InvalidEnvironmentName,
     /// A role or a role binding was malformed.
     #[error("{0}")]
     InvalidRole(&'static str),

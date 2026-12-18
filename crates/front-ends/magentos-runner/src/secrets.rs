@@ -1,62 +1,102 @@
-//! The secrets of the task a session works on: which process sees which, and
-//! the redaction that keeps their values out of logs and prompts.
+//! The environment of the task a session works on: its variables and secrets,
+//! which process sees which, and the redaction that keeps secret values out
+//! of logs and prompts.
 //!
 //! They live in memory only. The runner's own environment never holds them:
 //! each check gets them all, the harness only those whose exposure is
-//! `harness`. Every line a harness or a check prints passes through the
-//! [`Redactor`] before it reaches a log file, a quoted failure, or the prompt
-//! of a fix round.
+//! `harness`. A secret wins over a variable of the same name. Every line a
+//! harness or a check prints passes through the [`Redactor`] before it
+//! reaches a log file, a quoted failure, or the prompt of a fix round; only
+//! secrets are redacted, since a variable is not secret.
 
 use std::{borrow::Cow, fmt};
 
-use magentos_contracts::{SecretExposure, TaskSecret};
+use magentos_contracts::{SecretExposure, TaskSecret, TaskSkill, TaskVariable};
 
 /// Shortest value fragment the redactor replaces: shorter ones would mangle
 /// ordinary output and are no secret worth the name.
 const MIN_REDACTED_CHARS: usize = 4;
 
-/// The secrets of one task.
+/// The variables and secrets of one task.
 #[derive(Clone, Debug, Default)]
-pub struct TaskSecrets {
+pub struct TaskEnvironment {
+    variables: Vec<TaskVariable>,
     secrets: Vec<TaskSecret>,
+    /// The skills the parcel carried; `None` when it did not, and the runner
+    /// asks for them on their own.
+    skills: Option<Vec<TaskSkill>>,
 }
 
-impl TaskSecrets {
+impl TaskEnvironment {
     /// No secret at all.
     pub const NONE: Self = Self {
+        variables: Vec::new(),
         secrets: Vec::new(),
+        skills: None,
     };
 
-    /// Holds `secrets`, as the API sent them.
+    /// Holds `secrets`, as the API sent them, and no variable.
     pub fn new(secrets: Vec<TaskSecret>) -> Self {
-        Self { secrets }
+        Self::with_variables(Vec::new(), secrets)
+    }
+
+    /// Holds `variables` and `secrets`, as the API sent them.
+    pub fn with_variables(variables: Vec<TaskVariable>, secrets: Vec<TaskSecret>) -> Self {
+        Self {
+            variables,
+            secrets,
+            skills: None,
+        }
+    }
+
+    /// This environment, with the skills its parcel carried.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Vec<TaskSkill>) -> Self {
+        self.skills = Some(skills);
+        self
+    }
+
+    /// The skills the parcel carried, if it did.
+    pub fn skills(&self) -> Option<&[TaskSkill]> {
+        self.skills.as_deref()
     }
 
     /// Whether there are none.
     pub fn is_empty(&self) -> bool {
-        self.secrets.is_empty()
+        self.variables.is_empty() && self.secrets.is_empty()
     }
 
-    /// The names of the secrets.
+    /// The names of the variables and the secrets.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.secrets.iter().map(|secret| secret.name.as_str())
+        self.variables
+            .iter()
+            .map(|variable| variable.name.as_str())
+            .chain(self.secrets.iter().map(|secret| secret.name.as_str()))
     }
 
-    /// The variables of a check: every secret.
+    /// The variables of a check: every variable and secret.
     pub fn checks_env(&self) -> Vec<(String, String)> {
         self.env(|_| true)
     }
 
-    /// The variables of the harness: the secrets the model may see.
+    /// The variables of the harness: those the model may see.
     pub fn harness_env(&self) -> Vec<(String, String)> {
         self.env(|exposure| exposure == SecretExposure::Harness)
     }
 
+    /// Variables first, then secrets, so that a later entry of the same name
+    /// replaces an earlier one where the list becomes an environment.
     fn env(&self, shown: impl Fn(SecretExposure) -> bool) -> Vec<(String, String)> {
-        self.secrets
+        self.variables
             .iter()
-            .filter(|secret| shown(secret.exposure))
-            .map(|secret| (secret.name.as_str().to_owned(), secret.value.clone()))
+            .filter(|variable| shown(variable.exposure))
+            .map(|variable| (variable.name.as_str().to_owned(), variable.value.clone()))
+            .chain(
+                self.secrets
+                    .iter()
+                    .filter(|secret| shown(secret.exposure))
+                    .map(|secret| (secret.name.as_str().to_owned(), secret.value.clone())),
+            )
             .collect()
     }
 
@@ -91,6 +131,25 @@ impl Redactor {
             })
             .collect();
         Self::from_patterns(std::mem::take(&mut patterns))
+    }
+
+    /// The names of the secrets whose values appear in `text`, each once, in
+    /// the order of their replacements. Empty when `text` holds none.
+    pub fn leaks(&self, text: &str) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (pattern, replacement) in &self.patterns {
+            if text.contains(pattern.as_str()) {
+                let name = replacement
+                    .strip_prefix("[secret ")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .unwrap_or(replacement)
+                    .to_owned();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
     }
 
     /// A redactor of named values besides the task's secrets, such as the
@@ -168,8 +227,8 @@ mod tests {
         }
     }
 
-    fn secrets() -> TaskSecrets {
-        TaskSecrets::new(vec![
+    fn secrets() -> TaskEnvironment {
+        TaskEnvironment::new(vec![
             secret("DB_URL", "postgres://u:pw@db/test", SecretExposure::Checks),
             secret("API_KEY", "sk-test-123", SecretExposure::Harness),
         ])
@@ -233,5 +292,99 @@ mod tests {
             assert!(!shown.contains("pw@db"), "{shown}");
             assert!(!shown.contains("sk-test"), "{shown}");
         }
+    }
+
+    fn variable(name: &str, value: &str, exposure: SecretExposure) -> TaskVariable {
+        TaskVariable {
+            name: SecretName::new(name).unwrap(),
+            value: value.to_owned(),
+            exposure,
+            scope: SecretScope::Project(ProjectId(Uuid::nil())),
+            environment: None,
+        }
+    }
+
+    #[test]
+    fn variables_reach_the_processes_their_exposure_allows() {
+        let environment = TaskEnvironment::with_variables(
+            vec![
+                variable("FOR_CHECKS", "c", SecretExposure::Checks),
+                variable("FOR_HARNESS", "h", SecretExposure::Harness),
+            ],
+            vec![secret("TOKEN", "s3cret-token", SecretExposure::Checks)],
+        );
+        let names = |env: Vec<(String, String)>| -> Vec<String> {
+            env.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(
+            names(environment.checks_env()),
+            ["FOR_CHECKS", "FOR_HARNESS", "TOKEN"]
+        );
+        assert_eq!(names(environment.harness_env()), ["FOR_HARNESS"]);
+        assert!(!environment.is_empty());
+    }
+
+    #[test]
+    fn a_secret_replaces_a_variable_of_the_same_name() {
+        let environment = TaskEnvironment::with_variables(
+            vec![variable("KEY", "variable-value", SecretExposure::Harness)],
+            vec![secret("KEY", "secret-value", SecretExposure::Harness)],
+        );
+        // The list becomes an environment in order, so the last entry wins.
+        let last = environment
+            .harness_env()
+            .into_iter()
+            .rfind(|(name, _)| name == "KEY")
+            .unwrap();
+        assert_eq!(last.1, "secret-value");
+    }
+
+    #[test]
+    fn only_secrets_are_redacted() {
+        let environment = TaskEnvironment::with_variables(
+            vec![variable("RUST_LOG", "debug-level", SecretExposure::Harness)],
+            vec![secret("TOKEN", "s3cret-token", SecretExposure::Checks)],
+        );
+        let redactor = environment.redactor();
+        assert_eq!(
+            redactor.redact("log=debug-level token=s3cret-token"),
+            "log=debug-level token=[secret TOKEN]"
+        );
+    }
+
+    #[test]
+    fn leaks_names_the_secrets_whose_values_appear_and_never_the_values() {
+        let environment = TaskEnvironment::with_variables(
+            vec![variable("RUST_LOG", "debug-level", SecretExposure::Harness)],
+            vec![
+                secret("TOKEN", "s3cret-token", SecretExposure::Checks),
+                secret("OTHER", "another-value", SecretExposure::Harness),
+            ],
+        );
+        let redactor = environment.redactor();
+
+        assert_eq!(
+            redactor.leaks("key = s3cret-token\nand s3cret-token again"),
+            ["TOKEN"]
+        );
+        let mut both = redactor.leaks("a=another-value b=s3cret-token");
+        both.sort();
+        assert_eq!(both, ["OTHER", "TOKEN"]);
+        // A variable is not secret, and unrelated text holds nothing.
+        assert!(redactor.leaks("RUST_LOG=debug-level").is_empty());
+        assert!(redactor.leaks("nothing to see").is_empty());
+    }
+
+    #[test]
+    fn a_multi_line_secret_leaks_through_any_one_of_its_lines() {
+        let environment = TaskEnvironment::new(vec![secret(
+            "PEM",
+            "-----BEGIN KEY-----\nabcdefghijkl\n-----END KEY-----",
+            SecretExposure::Harness,
+        )]);
+        assert_eq!(
+            environment.redactor().leaks("committed: abcdefghijkl"),
+            ["PEM"]
+        );
     }
 }

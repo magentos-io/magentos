@@ -6,7 +6,7 @@ use crate::{
     config::{Check, HarnessConfig, InputMode, PromptVia},
     messages::user_line,
     process::Spec,
-    secrets::TaskSecrets,
+    secrets::TaskEnvironment,
 };
 
 /// Variables the harness must never see: with a token, the model could claim,
@@ -51,7 +51,7 @@ pub struct Launch<'a> {
     pub sandboxed: bool,
     /// The task's secrets: the harness gets those it may see, and none of
     /// their values reaches its log.
-    pub secrets: &'a TaskSecrets,
+    pub secrets: &'a TaskEnvironment,
     /// Where the harness's output goes.
     pub log: PathBuf,
 }
@@ -156,7 +156,7 @@ mod tests {
         presets::preset,
     };
 
-    static NO_SECRETS: TaskSecrets = TaskSecrets::NONE;
+    static NO_SECRETS: TaskEnvironment = TaskEnvironment::NONE;
 
     fn launch<'a>(model: Option<&'a str>, checks: &'a [Check]) -> Launch<'a> {
         Launch {
@@ -276,7 +276,7 @@ mod tests {
             exposure,
             scope: SecretScope::Project(ProjectId(uuid::Uuid::nil())),
         };
-        let secrets = TaskSecrets::new(vec![
+        let secrets = TaskEnvironment::new(vec![
             secret("ONLY_CHECKS", SecretExposure::Checks),
             secret("SEEN", SecretExposure::Harness),
         ]);

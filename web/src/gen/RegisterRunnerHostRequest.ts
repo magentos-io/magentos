@@ -27,4 +27,10 @@ software: { [key in string]: string },
 /**
  * What the host accepts: hard limits on what is reserved for it.
  */
-offer: RunnerOffer, };
+offer: RunnerOffer, 
+/**
+ * The host's identity key, 64 hexadecimal characters (ADR 0019). The
+ * first key registered for a host is kept: a later registration with
+ * another key is refused.
+ */
+public_key?: string | null, };

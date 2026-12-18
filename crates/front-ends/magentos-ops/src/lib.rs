@@ -13,14 +13,15 @@ use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, DelegationSetting,
-    GrantRequest, GroupId, InstructionAssignment, InstructionScope, MoveGroupRequest,
-    MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner,
+    CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
+    DelegationSetting, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
+    InstructionAssignment, InstructionScope, MoveGroupRequest, MoveProjectRequest,
+    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
     ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, SecretExposure, SecretName, SecretScope,
-    SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, TaskExternalLinkRequest, TaskId,
-    UpdateProjectRequest, UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId,
-    capability,
+    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RunnerHostId, SecretExposure, SecretName,
+    SecretScope, SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
+    SyncLinkId, TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -107,6 +108,97 @@ pub const DELETE_SECRET: Spec = Spec {
     id: "io.magentos.secret.delete",
     title: "Delete secret",
     capability: capability::SECRET_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+
+/// Sets a variable, a value that is not secret, which the agents working on
+/// the scope's tasks receive.
+pub const SET_VARIABLE: Spec = Spec {
+    id: "io.magentos.variable.set",
+    title: "Set variable",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes a variable.
+pub const DELETE_VARIABLE: Spec = Spec {
+    id: "io.magentos.variable.delete",
+    title: "Delete variable",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Creates an environment, or changes what agents may do with it.
+pub const PUT_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.put",
+    title: "Save environment",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Returns an environment's settings and variables to an earlier revision.
+pub const ROLLBACK_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.rollback",
+    title: "Roll back environment",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Applies a change an agent proposed to an environment.
+pub const APPROVE_ENVIRONMENT_CHANGE: Spec = Spec {
+    id: "io.magentos.environment.change.approve",
+    title: "Approve environment change",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Declines a change an agent proposed to an environment.
+pub const REJECT_ENVIRONMENT_CHANGE: Spec = Spec {
+    id: "io.magentos.environment.change.reject",
+    title: "Reject environment change",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Safe,
+    intervention: false,
+};
+/// Trusts a runner host, or stops: only a trusted host's signature lets the
+/// server seal secrets to a key its runner made.
+pub const TRUST_RUNNER_HOST: Spec = Spec {
+    id: "io.magentos.runner_host.trust",
+    title: "Trust runner host",
+    capability: capability::AGENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Links an environment to a repository of an external platform.
+pub const CREATE_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.create",
+    title: "Create sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Removes a sync link; the platform keeps what it holds.
+pub const DELETE_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.delete",
+    title: "Delete sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Destructive,
+    intervention: false,
+};
+/// Mirrors an environment to or from its platform, as its link says.
+pub const RUN_SYNC_LINK: Spec = Spec {
+    id: "io.magentos.environment.sync_link.run",
+    title: "Run sync link",
+    capability: capability::ENVIRONMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Deletes an environment with its variables and secrets.
+pub const DELETE_ENVIRONMENT: Spec = Spec {
+    id: "io.magentos.environment.delete",
+    title: "Delete environment",
+    capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Destructive,
     intervention: false,
 };
@@ -436,7 +528,7 @@ pub const UNASSIGN_INSTRUCTION: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 44] = [
+pub const CATALOG: [&Spec; 55] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -449,6 +541,17 @@ pub const CATALOG: [&Spec; 44] = [
     &REMOVE_TAG,
     &SET_SECRET,
     &DELETE_SECRET,
+    &SET_VARIABLE,
+    &DELETE_VARIABLE,
+    &PUT_ENVIRONMENT,
+    &DELETE_ENVIRONMENT,
+    &ROLLBACK_ENVIRONMENT,
+    &APPROVE_ENVIRONMENT_CHANGE,
+    &REJECT_ENVIRONMENT_CHANGE,
+    &TRUST_RUNNER_HOST,
+    &CREATE_SYNC_LINK,
+    &DELETE_SYNC_LINK,
+    &RUN_SYNC_LINK,
     &DISABLE_AGENT,
     &DRAIN_AGENT,
     &RESUME_AGENT,
@@ -510,6 +613,7 @@ pub enum Operation {
     /// Set a secret's value and exposure. The value shows in no output.
     SetSecret {
         scope: SecretScope,
+        environment: Option<EnvironmentName>,
         name: SecretName,
         value: SecretValue,
         exposure: SecretExposure,
@@ -517,7 +621,66 @@ pub enum Operation {
     /// Delete a secret and every version of its value.
     DeleteSecret {
         scope: SecretScope,
+        environment: Option<EnvironmentName>,
         name: SecretName,
+    },
+    /// Set a variable, a value that is not secret.
+    SetVariable {
+        scope: SecretScope,
+        environment: Option<EnvironmentName>,
+        name: SecretName,
+        request: SetVariableRequest,
+    },
+    /// Delete a variable.
+    DeleteVariable {
+        scope: SecretScope,
+        environment: Option<EnvironmentName>,
+        name: SecretName,
+    },
+    /// Create an environment, or change what agents may do with it.
+    PutEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
+        request: PutEnvironmentRequest,
+    },
+    /// Return an environment's settings and variables to a revision.
+    RollbackEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
+        revision: i64,
+    },
+    /// Apply a change an agent proposed to an environment.
+    ApproveEnvironmentChange {
+        change_id: EnvironmentChangeId,
+    },
+    /// Decline a change an agent proposed to an environment.
+    RejectEnvironmentChange {
+        change_id: EnvironmentChangeId,
+    },
+    /// Link an environment to a repository of an external platform.
+    CreateSyncLink {
+        scope: SecretScope,
+        request: CreateSyncLinkRequest,
+    },
+    /// Remove a sync link.
+    DeleteSyncLink {
+        scope: SecretScope,
+        link_id: SyncLinkId,
+    },
+    /// Mirror an environment to or from its platform.
+    RunSyncLink {
+        scope: SecretScope,
+        link_id: SyncLinkId,
+    },
+    /// Trust a runner host, or stop.
+    TrustRunnerHost {
+        host_id: RunnerHostId,
+        trusted: bool,
+    },
+    /// Delete an environment with its variables and secrets.
+    DeleteEnvironment {
+        scope: SecretScope,
+        name: EnvironmentName,
     },
     /// Grant a capability.
     GrantAccess {
@@ -776,6 +939,17 @@ impl Operation {
             Self::RemoveTag { .. } => &REMOVE_TAG,
             Self::SetSecret { .. } => &SET_SECRET,
             Self::DeleteSecret { .. } => &DELETE_SECRET,
+            Self::SetVariable { .. } => &SET_VARIABLE,
+            Self::DeleteVariable { .. } => &DELETE_VARIABLE,
+            Self::PutEnvironment { .. } => &PUT_ENVIRONMENT,
+            Self::DeleteEnvironment { .. } => &DELETE_ENVIRONMENT,
+            Self::RollbackEnvironment { .. } => &ROLLBACK_ENVIRONMENT,
+            Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
+            Self::RejectEnvironmentChange { .. } => &REJECT_ENVIRONMENT_CHANGE,
+            Self::TrustRunnerHost { .. } => &TRUST_RUNNER_HOST,
+            Self::CreateSyncLink { .. } => &CREATE_SYNC_LINK,
+            Self::DeleteSyncLink { .. } => &DELETE_SYNC_LINK,
+            Self::RunSyncLink { .. } => &RUN_SYNC_LINK,
             Self::GrantAccess { .. } => &GRANT_ACCESS,
             Self::RevokeGrant { .. } => &REVOKE_GRANT,
             Self::AnswerRequest { .. } => &ANSWER_REQUEST,
@@ -1113,10 +1287,18 @@ impl Operation {
                 "magentos instructions unassign --instruction-id {instruction_id} --scope {} --id {scope_id}",
                 scope.as_str()
             )),
-            Self::DeleteSecret { scope, name } => Some(format!(
-                "magentos secrets delete {name} --{} {}",
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => Some(format!(
+                "magentos secrets delete {name} --{} {}{}",
                 scope.resource().aggregate_type(),
-                scope.id()
+                scope.id(),
+                environment
+                    .as_ref()
+                    .map(|environment| format!(" --environment {environment}"))
+                    .unwrap_or_default()
             )),
             // The value would show in the command: it is read from a file.
             Self::DeleteTask { .. }
@@ -1127,7 +1309,18 @@ impl Operation {
             | Self::AnswerRequest { .. }
             | Self::SetDelegation { .. }
             | Self::SetKitSettings { .. }
-            | Self::SetSecret { .. } => None,
+            | Self::SetSecret { .. }
+            | Self::SetVariable { .. }
+            | Self::DeleteVariable { .. }
+            | Self::PutEnvironment { .. }
+            | Self::RollbackEnvironment { .. }
+            | Self::ApproveEnvironmentChange { .. }
+            | Self::RejectEnvironmentChange { .. }
+            | Self::TrustRunnerHost { .. }
+            | Self::CreateSyncLink { .. }
+            | Self::DeleteSyncLink { .. }
+            | Self::RunSyncLink { .. }
+            | Self::DeleteEnvironment { .. } => None,
         }
     }
 
@@ -1157,6 +1350,7 @@ impl Operation {
             } => json(api.remove_tag(*resource, *id, tag, key).await),
             Self::SetSecret {
                 scope,
+                environment,
                 name,
                 value,
                 exposure,
@@ -1165,9 +1359,67 @@ impl Operation {
                     value: value.0.clone(),
                     exposure: *exposure,
                 };
-                json(api.set_secret(*scope, name, &request, key).await)
+                json(
+                    api.set_secret(*scope, environment.as_ref(), name, &request, key)
+                        .await,
+                )
             }
-            Self::DeleteSecret { scope, name } => json(api.delete_secret(*scope, name, key).await),
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => json(
+                api.delete_secret(*scope, environment.as_ref(), name, key)
+                    .await,
+            ),
+            Self::SetVariable {
+                scope,
+                environment,
+                name,
+                request,
+            } => json(
+                api.set_variable(*scope, environment.as_ref(), name, request, key)
+                    .await,
+            ),
+            Self::DeleteVariable {
+                scope,
+                environment,
+                name,
+            } => json(
+                api.delete_variable(*scope, environment.as_ref(), name, key)
+                    .await,
+            ),
+            Self::PutEnvironment {
+                scope,
+                name,
+                request,
+            } => json(api.put_environment(*scope, name, request, key).await),
+            Self::RollbackEnvironment {
+                scope,
+                name,
+                revision,
+            } => json(api.rollback_environment(*scope, name, *revision, key).await),
+            Self::ApproveEnvironmentChange { change_id } => {
+                json(api.decide_environment_change(*change_id, true, key).await)
+            }
+            Self::RejectEnvironmentChange { change_id } => {
+                json(api.decide_environment_change(*change_id, false, key).await)
+            }
+            Self::TrustRunnerHost { host_id, trusted } => {
+                json(api.trust_runner_host(*host_id, *trusted, key).await)
+            }
+            Self::CreateSyncLink { scope, request } => {
+                json(api.create_sync_link(*scope, request, key).await)
+            }
+            Self::DeleteSyncLink { scope, link_id } => {
+                json(api.delete_sync_link(*scope, *link_id, key).await)
+            }
+            Self::RunSyncLink { scope, link_id } => {
+                json(api.run_sync_link(*scope, *link_id, key).await)
+            }
+            Self::DeleteEnvironment { scope, name } => {
+                json(api.delete_environment(*scope, name, key).await)
+            }
             Self::GrantAccess { request } => json(api.grant_access(request.as_ref(), key).await),
             Self::RevokeGrant { grant_id } => json(api.revoke_grant(*grant_id, key).await),
             Self::AnswerRequest { request_id, answer } => {
@@ -1242,6 +1494,7 @@ impl Operation {
                         url: issue.url.clone(),
                     }),
                     assigned_agent_id: None,
+                    environment: None,
                 };
                 json(api.create_task(&request, key).await)
             }
@@ -1513,19 +1766,108 @@ impl fmt::Display for Operation {
             ),
             Self::SetSecret {
                 scope,
+                environment,
                 name,
                 exposure,
                 ..
             } => write!(
                 formatter,
-                "set secret {name} of {} {} for the {}",
+                "set secret {name} of {} {}{} for the {}",
                 scope.resource().aggregate_type(),
                 scope.id(),
+                in_environment(environment.as_ref()),
                 exposure.as_str()
             ),
-            Self::DeleteSecret { scope, name } => write!(
+            Self::DeleteSecret {
+                scope,
+                environment,
+                name,
+            } => write!(
                 formatter,
-                "delete secret {name} of {} {}",
+                "delete secret {name} of {} {}{}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                in_environment(environment.as_ref())
+            ),
+            Self::SetVariable {
+                scope,
+                environment,
+                name,
+                ..
+            } => write!(
+                formatter,
+                "set variable {name} of {} {}{}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                in_environment(environment.as_ref())
+            ),
+            Self::DeleteVariable {
+                scope,
+                environment,
+                name,
+            } => write!(
+                formatter,
+                "delete variable {name} of {} {}{}",
+                scope.resource().aggregate_type(),
+                scope.id(),
+                in_environment(environment.as_ref())
+            ),
+            Self::PutEnvironment { scope, name, .. } => write!(
+                formatter,
+                "save environment {name} of {} {}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::RollbackEnvironment {
+                scope,
+                name,
+                revision,
+            } => write!(
+                formatter,
+                "roll environment {name} of {} {} back to revision {revision}",
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::ApproveEnvironmentChange { change_id } => {
+                write!(formatter, "approve environment change {}", change_id.0)
+            }
+            Self::RejectEnvironmentChange { change_id } => {
+                write!(formatter, "reject environment change {}", change_id.0)
+            }
+            Self::CreateSyncLink { scope, request } => write!(
+                formatter,
+                "link {} of {} {} to {}",
+                request
+                    .environment
+                    .as_ref()
+                    .map_or("the base layer", |name| name.as_str()),
+                scope.resource().aggregate_type(),
+                scope.id(),
+                request.repository
+            ),
+            Self::DeleteSyncLink { scope, link_id } => write!(
+                formatter,
+                "delete sync link {} of {} {}",
+                link_id.0,
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::RunSyncLink { scope, link_id } => write!(
+                formatter,
+                "run sync link {} of {} {}",
+                link_id.0,
+                scope.resource().aggregate_type(),
+                scope.id()
+            ),
+            Self::TrustRunnerHost { host_id, trusted } => write!(
+                formatter,
+                "{} runner host {}",
+                if *trusted { "trust" } else { "stop trusting" },
+                host_id.0
+            ),
+            Self::DeleteEnvironment { scope, name } => write!(
+                formatter,
+                "delete environment {name} of {} {} with its variables and secrets",
                 scope.resource().aggregate_type(),
                 scope.id()
             ),
@@ -1762,6 +2104,14 @@ impl fmt::Display for Operation {
             ),
         }
     }
+}
+
+/// How a description names the environment a secret is in, with its leading
+/// space, or nothing for a scope's base layer.
+fn in_environment(environment: Option<&EnvironmentName>) -> String {
+    environment
+        .map(|environment| format!(" in environment {environment}"))
+        .unwrap_or_default()
 }
 
 /// A secret's value, which `Debug` never shows.

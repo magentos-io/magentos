@@ -1800,6 +1800,26 @@ impl ApiClient {
         self.keyed(self.http.delete(url), key).await
     }
 
+    /// `GET /v1/tasks/{task_id}/parcel?lease_epoch=&recipient=`: everything the
+    /// task's agent receives, in one call. With `recipient`, the runner's
+    /// public key for the attempt (64 hexadecimal characters), the secrets
+    /// come sealed to it.
+    pub async fn task_parcel(
+        &self,
+        task_id: TaskId,
+        lease_epoch: i64,
+        recipient: Option<&str>,
+    ) -> Result<magentos_contracts::TaskParcelResponse, ApiError> {
+        let mut request = self
+            .http
+            .get(self.route(&format!("tasks/{}/parcel", task_id.0)))
+            .query(&[("lease_epoch", lease_epoch)]);
+        if let Some(recipient) = recipient {
+            request = request.query(&[("recipient", recipient)]);
+        }
+        self.send(request).await
+    }
+
     /// `GET /v1/tasks/{task_id}/environment?lease_epoch=`: the variables and
     /// the secrets, with their values, of the task's scopes and environment,
     /// for the agent holding its lease.

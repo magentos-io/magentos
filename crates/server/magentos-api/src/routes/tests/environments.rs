@@ -343,3 +343,66 @@ async fn an_agent_proposes_and_a_person_decides(pool: PgPool) {
     let (status, _) = post(&app, &approve, Some("a2"), json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "a decided change is final");
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn the_parcel_seals_secrets_to_the_runners_key(pool: PgPool) {
+    use magentos_contracts::decode_hex;
+    use magentos_crypto::{Context, Envelope, RecipientKey, SealedBox, open_sealed};
+
+    seed_owner(&pool).await;
+    let (app, _) = app_with_vault(pool);
+    let (project_id, task_id, token, epoch) = claimed_task(&app, Some("test")).await;
+    for (path, body) in [
+        (
+            format!("/v1/projects/{project_id}/environments/test"),
+            json!({"agent_variables": "read", "agent_secrets": "read"}),
+        ),
+        (
+            format!("/v1/projects/{project_id}/variables/RUST_LOG?environment=test"),
+            json!({"value": "debug"}),
+        ),
+        (
+            format!("/v1/projects/{project_id}/secrets/API_KEY?environment=test"),
+            json!({"value": "s3cret-value"}),
+        ),
+    ] {
+        let (status, answer) = put(&app, &path, &path, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+
+    // Without a key the secrets travel plain, and every part says it arrived.
+    let base = format!("/v1/tasks/{task_id}/parcel?lease_epoch={epoch}");
+    let (status, plain) = get_as(&app, &token, &base).await;
+    assert_eq!(status, StatusCode::OK, "{plain}");
+    assert_eq!(plain["secrets"]["mode"], "plain");
+    assert_eq!(plain["secrets"]["secrets"][0]["value"], "s3cret-value");
+    assert_eq!(plain["variables"][0]["name"], "RUST_LOG");
+    assert_eq!(plain["parts"].as_array().unwrap().len(), 3);
+
+    // With one, the answer holds no value in the clear and only that key opens it.
+    let key = RecipientKey::generate();
+    let hex: String = key.public().iter().map(|b| format!("{b:02x}")).collect();
+    let (status, sealed) = get_as(&app, &token, &format!("{base}&recipient={hex}")).await;
+    assert_eq!(status, StatusCode::OK, "{sealed}");
+    assert!(!sealed.to_string().contains("s3cret-value"));
+    assert_eq!(sealed["secrets"]["mode"], "sealed");
+    let received = SealedBox {
+        ephemeral_public: decode_hex(sealed["secrets"]["ephemeral_public"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        envelope: Envelope::from_bytes(
+            decode_hex(sealed["secrets"]["envelope"].as_str().unwrap()).unwrap(),
+        ),
+    };
+    let context = Context::new("parcel.secrets")
+        .with(&task_id)
+        .with(epoch.to_string());
+    let opened = open_sealed(&key, &context, &received).unwrap();
+    assert!(String::from_utf8_lossy(&opened).contains("s3cret-value"));
+    assert!(open_sealed(&RecipientKey::generate(), &context, &received).is_err());
+
+    // A malformed key is refused before anything is read.
+    let (status, _) = get_as(&app, &token, &format!("{base}&recipient=nothex")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

@@ -796,15 +796,32 @@ impl Session {
         })
     }
 
-    /// Reads the task's variables and secrets, which live in memory only. An
-    /// API older than environments is asked for secrets alone, and one with
-    /// no secret store has none to give.
+    /// Reads what the task receives, which lives in memory only: one call for
+    /// the parcel, with the secrets sealed to a key made for this attempt, so
+    /// that the token alone, used from another machine, opens nothing
+    /// (ADR 0014, 0015). An API older than parcels is asked for the
+    /// environment, and an older one still for secrets alone.
     async fn fetch_secrets(
         &self,
         task: &Task,
         deadline: Instant,
     ) -> Result<TaskEnvironment, String> {
         let api = self.api.clone();
+        let key = magentos_crypto::RecipientKey::generate();
+        let recipient = key
+            .public()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        match retry(Some(deadline), || {
+            api.task_parcel(task.id, task.epoch, Some(&recipient))
+        })
+        .await
+        {
+            Ok(parcel) => return open_parcel(task, &key, parcel),
+            Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => {}
+            Err(error) => return Err(format!("cannot read the task's parcel: {error}")),
+        }
         match retry(Some(deadline), || api.task_environment(task.id, task.epoch)).await {
             Ok(response) => {
                 return Ok(TaskEnvironment::with_variables(
@@ -832,12 +849,26 @@ impl Session {
     /// profile of the harness names where it looks for them. Skills help and
     /// are not required: an API that has none, or a failure, leaves the task
     /// to go on without them, and says so.
-    async fn deliver_skills(&self, task: &Task, worktree: &crate::git::Worktree) {
+    async fn deliver_skills(
+        &self,
+        task: &Task,
+        worktree: &crate::git::Worktree,
+        parcel: &TaskEnvironment,
+    ) {
         let Some(dir) = self.harness.skills_dir.as_deref() else {
             return;
         };
         let api = self.api.clone();
-        let received = match retry(None, || api.task_skills(task.id, task.epoch)).await {
+        // The parcel carried them, or did not and they are asked for alone.
+        let from_parcel = parcel
+            .skills()
+            .map(|skills| magentos_contracts::TaskSkillsResponse {
+                skills: skills.to_vec(),
+            });
+        let received = match match from_parcel {
+            Some(received) => Ok(received),
+            None => retry(None, || api.task_skills(task.id, task.epoch)).await,
+        } {
             Ok(received) => received,
             // An API older than skills.
             Err(error) if error.http_status == Some(404) && error.code != "NOT_FOUND" => return,
@@ -1057,7 +1088,7 @@ impl Session {
         let config = &checkout.config;
         let checks = config.checks.as_slice();
         let task_id = task.id.0.to_string();
-        self.deliver_skills(task, worktree).await;
+        self.deliver_skills(task, worktree, secrets).await;
         let mut failure: Option<String> = None;
         let mut failed_check = String::new();
         let mut mailbox = Mailbox::new(
@@ -2460,4 +2491,59 @@ fn reservation(requirements: &BTreeMap<String, String>) -> BTreeMap<String, Quan
         }
     }
     reserved
+}
+
+/// Opens a parcel into what the session holds. A part the task needs that did
+/// not arrive stops the attempt; one it does not need only goes missing.
+fn open_parcel(
+    task: &Task,
+    key: &magentos_crypto::RecipientKey,
+    parcel: magentos_contracts::TaskParcelResponse,
+) -> Result<TaskEnvironment, String> {
+    use magentos_contracts::{ParcelPartStatus, ParcelSecrets};
+
+    if let Some(part) = parcel
+        .parts
+        .iter()
+        .find(|part| part.needed && part.status == ParcelPartStatus::Failed)
+    {
+        return Err(format!(
+            "the task's parcel is missing a part it needs ({:?}): {}",
+            part.name,
+            part.message.as_deref().unwrap_or("no reason given")
+        ));
+    }
+    let secrets = match parcel.secrets {
+        ParcelSecrets::Plain { secrets } => secrets,
+        ParcelSecrets::Sealed {
+            ephemeral_public,
+            envelope,
+        } => {
+            let sealed = magentos_crypto::SealedBox {
+                ephemeral_public: magentos_contracts::parse_recipient(&ephemeral_public)
+                    .ok_or("the parcel's sealing key is malformed")?,
+                envelope: magentos_crypto::Envelope::from_bytes(
+                    magentos_contracts::decode_hex(&envelope)
+                        .ok_or("the parcel's sealed secrets are malformed")?,
+                ),
+            };
+            let context = magentos_crypto::Context::new("parcel.secrets")
+                .with(task.id.0.to_string())
+                .with(task.epoch.to_string());
+            let plaintext = magentos_crypto::open_sealed(key, &context, &sealed)
+                .map_err(|error| format!("cannot open the task's sealed secrets: {error}"))?;
+            serde_json::from_slice(&plaintext)
+                .map_err(|error| format!("the task's secrets are malformed: {error}"))?
+        }
+    };
+    let skills_arrived = parcel.parts.iter().any(|part| {
+        part.name == magentos_contracts::ParcelPartName::Skills
+            && part.status == ParcelPartStatus::Ok
+    });
+    let environment = TaskEnvironment::with_variables(parcel.variables, secrets);
+    Ok(if skills_arrived {
+        environment.with_skills(parcel.skills)
+    } else {
+        environment
+    })
 }

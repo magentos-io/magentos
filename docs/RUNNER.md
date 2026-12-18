@@ -613,10 +613,11 @@ the prompt says nothing about questions and the runner never waits.
   `claude-code` preset does; the others do not). The folder is excluded from
   Git in that worktree only, so the agent cannot commit it. A failure to read
   or write them is a warning, and the task goes on without them.
-- The task's [variables and scoped secrets](SECRETS.md) come in one call,
-  `GET /v1/tasks/{id}/environment`, made with the lease after the worktree is
-  ready, and are held in memory only. An API older than environments is asked
-  for secrets alone. Every check gets them all; the harness gets only those
+- The task's [parcel](SECRETS.md) (variables, scoped secrets, and skills) comes
+  in one call, `GET /v1/tasks/{id}/parcel`, made with the lease after the
+  worktree is ready, with the secrets sealed to a key made for the attempt, and
+  is held in memory only. An API older than parcels is asked for the
+  environment, and an older one still for secrets alone. Every check gets them all; the harness gets only those
   whose exposure is `harness`. A secret replaces a variable of the same name.
   Variables are not secret and are not redacted. Each process's
   output is redacted line by line, so `harness.log`, `checks.log`, quoted

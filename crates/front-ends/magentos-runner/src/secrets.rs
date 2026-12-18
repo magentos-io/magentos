@@ -11,7 +11,7 @@
 
 use std::{borrow::Cow, fmt};
 
-use magentos_contracts::{SecretExposure, TaskSecret, TaskVariable};
+use magentos_contracts::{SecretExposure, TaskSecret, TaskSkill, TaskVariable};
 
 /// Shortest value fragment the redactor replaces: shorter ones would mangle
 /// ordinary output and are no secret worth the name.
@@ -22,6 +22,9 @@ const MIN_REDACTED_CHARS: usize = 4;
 pub struct TaskEnvironment {
     variables: Vec<TaskVariable>,
     secrets: Vec<TaskSecret>,
+    /// The skills the parcel carried; `None` when it did not, and the runner
+    /// asks for them on their own.
+    skills: Option<Vec<TaskSkill>>,
 }
 
 impl TaskEnvironment {
@@ -29,6 +32,7 @@ impl TaskEnvironment {
     pub const NONE: Self = Self {
         variables: Vec::new(),
         secrets: Vec::new(),
+        skills: None,
     };
 
     /// Holds `secrets`, as the API sent them, and no variable.
@@ -38,7 +42,23 @@ impl TaskEnvironment {
 
     /// Holds `variables` and `secrets`, as the API sent them.
     pub fn with_variables(variables: Vec<TaskVariable>, secrets: Vec<TaskSecret>) -> Self {
-        Self { variables, secrets }
+        Self {
+            variables,
+            secrets,
+            skills: None,
+        }
+    }
+
+    /// This environment, with the skills its parcel carried.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Vec<TaskSkill>) -> Self {
+        self.skills = Some(skills);
+        self
+    }
+
+    /// The skills the parcel carried, if it did.
+    pub fn skills(&self) -> Option<&[TaskSkill]> {
+        self.skills.as_deref()
     }
 
     /// Whether there are none.

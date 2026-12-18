@@ -10,6 +10,7 @@ mod envelope;
 mod error;
 mod keys;
 mod manifest;
+mod sealed;
 
 pub use context::Context;
 pub use digest::{Digest, MacKey, keyed_digest};
@@ -17,3 +18,4 @@ pub use envelope::{DataKey, Envelope};
 pub use error::CryptoError;
 pub use keys::{InMemoryKeys, KeyProvider, derive};
 pub use manifest::{Delta, Manifest, Op};
+pub use sealed::{RecipientKey, SealedBox, open_sealed, seal_to};

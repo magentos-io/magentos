@@ -136,6 +136,30 @@ request only acknowledges it for a person to set. A decided change is final
 (`409 CONFLICT`). The MCP adapter's `environment_change_propose` tool makes the
 request; from the CLI, `magentos environments changes|approve|reject`.
 
+### The parcel and sealed delivery
+
+A runner reads everything its task receives in **one** call,
+`GET /v1/tasks/{id}/parcel?lease_epoch=N&recipient=<hex>` (ADR 0014): the
+environment and its variables, the secrets, and the approved skills, as typed
+parts. Each part says whether the task **needs** it, how it may be **cached**
+(`never` for secrets), and whether it **arrived** (`ok`, `disabled` when the
+deployment has no vault, or `failed` with a reason). A runner stops when a
+needed part failed and only warns about the others. The older
+`/environment`, `/secrets`, and `/skills` routes remain for older runners.
+
+`recipient` is a public key (64 hexadecimal characters) the runner makes in
+memory for one attempt. With it the secrets arrive **sealed** (ADR 0015): the
+server makes a one-use X25519 key, derives a symmetric key from the shared
+secret and both public keys, and seals the list with the same authenticated
+envelope as everything else, bound to the task and the lease. The private key
+never leaves the runner, so an agent token used from another machine receives
+values it cannot open, and an access log or proxy never sees one. Without
+`recipient` the values travel as TLS carries them.
+
+What this does not yet cover: certifying the key with the enrolled host's key
+(so a token on a machine that makes its own key still receives secrets), the
+encrypted cache, and the refusal to push a delivered value. Those follow.
+
 ## Names and values
 
 A name is an environment variable name, `^[A-Z_][A-Z0-9_]{0,127}$`. Names

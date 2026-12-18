@@ -428,6 +428,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/verification")
                 | ("GET", "/tasks/{task_id}/secrets")
                 | ("GET", "/tasks/{task_id}/environment")
+                | ("GET", "/tasks/{task_id}/parcel")
                 | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/agents/me/signals")

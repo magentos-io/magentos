@@ -173,8 +173,28 @@ impl ScopeChain {
         self.0.contains(scope)
     }
 
+    /// The scopes wider than the target, widest first.
+    pub fn parents(&self) -> &[ScopeRef] {
+        self.0.split_last().map_or(&[], |(_, parents)| parents)
+    }
+
+    /// The chain's scopes of the given kinds, widest first: the layers a
+    /// feature that allows only those kinds folds, outermost to innermost.
+    pub fn layers<'a>(&'a self, allowed: &'a [Scope]) -> impl Iterator<Item = ScopeRef> + 'a {
+        self.0
+            .iter()
+            .copied()
+            .filter(move |node| allowed.contains(&node.scope))
+    }
+
+    /// The narrowest scope of the chain that is of kind `scope`, if any.
+    pub fn at(&self, scope: Scope) -> Option<ScopeRef> {
+        self.0.iter().copied().find(|node| node.scope == scope)
+    }
+
     /// Whether the chain is widest first, with no scope twice and each one
-    /// narrower than the one before.
+    /// narrower than the one before. A chain may skip a kind: an agent that
+    /// belongs to no repository goes from the project to the agent.
     pub fn is_well_formed(&self) -> bool {
         self.0.first() == Some(&ScopeRef::TENANT)
             && self.0.iter().all(ScopeRef::is_well_formed)
@@ -321,7 +341,46 @@ pub struct CapabilityDescriptor {
     pub params: &'static [&'static str],
 }
 
-const ALL_SCOPES: &[Scope] = &Scope::ALL;
+/// The scopes each feature may be set at. Every one is a subset of the
+/// hierarchy, in the same order, so a feature's layers fold outermost first.
+pub mod scopes {
+    use super::Scope;
+
+    /// Every scope.
+    pub const ALL: &[Scope] = &Scope::ALL;
+    /// Capabilities and role bindings: where a person or agent may act.
+    pub const ROLES: &[Scope] = &[
+        Scope::Tenant,
+        Scope::Organization,
+        Scope::Project,
+        Scope::Agent,
+    ];
+    /// Kit settings and images.
+    pub const KITS: &[Scope] = &[
+        Scope::Tenant,
+        Scope::Organization,
+        Scope::Project,
+        Scope::Repository,
+    ];
+    /// Versioned documents.
+    pub const DOCUMENTS: &[Scope] = &Scope::ALL;
+    /// Guardrails and verification settings.
+    pub const GUARDRAILS: &[Scope] = &[Scope::Organization, Scope::Project, Scope::Repository];
+    /// Instructions.
+    pub const INSTRUCTIONS: &[Scope] = &[
+        Scope::Organization,
+        Scope::Project,
+        Scope::Repository,
+        Scope::Agent,
+    ];
+    /// Skills.
+    pub const SKILLS: &[Scope] = &[Scope::Project, Scope::Repository, Scope::Agent];
+    /// Secrets, variables and environments, besides the owner layer of a
+    /// user-owned project, which is not a scope of the hierarchy.
+    pub const SECRETS: &[Scope] = &[Scope::Organization, Scope::Project, Scope::Repository];
+}
+
+const ALL_SCOPES: &[Scope] = scopes::ALL;
 const TENANT_ONLY: &[Scope] = &[Scope::Tenant];
 const NARROW_SCOPES: &[Scope] = &[
     Scope::Organization,

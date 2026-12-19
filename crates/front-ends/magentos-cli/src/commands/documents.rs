@@ -461,7 +461,7 @@ impl BlueprintCommand {
                     .put(client.versioned_endpoint(&format!(
                         "documents/{}/{}",
                         kind.as_str(),
-                        blueprint.name
+                        blueprint.install_as
                     ))?)
                     .header(
                         "Idempotency-Key",

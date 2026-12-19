@@ -332,7 +332,7 @@ function Blueprints({ scope }: { scope: ScopeRef }) {
     setMessage(null);
     try {
       await api.put(
-        `/v1/documents/${blueprint.kind}/${blueprint.name}`,
+        `/v1/documents/${blueprint.kind}/${blueprint.install_as}`,
         {
           scope,
           document: blueprint.document,

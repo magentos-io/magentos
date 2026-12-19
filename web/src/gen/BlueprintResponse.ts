@@ -20,6 +20,12 @@ kind: DocumentKind,
  */
 description: string, 
 /**
+ * The name of the document it installs as: a flow keeps its own name,
+ * and the kinds a scope has one of (the duty matrix, the limits) install
+ * as `default`, the one consumers read.
+ */
+install_as: string, 
+/**
  * The document.
  */
 document: JsonValue, };

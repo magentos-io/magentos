@@ -50,8 +50,9 @@ Events: `io.magentos.flow.started.v1`, `step_advanced.v1`, `blocked.v1`,
 `GET /v1/blueprints` lists the documents a deployment starts from: the flows
 `solo`, `plan-build`, `design-plan-build`, and `feature`; the duty matrix
 `default-duties`; and the limits presets `strict`, `balanced`, and
-`autonomous`. Installing one is saving its document under the same name at a
-scope with `PUT /v1/documents/{kind}/{name}`; it arrives as a draft that a
+`autonomous`. Installing one is saving its document at a scope with
+`PUT /v1/documents/{kind}/{install_as}`: a flow under its own name, the duty
+matrix and the limits under `default`, the one consumers read; it arrives as a draft that a
 person approves, and from then on it is the scope's own document, with a
 history, that can be edited, locked, and rolled back. The catalog does not
 change, so an installed document can be compared with it.

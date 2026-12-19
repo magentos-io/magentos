@@ -366,6 +366,10 @@ pub struct BlueprintResponse {
     pub kind: DocumentKind,
     /// What it is for.
     pub description: String,
+    /// The name of the document it installs as: a flow keeps its own name,
+    /// and the kinds a scope has one of (the duty matrix, the limits) install
+    /// as `default`, the one consumers read.
+    pub install_as: String,
     /// The document.
     pub document: serde_json::Value,
 }

@@ -4,7 +4,7 @@
 //! as a draft a person approves; the catalog itself never changes, so a
 //! blueprint can be compared with what was installed and upgraded on purpose.
 
-use magentos_contracts::{BlueprintResponse, DocumentKind};
+use magentos_contracts::{BlueprintResponse, DEFAULT_DOCUMENT_NAME, DocumentKind};
 use serde_json::Value;
 
 use crate::{flow, limits::Limits, matrix};
@@ -16,6 +16,7 @@ pub fn catalog() -> Vec<BlueprintResponse> {
         .map(|(name, description, flow)| BlueprintResponse {
             name: name.to_owned(),
             kind: DocumentKind::Flow,
+            install_as: name.to_owned(),
             description: description.to_owned(),
             document: flow.to_document(),
         })
@@ -23,6 +24,7 @@ pub fn catalog() -> Vec<BlueprintResponse> {
     blueprints.push(BlueprintResponse {
         name: "default-duties".to_owned(),
         kind: DocumentKind::DutyMatrix,
+        install_as: DEFAULT_DOCUMENT_NAME.to_owned(),
         description:
             "The built-in duty matrix: seven duties, each with its task kinds and capabilities."
                 .to_owned(),
@@ -32,6 +34,7 @@ pub fn catalog() -> Vec<BlueprintResponse> {
         blueprints.push(BlueprintResponse {
             name: name.to_owned(),
             kind: DocumentKind::Limits,
+            install_as: DEFAULT_DOCUMENT_NAME.to_owned(),
             description: description.to_owned(),
             document,
         });

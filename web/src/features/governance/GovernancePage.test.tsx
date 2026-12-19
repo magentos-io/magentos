@@ -112,6 +112,7 @@ function fakeApi() {
             blueprints: [
               {
                 name: "solo",
+                install_as: "solo",
                 kind: "flow",
                 description: "One developer builds it.",
                 document: { steps: [] },

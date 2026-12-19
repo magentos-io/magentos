@@ -3,13 +3,14 @@
 //! assignment's target belongs to an organisation.
 
 use chrono::Utc;
-use magentos_contracts::{AgentPrincipal, TaskId};
+use magentos_contracts::{AgentPrincipal, Scope, ScopeRef, TaskId};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    LeaseRow, StorageError, TASK_LEASE_RESOURCE_TYPE, ensure_task_in_project, verify_lease_holder,
+    LeaseRow, StorageError, TASK_LEASE_RESOURCE_TYPE, ensure_task_in_project, scope::chain_in,
+    verify_lease_holder,
 };
 
 /// SHA-256 of a body, in hex.
@@ -65,30 +66,24 @@ pub(crate) async fn held_task(
     })
 }
 
-/// Whether the node `scope_id` of kind `scope` (`organization`, `project`,
-/// `repository`, or `agent`) exists in the organisation.
+/// Whether the node `scope_id` of kind `scope` exists in the organisation: its
+/// chain passes through it.
 pub(crate) async fn target_in_organization(
     connection: &mut PgConnection,
-    scope: &str,
+    scope: Scope,
     scope_id: Uuid,
     organization_id: Uuid,
 ) -> Result<bool, StorageError> {
-    let query = match scope {
-        "organization" => "SELECT $1 = $2 AND EXISTS(SELECT 1 FROM organizations WHERE id = $2)",
-        "project" => "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND organization_id = $2)",
-        "repository" => {
-            "SELECT EXISTS(SELECT 1 FROM repositories r JOIN projects p ON p.id = r.project_id
-                           WHERE r.id = $1 AND p.organization_id = $2)"
-        }
-        "agent" => {
-            "SELECT EXISTS(SELECT 1 FROM agents a JOIN projects p ON p.id = a.project_id
-                           WHERE a.id = $1 AND p.organization_id = $2)"
-        }
-        _ => return Ok(false),
-    };
-    Ok(sqlx::query_scalar(query)
-        .bind(scope_id)
-        .bind(organization_id)
-        .fetch_one(&mut *connection)
-        .await?)
+    match chain_in(connection, ScopeRef::from_key(scope, scope_id)).await {
+        Ok(chain) => Ok(chain.covers(&ScopeRef::organization(organization_id))),
+        Err(
+            StorageError::OrganizationNotFound
+            | StorageError::ProjectNotFound
+            | StorageError::RepositoryNotFound
+            | StorageError::AgentNotFound
+            | StorageError::UserNotFound
+            | StorageError::TenantNotFound,
+        ) => Ok(false),
+        Err(error) => Err(error),
+    }
 }

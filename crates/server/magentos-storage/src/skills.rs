@@ -320,7 +320,7 @@ impl Store {
                 ensure_allowed(assignment.scope, magentos_contracts::scopes::SKILLS)?;
                 if !target_in_organization(
                     transaction,
-                    assignment.scope.as_str(),
+                    assignment.scope,
                     assignment.scope_id,
                     skill.organization_id.0,
                 )

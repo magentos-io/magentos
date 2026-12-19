@@ -364,7 +364,7 @@ impl Store {
                 let name = instruction.name.as_str();
                 if !target_in_organization(
                     transaction,
-                    assignment.scope.as_str(),
+                    assignment.scope,
                     assignment.scope_id,
                     organization_id,
                 )

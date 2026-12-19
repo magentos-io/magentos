@@ -21,10 +21,6 @@ use crate::{
 
 const KIT_SET_SCOPE: &str = "kit_settings.set";
 
-fn scope_key(scope: ScopeRef) -> Uuid {
-    scope.id.unwrap_or(Uuid::nil())
-}
-
 impl Store {
     /// Sets a scope's kit settings, as a new version unless they equal the
     /// latest, which is then returned as it is. The caller needs
@@ -68,7 +64,7 @@ impl Store {
                     ));
                 }
                 sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                    .bind(format!("kit_settings:{}:{}", scope.scope, scope_key(scope)))
+                    .bind(format!("kit_settings:{}:{}", scope.scope, scope.key()))
                     .execute(&mut **transaction)
                     .await?;
                 let parents: Vec<ScopeRef> = chain
@@ -96,7 +92,7 @@ impl Store {
                      RETURNING version, settings, defined_by, defined_at",
                 )
                 .bind(scope.scope.as_str())
-                .bind(scope_key(scope))
+                .bind(scope.key())
                 .bind(Json(&settings))
                 .bind(by.actor_id())
                 .fetch_one(&mut **transaction)
@@ -104,7 +100,7 @@ impl Store {
                 let response = row.into_response(scope);
                 let event = NewEvent::new(
                     "kit",
-                    scope_key(scope),
+                    scope.key(),
                     "io.magentos.kit.settings_changed.v1",
                     &Audited::new(by.acting_user(), &response),
                 )?;
@@ -191,7 +187,7 @@ async fn latest(
          WHERE scope = $1 AND scope_id = $2 ORDER BY version DESC LIMIT 1",
     )
     .bind(scope.scope.as_str())
-    .bind(scope_key(scope))
+    .bind(scope.key())
     .fetch_optional(&mut *connection)
     .await?;
     Ok(row.map(|row| row.into_response(scope)))

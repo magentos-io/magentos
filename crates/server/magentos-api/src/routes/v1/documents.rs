@@ -9,9 +9,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    Scope, AnswerProposalRequest, DocumentKind, ProposeDocumentRequest,
-    RollbackDocumentRequest, SaveDocumentRequest, ScopeRef, SetDocumentStatusRequest,
-    ValidationError,
+    AnswerProposalRequest, DocumentKind, ProposeDocumentRequest, RollbackDocumentRequest,
+    SaveDocumentRequest, Scope, ScopeRef, SetDocumentStatusRequest, ValidationError,
 };
 use serde::Deserialize;
 use uuid::Uuid;

@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    Scope, AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
+    AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
     MaterializeFeatureRequest, ProposeDocumentRequest, RepositoryId, RollbackDocumentRequest,
-    SaveDocumentRequest, ScopeRef, SetDocumentStatusRequest, SplitTaskRequest, StartFlowRequest,
-    SubtaskSpec, validate_save_document, validate_split,
+    SaveDocumentRequest, Scope, ScopeRef, SetDocumentStatusRequest, SplitTaskRequest,
+    StartFlowRequest, SubtaskSpec, validate_save_document, validate_split,
 };
 use serde_json::Value;
 use uuid::Uuid;

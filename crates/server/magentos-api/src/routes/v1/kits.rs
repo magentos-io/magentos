@@ -10,8 +10,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    Scope, KitCatalogResponse, KitLayersResponse, Params, Principal, ProfileRequest,
-    ProfileResponse, ScopeRef, SetKitSettingsRequest, ToolRef, ToolSummary, access_capability,
+    KitCatalogResponse, KitLayersResponse, Params, Principal, ProfileRequest, ProfileResponse,
+    Scope, ScopeRef, SetKitSettingsRequest, ToolRef, ToolSummary, access_capability,
 };
 use magentos_domain::{
     catalog::RepoFacts,

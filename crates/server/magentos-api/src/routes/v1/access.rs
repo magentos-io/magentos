@@ -9,10 +9,9 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    Scope, CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse,
-    CapabilityRequest, DelegationResponse, DelegationSetting, GrantListResponse, GrantRequest,
-    GrantSubject, Principal, RequestAnswer, RequestListResponse, RequestStatus, ScopeRef,
-    UserPrincipal,
+    CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse, CapabilityRequest,
+    DelegationResponse, DelegationSetting, GrantListResponse, GrantRequest, GrantSubject,
+    Principal, RequestAnswer, RequestListResponse, RequestStatus, Scope, ScopeRef, UserPrincipal,
 };
 use magentos_domain::access::Registry;
 use serde::Deserialize;

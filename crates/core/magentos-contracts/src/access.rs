@@ -92,6 +92,10 @@ impl FromStr for Scope {
     }
 }
 
+/// The id of the tenant that holds everything created before tenants existed.
+/// A [`ScopeRef`] without an id at the tenant scope names it.
+pub const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(1);
+
 /// A scope and the resource it names: the organisation, project, or
 /// repository, and nothing for the deployment.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -109,6 +113,27 @@ impl ScopeRef {
         scope: Scope::Tenant,
         id: None,
     };
+
+    /// A tenant. The default one has no id of its own.
+    pub fn tenant(id: Uuid) -> Self {
+        Self::from_key(Scope::Tenant, id)
+    }
+
+    /// An agent.
+    pub const fn agent(id: Uuid) -> Self {
+        Self {
+            scope: Scope::Agent,
+            id: Some(id),
+        }
+    }
+
+    /// A user's own layer.
+    pub const fn user(id: Uuid) -> Self {
+        Self {
+            scope: Scope::User,
+            id: Some(id),
+        }
+    }
 
     /// An organisation.
     pub const fn organization(id: Uuid) -> Self {
@@ -134,10 +159,23 @@ impl ScopeRef {
         }
     }
 
+    /// The reference of `scope` stored as `key`, the one id every table keeps:
+    /// the default tenant has no id here, as it has none in a request.
+    pub fn from_key(scope: Scope, key: Uuid) -> Self {
+        let id = (scope != Scope::Tenant || key != DEFAULT_TENANT_ID).then_some(key);
+        Self { scope, id }
+    }
+
+    /// The id every table stores for the reference: the resource's, or the
+    /// default tenant's for a tenant without one.
+    pub fn key(&self) -> Uuid {
+        self.id.unwrap_or(DEFAULT_TENANT_ID)
+    }
+
     /// Whether the reference is well formed: a resource for every scope but
-    /// the deployment.
+    /// the tenant, which names the default one without an id.
     pub fn is_well_formed(&self) -> bool {
-        (self.scope == Scope::Tenant) == self.id.is_none()
+        self.scope == Scope::Tenant || self.id.is_some()
     }
 }
 
@@ -382,11 +420,7 @@ pub mod scopes {
 
 const ALL_SCOPES: &[Scope] = scopes::ALL;
 const TENANT_ONLY: &[Scope] = &[Scope::Tenant];
-const NARROW_SCOPES: &[Scope] = &[
-    Scope::Organization,
-    Scope::Project,
-    Scope::Repository,
-];
+const NARROW_SCOPES: &[Scope] = &[Scope::Organization, Scope::Project, Scope::Repository];
 /// An hour: how long a grant to an agent lasts unless a capability says less.
 pub const DEFAULT_GRANT_TTL_SECONDS: u64 = 3600;
 
@@ -1150,9 +1184,7 @@ mod access_tests {
         assert_eq!(chain.target(), ScopeRef::project(project));
         assert!(chain.covers(&ScopeRef::organization(organization)));
         assert!(!chain.covers(&ScopeRef::repository(Uuid::new_v4())));
-        assert!(
-            !ScopeChain(vec![ScopeRef::project(project), ScopeRef::TENANT]).is_well_formed()
-        );
+        assert!(!ScopeChain(vec![ScopeRef::project(project), ScopeRef::TENANT]).is_well_formed());
         assert!(
             !ScopeRef {
                 scope: Scope::Project,
@@ -1175,10 +1207,7 @@ mod access_tests {
         ] {
             assert_eq!(RequestStatus::parse(status.as_str()), Some(status));
         }
-        assert_eq!(
-            "project".parse::<Scope>().unwrap(),
-            Scope::Project
-        );
+        assert_eq!("project".parse::<Scope>().unwrap(), Scope::Project);
         assert!("galaxy".parse::<Scope>().is_err());
         let json = serde_json::to_string(&Params::with("hosts", set(&["a"]))).unwrap();
         assert_eq!(json, r#"{"hosts":["a"]}"#);

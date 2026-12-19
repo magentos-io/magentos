@@ -36,6 +36,7 @@ mod outbox;
 mod placement;
 mod roles;
 mod runner_hosts;
+mod scope;
 mod secrets;
 mod signals;
 mod skills;
@@ -2920,6 +2921,9 @@ pub enum StorageError {
     /// The requested user is absent.
     #[error("user does not exist")]
     UserNotFound,
+    /// The requested tenant is absent.
+    #[error("tenant does not exist")]
+    TenantNotFound,
     /// The requested organization is absent.
     #[error("organization does not exist")]
     OrganizationNotFound,

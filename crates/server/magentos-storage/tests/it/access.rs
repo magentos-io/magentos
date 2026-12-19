@@ -5,8 +5,8 @@ use crate::common;
 
 use common::{agent, project, repository, store};
 use magentos_contracts::{
-    Scope, CapabilityRequest, DelegationSetting, GrantRequest, GrantSubject, ParamValue,
-    Params, Principal, RequestAnswer, RequestStatus, ScopeRef, UserId, UserPrincipal,
+    CapabilityRequest, DelegationSetting, GrantRequest, GrantSubject, ParamValue, Params,
+    Principal, RequestAnswer, RequestStatus, Scope, ScopeRef, UserId, UserPrincipal,
     access_capability,
 };
 use magentos_storage::StorageError;
@@ -168,10 +168,7 @@ async fn only_an_administrator_grants_and_never_beyond_an_agents_project(pool: P
             .await,
         Err(StorageError::AccessForbidden(_))
     ));
-    let mut shell = network_grant(
-        GrantSubject::Agent(agent_one.agent_id),
-        ScopeRef::TENANT,
-    );
+    let mut shell = network_grant(GrantSubject::Agent(agent_one.agent_id), ScopeRef::TENANT);
     shell.capability = "io.magentos.shell.use".to_owned();
     shell.params = Params::none();
     assert!(

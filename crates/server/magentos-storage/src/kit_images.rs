@@ -32,10 +32,6 @@ const SELECT: &str = "SELECT id, scope, scope_id, pack_id, pack_version, dockerf
         dockerfile_sha256, base, baked, status, requested_by, requested_at, built_by, image_ref,
         digest, reason, verified_at FROM kit_images";
 
-fn scope_key(scope: ScopeRef) -> Uuid {
-    scope.id.unwrap_or(Uuid::nil())
-}
-
 fn invalid(message: impl Into<String>) -> StorageError {
     StorageError::InvalidRequest(ValidationError::InvalidKit(message.into()))
 }
@@ -108,7 +104,7 @@ impl Store {
                 )
                 .bind(id)
                 .bind(request.scope.scope.as_str())
-                .bind(scope_key(request.scope))
+                .bind(request.scope.key())
                 .bind(&pack.id)
                 .bind(&pack.version)
                 .bind(&plan.dockerfile)
@@ -319,7 +315,7 @@ impl Store {
                 "{SELECT} WHERE scope = $1 AND scope_id = $2 ORDER BY requested_at DESC LIMIT 100"
             ))
             .bind(scope.scope.as_str())
-            .bind(scope_key(*scope))
+            .bind(scope.key())
             .fetch_all(&mut *connection)
             .await?;
             for row in rows {
@@ -350,7 +346,7 @@ impl Store {
                    AND status = 'verified' ORDER BY verified_at DESC LIMIT 1"
             ))
             .bind(scope.scope.as_str())
-            .bind(scope_key(*scope))
+            .bind(scope.key())
             .bind(pack)
             .fetch_optional(&mut *connection)
             .await?;
@@ -378,7 +374,7 @@ async fn layers_of(
              ORDER BY version DESC LIMIT 1",
         )
         .bind(scope.scope.as_str())
-        .bind(scope_key(*scope))
+        .bind(scope.key())
         .fetch_optional(&mut *connection)
         .await?;
         if let Some((settings,)) = row {

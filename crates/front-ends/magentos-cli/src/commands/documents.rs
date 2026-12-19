@@ -26,7 +26,7 @@ use crate::{
 #[derive(ClapArgs, Clone)]
 pub(crate) struct ScopeArgs {
     /// deployment (default), organization, project, or repository.
-    #[arg(long, default_value = "deployment")]
+    #[arg(long, default_value = "tenant")]
     scope: String,
     /// The organisation, project, or repository; none for the deployment.
     #[arg(long)]

@@ -1,11 +1,15 @@
 /** Skills as the console shows them: pure helpers (docs/SKILLS.md). */
-import type { SkillFinding } from "@/gen/SkillFinding";
-import type { SkillScope } from "@/gen/SkillScope";
 
-export const SCOPE_LABELS: Record<SkillScope, string> = {
+import type { Scope } from "@/gen/Scope";
+import type { SkillFinding } from "@/gen/SkillFinding";
+
+export const SCOPE_LABELS: Record<Scope, string> = {
+  tenant: "Tenant",
+  organization: "Organization",
   project: "Project",
   repository: "Repository",
   agent: "Agent",
+  user: "User",
 };
 
 /** Whether a scan keeps a skill from being approved. The API decides; this
@@ -73,10 +77,10 @@ export type Reach = "direct" | "inherited" | "none";
  * receives; this tells the operator what the assignments mean.
  */
 export function reachOf(
-  assignments: readonly { scope: SkillScope; scope_id: string }[],
-  place: { scope: SkillScope; id: string; project: string },
+  assignments: readonly { scope: Scope; scope_id: string }[],
+  place: { scope: Scope; id: string; project: string },
 ): Reach {
-  const held = (scope: SkillScope, id: string) =>
+  const held = (scope: Scope, id: string) =>
     assignments.some((assignment) => assignment.scope === scope && assignment.scope_id === id);
   if (held(place.scope, place.id)) return "direct";
   return place.scope !== "project" && held("project", place.project) ? "inherited" : "none";

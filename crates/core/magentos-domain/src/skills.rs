@@ -1,7 +1,7 @@
 //! Skills: which ones a task's agent receives, and what a scan of a skill's
 //! text finds. Pure, no I/O.
 
-use magentos_contracts::{MAX_TASK_SKILLS, SkillFinding, SkillScope, TaskSkill};
+use magentos_contracts::{MAX_TASK_SKILLS, Scope, SkillFinding, TaskSkill};
 
 use crate::inventory::{Assigned, resolve_by_name};
 
@@ -11,7 +11,7 @@ pub struct Candidate {
     /// The skill.
     pub skill: TaskSkill,
     /// What it was assigned to.
-    pub scope: SkillScope,
+    pub scope: Scope,
 }
 
 /// The skills a task's agent receives: one per name, the most specific
@@ -115,7 +115,7 @@ pub fn blocks_approval(findings: &[SkillFinding]) -> bool {
 mod tests {
     use super::*;
 
-    fn candidate(name: &str, scope: SkillScope, version: i32) -> Candidate {
+    fn candidate(name: &str, scope: Scope, version: i32) -> Candidate {
         Candidate {
             skill: TaskSkill {
                 name: name.to_owned(),
@@ -131,10 +131,10 @@ mod tests {
     #[test]
     fn the_most_specific_assignment_wins_a_name_whatever_the_order() {
         let all = [
-            candidate("review", SkillScope::Project, 1),
-            candidate("review", SkillScope::Agent, 3),
-            candidate("review", SkillScope::Repository, 2),
-            candidate("style", SkillScope::Project, 1),
+            candidate("review", Scope::Project, 1),
+            candidate("review", Scope::Agent, 3),
+            candidate("review", Scope::Repository, 2),
+            candidate("style", Scope::Project, 1),
         ];
         for rotation in 0..all.len() {
             let mut rotated = all.to_vec();
@@ -146,10 +146,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 found,
-                [
-                    ("review", 3, SkillScope::Agent),
-                    ("style", 1, SkillScope::Project)
-                ]
+                [("review", 3, Scope::Agent), ("style", 1, Scope::Project)]
             );
         }
     }
@@ -157,7 +154,7 @@ mod tests {
     #[test]
     fn a_task_receives_a_bounded_number() {
         let many = (0..MAX_TASK_SKILLS + 5)
-            .map(|n| candidate(&format!("s{n:03}"), SkillScope::Project, 1))
+            .map(|n| candidate(&format!("s{n:03}"), Scope::Project, 1))
             .collect();
         assert_eq!(resolve(many).len(), MAX_TASK_SKILLS);
     }

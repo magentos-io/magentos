@@ -4,6 +4,7 @@
  * directly, from above, or not at all. Each kind says which nodes take an
  * assignment and how it is sent; the tree only draws and asks.
  */
+
 import {
   Bot,
   Building2,
@@ -21,11 +22,12 @@ import { type ReactNode, useState } from "react";
 import { useAgents, useRepositories } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import type { Scope } from "@/gen/Scope";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/workspace/context";
 import { Failure } from "./parts";
 
-export type AssignScope = "organization" | "project" | "repository" | "agent";
+export type AssignScope = Scope;
 export type Reach = "direct" | "inherited" | "none";
 
 /** What a kind tells the tree about one text's assignments. */

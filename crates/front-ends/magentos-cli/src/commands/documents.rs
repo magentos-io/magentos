@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    AccessScope, AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
+    AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
     MaterializeFeatureRequest, ProposeDocumentRequest, RepositoryId, RollbackDocumentRequest,
-    SaveDocumentRequest, ScopeRef, SetDocumentStatusRequest, SplitTaskRequest, StartFlowRequest,
-    SubtaskSpec, validate_save_document, validate_split,
+    SaveDocumentRequest, Scope, ScopeRef, SetDocumentStatusRequest, SplitTaskRequest,
+    StartFlowRequest, SubtaskSpec, validate_save_document, validate_split,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -26,7 +26,7 @@ use crate::{
 #[derive(ClapArgs, Clone)]
 pub(crate) struct ScopeArgs {
     /// deployment (default), organization, project, or repository.
-    #[arg(long, default_value = "deployment")]
+    #[arg(long, default_value = "tenant")]
     scope: String,
     /// The organisation, project, or repository; none for the deployment.
     #[arg(long)]
@@ -35,7 +35,7 @@ pub(crate) struct ScopeArgs {
 
 impl ScopeArgs {
     fn scope_ref(&self) -> Result<ScopeRef, CliError> {
-        let scope = AccessScope::ALL
+        let scope = Scope::ALL
             .into_iter()
             .find(|candidate| candidate.as_str() == self.scope)
             .ok_or_else(|| {

@@ -369,7 +369,7 @@ impl TryFrom<ChangeRow> for EnvironmentChangeResponse {
             row.repository_id,
         ) {
             (Some(id), None, None, None) => SecretScope::Organization(OrganizationId(id)),
-            (None, Some(id), None, None) => SecretScope::User(UserId(id)),
+            (None, Some(id), None, None) => SecretScope::Owner(UserId(id)),
             (None, None, Some(id), None) => SecretScope::Project(ProjectId(id)),
             (None, None, None, Some(id)) => SecretScope::Repository(RepositoryId(id)),
             _ => return Err(StorageError::InvalidSecret),

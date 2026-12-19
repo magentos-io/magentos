@@ -214,7 +214,7 @@ impl Store {
             .bind(organization.0)
             .fetch_one(&self.pool)
             .await?),
-            SecretScope::User(user) => Ok(sqlx::query_scalar(
+            SecretScope::Owner(user) => Ok(sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM connections WHERE id = $1 AND user_id = $2)",
             )
             .bind(connection_id.0)
@@ -255,7 +255,7 @@ impl TryFrom<LinkRow> for SyncLinkResponse {
             row.repository_id,
         ) {
             (Some(id), None, None, None) => SecretScope::Organization(OrganizationId(id)),
-            (None, Some(id), None, None) => SecretScope::User(UserId(id)),
+            (None, Some(id), None, None) => SecretScope::Owner(UserId(id)),
             (None, None, Some(id), None) => SecretScope::Project(ProjectId(id)),
             (None, None, None, Some(id)) => SecretScope::Repository(RepositoryId(id)),
             _ => return Err(StorageError::InvalidSecret),

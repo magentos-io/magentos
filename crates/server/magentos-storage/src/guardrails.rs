@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    GUARDRAIL_EVALUATED, GuardrailEvaluated, GuardrailScope, GuardrailSet, GuardrailSetResponse,
-    TaskId, UserId,
+    GUARDRAIL_EVALUATED, GuardrailEvaluated, GuardrailSet, GuardrailSetResponse, Scope, ScopeRef,
+    TaskId, UserId, scopes,
 };
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     StorageError, Store,
     command::{Audited, Executed, NewEvent, request_hash},
-    organization_exists, project_exists,
+    scope::{chain_in, ensure_allowed, layers_in},
 };
 
 const GUARDRAILS_SET_SCOPE: &str = "guardrail_sets.set";
@@ -21,7 +21,7 @@ impl Store {
     /// equals the latest one, which is then returned as it is.
     pub async fn set_guardrails(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
         document: GuardrailSet,
         actor: Option<UserId>,
@@ -81,7 +81,7 @@ impl Store {
     /// never set any.
     pub async fn get_guardrails(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<GuardrailSetResponse, StorageError> {
         self.ensure_guardrail_scope(scope, scope_id).await?;
@@ -103,41 +103,20 @@ impl Store {
     /// is the latest version; a scope that set none is left out.
     pub async fn effective_guardrails(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<Vec<GuardrailSetResponse>, StorageError> {
         self.ensure_guardrail_scope(scope, scope_id).await?;
-        let (organization_id, project_id, repository_id) = match scope {
-            GuardrailScope::Organization => (Some(scope_id), None, None),
-            GuardrailScope::Project => {
-                let organization: Option<Uuid> =
-                    sqlx::query_scalar("SELECT organization_id FROM projects WHERE id = $1")
-                        .bind(scope_id)
-                        .fetch_one(&self.pool)
-                        .await?;
-                (organization, Some(scope_id), None)
-            }
-            GuardrailScope::Repository => {
-                let (project_id, organization): (Uuid, Option<Uuid>) = sqlx::query_as(
-                    "SELECT r.project_id, p.organization_id
-                     FROM repositories r JOIN projects p ON p.id = r.project_id
-                     WHERE r.id = $1",
-                )
-                .bind(scope_id)
-                .fetch_one(&self.pool)
-                .await?;
-                (organization, Some(project_id), Some(scope_id))
-            }
-        };
-        let scopes = [
-            organization_id.map(|id| (GuardrailScope::Organization, id)),
-            project_id.map(|id| (GuardrailScope::Project, id)),
-            repository_id.map(|id| (GuardrailScope::Repository, id)),
-        ];
         let mut transaction = self.begin_read().await?;
+        let layers = layers_in(
+            &mut transaction,
+            ScopeRef::from_key(scope, scope_id),
+            scopes::GUARDRAILS,
+        )
+        .await?;
         let mut sets = Vec::new();
-        for (scope, scope_id) in scopes.into_iter().flatten() {
-            if let Some(found) = latest(&mut transaction, scope, scope_id).await? {
+        for layer in layers {
+            if let Some(found) = latest(&mut transaction, layer.scope, layer.key()).await? {
                 sets.push(found);
             }
         }
@@ -157,7 +136,7 @@ impl Store {
                 .fetch_optional(&self.pool)
                 .await?;
         let repository = repository.ok_or(StorageError::TaskNotFound)?;
-        self.effective_guardrails(GuardrailScope::Repository, repository)
+        self.effective_guardrails(Scope::Repository, repository)
             .await
     }
 
@@ -184,32 +163,20 @@ impl Store {
 
     pub(crate) async fn ensure_guardrail_scope(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<(), StorageError> {
-        match scope {
-            GuardrailScope::Organization if !organization_exists(&self.pool, scope_id).await? => {
-                Err(StorageError::OrganizationNotFound)
-            }
-            GuardrailScope::Project if !project_exists(&self.pool, scope_id).await? => {
-                Err(StorageError::ProjectNotFound)
-            }
-            GuardrailScope::Repository => {
-                let found: bool =
-                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM repositories WHERE id = $1)")
-                        .bind(scope_id)
-                        .fetch_one(&self.pool)
-                        .await?;
-                found.then_some(()).ok_or(StorageError::RepositoryNotFound)
-            }
-            _ => Ok(()),
-        }
+        let mut transaction = self.begin_read().await?;
+        ensure_allowed(scope, scopes::GUARDRAILS)?;
+        chain_in(&mut transaction, ScopeRef::from_key(scope, scope_id)).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 }
 
 async fn latest(
     connection: &mut PgConnection,
-    scope: GuardrailScope,
+    scope: Scope,
     scope_id: Uuid,
 ) -> Result<Option<GuardrailSetResponse>, StorageError> {
     let row: Option<SetRow> = sqlx::query_as(
@@ -232,7 +199,7 @@ struct SetRow {
 }
 
 impl SetRow {
-    fn into_response(self, scope: GuardrailScope, scope_id: Uuid) -> GuardrailSetResponse {
+    fn into_response(self, scope: Scope, scope_id: Uuid) -> GuardrailSetResponse {
         GuardrailSetResponse {
             scope,
             scope_id,

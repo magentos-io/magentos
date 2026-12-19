@@ -675,7 +675,7 @@ pub fn chain_of(
     project: Option<Uuid>,
     repository: Option<Uuid>,
 ) -> ScopeChain {
-    let mut scopes = vec![ScopeRef::DEPLOYMENT];
+    let mut scopes = vec![ScopeRef::TENANT];
     if let Some(id) = organization {
         scopes.push(ScopeRef::organization(id));
     }
@@ -823,7 +823,7 @@ mod tests {
             &who,
             capability::SHELL_USE,
             &Params::none(),
-            &ScopeChain::deployment(),
+            &ScopeChain::tenant(),
         );
         assert!(matches!(decision.because, Provenance::ModuleOff { .. }));
     }
@@ -869,7 +869,7 @@ mod tests {
             !ask(chain_of(Some(organization), Some(other), None)),
             "beside"
         );
-        assert!(!ask(ScopeChain::deployment()), "deployment is above");
+        assert!(!ask(ScopeChain::tenant()), "deployment is above");
     }
 
     #[test]
@@ -932,7 +932,7 @@ mod tests {
             subject_of(&who),
             capability::SHELL_USE,
             Params::none(),
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
         )];
         let access = Access::new(&registry, &grants, &[], now());
 
@@ -941,7 +941,7 @@ mod tests {
             &who,
             capability::SHELL_USE,
             &Params::none(),
-            &ScopeChain::deployment(),
+            &ScopeChain::tenant(),
         );
         assert!(!decision.allowed);
         assert_eq!(decision.because, Provenance::AgentCeiling);
@@ -981,7 +981,7 @@ mod tests {
         let who = agent(project);
         let chain = chain_of(None, Some(project), None);
         let on = [DelegationSetting {
-            scope: ScopeRef::DEPLOYMENT,
+            scope: ScopeRef::TENANT,
             enabled: true,
         }];
 
@@ -1165,8 +1165,8 @@ mod tests {
         assert!(
             ask(
                 hosts(&["pypi.org"]),
-                &ScopeChain::deployment(),
-                ScopeRef::DEPLOYMENT
+                &ScopeChain::tenant(),
+                ScopeRef::TENANT
             )
             .is_err(),
             "a wider scope than the granter's"
@@ -1175,7 +1175,7 @@ mod tests {
 
     fn requests_on() -> [DelegationSetting; 1] {
         [DelegationSetting {
-            scope: ScopeRef::DEPLOYMENT,
+            scope: ScopeRef::TENANT,
             enabled: true,
         }]
     }
@@ -1484,7 +1484,7 @@ mod tests {
     #[test]
     fn a_role_expands_to_ordinary_grants() {
         let target = GrantSubject::User(UserId(Uuid::new_v4()));
-        let grants = Role::KitAuthor.grants(target, ScopeRef::DEPLOYMENT);
+        let grants = Role::KitAuthor.grants(target, ScopeRef::TENANT);
 
         assert_eq!(grants.len(), Role::KitAuthor.capabilities().len());
         assert!(grants.iter().all(|grant| grant.subject == target));

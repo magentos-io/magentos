@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{OrganizationId, TaskId, UserId, ValidationError, skills::validate_inventory_name};
+use crate::{
+    OrganizationId, Scope, TaskId, UserId, ValidationError, skills::validate_inventory_name,
+};
 
 /// The largest instruction body, in bytes.
 pub const MAX_INSTRUCTION_BODY_BYTES: usize = 16 * 1024;
@@ -26,45 +28,6 @@ pub const MAX_TASK_INSTRUCTIONS_BYTES: usize = 32 * 1024;
 
 /// Event queued when the control plane hands a task's instructions to its runner.
 pub const INSTRUCTIONS_DELIVERED: &str = "io.magentos.instruction.delivered.v1";
-
-/// What an instruction is assigned to, from the widest to the most specific:
-/// the derived order is the order of resolution.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum InstructionScope {
-    /// Every task of an organisation.
-    Organization,
-    /// Every task of a project.
-    Project,
-    /// Every task of a repository.
-    Repository,
-    /// Every task one agent works on.
-    Agent,
-}
-
-impl InstructionScope {
-    /// Its name in the database and in routes.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Organization => "organization",
-            Self::Project => "project",
-            Self::Repository => "repository",
-            Self::Agent => "agent",
-        }
-    }
-
-    /// The scope named `name` in the database, if any.
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "organization" => Some(Self::Organization),
-            "project" => Some(Self::Project),
-            "repository" => Some(Self::Repository),
-            "agent" => Some(Self::Agent),
-            _ => None,
-        }
-    }
-}
 
 /// Whether the runner may receive an instruction.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -165,7 +128,7 @@ pub struct ApproveInstructionRequest {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InstructionAssignment {
     /// What it is assigned to.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The organisation (the instruction's own), project, repository, or agent.
     pub scope_id: Uuid,
     /// Whether no lower block of the same name may replace it; only at the
@@ -204,7 +167,7 @@ pub struct TaskInstruction {
     /// The block's Markdown.
     pub body: String,
     /// The scope it won the name at.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The organisation, project, repository, or agent.
     pub scope_id: Uuid,
     /// Whether it is locked at the organisation.
@@ -247,7 +210,7 @@ pub struct DeliveredInstruction {
     /// SHA-256 of the body, in hex.
     pub content_hash: String,
     /// The scope it won at.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The organisation, project, repository, or agent.
     pub scope_id: Uuid,
 }
@@ -257,7 +220,7 @@ pub struct DeliveredInstruction {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ScopeInstructionsQuery {
     /// The kind of node.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The node.
     pub scope_id: Uuid,
 }
@@ -299,7 +262,7 @@ pub struct ScopeInstruction {
     /// SHA-256 of the body, in hex.
     pub content_hash: String,
     /// The scope it wins at.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The node it is assigned to.
     pub scope_id: Uuid,
     /// Here or above.
@@ -319,7 +282,7 @@ pub struct InstructionRef {
     /// Its version.
     pub version: i32,
     /// The scope it is assigned at.
-    pub scope: InstructionScope,
+    pub scope: Scope,
     /// The node.
     pub scope_id: Uuid,
 }
@@ -362,7 +325,13 @@ pub fn validate_instruction_description(description: &str) -> Result<(), Validat
 pub fn validate_instruction_assignment(
     assignment: &InstructionAssignment,
 ) -> Result<(), ValidationError> {
-    if assignment.locked && assignment.scope != InstructionScope::Organization {
+    if !crate::scopes::INSTRUCTIONS.contains(&assignment.scope) {
+        return Err(ValidationError::InvalidInstruction(format!(
+            "an instruction is not assigned to a {}",
+            assignment.scope
+        )));
+    }
+    if assignment.locked && assignment.scope != Scope::Organization {
         return Err(ValidationError::InvalidInstruction(
             "only an organisation's assignment may be locked".to_owned(),
         ));
@@ -381,15 +350,8 @@ mod tests {
             scope_id: Uuid::nil(),
             locked,
         };
-        assert!(
-            validate_instruction_assignment(&assignment(InstructionScope::Organization, true))
-                .is_ok()
-        );
-        for scope in [
-            InstructionScope::Project,
-            InstructionScope::Repository,
-            InstructionScope::Agent,
-        ] {
+        assert!(validate_instruction_assignment(&assignment(Scope::Organization, true)).is_ok());
+        for scope in [Scope::Project, Scope::Repository, Scope::Agent] {
             assert!(validate_instruction_assignment(&assignment(scope, false)).is_ok());
             assert!(validate_instruction_assignment(&assignment(scope, true)).is_err());
         }
@@ -430,16 +392,16 @@ mod tests {
 
     #[test]
     fn scopes_order_from_the_widest() {
-        assert!(InstructionScope::Organization < InstructionScope::Project);
-        assert!(InstructionScope::Project < InstructionScope::Repository);
-        assert!(InstructionScope::Repository < InstructionScope::Agent);
+        assert!(Scope::Organization < Scope::Project);
+        assert!(Scope::Project < Scope::Repository);
+        assert!(Scope::Repository < Scope::Agent);
         for scope in [
-            InstructionScope::Organization,
-            InstructionScope::Project,
-            InstructionScope::Repository,
-            InstructionScope::Agent,
+            Scope::Organization,
+            Scope::Project,
+            Scope::Repository,
+            Scope::Agent,
         ] {
-            assert_eq!(InstructionScope::parse(scope.as_str()), Some(scope));
+            assert_eq!(Scope::parse(scope.as_str()), Some(scope));
         }
     }
 }

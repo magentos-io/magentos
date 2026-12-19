@@ -261,7 +261,7 @@ impl Store {
                     JOIN projects project ON project.id = repository.project_id
                     WHERE project.organization_id = $1)"
             }
-            SecretScope::User(_) => {
+            SecretScope::Owner(_) => {
                 "user_id = $1
                  OR project_id IN (SELECT id FROM projects WHERE user_id = $1)
                  OR repository_id IN (SELECT repository.id FROM repositories repository
@@ -331,7 +331,7 @@ impl TryFrom<SecretRow> for SecretResponse {
             row.repository_id,
         ) {
             (Some(id), None, None, None) => SecretScope::Organization(OrganizationId(id)),
-            (None, Some(id), None, None) => SecretScope::User(UserId(id)),
+            (None, Some(id), None, None) => SecretScope::Owner(UserId(id)),
             (None, None, Some(id), None) => SecretScope::Project(ProjectId(id)),
             (None, None, None, Some(id)) => SecretScope::Repository(RepositoryId(id)),
             _ => return Err(StorageError::InvalidSecret),
@@ -355,7 +355,7 @@ impl TryFrom<SecretRow> for SecretResponse {
 pub(crate) fn scope_column(scope: SecretScope) -> &'static str {
     match scope {
         SecretScope::Organization(_) => "organization_id",
-        SecretScope::User(_) => "user_id",
+        SecretScope::Owner(_) => "user_id",
         SecretScope::Project(_) => "project_id",
         SecretScope::Repository(_) => "repository_id",
     }

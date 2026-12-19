@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    EffectiveVerificationResponse, GuardrailScope, UserId, ValidationError, VerificationSettings,
-    VerificationSettingsResponse,
+    EffectiveVerificationResponse, Scope, ScopeRef, UserId, ValidationError, VerificationSettings,
+    VerificationSettingsResponse, scopes,
 };
 use magentos_domain::verification::Settings;
 use sqlx::{PgConnection, types::Json};
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::{
     StorageError, Store,
     command::{Audited, Executed, NewEvent, request_hash},
+    scope::layers_in,
 };
 
 const VERIFICATION_SET_SCOPE: &str = "verification_settings.set";
@@ -22,7 +23,7 @@ impl Store {
     /// reviewers could satisfy are refused.
     pub async fn set_verification_settings(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
         settings: VerificationSettings,
         actor: Option<UserId>,
@@ -87,7 +88,7 @@ impl Store {
     /// never set any.
     pub async fn get_verification_settings(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<VerificationSettingsResponse, StorageError> {
         self.ensure_guardrail_scope(scope, scope_id).await?;
@@ -109,23 +110,24 @@ impl Store {
     /// none anywhere gets the defaults.
     pub async fn effective_verification(
         &self,
-        scope: GuardrailScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<EffectiveVerificationResponse, StorageError> {
         self.ensure_guardrail_scope(scope, scope_id).await?;
         let mut transaction = self.begin_read().await?;
+        let layers = layers_in(
+            &mut transaction,
+            ScopeRef::from_key(scope, scope_id),
+            scopes::GUARDRAILS,
+        )
+        .await?;
         let mut from = Vec::new();
-        for (parent, parent_id) in self.parent_scopes(scope, scope_id).await? {
-            if let Some(found) = latest(&mut transaction, parent, parent_id).await? {
+        for layer in layers {
+            if let Some(found) = latest(&mut transaction, layer.scope, layer.key()).await? {
                 from.push(found);
             }
         }
         transaction.commit().await?;
-        from.sort_by_key(|found| match found.scope {
-            GuardrailScope::Organization => 0,
-            GuardrailScope::Project => 1,
-            GuardrailScope::Repository => 2,
-        });
         let settings = from
             .iter()
             .map(|found| Settings::from(found.settings))
@@ -134,46 +136,11 @@ impl Store {
             .unwrap_or_default();
         Ok(EffectiveVerificationResponse { settings, from })
     }
-
-    /// The scope and every wider one, widest first.
-    async fn parent_scopes(
-        &self,
-        scope: GuardrailScope,
-        scope_id: Uuid,
-    ) -> Result<Vec<(GuardrailScope, Uuid)>, StorageError> {
-        let mut scopes = Vec::new();
-        match scope {
-            GuardrailScope::Organization => scopes.push((scope, scope_id)),
-            GuardrailScope::Project => {
-                let organization: Option<Uuid> =
-                    sqlx::query_scalar("SELECT organization_id FROM projects WHERE id = $1")
-                        .bind(scope_id)
-                        .fetch_one(&self.pool)
-                        .await?;
-                scopes.extend(organization.map(|id| (GuardrailScope::Organization, id)));
-                scopes.push((scope, scope_id));
-            }
-            GuardrailScope::Repository => {
-                let (project, organization): (Uuid, Option<Uuid>) = sqlx::query_as(
-                    "SELECT r.project_id, p.organization_id
-                     FROM repositories r JOIN projects p ON p.id = r.project_id
-                     WHERE r.id = $1",
-                )
-                .bind(scope_id)
-                .fetch_one(&self.pool)
-                .await?;
-                scopes.extend(organization.map(|id| (GuardrailScope::Organization, id)));
-                scopes.push((GuardrailScope::Project, project));
-                scopes.push((scope, scope_id));
-            }
-        }
-        Ok(scopes)
-    }
 }
 
 async fn latest(
     connection: &mut PgConnection,
-    scope: GuardrailScope,
+    scope: Scope,
     scope_id: Uuid,
 ) -> Result<Option<VerificationSettingsResponse>, StorageError> {
     let row: Option<SettingsRow> = sqlx::query_as(
@@ -196,7 +163,7 @@ struct SettingsRow {
 }
 
 impl SettingsRow {
-    fn into_response(self, scope: GuardrailScope, scope_id: Uuid) -> VerificationSettingsResponse {
+    fn into_response(self, scope: Scope, scope_id: Uuid) -> VerificationSettingsResponse {
         VerificationSettingsResponse {
             scope,
             scope_id,

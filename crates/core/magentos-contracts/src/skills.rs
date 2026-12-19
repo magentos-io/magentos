@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ConnectionId, OrganizationId, TaskId, UserId, ValidationError};
+use crate::{ConnectionId, OrganizationId, Scope, TaskId, UserId, ValidationError};
 
 /// The longest skill name.
 pub const MAX_SKILL_NAME_LENGTH: usize = 64;
@@ -24,30 +24,6 @@ pub const MAX_TASK_SKILLS: usize = 50;
 
 /// Event queued when the control plane hands a task's skills to its runner.
 pub const SKILL_DELIVERED: &str = "io.magentos.skill.delivered.v1";
-
-/// What a skill is assigned to, from the widest to the most specific.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum SkillScope {
-    /// Every task of a project.
-    Project,
-    /// Every task of a repository.
-    Repository,
-    /// Every task one agent works on.
-    Agent,
-}
-
-impl SkillScope {
-    /// Its name in the database and in routes.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Repository => "repository",
-            Self::Agent => "agent",
-        }
-    }
-}
 
 /// Whether the runner may receive a skill.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -169,7 +145,7 @@ pub struct ImportSkillRequest {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SkillAssignment {
     /// What it is assigned to.
-    pub scope: SkillScope,
+    pub scope: Scope,
     /// The project, repository, or agent.
     pub scope_id: Uuid,
 }
@@ -224,7 +200,7 @@ pub struct TaskSkill {
     /// The `SKILL.md`.
     pub body: String,
     /// The widest scope it was assigned at that won the name.
-    pub scope: SkillScope,
+    pub scope: Scope,
 }
 
 /// The skills a task's agent receives.
@@ -258,7 +234,7 @@ pub struct DeliveredSkill {
     /// Its version.
     pub version: i32,
     /// The scope it won at.
-    pub scope: SkillScope,
+    pub scope: Scope,
 }
 
 /// Verifies a skill name: lowercase letters, digits, and single hyphens,

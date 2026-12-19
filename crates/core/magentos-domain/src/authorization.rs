@@ -75,11 +75,12 @@ impl From<PredefinedRole> for Role {
     }
 }
 
-/// Where a grant applies.
+/// Where a grant applies. Each variant is a level of the scope hierarchy
+/// ([`magentos_contracts::Scope`]) with the typed id the decision needs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Scope {
-    /// The whole deployment.
-    Instance,
+pub enum GrantScope {
+    /// The caller's tenant: today the whole deployment.
+    Tenant,
     /// An organization and its projects.
     Organization(OrganizationId),
     /// One project.
@@ -112,7 +113,7 @@ pub struct Grant {
     /// The role.
     pub role: Role,
     /// Where it applies.
-    pub scope: Scope,
+    pub scope: GrantScope,
     /// Why it is held.
     pub source: GrantSource,
 }
@@ -130,25 +131,40 @@ pub struct Location {
     pub agent: Option<AgentId>,
 }
 
-impl Scope {
+impl GrantScope {
     /// Whether a grant on this scope covers a resource at `location`.
     pub fn covers(self, location: Location) -> bool {
         match self {
-            Self::Instance => true,
+            Self::Tenant => true,
             Self::Organization(organization) => location.organization == Some(organization),
             Self::Project(project) => location.project == Some(project),
             Self::Agent(agent) => location.agent == Some(agent),
         }
     }
 
-    /// How wide the scope is, from the whole deployment (0).
-    fn breadth(self) -> u8 {
+    /// The level of the hierarchy it is a grant at.
+    pub fn level(self) -> magentos_contracts::Scope {
         match self {
-            Self::Instance => 0,
-            Self::Organization(_) => 1,
-            Self::Project(_) => 2,
-            Self::Agent(_) => 3,
+            Self::Tenant => magentos_contracts::Scope::Tenant,
+            Self::Organization(_) => magentos_contracts::Scope::Organization,
+            Self::Project(_) => magentos_contracts::Scope::Project,
+            Self::Agent(_) => magentos_contracts::Scope::Agent,
         }
+    }
+
+    /// The scope as a reference of the hierarchy.
+    pub fn reference(self) -> magentos_contracts::ScopeRef {
+        match self {
+            Self::Tenant => magentos_contracts::ScopeRef::TENANT,
+            Self::Organization(id) => magentos_contracts::ScopeRef::organization(id.0),
+            Self::Project(id) => magentos_contracts::ScopeRef::project(id.0),
+            Self::Agent(id) => magentos_contracts::ScopeRef::agent(id.0),
+        }
+    }
+
+    /// How wide the scope is: its level, so the widest sorts first.
+    fn breadth(self) -> u8 {
+        self.level() as u8
     }
 }
 
@@ -157,8 +173,8 @@ impl Grant {
     /// only what concerns an agent and its work, and giving roles on it.
     fn role_allows(&self, permission: &str) -> bool {
         match self.scope {
-            Scope::Agent(_) => concerns_agent(permission) && self.role.allows(permission),
-            Scope::Instance | Scope::Organization(_) | Scope::Project(_) => {
+            GrantScope::Agent(_) => concerns_agent(permission) && self.role.allows(permission),
+            GrantScope::Tenant | GrantScope::Organization(_) | GrantScope::Project(_) => {
                 self.role.allows(permission)
             }
         }
@@ -172,7 +188,7 @@ impl Grant {
             return false;
         }
         match (self.scope, location.agent) {
-            (Scope::Agent(_), _) | (_, None) => self.role_allows(permission),
+            (GrantScope::Agent(_), _) | (_, None) => self.role_allows(permission),
             (_, Some(_)) => on_others_agent(permission).is_some_and(|any| self.role.allows(any)),
         }
     }
@@ -265,7 +281,7 @@ impl Grants {
     pub fn operator() -> Self {
         Self(vec![Grant {
             role: Role::Predefined(PredefinedRole::Owner),
-            scope: Scope::Instance,
+            scope: GrantScope::Tenant,
             source: GrantSource::Operator,
         }])
     }
@@ -276,13 +292,13 @@ impl Grants {
     pub fn person(administers: bool, held: Vec<Grant>) -> Self {
         let mut grants = vec![Grant {
             role: Role::Predefined(PredefinedRole::Viewer),
-            scope: Scope::Instance,
+            scope: GrantScope::Tenant,
             source: GrantSource::Everyone,
         }];
         if administers {
             grants.push(Grant {
                 role: Role::Predefined(PredefinedRole::Owner),
-                scope: Scope::Instance,
+                scope: GrantScope::Tenant,
                 source: GrantSource::InstanceAdmin,
             });
         }
@@ -310,7 +326,7 @@ impl Grants {
     pub fn allows_everywhere(&self, permission: &str) -> bool {
         self.0
             .iter()
-            .any(|grant| grant.scope == Scope::Instance && grant.role.allows(permission))
+            .any(|grant| grant.scope == GrantScope::Tenant && grant.role.allows(permission))
     }
 
     /// Whether `permission` is allowed on at least one resource: on a scope,
@@ -330,7 +346,7 @@ impl Grants {
     pub fn agent_reach(&self, shared: &str, others: &str) -> AgentReach {
         let mut own = Vec::new();
         for grant in &self.0 {
-            if let Scope::Agent(agent) = grant.scope
+            if let GrantScope::Agent(agent) = grant.scope
                 && (!concerns_agent(shared) || grant.role_allows(shared))
                 && !own.contains(&agent)
             {
@@ -388,12 +404,16 @@ impl Grants {
         let mut projects = Vec::new();
         for grant in self.0.iter().filter(|grant| grant.role.allows(permission)) {
             match grant.scope {
-                Scope::Instance | Scope::Agent(_) => {}
-                Scope::Organization(organization) if !organizations.contains(&organization) => {
+                GrantScope::Tenant | GrantScope::Agent(_) => {}
+                GrantScope::Organization(organization)
+                    if !organizations.contains(&organization) =>
+                {
                     organizations.push(organization);
                 }
-                Scope::Project(project) if !projects.contains(&project) => projects.push(project),
-                Scope::Organization(_) | Scope::Project(_) => {}
+                GrantScope::Project(project) if !projects.contains(&project) => {
+                    projects.push(project)
+                }
+                GrantScope::Organization(_) | GrantScope::Project(_) => {}
             }
         }
         Reach::Within {
@@ -418,7 +438,7 @@ mod tests {
         ProjectId(Uuid::new_v4())
     }
 
-    fn held(role: PredefinedRole, scope: Scope) -> Grant {
+    fn held(role: PredefinedRole, scope: GrantScope) -> Grant {
         Grant {
             role: role.into(),
             scope,
@@ -445,7 +465,7 @@ mod tests {
     fn owner_of(agent: AgentId) -> Grant {
         Grant {
             role: PredefinedRole::Owner.into(),
-            scope: Scope::Agent(agent),
+            scope: GrantScope::Agent(agent),
             source: GrantSource::AgentOwner,
         }
     }
@@ -457,7 +477,7 @@ mod tests {
             false,
             vec![
                 owner_of(mine),
-                held(PredefinedRole::Member, Scope::Project(inside)),
+                held(PredefinedRole::Member, GrantScope::Project(inside)),
             ],
         );
 
@@ -498,7 +518,7 @@ mod tests {
         let (theirs, inside) = (AgentId(Uuid::new_v4()), project());
         let grants = Grants::person(
             false,
-            vec![held(PredefinedRole::Owner, Scope::Project(inside))],
+            vec![held(PredefinedRole::Owner, GrantScope::Project(inside))],
         );
 
         assert!(
@@ -552,7 +572,7 @@ mod tests {
             false,
             vec![
                 owner_of(mine),
-                held(PredefinedRole::Member, Scope::Project(inside)),
+                held(PredefinedRole::Member, GrantScope::Project(inside)),
             ],
         );
         let reach = grants.agent_reach(capability::ATTEMPT_WATCH, capability::AGENT_READ_ANY);
@@ -611,7 +631,7 @@ mod tests {
             false,
             vec![Grant {
                 role: PredefinedRole::Owner.into(),
-                scope: Scope::Project(mine),
+                scope: GrantScope::Project(mine),
                 source: GrantSource::ProjectOwner,
             }],
         );
@@ -638,7 +658,7 @@ mod tests {
         let team = organization();
         let grants = Grants::person(
             false,
-            vec![held(PredefinedRole::Member, Scope::Organization(team))],
+            vec![held(PredefinedRole::Member, GrantScope::Organization(team))],
         );
 
         assert!(
@@ -670,7 +690,7 @@ mod tests {
         let team = organization();
         let grants = Grants::person(
             false,
-            vec![held(PredefinedRole::Member, Scope::Organization(team))],
+            vec![held(PredefinedRole::Member, GrantScope::Organization(team))],
         );
 
         assert!(
@@ -688,8 +708,8 @@ mod tests {
         let grants = Grants::person(
             false,
             vec![
-                held(PredefinedRole::Owner, Scope::Project(inside)),
-                held(PredefinedRole::Admin, Scope::Organization(team)),
+                held(PredefinedRole::Owner, GrantScope::Project(inside)),
+                held(PredefinedRole::Admin, GrantScope::Organization(team)),
             ],
         );
 
@@ -697,7 +717,7 @@ mod tests {
             grants
                 .allowing(capability::ATTEMPT_WATCH, at(Some(team), inside))
                 .map(|grant| grant.scope),
-            Some(Scope::Organization(team))
+            Some(GrantScope::Organization(team))
         );
     }
 
@@ -707,8 +727,8 @@ mod tests {
         let grants = Grants::person(
             false,
             vec![
-                held(PredefinedRole::Owner, Scope::Project(inside)),
-                held(PredefinedRole::Member, Scope::Project(inside)),
+                held(PredefinedRole::Owner, GrantScope::Project(inside)),
+                held(PredefinedRole::Member, GrantScope::Project(inside)),
             ],
         );
 
@@ -728,7 +748,7 @@ mod tests {
         }))
     }
 
-    fn holding(role: Role, scope: Scope) -> Grant {
+    fn holding(role: Role, scope: GrantScope) -> Grant {
         Grant {
             role,
             scope,
@@ -743,7 +763,7 @@ mod tests {
             false,
             vec![holding(
                 custom(&[capability::CHANGE_REVIEW]),
-                Scope::Project(inside),
+                GrantScope::Project(inside),
             )],
         );
 
@@ -771,7 +791,7 @@ mod tests {
             false,
             vec![holding(
                 custom(&[capability::ATTEMPT_WATCH_ANY]),
-                Scope::Project(inside),
+                GrantScope::Project(inside),
             )],
         );
 
@@ -792,7 +812,10 @@ mod tests {
         let (shared, inside) = (AgentId(Uuid::new_v4()), project());
         let colleague = Grants::person(
             false,
-            vec![holding(PredefinedRole::Member.into(), Scope::Agent(shared))],
+            vec![holding(
+                PredefinedRole::Member.into(),
+                GrantScope::Agent(shared),
+            )],
         );
 
         assert!(
@@ -823,7 +846,7 @@ mod tests {
             false,
             vec![holding(
                 custom(&[capability::AGENT_STOP]),
-                Scope::Agent(shared),
+                GrantScope::Agent(shared),
             )],
         );
 
@@ -839,7 +862,7 @@ mod tests {
         let owner = Grants::person(
             false,
             vec![
-                held(PredefinedRole::Owner, Scope::Project(inside)),
+                held(PredefinedRole::Owner, GrantScope::Project(inside)),
                 owner_of(mine),
             ],
         );
@@ -870,7 +893,7 @@ mod tests {
         );
         let member = Grants::person(
             false,
-            vec![held(PredefinedRole::Member, Scope::Project(inside))],
+            vec![held(PredefinedRole::Member, GrantScope::Project(inside))],
         );
         assert_eq!(
             member.may_give(&PredefinedRole::Viewer.into(), at(None, inside)),

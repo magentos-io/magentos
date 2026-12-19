@@ -44,7 +44,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ScopePath {
         let scope = if let Some(value) = params.remove("organization_id") {
             SecretScope::Organization(OrganizationId(id(value)?))
         } else if let Some(value) = params.remove("user_id") {
-            SecretScope::User(UserId(id(value)?))
+            SecretScope::Owner(UserId(id(value)?))
         } else if let Some(value) = params.remove("project_id") {
             SecretScope::Project(ProjectId(id(value)?))
         } else if let Some(value) = params.remove("repository_id") {

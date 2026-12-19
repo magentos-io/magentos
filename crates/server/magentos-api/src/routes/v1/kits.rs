@@ -10,8 +10,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AccessScope, KitCatalogResponse, KitLayersResponse, Params, Principal, ProfileRequest,
-    ProfileResponse, ScopeRef, SetKitSettingsRequest, ToolRef, ToolSummary, access_capability,
+    KitCatalogResponse, KitLayersResponse, Params, Principal, ProfileRequest, ProfileResponse,
+    Scope, ScopeRef, SetKitSettingsRequest, ToolRef, ToolSummary, access_capability,
 };
 use magentos_domain::{
     catalog::RepoFacts,
@@ -60,16 +60,13 @@ pub(crate) async fn reload(State(state): State<AppState>) -> Result<impl IntoRes
 /// Which scope a read is about.
 #[derive(Deserialize)]
 pub(crate) struct ScopeQuery {
-    scope: Option<AccessScope>,
+    scope: Option<Scope>,
     id: Option<Uuid>,
 }
 
 impl ScopeQuery {
     fn scope(&self) -> ScopeRef {
-        ScopeRef {
-            scope: self.scope.unwrap_or(AccessScope::Deployment),
-            id: self.id,
-        }
+        ScopeRef::of(self.scope, self.id)
     }
 }
 

@@ -118,7 +118,9 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ) => everywhere(CODE_READ),
         (
             "GET",
-            "/organizations"
+            "/tenants"
+            | "/tenants/{tenant_id}"
+            | "/organizations"
             | "/organizations/{organization_id}"
             | "/users"
             | "/users/{user_id}"
@@ -203,7 +205,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         // A connection holds credentials and is not scoped to a project yet:
         // naming one stays with the deployment.
         ("PUT", "/repositories/{repository_id}/connection") => everywhere(CATALOG_MANAGE),
-        ("POST", "/organizations" | "/groups")
+        ("POST", "/tenants" | "/organizations" | "/groups")
         | ("PATCH" | "DELETE", "/groups/{group_id}" | "/connections/{connection_id}")
         | ("DELETE", "/users/{user_id}")
         | ("PUT" | "DELETE", "/groups/{group_id}/members/{user_id}")

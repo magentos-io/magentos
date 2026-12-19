@@ -9,9 +9,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AccessScope, AnswerProposalRequest, DocumentKind, ProposeDocumentRequest,
-    RollbackDocumentRequest, SaveDocumentRequest, ScopeRef, SetDocumentStatusRequest,
-    ValidationError,
+    AnswerProposalRequest, DocumentKind, ProposeDocumentRequest, RollbackDocumentRequest,
+    SaveDocumentRequest, Scope, ScopeRef, SetDocumentStatusRequest, ValidationError,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -27,7 +26,7 @@ fn kind(raw: &str) -> Result<DocumentKind, ApiError> {
 /// Which scope a read is about.
 #[derive(Deserialize)]
 pub(crate) struct ScopeQuery {
-    scope: Option<AccessScope>,
+    scope: Option<Scope>,
     id: Option<Uuid>,
     before: Option<i64>,
     limit: Option<u32>,
@@ -37,10 +36,7 @@ pub(crate) struct ScopeQuery {
 
 impl ScopeQuery {
     fn scope(&self) -> ScopeRef {
-        ScopeRef {
-            scope: self.scope.unwrap_or(AccessScope::Deployment),
-            id: self.id,
-        }
+        ScopeRef::of(self.scope, self.id)
     }
 }
 

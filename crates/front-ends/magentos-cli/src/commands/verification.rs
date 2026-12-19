@@ -2,7 +2,7 @@
 //! organisation, project, or repository (see docs/VERIFICATION.md).
 
 use clap::{Args as ClapArgs, Subcommand};
-use magentos_contracts::{GuardrailScope, VerificationSettings};
+use magentos_contracts::{Scope, VerificationSettings};
 use uuid::Uuid;
 
 use crate::{
@@ -114,7 +114,7 @@ impl Command {
 }
 
 impl ScopeArgs {
-    fn parts(&self) -> Result<(GuardrailScope, Uuid), CliError> {
+    fn parts(&self) -> Result<(Scope, Uuid), CliError> {
         let scope = serde_json::from_value(serde_json::Value::String(self.scope.clone()))
             .map_err(|_| CliError::Context(format!("{:?} is not a scope", self.scope)))?;
         Ok((scope, self.id))

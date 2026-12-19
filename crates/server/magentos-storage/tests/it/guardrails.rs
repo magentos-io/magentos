@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::{project, repository, store};
-use magentos_contracts::{GuardrailScope, GuardrailSet};
+use magentos_contracts::{GuardrailSet, Scope};
 use sqlx::PgPool;
 
 const WARN: &str = "
@@ -22,57 +22,51 @@ async fn guardrails_are_versioned_replayed_inherited_and_logged(pool: PgPool) {
     let set = GuardrailSet::parse(WARN).unwrap();
 
     let empty = store
-        .get_guardrails(GuardrailScope::Project, project.0)
+        .get_guardrails(Scope::Project, project.0)
         .await
         .unwrap();
     assert_eq!(empty.version, 0);
 
     let first = store
-        .set_guardrails(GuardrailScope::Project, project.0, set.clone(), None, "g-1")
+        .set_guardrails(Scope::Project, project.0, set.clone(), None, "g-1")
         .await
         .unwrap();
     assert_eq!(first.version, 1);
     // The same key replays, and the same document adds no version.
     let replay = store
-        .set_guardrails(GuardrailScope::Project, project.0, set.clone(), None, "g-1")
+        .set_guardrails(Scope::Project, project.0, set.clone(), None, "g-1")
         .await
         .unwrap();
     assert_eq!(replay, first);
     let same = store
-        .set_guardrails(GuardrailScope::Project, project.0, set.clone(), None, "g-2")
+        .set_guardrails(Scope::Project, project.0, set.clone(), None, "g-2")
         .await
         .unwrap();
     assert_eq!(same.version, 1);
     let changed = GuardrailSet::parse(&WARN.replace("20", "30")).unwrap();
     let second = store
-        .set_guardrails(GuardrailScope::Project, project.0, changed, None, "g-3")
+        .set_guardrails(Scope::Project, project.0, changed, None, "g-3")
         .await
         .unwrap();
     assert_eq!(second.version, 2);
 
     // A repository inherits its project's guardrails and adds its own.
     store
-        .set_guardrails(GuardrailScope::Repository, repo.0, set, None, "g-4")
+        .set_guardrails(Scope::Repository, repo.0, set, None, "g-4")
         .await
         .unwrap();
     let effective = store
-        .effective_guardrails(GuardrailScope::Repository, repo.0)
+        .effective_guardrails(Scope::Repository, repo.0)
         .await
         .unwrap();
     let scopes: Vec<_> = effective.iter().map(|s| (s.scope, s.version)).collect();
-    assert_eq!(
-        scopes,
-        [
-            (GuardrailScope::Project, 2),
-            (GuardrailScope::Repository, 1)
-        ]
-    );
+    assert_eq!(scopes, [(Scope::Project, 2), (Scope::Repository, 1)]);
 
     // A scope that does not exist is refused, and every version is logged.
     assert!(
         store
             .set_guardrails(
-                GuardrailScope::Project,
+                Scope::Project,
                 uuid::Uuid::new_v4(),
                 GuardrailSet::default(),
                 None,

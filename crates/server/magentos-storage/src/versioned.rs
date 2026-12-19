@@ -34,14 +34,6 @@ const DOCUMENT_STATUS_SCOPE: &str = "documents.status";
 const DOCUMENT_PROPOSE_SCOPE: &str = "documents.propose";
 const DOCUMENT_ANSWER_SCOPE: &str = "documents.answer";
 
-fn scope_key(scope: ScopeRef) -> Uuid {
-    scope.id.unwrap_or(Uuid::nil())
-}
-
-fn scope_label(scope: &str) -> String {
-    scope.to_owned()
-}
-
 #[derive(FromRow)]
 struct HeadRow {
     kind: String,
@@ -82,14 +74,8 @@ impl HeadRow {
 }
 
 fn parse_scope(scope: &str, scope_id: Uuid) -> Result<ScopeRef, StorageError> {
-    let scope = magentos_contracts::AccessScope::ALL
-        .into_iter()
-        .find(|candidate| candidate.as_str() == scope)
-        .ok_or(StorageError::DocumentNotFound)?;
-    Ok(ScopeRef {
-        scope,
-        id: (scope != magentos_contracts::AccessScope::Deployment).then_some(scope_id),
-    })
+    let scope = magentos_contracts::Scope::parse(scope).ok_or(StorageError::DocumentNotFound)?;
+    Ok(ScopeRef::from_key(scope, scope_id))
 }
 
 #[derive(FromRow)]
@@ -209,7 +195,7 @@ async fn lock(
             "document:{}:{}:{}:{name}",
             kind.as_str(),
             scope.scope.as_str(),
-            scope_key(scope)
+            scope.key()
         ))
         .execute(transaction)
         .await?;
@@ -228,7 +214,7 @@ pub(crate) async fn head_in(
     ))
     .bind(kind.as_str())
     .bind(scope.scope.as_str())
-    .bind(scope_key(scope))
+    .bind(scope.key())
     .bind(name)
     .fetch_optional(connection)
     .await?;
@@ -255,7 +241,7 @@ pub(crate) async fn layers_in(
             && head.status == DocumentStatus::Approved
         {
             layers.push(Layer {
-                scope: scope_label(parent.scope.as_str()),
+                scope: parent.scope,
                 document: head.document,
                 enforced: head.enforced,
             });
@@ -310,7 +296,7 @@ async fn write_head(
     ))
     .bind(kind.as_str())
     .bind(scope.scope.as_str())
-    .bind(scope_key(scope))
+    .bind(scope.key())
     .bind(name)
     .bind(Json(document))
     .bind(content_hash(document))
@@ -324,7 +310,7 @@ async fn write_head(
 fn revised_event(by: &Principal, response: &DocumentResponse) -> Result<NewEvent, StorageError> {
     NewEvent::new(
         "document",
-        scope_key(response.key.scope),
+        response.key.scope.key(),
         DOCUMENT_REVISED_EVENT,
         &Audited::new(by.acting_user(), &RevisedPayload::from(response)),
     )
@@ -484,7 +470,7 @@ impl Store {
         ))
         .bind(kind.as_str())
         .bind(scope.scope.as_str())
-        .bind(scope_key(scope))
+        .bind(scope.key())
         .fetch_all(&mut *connection)
         .await?;
         rows.into_iter().map(HeadRow::into_response).collect()
@@ -534,7 +520,7 @@ impl Store {
         ))
         .bind(kind.as_str())
         .bind(scope.scope.as_str())
-        .bind(scope_key(scope))
+        .bind(scope.key())
         .bind(name)
         .bind(before)
         .bind(limit + 1)
@@ -675,7 +661,7 @@ impl Store {
                 ))
                 .bind(kind.as_str())
                 .bind(request.scope.scope.as_str())
-                .bind(scope_key(request.scope))
+                .bind(request.scope.key())
                 .bind(&name)
                 .bind(request.status.as_str())
                 .bind(by.actor_id())
@@ -684,7 +670,7 @@ impl Store {
                 let response = row.into_response()?;
                 let event = NewEvent::new(
                     "document",
-                    scope_key(request.scope),
+                    request.scope.key(),
                     DOCUMENT_STATUS_CHANGED,
                     &Audited::new(by.acting_user(), &RevisedPayload::from(&response)),
                 )?;
@@ -737,7 +723,7 @@ impl Store {
                 .bind(Uuid::new_v4())
                 .bind(kind.as_str())
                 .bind(request.scope.scope.as_str())
-                .bind(scope_key(request.scope))
+                .bind(request.scope.key())
                 .bind(&name)
                 .bind(base)
                 .bind(Json(&request.document))
@@ -748,7 +734,7 @@ impl Store {
                 let response = row.into_response()?;
                 let event = NewEvent::new(
                     "document",
-                    scope_key(request.scope),
+                    request.scope.key(),
                     DOCUMENT_PROPOSED,
                     &Audited::new(by.acting_user(), &response),
                 )?;
@@ -776,7 +762,7 @@ impl Store {
         ))
         .bind(kind.as_str())
         .bind(scope.scope.as_str())
-        .bind(scope_key(scope))
+        .bind(scope.key())
         .fetch_all(&mut *connection)
         .await?;
         rows.into_iter().map(ProposalRow::into_response).collect()
@@ -849,7 +835,7 @@ impl Store {
                 let response = row.into_response()?;
                 let event = NewEvent::new(
                     "document",
-                    scope_key(response.key.scope),
+                    response.key.scope.key(),
                     DOCUMENT_PROPOSAL_ANSWERED,
                     &Audited::new(by.acting_user(), &response),
                 )?;
@@ -876,7 +862,7 @@ async fn revision_in(
     ))
     .bind(kind.as_str())
     .bind(scope.scope.as_str())
-    .bind(scope_key(scope))
+    .bind(scope.key())
     .bind(name)
     .bind(revision)
     .fetch_optional(connection)

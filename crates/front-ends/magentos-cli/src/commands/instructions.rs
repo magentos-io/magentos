@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    ApproveInstructionRequest, CreateInstructionRequest, InstructionAssignment, InstructionScope,
+    ApproveInstructionRequest, CreateInstructionRequest, InstructionAssignment, Scope,
     UpdateInstructionRequest, validate_instruction_assignment, validate_instruction_body,
     validate_instruction_description, validate_instruction_name,
 };
@@ -287,8 +287,8 @@ impl Command {
     }
 }
 
-fn scope(word: &str) -> Result<InstructionScope, CliError> {
-    InstructionScope::parse(word).ok_or_else(|| {
+fn scope(word: &str) -> Result<Scope, CliError> {
+    Scope::parse(word).ok_or_else(|| {
         CliError::Context(format!(
             "{word:?} is not a scope: organization, project, repository, or agent"
         ))

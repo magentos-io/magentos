@@ -13,10 +13,9 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    CreateSkillRequest, ImportSkillRequest, ListSkillAssignmentsResponse, OrganizationId,
-    SkillAssignment, SkillScanResponse, SkillScope, SkillSource, TaskId, TaskSkillsQuery,
-    UpdateSkillRequest, ValidationError, validate_lease_epoch, validate_skill_body,
-    validate_skill_name,
+    CreateSkillRequest, ImportSkillRequest, ListSkillAssignmentsResponse, OrganizationId, Scope,
+    SkillAssignment, SkillScanResponse, SkillSource, TaskId, TaskSkillsQuery, UpdateSkillRequest,
+    ValidationError, validate_lease_epoch, validate_skill_body, validate_skill_name,
 };
 use magentos_domain::skills;
 use serde::Deserialize;
@@ -269,7 +268,7 @@ pub(crate) async fn assign(
 /// `DELETE /v1/skills/{id}/assignments/{scope}/{scope_id}`.
 pub(crate) async fn unassign(
     State(state): State<AppState>,
-    Path((skill_id, scope, scope_id)): Path<(Uuid, SkillScope, Uuid)>,
+    Path((skill_id, scope, scope_id)): Path<(Uuid, Scope, Uuid)>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {

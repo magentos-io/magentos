@@ -1293,6 +1293,20 @@ impl ApiClient {
             .await
     }
 
+    /// `GET /v1/tenants`: every tenant.
+    pub async fn list_tenants(&self) -> Result<magentos_contracts::ListTenantsResponse, ApiError> {
+        self.send(self.http.get(self.route("tenants"))).await
+    }
+
+    /// `POST /v1/tenants`.
+    pub async fn create_tenant(
+        &self,
+        request: &magentos_contracts::CreateTenantRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::TenantResponse, ApiError> {
+        self.mutate("tenants", request, key).await
+    }
+
     /// `POST /v1/organizations`.
     pub async fn create_organization(
         &self,
@@ -2087,7 +2101,7 @@ impl ApiClient {
     pub async fn unassign_instruction(
         &self,
         instruction_id: Uuid,
-        scope: magentos_contracts::InstructionScope,
+        scope: magentos_contracts::Scope,
         scope_id: Uuid,
         key: &str,
     ) -> Result<magentos_contracts::InstructionAssignment, ApiError> {
@@ -2102,7 +2116,7 @@ impl ApiClient {
     /// node receive, and where each block comes from.
     pub async fn scope_instructions(
         &self,
-        scope: magentos_contracts::InstructionScope,
+        scope: magentos_contracts::Scope,
         scope_id: Uuid,
     ) -> Result<magentos_contracts::ScopeInstructionsResponse, ApiError> {
         let request = self.http.get(self.route("instructions/effective")).query(&[

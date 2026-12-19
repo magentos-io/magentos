@@ -4,7 +4,7 @@
 use crate::common;
 
 use common::{project, repository, store};
-use magentos_contracts::{GuardrailScope, VerificationSettings};
+use magentos_contracts::{Scope, VerificationSettings};
 use sqlx::PgPool;
 
 fn asks(agent_reviewers: u8, quorum: u8, human_approvals: u8, tests: bool) -> VerificationSettings {
@@ -21,7 +21,7 @@ fn asks(agent_reviewers: u8, quorum: u8, human_approvals: u8, tests: bool) -> Ve
 async fn settings_are_versioned_and_replayed(pool: PgPool) {
     let store = store(&pool).await;
     let project = project(&store, "app").await;
-    let scope = GuardrailScope::Project;
+    let scope = Scope::Project;
 
     let empty = store
         .get_verification_settings(scope, project.0)
@@ -63,29 +63,17 @@ async fn a_lower_scope_only_tightens_what_it_inherits(pool: PgPool) {
     let project = project(&store, "app").await;
     let repo = repository(&store, project, "main").await;
     store
-        .set_verification_settings(
-            GuardrailScope::Project,
-            project.0,
-            asks(3, 2, 0, true),
-            None,
-            "p",
-        )
+        .set_verification_settings(Scope::Project, project.0, asks(3, 2, 0, true), None, "p")
         .await
         .unwrap();
     // The repository asks for less everywhere but one more approval.
     store
-        .set_verification_settings(
-            GuardrailScope::Repository,
-            repo.0,
-            asks(3, 3, 0, false),
-            None,
-            "r",
-        )
+        .set_verification_settings(Scope::Repository, repo.0, asks(3, 3, 0, false), None, "r")
         .await
         .unwrap();
 
     let effective = store
-        .effective_verification(GuardrailScope::Repository, repo.0)
+        .effective_verification(Scope::Repository, repo.0)
         .await
         .unwrap();
 
@@ -113,18 +101,12 @@ async fn settings_nobody_could_satisfy_are_refused(pool: PgPool) {
         },
     ] {
         let refused = store
-            .set_verification_settings(
-                GuardrailScope::Project,
-                project.0,
-                impossible,
-                None,
-                "impossible",
-            )
+            .set_verification_settings(Scope::Project, project.0, impossible, None, "impossible")
             .await;
         assert!(refused.is_err(), "{impossible:?}");
     }
     let none = store
-        .get_verification_settings(GuardrailScope::Project, project.0)
+        .get_verification_settings(Scope::Project, project.0)
         .await
         .unwrap();
     assert_eq!(none.version, 0, "nothing was saved");

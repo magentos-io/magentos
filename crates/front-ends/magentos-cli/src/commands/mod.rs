@@ -38,6 +38,7 @@ pub(crate) mod skills;
 pub(crate) mod sync;
 pub(crate) mod tags;
 pub(crate) mod tasks;
+pub(crate) mod tenants;
 pub(crate) mod tree;
 #[cfg(feature = "tui")]
 pub(crate) mod tui;
@@ -88,6 +89,9 @@ pub(crate) enum Command {
     /// Read issues from the external tracker behind a connection.
     #[command(subcommand)]
     Issues(issues::Command),
+    /// Manage tenants.
+    #[command(subcommand)]
+    Tenants(tenants::Command),
     /// Manage organizations.
     #[command(subcommand)]
     Organizations(organizations::Command),
@@ -224,6 +228,7 @@ impl Command {
             Self::Logs(command) => command.run(client).await,
             Self::Connections(command) => command.run(client).await,
             Self::Issues(command) => command.run(client).await,
+            Self::Tenants(command) => command.run(client).await,
             Self::Organizations(command) => command.run(client).await,
             Self::Users(command) => command.run(client).await,
             Self::Groups(command) => command.run(client).await,

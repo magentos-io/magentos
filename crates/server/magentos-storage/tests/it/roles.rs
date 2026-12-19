@@ -9,7 +9,7 @@ use magentos_contracts::{
     ListRoleBindingsQuery, OrganizationId, PredefinedRole, ProjectId, RoleId, RoleRef,
     UpdateRoleRequest, UserId, capability,
 };
-use magentos_domain::authorization::{Grants, Location, Scope};
+use magentos_domain::authorization::{GrantScope, Grants, Location};
 use magentos_storage::{StorageError, Store};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -297,7 +297,7 @@ async fn an_owner_shares_their_agent_and_only_an_owned_one(pool: PgPool) {
 
     let grants = store.held_grants(bob).await.unwrap();
     assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].scope, Scope::Agent(mine));
+    assert_eq!(grants[0].scope, GrantScope::Agent(mine));
     let location = store.role_binding_location(binding.id).await.unwrap();
     assert_eq!(location.and_then(|location| location.agent), Some(mine));
 

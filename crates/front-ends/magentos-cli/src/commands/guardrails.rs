@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    CheckStatus, GuardrailActor, GuardrailScope, GuardrailSet, Moment, SimulateGuardrailsRequest,
+    CheckStatus, GuardrailActor, GuardrailSet, Moment, Scope, SimulateGuardrailsRequest,
     ValidateGuardrailsRequest,
 };
 use uuid::Uuid;
@@ -172,8 +172,8 @@ impl Command {
 }
 
 impl ScopeArgs {
-    fn parts(&self) -> Result<(GuardrailScope, Uuid), CliError> {
-        Ok((word::<GuardrailScope>(&self.scope)?, self.id))
+    fn parts(&self) -> Result<(Scope, Uuid), CliError> {
+        Ok((word::<Scope>(&self.scope)?, self.id))
     }
 }
 

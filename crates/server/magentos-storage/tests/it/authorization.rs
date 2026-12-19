@@ -12,7 +12,7 @@ use magentos_contracts::{
     CreateGroupRequest, CreateProjectRequest, GroupId, LivePhase, OrganizationId, PredefinedRole,
     ProjectId, ProjectOwner, ReportAttemptRequest, RoleBindingId, UserId, capability,
 };
-use magentos_domain::authorization::{GrantSource, Grants, Location, Role, Scope};
+use magentos_domain::authorization::{GrantScope, GrantSource, Grants, Location, Role};
 use magentos_storage::Store;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -88,7 +88,7 @@ async fn a_project_owner_holds_owner_on_it(pool: PgPool) {
 
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].role, Role::Predefined(PredefinedRole::Owner));
-    assert_eq!(grants[0].scope, Scope::Project(theirs));
+    assert_eq!(grants[0].scope, GrantScope::Project(theirs));
     assert_eq!(grants[0].source, GrantSource::ProjectOwner);
 }
 
@@ -114,16 +114,16 @@ async fn bindings_reach_people_directly_and_through_groups_and_their_parents(poo
     .await;
 
     let mut grants = store.held_grants(alice).await.unwrap();
-    grants.sort_by_key(|grant| matches!(grant.scope, Scope::Organization(_)));
+    grants.sort_by_key(|grant| matches!(grant.scope, GrantScope::Organization(_)));
 
     assert_eq!(grants.len(), 2);
-    assert_eq!(grants[0].scope, Scope::Project(app));
+    assert_eq!(grants[0].scope, GrantScope::Project(app));
     assert_eq!(
         grants[0].source,
         GrantSource::Binding(RoleBindingId(direct))
     );
     assert_eq!(grants[1].role, Role::Predefined(PredefinedRole::Member));
-    assert_eq!(grants[1].scope, Scope::Organization(ORGANIZATION));
+    assert_eq!(grants[1].scope, GrantScope::Organization(ORGANIZATION));
     assert_eq!(
         grants[1].source,
         GrantSource::Binding(RoleBindingId(inherited))
@@ -322,7 +322,7 @@ async fn the_person_who_registers_an_agent_owns_it(pool: PgPool) {
     let grants = store.held_grants(alice).await.unwrap();
 
     assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].scope, Scope::Agent(mine.agent_id));
+    assert_eq!(grants[0].scope, GrantScope::Agent(mine.agent_id));
     assert_eq!(grants[0].source, GrantSource::AgentOwner);
     assert_eq!(
         store.agent_location(mine.agent_id).await.unwrap(),

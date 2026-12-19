@@ -9,10 +9,10 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     AgentPrincipal, CreateInstructionRequest, DeliveredInstruction, INSTRUCTIONS_DELIVERED,
-    InstructionAssignment, InstructionResponse, InstructionScope, InstructionStatus,
-    InstructionsDelivered, ListInstructionsResponse, MAX_TASK_INSTRUCTIONS_BYTES, OrganizationId,
-    ScopeInstructionsResponse, TaskId, TaskInstruction, TaskInstructionsResponse,
-    UpdateInstructionRequest, UserId, ValidationError, validate_instruction_assignment,
+    InstructionAssignment, InstructionResponse, InstructionStatus, InstructionsDelivered,
+    ListInstructionsResponse, MAX_TASK_INSTRUCTIONS_BYTES, OrganizationId, Scope,
+    ScopeInstructionsResponse, ScopeRef, TaskId, TaskInstruction, TaskInstructionsResponse,
+    UpdateInstructionRequest, UserId, ValidationError, scopes, validate_instruction_assignment,
     validate_instruction_body, validate_instruction_description, validate_instruction_name,
 };
 use magentos_domain::instructions;
@@ -24,6 +24,7 @@ use crate::{
     command::{Audited, Executed, NewEvent, request_hash},
     inventory::{content_hash, held_task, target_in_organization},
     organization_exists,
+    scope::{chain_in, ensure_allowed},
 };
 
 const COLUMNS: &str = "id, organization_id, name, description, body, version, content_hash, \
@@ -363,7 +364,7 @@ impl Store {
                 let name = instruction.name.as_str();
                 if !target_in_organization(
                     transaction,
-                    assignment.scope.as_str(),
+                    assignment.scope,
                     assignment.scope_id,
                     organization_id,
                 )
@@ -390,7 +391,7 @@ impl Store {
                 .bind(name)
                 .fetch_one(&mut **transaction)
                 .await?;
-                if assignment.scope != InstructionScope::Organization && locked_above {
+                if assignment.scope != Scope::Organization && locked_above {
                     return Err(StorageError::InstructionLocked {
                         name: name.to_owned(),
                     });
@@ -471,7 +472,7 @@ impl Store {
     pub async fn unassign_instruction(
         &self,
         id: Uuid,
-        scope: InstructionScope,
+        scope: Scope,
         scope_id: Uuid,
         actor: Option<UserId>,
         idempotency_key: &str,
@@ -546,7 +547,7 @@ impl Store {
             .into_iter()
             .filter_map(|(scope, scope_id, locked)| {
                 Some(InstructionAssignment {
-                    scope: InstructionScope::parse(&scope)?,
+                    scope: Scope::parse(&scope)?,
                     scope_id,
                     locked,
                 })
@@ -593,7 +594,7 @@ impl Store {
     /// agent's view leaves out repositories, which depend on the task.
     pub async fn scope_instructions(
         &self,
-        scope: InstructionScope,
+        scope: Scope,
         scope_id: Uuid,
     ) -> Result<ScopeInstructionsResponse, StorageError> {
         let mut transaction = self.begin_read().await?;
@@ -683,42 +684,20 @@ struct Nodes {
     agent_id: Option<Uuid>,
 }
 
-/// The chain of a node: its organisation, and its project when it has one.
+/// The chain of a node: its organisation, and what it has below.
 async fn nodes_of(
     connection: &mut PgConnection,
-    scope: InstructionScope,
+    scope: Scope,
     scope_id: Uuid,
 ) -> Result<Nodes, StorageError> {
-    let (query, missing) = match scope {
-        InstructionScope::Organization => (
-            "SELECT id, NULL::uuid FROM organizations WHERE id = $1",
-            StorageError::OrganizationNotFound,
-        ),
-        InstructionScope::Project => (
-            "SELECT organization_id, id FROM projects WHERE id = $1",
-            StorageError::ProjectNotFound,
-        ),
-        InstructionScope::Repository => (
-            "SELECT p.organization_id, p.id FROM repositories r
-             JOIN projects p ON p.id = r.project_id WHERE r.id = $1",
-            StorageError::RepositoryNotFound,
-        ),
-        InstructionScope::Agent => (
-            "SELECT p.organization_id, p.id FROM agents a
-             JOIN projects p ON p.id = a.project_id WHERE a.id = $1",
-            StorageError::AgentNotFound,
-        ),
-    };
-    let (organization_id, project_id): (Uuid, Option<Uuid>) = sqlx::query_as(query)
-        .bind(scope_id)
-        .fetch_optional(&mut *connection)
-        .await?
-        .ok_or(missing)?;
+    ensure_allowed(scope, scopes::INSTRUCTIONS)?;
+    let chain = chain_in(connection, ScopeRef::from_key(scope, scope_id)).await?;
+    let at = |level: Scope| chain.at(level).map(|node| node.key());
     Ok(Nodes {
-        organization_id,
-        project_id,
-        repository_id: (scope == InstructionScope::Repository).then_some(scope_id),
-        agent_id: (scope == InstructionScope::Agent).then_some(scope_id),
+        organization_id: at(Scope::Organization).ok_or(StorageError::OrganizationNotFound)?,
+        project_id: at(Scope::Project),
+        repository_id: at(Scope::Repository),
+        agent_id: at(Scope::Agent),
     })
 }
 
@@ -751,7 +730,7 @@ async fn candidates(
         .into_iter()
         .filter_map(|row| {
             Some(TaskInstruction {
-                scope: InstructionScope::parse(&row.scope)?,
+                scope: Scope::parse(&row.scope)?,
                 instruction_id: row.id,
                 name: row.name,
                 version: row.version,
@@ -807,7 +786,7 @@ fn summary(instruction: &InstructionResponse) -> Summary<'_> {
 #[derive(serde::Serialize)]
 struct AssignmentSummary<'a> {
     name: &'a str,
-    scope: InstructionScope,
+    scope: Scope,
     scope_id: Uuid,
     locked: bool,
 }

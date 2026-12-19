@@ -47,7 +47,7 @@ pub(crate) async fn user(
     IdempotencyKey(key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {
     if query.force {
-        secrets::purge(&state, SecretScope::User(id)).await?;
+        secrets::purge(&state, SecretScope::Owner(id)).await?;
     }
     Ok(Json(state.store.delete_user(id, query.force, &key).await?))
 }

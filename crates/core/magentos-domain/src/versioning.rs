@@ -162,8 +162,8 @@ fn walk(path: &str, before: &Value, after: &Value, changes: &mut Vec<RevisionCha
 /// A scope's layer of one kind, widest scope first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
-    /// A label for messages, such as `organization`.
-    pub scope: String,
+    /// The scope the layer belongs to.
+    pub scope: magentos_contracts::Scope,
     /// The document the scope holds.
     pub document: Value,
     /// Whether the scopes below may not change it.
@@ -206,7 +206,7 @@ pub fn check_save(
     }
     if let Some(locked) = layers.iter().find(|layer| layer.enforced) {
         return Err(Refusal::Enforced {
-            scope: locked.scope.clone(),
+            scope: locked.scope.to_string(),
         });
     }
     if let Some(outer) = layers.last() {
@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn a_locked_scope_blocks_the_ones_below() {
         let layers = [Layer {
-            scope: "organization".into(),
+            scope: magentos_contracts::Scope::Organization,
             document: json!({}),
             enforced: true,
         }];

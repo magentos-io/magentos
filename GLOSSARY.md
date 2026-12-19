@@ -139,6 +139,20 @@ _Avoid_: Prediction, forecast, guess
 One thing a caller may do, named in the `io.magentos` namespace. A module declares its own; one decision function answers for every caller.
 _Avoid_: Permission, scope (a scope is where a capability applies)
 
+**Tenant**:
+A customer of the deployment, the widest scope: it holds organisations, and users belong to it. A deployment started with one, the default tenant.
+_Avoid_: Deployment (the install itself, which may hold several tenants), instance
+
+**Scope**:
+A level of the hierarchy where something applies: tenant, organisation, project, repository, agent, user, widest first. A feature allows some of them, and an inner scope only narrows what an outer one allows. See ADR 0022.
+_Avoid_: Level, layer (a layer is what one scope contributes to a resolved setting)
+
+**Scope chain**:
+The scopes from the tenant down to one node, each of which exists. An agent's chain has no repository.
+
+**Owner (layer)**:
+The organisation, or the user who owns a project, as a layer of secrets and environments between the tenant and the project. Not the user scope, which is one person's own narrowing layer.
+
 **Capability grant**:
 A capability given to one user or agent at a scope, with limits and an expiry, never beyond what its granter holds.
 _Avoid_: Role (a role is a named set of permissions)

@@ -150,7 +150,7 @@ mod tests {
 
     fn profile(settings: KitSettings) -> RunProfile {
         let layers = [KitLayer {
-            scope: ScopeRef::DEPLOYMENT,
+            scope: ScopeRef::TENANT,
             settings,
         }];
         resolve(&ProfileInput {

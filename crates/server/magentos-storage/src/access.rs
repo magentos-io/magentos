@@ -4,14 +4,15 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    AccessRequest, AccessScope, AgentId, CapabilityRequest, Decision, DelegationSetting, Grant,
-    GrantRequest, GrantSource, GrantSubject, Params, Principal, RequestAnswer, RequestStatus,
-    ScopeChain, ScopeRef, TaskId, UserId, ValidationError,
+    AccessRequest, AgentId, CapabilityRequest, Decision, DelegationSetting, Grant, GrantRequest,
+    GrantSource, GrantSubject, Params, Principal, RequestAnswer, RequestStatus, Scope, ScopeChain,
+    ScopeRef, TaskId, UserId, ValidationError,
 };
 use magentos_domain::access::{Access, Refusal, Registry};
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
+pub(crate) use crate::scope::chain_in;
 use crate::{
     StorageError, Store,
     command::{Audited, Executed, NewEvent, request_hash},
@@ -304,7 +305,7 @@ impl Store {
                 .bind(&made.capability)
                 .bind(Json(&made.params))
                 .bind(made.scope.scope.as_str())
-                .bind(made.scope.id)
+                .bind(made.scope.key())
                 .bind(&made.reason)
                 .bind(made.task_id.map(|task| task.0))
                 .bind(made.requested_at)
@@ -475,19 +476,19 @@ impl Store {
                 sqlx::query(
                     "INSERT INTO delegation_settings (scope, scope_id, enabled, changed_by)
                      VALUES ($1, $2, $3, $4)
-                     ON CONFLICT (scope, COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'::uuid))
+                     ON CONFLICT (scope, scope_id)
                      DO UPDATE SET enabled = EXCLUDED.enabled, changed_by = EXCLUDED.changed_by,
                                    changed_at = now()",
                 )
                 .bind(setting.scope.scope.as_str())
-                .bind(setting.scope.id)
+                .bind(setting.scope.key())
                 .bind(setting.enabled)
                 .bind(by.actor_id())
                 .execute(&mut **transaction)
                 .await?;
                 let event = NewEvent::new(
                     "access",
-                    setting.scope.id.unwrap_or(Uuid::nil()),
+                    setting.scope.key(),
                     "io.magentos.access.delegation_changed.v1",
                     &Audited::new(user_of(&by), &setting),
                 )?;
@@ -539,58 +540,6 @@ async fn agent_project(
         .ok_or(StorageError::AgentNotFound)
 }
 
-/// The scopes from the deployment down to `scope`.
-pub(crate) async fn chain_in(
-    connection: &mut PgConnection,
-    scope: ScopeRef,
-) -> Result<ScopeChain, StorageError> {
-    if !scope.is_well_formed() {
-        return Err(StorageError::InvalidRequest(
-            ValidationError::InvalidAccess("the scope is malformed".into()),
-        ));
-    }
-    let mut scopes = vec![ScopeRef::DEPLOYMENT];
-    match (scope.scope, scope.id) {
-        (AccessScope::Organization, Some(id)) => {
-            let found: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM organizations WHERE id = $1)")
-                    .bind(id)
-                    .fetch_one(&mut *connection)
-                    .await?;
-            if !found {
-                return Err(StorageError::OrganizationNotFound);
-            }
-            scopes.push(ScopeRef::organization(id));
-        }
-        (AccessScope::Project, Some(id)) => {
-            let organization: Option<Option<Uuid>> =
-                sqlx::query_scalar("SELECT organization_id FROM projects WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&mut *connection)
-                    .await?;
-            let organization = organization.ok_or(StorageError::ProjectNotFound)?;
-            scopes.extend(organization.map(ScopeRef::organization));
-            scopes.push(ScopeRef::project(id));
-        }
-        (AccessScope::Repository, Some(id)) => {
-            let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-                "SELECT r.project_id, p.organization_id
-                 FROM repositories r JOIN projects p ON p.id = r.project_id
-                 WHERE r.id = $1",
-            )
-            .bind(id)
-            .fetch_optional(&mut *connection)
-            .await?;
-            let (project, organization) = row.ok_or(StorageError::RepositoryNotFound)?;
-            scopes.extend(organization.map(ScopeRef::organization));
-            scopes.push(ScopeRef::project(project));
-            scopes.push(ScopeRef::repository(id));
-        }
-        _ => {}
-    }
-    Ok(ScopeChain(scopes))
-}
-
 pub(crate) async fn snapshot_in(
     connection: &mut PgConnection,
     principal: &Principal,
@@ -630,7 +579,7 @@ pub(crate) async fn snapshot_in(
 async fn load_delegation(
     connection: &mut PgConnection,
 ) -> Result<Vec<DelegationSetting>, StorageError> {
-    let rows: Vec<(String, Option<Uuid>, bool)> =
+    let rows: Vec<(String, Uuid, bool)> =
         sqlx::query_as("SELECT scope, scope_id, enabled FROM delegation_settings")
             .fetch_all(&mut *connection)
             .await?;
@@ -638,10 +587,7 @@ async fn load_delegation(
         .into_iter()
         .filter_map(|(scope, id, enabled)| {
             Some(DelegationSetting {
-                scope: ScopeRef {
-                    scope: AccessScope::parse(&scope)?,
-                    id,
-                },
+                scope: ScopeRef::from_key(Scope::parse(&scope)?, id),
                 enabled,
             })
         })
@@ -661,7 +607,7 @@ async fn insert_grant(connection: &mut PgConnection, grant: &Grant) -> Result<()
     .bind(&grant.capability)
     .bind(Json(&grant.params))
     .bind(grant.scope.scope.as_str())
-    .bind(grant.scope.id)
+    .bind(grant.scope.key())
     .bind(grant.expires_at)
     .bind(grant.granted_by.map(|user| user.0))
     .bind(match grant.source {
@@ -688,7 +634,7 @@ struct GrantRow {
     capability: String,
     params: Json<Params>,
     scope: String,
-    scope_id: Option<Uuid>,
+    scope_id: Uuid,
     expires_at: Option<DateTime<Utc>>,
     granted_by: Option<Uuid>,
     request_id: Option<Uuid>,
@@ -707,10 +653,10 @@ impl GrantRow {
             subject,
             capability: self.capability,
             params: self.params.0,
-            scope: ScopeRef {
-                scope: AccessScope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
-                id: self.scope_id,
-            },
+            scope: ScopeRef::from_key(
+                Scope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
+                self.scope_id,
+            ),
             expires_at: self.expires_at,
             granted_by: self.granted_by.map(UserId),
             source: self
@@ -731,7 +677,7 @@ struct RequestRow {
     capability: String,
     params: Json<Params>,
     scope: String,
-    scope_id: Option<Uuid>,
+    scope_id: Uuid,
     reason: String,
     task_id: Option<Uuid>,
     status: String,
@@ -748,10 +694,10 @@ impl RequestRow {
             agent_id: AgentId(self.agent_id),
             capability: self.capability,
             params: self.params.0,
-            scope: ScopeRef {
-                scope: AccessScope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
-                id: self.scope_id,
-            },
+            scope: ScopeRef::from_key(
+                Scope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
+                self.scope_id,
+            ),
             reason: self.reason,
             task_id: self.task_id.map(TaskId),
             status: RequestStatus::parse(&self.status).ok_or(StorageError::InvalidStoredAccess)?,

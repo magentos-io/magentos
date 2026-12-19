@@ -5,7 +5,7 @@
  */
 import { type ReactNode, useState } from "react";
 import { useRepositories } from "@/api/queries";
-import type { GuardrailScope } from "@/gen/GuardrailScope";
+import type { Scope } from "@/gen/Scope";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 
@@ -13,7 +13,7 @@ const FIELD =
   "h-7 rounded-[7px] border border-border-strong bg-surface px-2 text-xs text-foreground";
 
 export type ScopeTarget = {
-  scope: GuardrailScope;
+  scope: Scope;
   /** What the scope belongs to, or `null` while none is picked. */
   scopeId: string | null;
   picker: ReactNode;
@@ -23,7 +23,7 @@ export type ScopeTarget = {
 /** Which organization, project, or repository a setting is shown for, with the selects that choose it. */
 export function useScopeTarget(): ScopeTarget {
   const { can, organization, projects } = useWorkspace();
-  const [scope, setScope] = useState<GuardrailScope>("project");
+  const [scope, setScope] = useState<Scope>("project");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [repositoryId, setRepositoryId] = useState<string | null>(null);
   const project = projectId ?? projects[0]?.id ?? null;
@@ -40,7 +40,7 @@ export function useScopeTarget(): ScopeTarget {
         aria-label="Scope"
         className={FIELD}
         value={scope}
-        onChange={(event) => setScope(event.target.value as GuardrailScope)}
+        onChange={(event) => setScope(event.target.value as Scope)}
       >
         <option value="organization">Organization</option>
         <option value="project">Project</option>

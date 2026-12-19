@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, State},
     response::IntoResponse,
 };
-use magentos_contracts::{GuardrailScope, ValidationError, VerificationSettings};
+use magentos_contracts::{Scope, ValidationError, VerificationSettings};
 use magentos_domain::verification::Settings;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ use crate::{
 /// `GET`: the scope's latest settings, or the defaults as version 0.
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Path((scope, scope_id)): Path<(GuardrailScope, Uuid)>,
+    Path((scope, scope_id)): Path<(Scope, Uuid)>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
         state
@@ -31,7 +31,7 @@ pub(crate) async fn get(
 /// applied, with the scopes they come from.
 pub(crate) async fn effective(
     State(state): State<AppState>,
-    Path((scope, scope_id)): Path<(GuardrailScope, Uuid)>,
+    Path((scope, scope_id)): Path<(Scope, Uuid)>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(
         state.store.effective_verification(scope, scope_id).await?,
@@ -42,7 +42,7 @@ pub(crate) async fn effective(
 /// latest.
 pub(crate) async fn set(
     State(state): State<AppState>,
-    Path((scope, scope_id)): Path<(GuardrailScope, Uuid)>,
+    Path((scope, scope_id)): Path<(Scope, Uuid)>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(settings): ApiJson<VerificationSettings>,

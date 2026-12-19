@@ -821,7 +821,7 @@ mod tests {
             pack: Some("io.magentos.lang.go".to_owned()),
             ..RepoKitConfig::default()
         };
-        let layers = [layer(ScopeRef::DEPLOYMENT, on(RUST))];
+        let layers = [layer(ScopeRef::TENANT, on(RUST))];
 
         assert_eq!(
             profile(&layers, &repo, &TaskOverrides::default()),
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn the_repositorys_own_commands_keep_only_programs_the_kit_allows() {
-        let layers = [layer(ScopeRef::DEPLOYMENT, on(RUST))];
+        let layers = [layer(ScopeRef::TENANT, on(RUST))];
         let repo = RepoKitConfig {
             commands: Some(CommandsSpec {
                 test: vec![
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn a_command_is_checked_against_the_mode() {
-        let resolved = quick(&[layer(ScopeRef::DEPLOYMENT, on(RUST))]);
+        let resolved = quick(&[layer(ScopeRef::TENANT, on(RUST))]);
         assert!(permits(&resolved, &argv(&["cargo", "test"]), false).allowed());
         assert!(
             !permits(&resolved, &argv(&["cargo", "test", "--release"]), false).allowed(),
@@ -999,7 +999,7 @@ mod tests {
         assert!(!permits(&resolved, &argv(&["cargo", "te\nst"]), false).allowed());
 
         let allowlist = quick(&[layer(
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             KitSettings {
                 exec_mode: Some(ExecMode::Allowlist),
                 ..on(RUST)
@@ -1010,7 +1010,7 @@ mod tests {
         assert!(!refused.allowed());
 
         let any = quick(&[layer(
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             KitSettings {
                 exec_mode: Some(ExecMode::Any),
                 ..on(RUST)
@@ -1032,7 +1032,7 @@ mod tests {
 
     #[test]
     fn the_network_is_what_the_kit_allows_and_a_grant_names() {
-        let resolved = quick(&[layer(ScopeRef::DEPLOYMENT, on(RUST))]);
+        let resolved = quick(&[layer(ScopeRef::TENANT, on(RUST))]);
         let granted: BTreeSet<String> = ["crates.io".to_owned(), "evil.example".to_owned()].into();
 
         assert_eq!(
@@ -1074,7 +1074,7 @@ mod tests {
         let run = |settings: KitSettings, baked: &BTreeSet<ToolRef>| {
             resolve(&ProfileInput {
                 catalog: &catalog,
-                layers: &[layer(ScopeRef::DEPLOYMENT, settings)],
+                layers: &[layer(ScopeRef::TENANT, settings)],
                 facts: &rust_facts(),
                 repo: &RepoKitConfig::default(),
                 task: &TaskOverrides::default(),

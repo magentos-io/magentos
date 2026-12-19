@@ -292,7 +292,7 @@ impl Limits {
             let Some(limits) = Self::from_document(&layer.document) else {
                 continue;
             };
-            result = if layer.scope == "deployment" {
+            result = if layer.scope == magentos_contracts::Scope::Tenant {
                 limits
             } else {
                 // What a scope's document does not mention it inherits, so a
@@ -505,7 +505,7 @@ mod tests {
 
     fn layer(scope: &str, document: Value) -> Layer {
         Layer {
-            scope: scope.to_owned(),
+            scope: magentos_contracts::Scope::parse(scope).unwrap(),
             document,
             enforced: false,
         }

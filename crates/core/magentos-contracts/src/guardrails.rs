@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{TaskId, UserId, ValidationError};
+use crate::{Scope, TaskId, UserId, ValidationError};
 
 /// The most guardrails a set may hold.
 pub const MAX_GUARDRAILS: usize = 50;
@@ -163,36 +163,12 @@ pub struct Guardrail {
     pub then: Effect,
 }
 
-/// What a guardrail set belongs to.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum GuardrailScope {
-    /// Every project of an organisation.
-    Organization,
-    /// One project.
-    Project,
-    /// One repository.
-    Repository,
-}
-
-impl GuardrailScope {
-    /// Its name in the database and in routes.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Organization => "organization",
-            Self::Project => "project",
-            Self::Repository => "repository",
-        }
-    }
-}
-
 /// A scope's guardrails as the API reports them.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct GuardrailSetResponse {
     /// What the set belongs to.
-    pub scope: GuardrailScope,
+    pub scope: Scope,
     /// The organisation, project, or repository.
     pub scope_id: Uuid,
     /// The version, from 1; 0 for a scope that never set any.
@@ -246,7 +222,7 @@ pub struct ValidateGuardrailsResponse {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SimulateGuardrailsRequest {
     /// The scope.
-    pub scope: GuardrailScope,
+    pub scope: Scope,
     /// Its organisation, project, or repository.
     pub scope_id: Uuid,
     /// A draft that stands in for the scope's own guardrails; the stored
@@ -360,7 +336,7 @@ pub const GUARDRAIL_EVALUATED: &str = "io.magentos.guardrail.evaluated.v1";
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct GuardrailVersion {
     /// The scope.
-    pub scope: GuardrailScope,
+    pub scope: Scope,
     /// Its organisation, project, or repository.
     pub scope_id: Uuid,
     /// The version.

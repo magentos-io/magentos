@@ -62,7 +62,7 @@ impl ScopeArgs {
             (Some(id), _, _) => ScopeRef::organization(id),
             (_, Some(id), _) => ScopeRef::project(id),
             (_, _, Some(id)) => ScopeRef::repository(id),
-            _ => ScopeRef::DEPLOYMENT,
+            _ => ScopeRef::TENANT,
         }
     }
 }
@@ -440,7 +440,7 @@ async fn request(client: &ApiClient, args: RequestArgs) -> Result<(), CliError> 
         params: args.limits.params()?,
         reason: args.reason,
         task_id: args.task.map(TaskId),
-        scope: (scope != ScopeRef::DEPLOYMENT).then_some(scope),
+        scope: (scope != ScopeRef::TENANT).then_some(scope),
     };
     let key = args
         .idempotency_key

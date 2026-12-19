@@ -94,7 +94,7 @@ mod tests {
         AgentId, AgentPrincipal, PredefinedRole, Principal, ProjectId, UserId, UserPrincipal,
         capability,
     };
-    use magentos_domain::authorization::{Grant, GrantSource, Grants, Scope};
+    use magentos_domain::authorization::{Grant, GrantScope, GrantSource, Grants};
     use uuid::Uuid;
 
     use super::capabilities;
@@ -176,7 +176,7 @@ mod tests {
                 false,
                 vec![Grant {
                     role: PredefinedRole::Owner.into(),
-                    scope: Scope::Project(ProjectId(Uuid::new_v4())),
+                    scope: GrantScope::Project(ProjectId(Uuid::new_v4())),
                     source: GrantSource::ProjectOwner,
                 }],
             ),
@@ -228,7 +228,7 @@ mod tests {
                 false,
                 vec![Grant {
                     role: PredefinedRole::Owner.into(),
-                    scope: Scope::Agent(AgentId(Uuid::new_v4())),
+                    scope: GrantScope::Agent(AgentId(Uuid::new_v4())),
                     source: GrantSource::AgentOwner,
                 }],
             ),

@@ -111,7 +111,7 @@ async fn exclude(worktree: &Path, dir: &str) -> Result<(), SkillsError> {
 
 #[cfg(test)]
 mod tests {
-    use magentos_contracts::SkillScope;
+    use magentos_contracts::Scope;
 
     use super::*;
 
@@ -139,7 +139,7 @@ mod tests {
             version: 1,
             content_hash: "h".to_owned(),
             body: format!("---\nname: {name}\ndescription: d\n---\nbody\n"),
-            scope: SkillScope::Project,
+            scope: Scope::Project,
         }
     }
 

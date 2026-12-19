@@ -5,8 +5,8 @@ use crate::common;
 
 use common::{agent, project, repository, store};
 use magentos_contracts::{
-    AccessScope, CapabilityRequest, DelegationSetting, GrantRequest, GrantSubject, ParamValue,
-    Params, Principal, RequestAnswer, RequestStatus, ScopeRef, UserId, UserPrincipal,
+    CapabilityRequest, DelegationSetting, GrantRequest, GrantSubject, ParamValue, Params,
+    Principal, RequestAnswer, RequestStatus, Scope, ScopeRef, UserId, UserPrincipal,
     access_capability,
 };
 use magentos_storage::StorageError;
@@ -51,7 +51,7 @@ async fn a_scope_chain_runs_from_the_deployment_down_to_the_repository(pool: PgP
     assert_eq!(
         chain.0,
         [
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             ScopeRef::organization(Uuid::nil()),
             ScopeRef::project(project.0),
             ScopeRef::repository(repository.0),
@@ -168,10 +168,7 @@ async fn only_an_administrator_grants_and_never_beyond_an_agents_project(pool: P
             .await,
         Err(StorageError::AccessForbidden(_))
     ));
-    let mut shell = network_grant(
-        GrantSubject::Agent(agent_one.agent_id),
-        ScopeRef::DEPLOYMENT,
-    );
+    let mut shell = network_grant(GrantSubject::Agent(agent_one.agent_id), ScopeRef::TENANT);
     shell.capability = "io.magentos.shell.use".to_owned();
     shell.params = Params::none();
     assert!(
@@ -211,7 +208,7 @@ async fn an_agent_asks_a_person_answers_and_the_grant_ends(pool: PgPool) {
         .set_delegation(
             &Principal::Operator,
             DelegationSetting {
-                scope: ScopeRef::DEPLOYMENT,
+                scope: ScopeRef::TENANT,
                 enabled: true,
             },
             "d-1",
@@ -307,7 +304,7 @@ async fn a_project_can_turn_requests_off_and_an_agent_has_a_cap_on_waiting_ones(
         .set_delegation(
             &Principal::Operator,
             DelegationSetting {
-                scope: ScopeRef::DEPLOYMENT,
+                scope: ScopeRef::TENANT,
                 enabled: true,
             },
             "d-on",
@@ -358,5 +355,5 @@ async fn a_project_can_turn_requests_off_and_an_agent_has_a_cap_on_waiting_ones(
             .await,
         Err(StorageError::AccessForbidden(_))
     ));
-    assert_eq!(AccessScope::Project, scope.scope);
+    assert_eq!(Scope::Project, scope.scope);
 }

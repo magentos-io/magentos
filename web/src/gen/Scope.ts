@@ -4,4 +4,4 @@
  * Where a capability, grant, kit, or setting applies. Each scope contains the
  * ones after it, and only ever narrows what the wider one allows.
  */
-export type AccessScope = "deployment" | "organization" | "project" | "repository";
+export type Scope = "tenant" | "organization" | "project" | "repository" | "agent" | "user";

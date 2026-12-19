@@ -158,7 +158,7 @@ pub fn validate_secret_name(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// The organisation, user, project, or repository that owns a secret.
+/// The organisation, project owner, project, or repository that owns a secret.
 ///
 /// A task receives the secrets of its repository, its project, and the
 /// project's owner, the narrower scope winning on a shared name.
@@ -168,8 +168,11 @@ pub fn validate_secret_name(name: &str) -> Result<(), ValidationError> {
 pub enum SecretScope {
     /// Shared by the projects of an organisation.
     Organization(OrganizationId),
-    /// Shared by the projects a user owns.
-    User(UserId),
+    /// Shared by the projects a user owns. This is the owner of a project, a
+    /// layer between the organisation and the project: not the user scope of
+    /// the hierarchy, which is one person's own narrowing layer.
+    #[serde(alias = "user")]
+    Owner(UserId),
     /// The tasks of one project.
     Project(ProjectId),
     /// The tasks of one repository.
@@ -181,7 +184,7 @@ impl SecretScope {
     pub fn resource(self) -> ResourceKind {
         match self {
             Self::Organization(_) => ResourceKind::Organization,
-            Self::User(_) => ResourceKind::User,
+            Self::Owner(_) => ResourceKind::User,
             Self::Project(_) => ResourceKind::Project,
             Self::Repository(_) => ResourceKind::Repository,
         }
@@ -191,7 +194,7 @@ impl SecretScope {
     pub fn id(self) -> uuid::Uuid {
         match self {
             Self::Organization(id) => id.0,
-            Self::User(id) => id.0,
+            Self::Owner(id) => id.0,
             Self::Project(id) => id.0,
             Self::Repository(id) => id.0,
         }

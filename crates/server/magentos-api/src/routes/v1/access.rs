@@ -9,10 +9,9 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AccessScope, CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse,
-    CapabilityRequest, DelegationResponse, DelegationSetting, GrantListResponse, GrantRequest,
-    GrantSubject, Principal, RequestAnswer, RequestListResponse, RequestStatus, ScopeRef,
-    UserPrincipal,
+    CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse, CapabilityRequest,
+    DelegationResponse, DelegationSetting, GrantListResponse, GrantRequest, GrantSubject,
+    Principal, RequestAnswer, RequestListResponse, RequestStatus, Scope, ScopeRef, UserPrincipal,
 };
 use magentos_domain::access::Registry;
 use serde::Deserialize;
@@ -61,7 +60,7 @@ pub(crate) async fn can(
         }),
         Some(GrantSubject::Agent(agent)) => state.store.agent_principal(agent).await?,
     };
-    let scope = request.scope.unwrap_or(ScopeRef::DEPLOYMENT);
+    let scope = request.scope.unwrap_or(ScopeRef::TENANT);
     let chain = state.store.scope_chain(scope).await?;
     let decision = state
         .store
@@ -223,7 +222,7 @@ pub(crate) async fn answer(
 /// Which scope `GET /delegation` is about.
 #[derive(Deserialize)]
 pub(crate) struct ScopeQuery {
-    scope: Option<AccessScope>,
+    scope: Option<Scope>,
     id: Option<Uuid>,
 }
 
@@ -232,10 +231,7 @@ pub(crate) async fn get_delegation(
     State(state): State<AppState>,
     Query(query): Query<ScopeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scope = ScopeRef {
-        scope: query.scope.unwrap_or(AccessScope::Deployment),
-        id: query.id,
-    };
+    let scope = ScopeRef::of(query.scope, query.id);
     let (settings, enabled) = state.store.delegation_at(scope).await?;
     Ok(Json(DelegationResponse { settings, enabled }))
 }

@@ -75,7 +75,7 @@ impl Scope {
     pub(crate) fn scope(&self) -> SecretScope {
         match (self.organization, self.user, self.project, self.repository) {
             (Some(id), ..) => SecretScope::Organization(OrganizationId(id)),
-            (_, Some(id), ..) => SecretScope::User(UserId(id)),
+            (_, Some(id), ..) => SecretScope::Owner(UserId(id)),
             (_, _, Some(id), _) => SecretScope::Project(ProjectId(id)),
             (_, _, _, Some(id)) => SecretScope::Repository(RepositoryId(id)),
             // clap requires exactly one of them.

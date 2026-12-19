@@ -21,8 +21,8 @@ import {
   type ReviewedTextAdapter,
   ReviewedTextsWorkspace,
 } from "@/features/inventory/kit/ReviewedTexts";
+import type { Scope } from "@/gen/Scope";
 import type { SkillResponse } from "@/gen/SkillResponse";
-import type { SkillScope } from "@/gen/SkillScope";
 import { CATALOG_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { SkillCreate } from "./SkillCreate";
@@ -68,7 +68,7 @@ function useAssignments(skill: SkillResponse): AssignmentSource {
               newIdempotencyKey("io.magentos.skill.assign"),
             )
           : api.delete(
-              `/v1/skills/${skill.id}/assignments/${scope as SkillScope}/${id}`,
+              `/v1/skills/${skill.id}/assignments/${scope as Scope}/${id}`,
               newIdempotencyKey("io.magentos.skill.unassign"),
             ));
       } catch (error) {

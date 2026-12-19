@@ -348,3 +348,54 @@ time = "reported_at"
 kind = "simple"
 aggregate = "sum"
 column = "findings"
+
+[[metrics]]
+name = "flow.started"
+description = "Flow runs started on tasks; cut by flow and scope."
+unit = "count"
+source = "flow_events"
+time = "occurred_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "event", op = "eq", values = ["started"] }]
+
+[[metrics]]
+name = "flow.finished"
+description = "Flow runs that came to an end, completed or stopped."
+unit = "count"
+source = "flow_events"
+time = "occurred_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "event", op = "eq", values = ["finished"] }]
+
+[[metrics]]
+name = "flow.completed"
+description = "Flow runs that finished with every step done."
+unit = "count"
+source = "flow_events"
+time = "occurred_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "event", op = "eq", values = ["finished"] }, { dimension = "status", op = "eq", values = ["completed"] }]
+
+[[metrics]]
+name = "flow.blocked"
+description = "Times a flow run stopped at a step that asks a person or cannot go on."
+unit = "count"
+source = "flow_events"
+time = "occurred_at"
+kind = "simple"
+aggregate = "count"
+filters = [{ dimension = "event", op = "eq", values = ["blocked"] }]
+
+[[metrics]]
+name = "flow.duration_p50"
+description = "Median time from the start of a flow run to its end."
+unit = "seconds"
+source = "flow_events"
+time = "occurred_at"
+kind = "percentile"
+column = "run_seconds"
+percentile = 0.5
+filters = [{ dimension = "event", op = "eq", values = ["finished"] }]

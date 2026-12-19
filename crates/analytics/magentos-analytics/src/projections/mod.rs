@@ -6,6 +6,7 @@ mod availability;
 mod catalog;
 mod changes;
 mod erasure;
+mod flows;
 mod guardrails;
 mod points;
 mod reports;
@@ -24,6 +25,7 @@ pub use availability::Availability;
 pub use catalog::Catalog;
 pub use changes::Changes;
 pub use erasure::Erasure;
+pub use flows::Flows;
 pub use guardrails::Guardrails;
 pub use points::Points;
 pub use reports::{AGENT_SOURCE_PREFIX, Reports};
@@ -42,6 +44,7 @@ pub fn all() -> Vec<Arc<dyn Projection>> {
         Arc::new(Skills),
         Arc::new(Guardrails),
         Arc::new(Verification),
+        Arc::new(Flows),
         // Last: it erases what the others wrote for the same event.
         Arc::new(Erasure),
     ]

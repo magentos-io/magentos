@@ -538,6 +538,35 @@ impl ApiClient {
             .await
     }
 
+    /// `GET /v1/tasks/{task_id}/split-proposals`: the splits agents proposed.
+    pub async fn list_split_proposals(
+        &self,
+        task_id: TaskId,
+    ) -> Result<magentos_contracts::ListSplitProposalsResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("tasks/{}/split-proposals", task_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/split-proposals/{id}/answer`: a person accepts
+    /// a proposed split, which makes its subtasks, or rejects it.
+    pub async fn answer_split_proposal(
+        &self,
+        task_id: TaskId,
+        proposal_id: Uuid,
+        accept: bool,
+        key: &str,
+    ) -> Result<magentos_contracts::SplitProposalResponse, ApiError> {
+        self.mutate(
+            &format!("tasks/{}/split-proposals/{proposal_id}/answer", task_id.0),
+            &magentos_contracts::AnswerSplitProposalRequest { accept },
+            key,
+        )
+        .await
+    }
+
     /// `GET /v1/limits?repository_id=`: the limits in force at a repository.
     pub async fn effective_limits(
         &self,

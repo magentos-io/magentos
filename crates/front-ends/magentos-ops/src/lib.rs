@@ -203,6 +203,14 @@ pub const SPLIT_TASK: Spec = Spec {
     danger: Danger::Confirm,
     intervention: false,
 };
+/// Accepts or rejects a split an agent proposed.
+pub const ANSWER_SPLIT_PROPOSAL: Spec = Spec {
+    id: "io.magentos.task.split.answer",
+    title: "Answer split proposal",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
 /// Turns an approved feature brief into tasks.
 pub const MATERIALIZE_FEATURE: Spec = Spec {
     id: "io.magentos.feature.materialize",
@@ -602,7 +610,7 @@ pub const UNASSIGN_INSTRUCTION: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 64] = [
+pub const CATALOG: [&Spec; 65] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -627,6 +635,7 @@ pub const CATALOG: [&Spec; 64] = [
     &START_FLOW,
     &APPROVE_FLOW_STEP,
     &SPLIT_TASK,
+    &ANSWER_SPLIT_PROPOSAL,
     &MATERIALIZE_FEATURE,
     &ANSWER_FEATURE_DECISION,
     &APPROVE_ENVIRONMENT_CHANGE,
@@ -768,6 +777,12 @@ pub enum Operation {
     SplitTask {
         task_id: TaskId,
         request: SplitTaskRequest,
+    },
+    /// Accept or reject a split an agent proposed.
+    AnswerSplitProposal {
+        task_id: TaskId,
+        proposal_id: Uuid,
+        accept: bool,
     },
     /// Turn an approved feature brief into tasks.
     MaterializeFeature {
@@ -1080,6 +1095,7 @@ impl Operation {
             Self::StartFlow { .. } => &START_FLOW,
             Self::ApproveFlowStep { .. } => &APPROVE_FLOW_STEP,
             Self::SplitTask { .. } => &SPLIT_TASK,
+            Self::AnswerSplitProposal { .. } => &ANSWER_SPLIT_PROPOSAL,
             Self::MaterializeFeature { .. } => &MATERIALIZE_FEATURE,
             Self::AnswerFeatureDecision { .. } => &ANSWER_FEATURE_DECISION,
             Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
@@ -1459,6 +1475,7 @@ impl Operation {
             | Self::StartFlow { .. }
             | Self::ApproveFlowStep { .. }
             | Self::SplitTask { .. }
+            | Self::AnswerSplitProposal { .. }
             | Self::MaterializeFeature { .. }
             | Self::AnswerFeatureDecision { .. }
             | Self::ApproveEnvironmentChange { .. }
@@ -1579,6 +1596,14 @@ impl Operation {
             Self::SplitTask { task_id, request } => {
                 json(api.split_task(*task_id, request, key).await)
             }
+            Self::AnswerSplitProposal {
+                task_id,
+                proposal_id,
+                accept,
+            } => json(
+                api.answer_split_proposal(*task_id, *proposal_id, *accept, key)
+                    .await,
+            ),
             Self::MaterializeFeature { request } => {
                 json(api.materialize_feature(request, key).await)
             }
@@ -2061,6 +2086,14 @@ impl fmt::Display for Operation {
                 "split task {} into {} subtasks",
                 task_id.0,
                 request.subtasks.len()
+            ),
+            Self::AnswerSplitProposal {
+                task_id, accept, ..
+            } => write!(
+                formatter,
+                "{} the split proposed for task {}",
+                if *accept { "accept" } else { "reject" },
+                task_id.0
             ),
             Self::MaterializeFeature { request } => {
                 write!(formatter, "materialize feature {}", request.name)

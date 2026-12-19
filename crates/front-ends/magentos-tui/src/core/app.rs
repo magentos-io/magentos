@@ -2409,7 +2409,8 @@ impl App {
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
             Operation::StartFlow { task_id, .. }
             | Operation::ApproveFlowStep { task_id }
-            | Operation::SplitTask { task_id, .. } => Some(*task_id),
+            | Operation::SplitTask { task_id, .. }
+            | Operation::AnswerSplitProposal { task_id, .. } => Some(*task_id),
             Operation::DisableAgent { .. }
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }

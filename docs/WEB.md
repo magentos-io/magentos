@@ -384,3 +384,20 @@ a save over a newer revision is refused. The page only asks: the rules (a scope
 can only narrow, a locked document cannot be changed below, the hard floor)
 are the server's. Changing a document needs `io.magentos.document.manage`.
 
+
+## Decisions on a task
+
+The task page shows what waits for a person, above the description
+(`features/tasks/DecisionCards.tsx`). A **Flow** card names the task's flow
+run, its step and status, and when the run waits at a step that asks for
+approval it offers "Approve step" (`POST /v1/tasks/{id}/flow/approve`). A
+**Proposed split** card lists the subtasks an agent proposed under limits in
+`propose` mode and offers "Create the subtasks" or "Reject"
+(`POST /v1/tasks/{id}/split-proposals/{id}/answer`); nothing is created until
+a person accepts. Both buttons need `io.magentos.task.create`; without it the
+card says who answers. Each answer is one intent under one key, made when the
+card is shown and renewed after it succeeds.
+
+Not in the console yet: a wizard to create a task from a feature brief and a
+flow, a form editor for flows (the flow tab edits JSON), and a "my
+preferences" page for `GET`/`PUT /v1/me/preferences`.

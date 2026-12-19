@@ -931,6 +931,14 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("subtasks"),
             Span::raw("are created under the task, within the limits"),
         ])],
+        Operation::AnswerSplitProposal { accept, .. } => vec![Line::from(vec![
+            label("subtasks"),
+            Span::raw(if *accept {
+                "are created under the task, within the limits as they stand now"
+            } else {
+                "none are created; the proposal is closed"
+            }),
+        ])],
         Operation::MaterializeFeature { .. } => vec![Line::from(vec![
             label("tasks"),
             Span::raw("the brief's task and its subtasks are created"),

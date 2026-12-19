@@ -23,6 +23,7 @@ pub const TASK_SPLIT_REFUSED: &str = "io.magentos.task.split_refused.v1";
 /// One subtask to create.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SubtaskSpec {
     /// Concise work description.
@@ -64,6 +65,7 @@ pub struct SplitTaskRequest {
 
 /// How a split stands against the limits.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitUsage {
     /// Subtasks the task has after the split, and its cap.
@@ -84,6 +86,7 @@ pub struct SplitUsage {
 
 /// What a split did, or would do.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitTaskResponse {
     /// The task, now with subtasks.
@@ -280,6 +283,7 @@ pub struct NeedsSplitResponse {
 
 /// `GET /v1/limits`: the limits that apply at a repository.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct EffectiveLimitsResponse {
     /// The limits document, with the built-in values filled in.

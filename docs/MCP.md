@@ -121,7 +121,7 @@ with a git-ignored dotenv file instead.
 ## Streamable HTTP
 
 Harnesses that run in a remote sandbox, or that cannot start a local process,
-reach the same eleven tools over
+reach the same thirteen tools over
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
 
 ```bash
@@ -218,6 +218,8 @@ releases, so check them against your client's version.
 | `task_renew` | `POST /v1/tasks/{task_id}/renew` | **`task_id`**, **`lease_epoch`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_release` | `POST /v1/tasks/{task_id}/release` | **`task_id`**, **`lease_epoch`**, `idempotency_key` |
 | `change_propose` | `POST /v1/tasks/{task_id}/changes` | **`task_id`**, **`lease_epoch`**, **`result_sha`**, **`branch`**, `idempotency_key` |
+| `task_split` | `POST /v1/tasks/{task_id}/split` | **`task_id`**, **`planning_task_id`**, **`lease_epoch`** (of the plan task), **`subtasks`**, `reason`, `dry_run`, `idempotency_key`. Under limits in `propose` mode it makes nothing and returns a `proposal_id` for a person to answer |
+| `limits_get` | `GET /v1/limits` | **`repository_id`** |
 | `verification_submit` | `POST /v1/tasks/{task_id}/verification` | **`task_id`**, **`lease_epoch`**, **`role`** (`test` or `review`), **`commit_sha`**, `approved`, `findings`, `checks`, `container`, `done`, `idempotency_key` |
 | `capability_request` | `POST /v1/access/requests` | **`capability`**, **`reason`**, `limits` (such as `{"hosts":["pypi.org"]}`), `task_id`, `idempotency_key` |
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |

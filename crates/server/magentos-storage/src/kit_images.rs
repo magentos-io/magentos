@@ -422,10 +422,7 @@ impl ImageRow {
             .ok_or(StorageError::InvalidStoredAccess)?;
         Ok(KitImage {
             id: self.id,
-            scope: ScopeRef {
-                scope,
-                id: (scope != magentos_contracts::Scope::Tenant).then_some(self.scope_id),
-            },
+            scope: ScopeRef::from_key(scope, self.scope_id),
             pack_id: self.pack_id,
             pack_version: self.pack_version,
             dockerfile: self.dockerfile,

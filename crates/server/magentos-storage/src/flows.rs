@@ -58,13 +58,13 @@ impl RunRow {
         let step = usize::try_from(self.step).unwrap_or_default();
         let flow_scope = match self.flow_scope.as_str() {
             "builtin" => None,
-            other => magentos_contracts::Scope::ALL
-                .into_iter()
-                .find(|candidate| candidate.as_str() == other)
-                .map(|scope| ScopeRef {
+            other => magentos_contracts::Scope::parse(other).map(|scope| {
+                ScopeRef::from_key(
                     scope,
-                    id: self.flow_scope_id,
-                }),
+                    self.flow_scope_id
+                        .unwrap_or(magentos_contracts::DEFAULT_TENANT_ID),
+                )
+            }),
         };
         Ok(FlowRunResponse {
             id: self.id,
@@ -327,7 +327,7 @@ impl Store {
                 .bind(task_id.0)
                 .bind(&request.flow)
                 .bind(scope.map_or("builtin", |scope| scope.scope.as_str()))
-                .bind(scope.and_then(|scope| scope.id))
+                .bind(scope.map(|scope| scope.key()))
                 .bind(revision)
                 .bind(Json(flow.to_document()))
                 .bind(if waits { "waiting_approval" } else { "running" })

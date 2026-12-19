@@ -2843,6 +2843,20 @@ pub fn git_proxy_repository(base_url: &Url, remote: &str) -> Option<RepositoryId
     uuid::Uuid::parse_str(id).ok().map(RepositoryId)
 }
 
+/// The `scope` and `id` of a request that names a scope in its query.
+fn scope_query(scope: ScopeRef) -> Vec<(&'static str, String)> {
+    let mut query = vec![("scope", scope.scope.as_str().to_owned())];
+    if let Some(id) = scope.id {
+        query.push(("id", id.to_string()));
+    }
+    query
+}
+
+/// The path of a document, with `suffix` after its name.
+fn document_path(key: &DocumentKey, suffix: &str) -> String {
+    format!("documents/{}/{}{suffix}", key.kind.as_str(), key.name)
+}
+
 #[cfg(test)]
 mod tests {
     use magentos_contracts::RepositoryId;
@@ -2926,18 +2940,4 @@ mod tests {
         );
         assert!(derived_key("x", &[&"é".repeat(300)]).len() <= 255);
     }
-}
-
-/// The `scope` and `id` of a request that names a scope in its query.
-fn scope_query(scope: ScopeRef) -> Vec<(&'static str, String)> {
-    let mut query = vec![("scope", scope.scope.as_str().to_owned())];
-    if let Some(id) = scope.id {
-        query.push(("id", id.to_string()));
-    }
-    query
-}
-
-/// The path of a document, with `suffix` after its name.
-fn document_path(key: &DocumentKey, suffix: &str) -> String {
-    format!("documents/{}/{}{suffix}", key.kind.as_str(), key.name)
 }

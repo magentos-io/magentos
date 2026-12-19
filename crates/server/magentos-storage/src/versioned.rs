@@ -353,12 +353,6 @@ fn refused(error: magentos_domain::versioning::Refusal) -> StorageError {
     StorageError::DocumentRefused(error.to_string())
 }
 
-/// The shared save: checks the rules and the revision the author saw, and
-/// returns the head unchanged when the document and the lock equal it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "saves, rollbacks, and accepted proposals all pass the same parts through"
-)]
 /// Only preferences live at the user scope: a person's own layer chooses
 /// among what they may already do and never changes what the others hold.
 fn ensure_kind_at_scope(kind: DocumentKind, scope: ScopeRef) -> Result<(), StorageError> {
@@ -373,6 +367,12 @@ fn ensure_kind_at_scope(kind: DocumentKind, scope: ScopeRef) -> Result<(), Stora
     Ok(())
 }
 
+/// The shared save: checks the rules and the revision the author saw, and
+/// returns the head unchanged when the document and the lock equal it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "saves, rollbacks, and accepted proposals all pass the same parts through"
+)]
 pub(crate) async fn save_in(
     transaction: &mut PgConnection,
     by: &Principal,

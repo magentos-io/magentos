@@ -17,7 +17,7 @@ pub const TASK_SPLIT: &str = "io.magentos.task.split.v1";
 pub const TASK_SPLIT_REFUSED: &str = "io.magentos.task.split_refused.v1";
 
 /// One subtask to create.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SubtaskSpec {
@@ -36,7 +36,7 @@ pub struct SubtaskSpec {
 }
 
 /// `POST /v1/tasks/{task_id}/split`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitTaskRequest {

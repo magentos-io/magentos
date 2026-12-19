@@ -3,6 +3,7 @@ import type { AgentId } from "./AgentId";
 import type { EnvironmentName } from "./EnvironmentName";
 import type { RepositoryId } from "./RepositoryId";
 import type { TaskExternalLinkRequest } from "./TaskExternalLinkRequest";
+import type { TaskId } from "./TaskId";
 import type { TaskKind } from "./TaskKind";
 
 /**
@@ -48,4 +49,11 @@ kind?: TaskKind | null,
  * The environment the task runs with (ADR 0017), instead of its
  * repository's. Agents receive only the base layers when neither names one.
  */
-environment?: EnvironmentName | null, };
+environment?: EnvironmentName | null, 
+/**
+ * The task this one is a subtask of. It must be in the same repository,
+ * the parent must still be open, and the tree may go at most
+ * [`MAX_SUBTASK_DEPTH`] levels deep. A parent that has open subtasks is
+ * not claimable and completes when its subtasks do.
+ */
+parent_task_id?: TaskId | null, };

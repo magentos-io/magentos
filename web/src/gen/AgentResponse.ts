@@ -34,6 +34,10 @@ harness: string | null,
  */
 model: string | null, 
 /**
+ * What the agent does in a flow.
+ */
+duty: string, 
+/**
  * Server-assigned creation timestamp.
  */
 created_at: string, 

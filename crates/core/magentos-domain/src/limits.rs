@@ -295,7 +295,14 @@ impl Limits {
             result = if layer.scope == "deployment" {
                 limits
             } else {
-                result.tightened_by(&limits)
+                // What a scope's document does not mention it inherits, so a
+                // document that sets only the subtask caps does not switch
+                // anything else off.
+                let inherited = overlay(&result.to_document(), &layer.document);
+                match Self::from_document(&inherited) {
+                    Some(inner) => result.tightened_by(&inner),
+                    None => continue,
+                }
             };
         }
         result
@@ -358,6 +365,23 @@ impl Limits {
                 require_review: self.assist.require_review || inner.assist.require_review,
             },
         }
+    }
+}
+
+/// `base` with every value `over` sets, objects merged key by key.
+fn overlay(base: &Value, over: &Value) -> Value {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            let mut merged = base.clone();
+            for (key, value) in over {
+                let next = merged
+                    .get(key)
+                    .map_or_else(|| value.clone(), |current| overlay(current, value));
+                merged.insert(key.clone(), next);
+            }
+            Value::Object(merged)
+        }
+        (_, over) => over.clone(),
     }
 }
 
@@ -428,11 +452,13 @@ impl Rules for LimitsRules {
     }
 
     fn narrows(&self, outer: &Value, inner: &Value) -> Result<(), String> {
-        let (Some(outer), Some(inner)) =
-            (Limits::from_document(outer), Limits::from_document(inner))
-        else {
+        let (Some(outer_limits), Some(inner)) = (
+            Limits::from_document(outer),
+            Limits::from_document(&overlay(outer, inner)),
+        ) else {
             return Err("the limits do not hold".to_owned());
         };
+        let outer = outer_limits;
         if outer.tightened_by(&inner) == inner {
             return Ok(());
         }

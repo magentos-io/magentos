@@ -166,6 +166,17 @@ impl ScopeRef {
         Self { scope, id }
     }
 
+    /// The scope a request names with an optional `scope` and `id`, as the
+    /// routes and the CLI take them: no scope is the tenant, and a tenant's
+    /// id of the default tenant is the same as none.
+    pub fn of(scope: Option<Scope>, id: Option<Uuid>) -> Self {
+        let scope = scope.unwrap_or(Scope::Tenant);
+        match id {
+            Some(id) => Self::from_key(scope, id),
+            None => Self { scope, id: None },
+        }
+    }
+
     /// The id every table stores for the reference: the resource's, or the
     /// default tenant's for a tenant without one.
     pub fn key(&self) -> Uuid {

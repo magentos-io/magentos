@@ -66,10 +66,7 @@ pub(crate) struct ScopeQuery {
 
 impl ScopeQuery {
     fn scope(&self) -> ScopeRef {
-        ScopeRef {
-            scope: self.scope.unwrap_or(Scope::Tenant),
-            id: self.id,
-        }
+        ScopeRef::of(self.scope, self.id)
     }
 }
 

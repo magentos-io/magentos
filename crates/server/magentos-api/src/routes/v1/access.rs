@@ -231,10 +231,7 @@ pub(crate) async fn get_delegation(
     State(state): State<AppState>,
     Query(query): Query<ScopeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let scope = ScopeRef {
-        scope: query.scope.unwrap_or(Scope::Tenant),
-        id: query.id,
-    };
+    let scope = ScopeRef::of(query.scope, query.id);
     let (settings, enabled) = state.store.delegation_at(scope).await?;
     Ok(Json(DelegationResponse { settings, enabled }))
 }

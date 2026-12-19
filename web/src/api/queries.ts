@@ -17,9 +17,7 @@ import type { CodeTreeResponse } from "@/gen/CodeTreeResponse";
 import type { DelegationResponse } from "@/gen/DelegationResponse";
 import type { EffectiveVerificationResponse } from "@/gen/EffectiveVerificationResponse";
 import type { GrantListResponse } from "@/gen/GrantListResponse";
-import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
-import type { InstructionScope } from "@/gen/InstructionScope";
 import type { KitCatalogResponse } from "@/gen/KitCatalogResponse";
 import type { KitImageList } from "@/gen/KitImageList";
 import type { KitLayersResponse } from "@/gen/KitLayersResponse";
@@ -56,6 +54,7 @@ import type { RequestListResponse } from "@/gen/RequestListResponse";
 import type { ResourceKind } from "@/gen/ResourceKind";
 import type { ResourceTreeResponse } from "@/gen/ResourceTreeResponse";
 import type { RunnerHostList } from "@/gen/RunnerHostList";
+import type { Scope } from "@/gen/Scope";
 import type { ScopeInstructionsResponse } from "@/gen/ScopeInstructionsResponse";
 import type { ScopeRef } from "@/gen/ScopeRef";
 import type { SkillScanResponse } from "@/gen/SkillScanResponse";
@@ -117,8 +116,8 @@ export const keys = {
   tree: (resource: string, id: string) => ["tree", resource, id] as const,
   connections: scopes.connections,
   organizations: scopes.organizations,
-  guardrails: (scope: GuardrailScope, id: string) => [...scopes.guardrails, scope, id] as const,
-  verification: (scope: GuardrailScope, id: string) => ["verification", scope, id] as const,
+  guardrails: (scope: Scope, id: string) => [...scopes.guardrails, scope, id] as const,
+  verification: (scope: Scope, id: string) => ["verification", scope, id] as const,
   kitCatalog: () => ["kits", "catalog"] as const,
   kitLayers: (scope: ScopeRef) => ["kits", "layers", scope.scope, scope.id ?? ""] as const,
   kitImages: (scope: ScopeRef) => ["kits", "images", scope.scope, scope.id ?? ""] as const,
@@ -135,7 +134,7 @@ export const keys = {
   instructionScan: (id: string) => [...scopes.instructions, "scan", id] as const,
   instructionAssignments: (id: string) => [...scopes.instructions, "assignments", id] as const,
   /** Under `instructions`, so any change to one shows on every scope's view. */
-  scopeInstructions: (scope: InstructionScope, id: string) =>
+  scopeInstructions: (scope: Scope, id: string) =>
     [...scopes.instructions, "effective", scope, id] as const,
   secrets: (scope: SecretOwner, id: string) => [...scopes.secrets, scope, id] as const,
   environments: (scope: SecretOwner, id: string) =>
@@ -602,7 +601,7 @@ export function useOrganizations(enabled: boolean) {
 }
 
 /** A scope's guardrails, or an empty set as version 0. Operators only. */
-export function useGuardrails(scope: GuardrailScope, id: string | null) {
+export function useGuardrails(scope: Scope, id: string | null) {
   return useQuery({
     queryKey: keys.guardrails(scope, id ?? ""),
     queryFn: ({ signal }) =>
@@ -613,7 +612,7 @@ export function useGuardrails(scope: GuardrailScope, id: string | null) {
 }
 
 /** A scope's verification settings and what is in force for it. Operators only. */
-export function useVerificationSettings(scope: GuardrailScope, id: string | null) {
+export function useVerificationSettings(scope: Scope, id: string | null) {
   return useQuery({
     queryKey: keys.verification(scope, id ?? ""),
     queryFn: async ({ signal }) => {
@@ -719,7 +718,7 @@ export function useInstructionAssignments(id: string | null) {
 }
 
 /** What the tasks of a node receive, and where each block comes from. */
-export function useScopeInstructions(scope: InstructionScope, id: string | null) {
+export function useScopeInstructions(scope: Scope, id: string | null) {
   return useQuery({
     queryKey: keys.scopeInstructions(scope, id ?? ""),
     queryFn: ({ signal }) =>
@@ -899,7 +898,7 @@ const scopeQuery = (scope: ScopeRef) =>
 /** The kit settings of a scope and of every scope above it, widest first. */
 export function useKitLayers(scope: ScopeRef | null) {
   return useQuery({
-    queryKey: keys.kitLayers(scope ?? { scope: "deployment", id: null }),
+    queryKey: keys.kitLayers(scope ?? { scope: "tenant", id: null }),
     queryFn: ({ signal }) =>
       api.get<KitLayersResponse>("/v1/kits/layers", scope ? scopeQuery(scope) : undefined, signal),
     enabled: scope !== null,
@@ -910,7 +909,7 @@ export function useKitLayers(scope: ScopeRef | null) {
 /** The images of a scope's kits, newest first. They change while a runner builds. */
 export function useKitImages(scope: ScopeRef | null) {
   return useQuery({
-    queryKey: keys.kitImages(scope ?? { scope: "deployment", id: null }),
+    queryKey: keys.kitImages(scope ?? { scope: "tenant", id: null }),
     queryFn: ({ signal }) =>
       api.get<KitImageList>("/v1/kits/images", scope ? scopeQuery(scope) : undefined, signal),
     enabled: scope !== null,
@@ -952,7 +951,7 @@ export function useAccessRequests(status: string) {
 /** Whether agents may ask for capabilities at a scope. */
 export function useDelegation(scope: ScopeRef | null) {
   return useQuery({
-    queryKey: keys.delegation(scope ?? { scope: "deployment", id: null }),
+    queryKey: keys.delegation(scope ?? { scope: "tenant", id: null }),
     queryFn: ({ signal }) =>
       api.get<DelegationResponse>(
         "/v1/access/delegation",

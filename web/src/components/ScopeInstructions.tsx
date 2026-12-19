@@ -12,7 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Empty } from "@/components/ui/empty";
 import { Tag } from "@/components/ui/tag";
 import { type Badge, badgesOf, gauge, kibibytes } from "@/domain/instructions";
-import type { InstructionScope } from "@/gen/InstructionScope";
+import type { Scope } from "@/gen/Scope";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/workspace/context";
 
@@ -29,9 +29,9 @@ export function ScopeInstructions({
   id,
   nameOf,
 }: {
-  scope: InstructionScope;
+  scope: Scope;
   id: string;
-  nameOf?: (scope: InstructionScope, id: string) => string | null;
+  nameOf?: (scope: Scope, id: string) => string | null;
 }) {
   const view = useScopeInstructions(scope, id);
   if (view.isError) return <Empty>The instructions could not be read.</Empty>;
@@ -104,7 +104,7 @@ export function ProjectInstructions({ project }: { project: { id: string; name: 
   const { organization } = useWorkspace();
   const repositories = useRepositories(project.id);
   const agents = useAgents(project.id, true);
-  const [node, setNode] = useState<{ scope: InstructionScope; id: string }>({
+  const [node, setNode] = useState<{ scope: Scope; id: string }>({
     scope: "project",
     id: project.id,
   });
@@ -121,7 +121,7 @@ export function ProjectInstructions({ project }: { project: { id: string; name: 
       name: agent.name,
     })),
   ];
-  const nameOf = (scope: InstructionScope, id: string) =>
+  const nameOf = (scope: Scope, id: string) =>
     scope === "organization" && id === organization?.id
       ? organization.name
       : (nodes.find((candidate) => candidate.scope === scope && candidate.id === id)?.name ?? null);
@@ -134,7 +134,7 @@ export function ProjectInstructions({ project }: { project: { id: string; name: 
           className="h-8 rounded-md border border-border bg-surface px-2 text-xs"
           value={`${node.scope}:${node.id}`}
           onChange={(event) => {
-            const [scope, id] = event.target.value.split(":") as [InstructionScope, string];
+            const [scope, id] = event.target.value.split(":") as [Scope, string];
             setNode({ scope, id });
           }}
         >

@@ -36,9 +36,9 @@ import type { InventoryModule, InventoryView } from "@/features/inventory/kit/mo
 import { Failure, ItemHeader, PendingBar } from "@/features/inventory/kit/parts";
 import type { Guardrail } from "@/gen/Guardrail";
 import type { GuardrailDecisionResponse } from "@/gen/GuardrailDecisionResponse";
-import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSet } from "@/gen/GuardrailSet";
 import type { GuardrailSetResponse } from "@/gen/GuardrailSetResponse";
+import type { Scope } from "@/gen/Scope";
 import type { ValidateGuardrailsResponse } from "@/gen/ValidateGuardrailsResponse";
 import { GuardrailWizard } from "./GuardrailWizard";
 import { GuardrailCard, TryChange } from "./parts";
@@ -78,7 +78,7 @@ function GuardrailsWorkspace(view: InventoryView) {
 }
 
 /** The draft of one scope's document: what is stored, what is edited, and what the API said of it. */
-function useDraft(scope: GuardrailScope, scopeId: string) {
+function useDraft(scope: Scope, scopeId: string) {
   const stored = useGuardrails(scope, scopeId);
   const client = useQueryClient();
   const [draft, setDraft] = useState<GuardrailSet | null>(null);
@@ -199,7 +199,7 @@ function ScopeGuardrails({
   scopeId,
   view,
 }: {
-  scope: GuardrailScope;
+  scope: Scope;
   scopeId: string;
   view: InventoryView;
 }) {

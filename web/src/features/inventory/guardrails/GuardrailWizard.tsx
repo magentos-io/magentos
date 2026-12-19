@@ -19,8 +19,8 @@ import {
 } from "@/domain/guardrails";
 import type { Guardrail } from "@/gen/Guardrail";
 import type { GuardrailDecisionResponse } from "@/gen/GuardrailDecisionResponse";
-import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSet } from "@/gen/GuardrailSet";
+import type { Scope } from "@/gen/Scope";
 import type { ValidateGuardrailsResponse } from "@/gen/ValidateGuardrailsResponse";
 import { type Language, sniff } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
@@ -38,7 +38,7 @@ export function GuardrailWizard({
   existing,
   onAdd,
 }: {
-  scope: GuardrailScope;
+  scope: Scope;
   scopeId: string;
   existing: GuardrailSet;
   /** Called with the guardrails to add; the wizard waits for it to finish. */

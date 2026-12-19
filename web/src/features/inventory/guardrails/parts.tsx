@@ -14,9 +14,9 @@ import { treeStats, verdictSummary, withEffect } from "@/domain/guardrails";
 import type { NodeUsage } from "@/domain/usage";
 import type { Condition } from "@/gen/Condition";
 import type { GuardrailDecisionResponse } from "@/gen/GuardrailDecisionResponse";
-import type { GuardrailScope } from "@/gen/GuardrailScope";
 import type { GuardrailSet } from "@/gen/GuardrailSet";
 import type { NodeVerdict } from "@/gen/NodeVerdict";
+import type { Scope } from "@/gen/Scope";
 import { ConditionTree } from "./ConditionTree";
 
 export const FIELD =
@@ -172,7 +172,7 @@ export function TryChange({
   onDecision,
   disabled,
 }: {
-  scope: GuardrailScope;
+  scope: Scope;
   scopeId: string;
   draft: GuardrailSet;
   decision: GuardrailDecisionResponse | null;

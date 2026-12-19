@@ -5,9 +5,9 @@ import type { RepositoryId } from "./RepositoryId";
 import type { UserId } from "./UserId";
 
 /**
- * The organisation, user, project, or repository that owns a secret.
+ * The organisation, project owner, project, or repository that owns a secret.
  *
  * A task receives the secrets of its repository, its project, and the
  * project's owner, the narrower scope winning on a shared name.
  */
-export type SecretScope = { "kind": "organization", "id": OrganizationId } | { "kind": "user", "id": UserId } | { "kind": "project", "id": ProjectId } | { "kind": "repository", "id": RepositoryId };
+export type SecretScope = { "kind": "organization", "id": OrganizationId } | { "kind": "owner", "id": UserId } | { "kind": "project", "id": ProjectId } | { "kind": "repository", "id": RepositoryId };

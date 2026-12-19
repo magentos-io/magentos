@@ -2,14 +2,16 @@
  * Instructions as the console shows them: pure helpers (docs/INSTRUCTIONS.md).
  * The API decides what a task receives; these only say it in words.
  */
-import type { InstructionScope } from "@/gen/InstructionScope";
+import type { Scope } from "@/gen/Scope";
 import type { ScopeInstruction } from "@/gen/ScopeInstruction";
 
-export const INSTRUCTION_SCOPE_LABELS: Record<InstructionScope, string> = {
+export const INSTRUCTION_SCOPE_LABELS: Record<Scope, string> = {
+  tenant: "tenant",
   organization: "organization",
   project: "project",
   repository: "repository",
   agent: "agent",
+  user: "user",
 };
 
 /** The rule of names, as the API checks it: the heading of the block. */
@@ -39,9 +41,9 @@ export type Badge = { label: string; tone: "here" | "inherited" | "replaces" | "
  */
 export function badgesOf(
   entry: ScopeInstruction,
-  nameOf: (scope: InstructionScope, id: string) => string | null = () => null,
+  nameOf: (scope: Scope, id: string) => string | null = () => null,
 ): Badge[] {
-  const where = (scope: InstructionScope, id: string) => {
+  const where = (scope: Scope, id: string) => {
     const name = nameOf(scope, id);
     return name ? `${INSTRUCTION_SCOPE_LABELS[scope]} ${name}` : INSTRUCTION_SCOPE_LABELS[scope];
   };
@@ -81,10 +83,10 @@ export type InstructionReach = "direct" | "inherited" | "none";
  * (the organization reaches everything, a project its repositories and agents).
  */
 export function instructionReach(
-  assignments: readonly { scope: InstructionScope; scope_id: string }[],
-  place: { scope: InstructionScope; id: string; project?: string; organization: string },
+  assignments: readonly { scope: Scope; scope_id: string }[],
+  place: { scope: Scope; id: string; project?: string; organization: string },
 ): InstructionReach {
-  const held = (scope: InstructionScope, id: string | undefined) =>
+  const held = (scope: Scope, id: string | undefined) =>
     id !== undefined &&
     assignments.some((assignment) => assignment.scope === scope && assignment.scope_id === id);
   if (held(place.scope, place.id)) return "direct";

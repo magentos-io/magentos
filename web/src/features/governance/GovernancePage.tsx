@@ -58,7 +58,7 @@ const TABS: { id: DocumentKind | "blueprints"; label: string; about: string }[] 
 ];
 
 const scopeQuery = (scope: ScopeRef) => ({ scope: scope.scope, id: scope.id ?? undefined });
-const DEPLOYMENT: ScopeRef = { scope: "deployment", id: null };
+const DEPLOYMENT: ScopeRef = { scope: "tenant", id: null };
 
 export function GovernancePage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("duty_matrix");

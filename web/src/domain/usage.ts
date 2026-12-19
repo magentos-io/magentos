@@ -4,10 +4,12 @@
  * node of its tree was looked at and held. Pure: the queries to ask and the
  * reading of the answers; the screens fetch.
  */
+
 import { type Group, groups, groupsBy, lastDays, ratio } from "@/domain/analytics";
 import type { Filter } from "@/gen/Filter";
 import type { MetricQuery } from "@/gen/MetricQuery";
 import type { MetricResult } from "@/gen/MetricResult";
+import type { Scope } from "@/gen/Scope";
 
 /** The days the inventory looks back over. */
 export const USAGE_DAYS = 30;
@@ -72,11 +74,8 @@ export type NodeUsage = { matches: number; evaluations: number };
 export type NodeFlag = "never" | "always";
 
 /** Narrows judgements to what a scope covers: its project, or its repository. */
-export function guardrailFilters(
-  scope: "organization" | "project" | "repository",
-  scopeId: string | null,
-): Filter[] {
-  if (!scopeId || scope === "organization") return [];
+export function guardrailFilters(scope: Scope, scopeId: string | null): Filter[] {
+  if (!scopeId || (scope !== "project" && scope !== "repository")) return [];
   return [{ dimension: scope, op: "eq", values: [scopeId] }];
 }
 

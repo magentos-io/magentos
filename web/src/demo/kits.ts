@@ -107,7 +107,7 @@ const CAPABILITIES: CapabilityInfo[] = [
 ].map(([name, module, risk, requestable]) => ({
   name: name as string,
   module: module as string,
-  scopes: ["deployment", "organization", "project", "repository"],
+  scopes: ["tenant", "organization", "project", "repository"],
   risk: risk as "low" | "high",
   agent_grantable: true,
   requestable: requestable as boolean,

@@ -105,3 +105,28 @@ async fn project_chain(
     scopes.push(ScopeRef::project(project));
     Ok(scopes)
 }
+
+/// Refuses a scope the feature does not allow, such as a guardrail set on a
+/// user.
+pub(crate) fn ensure_allowed(scope: Scope, allowed: &[Scope]) -> Result<(), StorageError> {
+    if allowed.contains(&scope) {
+        return Ok(());
+    }
+    Err(StorageError::InvalidRequest(
+        ValidationError::InvalidAccess(format!("`{scope}` is not a scope of this setting")),
+    ))
+}
+
+/// The scopes of `target`'s chain that the feature allows, widest first, each
+/// checked to exist: the layers the feature folds.
+pub(crate) async fn layers_in(
+    connection: &mut PgConnection,
+    target: ScopeRef,
+    allowed: &[Scope],
+) -> Result<Vec<ScopeRef>, StorageError> {
+    ensure_allowed(target.scope, allowed)?;
+    Ok(chain_in(connection, target)
+        .await?
+        .layers(allowed)
+        .collect())
+}

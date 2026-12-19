@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{GuardrailScope, UserId};
+use crate::{Scope, UserId};
 
 /// The sizes a scope chooses. A lower scope may only tighten what it inherits.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -42,7 +42,7 @@ impl Default for VerificationSettings {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct VerificationSettingsResponse {
     /// What the settings belong to.
-    pub scope: GuardrailScope,
+    pub scope: Scope,
     /// The organisation, project, or repository.
     pub scope_id: Uuid,
     /// The version, from 1; 0 for a scope that never set any.

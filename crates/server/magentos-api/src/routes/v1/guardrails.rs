@@ -7,8 +7,8 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    GuardrailScope, GuardrailSet, GuardrailWarning, SimulateGuardrailsRequest,
-    ValidateGuardrailsRequest, ValidateGuardrailsResponse,
+    GuardrailSet, GuardrailWarning, Scope, SimulateGuardrailsRequest, ValidateGuardrailsRequest,
+    ValidateGuardrailsResponse,
 };
 use magentos_domain::guardrails::{self, Facts};
 use magentos_worker::guardrails::decision_response;
@@ -21,7 +21,7 @@ use crate::{
 /// `GET`: the scope's latest guardrails, or an empty set as version 0.
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Path((scope, scope_id)): Path<(GuardrailScope, Uuid)>,
+    Path((scope, scope_id)): Path<(Scope, Uuid)>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.store.get_guardrails(scope, scope_id).await?))
 }
@@ -30,7 +30,7 @@ pub(crate) async fn get(
 /// latest.
 pub(crate) async fn set(
     State(state): State<AppState>,
-    Path((scope, scope_id)): Path<(GuardrailScope, Uuid)>,
+    Path((scope, scope_id)): Path<(Scope, Uuid)>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
     ApiJson(document): ApiJson<GuardrailSet>,

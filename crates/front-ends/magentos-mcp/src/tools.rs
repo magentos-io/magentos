@@ -132,38 +132,6 @@ pub struct TaskReleaseArgs {
     pub idempotency_key: Option<String>,
 }
 
-/// Arguments of `task_split`.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TaskSplitArgs {
-    /// Task to split.
-    pub task_id: TaskId,
-    /// Plan task whose lease you hold: the task being split, or one of its
-    /// subtasks.
-    pub planning_task_id: TaskId,
-    /// Epoch of the lease of `planning_task_id`.
-    pub lease_epoch: i64,
-    /// Subtasks, in order. `depends_on` lists positions of earlier ones.
-    pub subtasks: Vec<magentos_contracts::SubtaskSpec>,
-    /// Why the task is split.
-    #[serde(default)]
-    pub reason: Option<String>,
-    /// Check the split against the limits without making or proposing it.
-    #[serde(default)]
-    pub dry_run: bool,
-    /// To retry an earlier attempt.
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-}
-
-/// Arguments of `limits_get`.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LimitsGetArgs {
-    /// Repository whose limits to read.
-    pub repository_id: magentos_contracts::RepositoryId,
-}
-
 /// Arguments of `verification_submit`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -620,53 +588,6 @@ impl MagentosTools {
         )
     }
 
-    /// Splits a task into subtasks when your duty may. Under limits in
-    /// `propose` mode nothing is made: you get a `proposal_id` and a person
-    /// decides. Use `dry_run` first to see how the split stands against the
-    /// limits. Needs the lease of a plan task you were given.
-    #[tool(
-        annotations(destructive_hint = false, open_world_hint = false),
-        input_schema = input::<TaskSplitArgs>()
-    )]
-    async fn task_split(
-        &self,
-        Parameters(raw): Parameters<JsonObject>,
-        context: RequestContext<RoleServer>,
-    ) -> Result<Json<Mutation<magentos_contracts::SplitTaskResponse>>, CallToolResult> {
-        let api = self.client(&context)?;
-        let args: TaskSplitArgs = decode(raw)?;
-        let key = key_for("task_split", args.idempotency_key);
-        let request = magentos_contracts::SplitTaskRequest {
-            subtasks: args.subtasks,
-            reason: args.reason,
-            dry_run: args.dry_run,
-            planning_task_id: Some(args.planning_task_id),
-            lease_epoch: Some(args.lease_epoch),
-        };
-        mutation(
-            "task_split",
-            key.clone(),
-            api.split_task(args.task_id, &request, &key).await,
-            |_| None,
-        )
-    }
-
-    /// Reads the limits in force at a repository: how many subtasks, how
-    /// deep, and whether agents may split directly or only propose.
-    #[tool(
-        annotations(read_only_hint = true, open_world_hint = false),
-        input_schema = input::<LimitsGetArgs>()
-    )]
-    async fn limits_get(
-        &self,
-        Parameters(raw): Parameters<JsonObject>,
-        context: RequestContext<RoleServer>,
-    ) -> Result<Json<magentos_contracts::EffectiveLimitsResponse>, CallToolResult> {
-        let api = self.client(&context)?;
-        let args: LimitsGetArgs = decode(raw)?;
-        answer("limits_get", api.effective_limits(args.repository_id).await)
-    }
-
     /// Reads one proposed change and its state. Call this to see whether your
     /// change was accepted.
     #[tool(
@@ -965,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_thirteen_agent_tools_are_listed() {
+    fn exactly_the_eleven_agent_tools_are_listed() {
         let mut names: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
         names.sort();
 
@@ -976,14 +897,12 @@ mod tests {
                 "change_get",
                 "change_list",
                 "change_propose",
-                "limits_get",
                 "task_claim",
                 "task_get",
                 "task_list",
                 "task_next",
                 "task_release",
                 "task_renew",
-                "task_split",
                 "verification_submit",
             ]
         );
@@ -1020,7 +939,6 @@ mod tests {
         for name in [
             "task_renew",
             "task_release",
-            "task_split",
             "change_propose",
             "verification_submit",
         ] {

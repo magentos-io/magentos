@@ -23,3 +23,39 @@ CREATE INDEX split_proposals_task ON split_proposals (task_id, created_at);
 
 CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON split_proposals
     FOR EACH ROW EXECUTE FUNCTION record_change('id', 'id,task_id,agent_id');
+
+-- A task with a split waiting for a person is not finished when its plan
+-- task is: the plan task completes at once, and with no other subtask yet
+-- the parent would complete with it. It waits for the answer. (This keeps
+-- the guard on a task whose flow run goes on, which 0060 added.)
+CREATE OR REPLACE FUNCTION rollup_task_parent() RETURNS trigger AS $$
+DECLARE
+    open_children INTEGER;
+    done_children INTEGER;
+BEGIN
+    IF NEW.parent_task_id IS NULL OR NEW.status NOT IN ('completed', 'cancelled') THEN
+        RETURN NEW;
+    END IF;
+    IF EXISTS (SELECT 1 FROM flow_runs
+                WHERE root_task_id = NEW.parent_task_id
+                  AND status IN ('running', 'waiting_approval')) THEN
+        RETURN NEW;
+    END IF;
+    IF EXISTS (SELECT 1 FROM split_proposals
+                WHERE task_id = NEW.parent_task_id AND status = 'pending') THEN
+        RETURN NEW;
+    END IF;
+    SELECT count(*) FILTER (WHERE status NOT IN ('completed', 'cancelled')),
+           count(*) FILTER (WHERE status = 'completed')
+      INTO open_children, done_children
+      FROM tasks WHERE parent_task_id = NEW.parent_task_id;
+    IF open_children = 0 THEN
+        UPDATE tasks
+           SET status = CASE WHEN done_children > 0 THEN 'completed' ELSE 'cancelled' END,
+               version = version + 1
+         WHERE id = NEW.parent_task_id
+           AND status NOT IN ('completed', 'cancelled');
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;

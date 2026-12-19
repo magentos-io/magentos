@@ -121,7 +121,7 @@ with a git-ignored dotenv file instead.
 ## Streamable HTTP
 
 Harnesses that run in a remote sandbox, or that cannot start a local process,
-reach the same thirteen tools over
+reach the same eleven tools over
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
 
 ```bash
@@ -218,8 +218,6 @@ releases, so check them against your client's version.
 | `task_renew` | `POST /v1/tasks/{task_id}/renew` | **`task_id`**, **`lease_epoch`**, `requested_lease_seconds`, `idempotency_key` |
 | `task_release` | `POST /v1/tasks/{task_id}/release` | **`task_id`**, **`lease_epoch`**, `idempotency_key` |
 | `change_propose` | `POST /v1/tasks/{task_id}/changes` | **`task_id`**, **`lease_epoch`**, **`result_sha`**, **`branch`**, `idempotency_key` |
-| `task_split` | `POST /v1/tasks/{task_id}/split` | **`task_id`**, **`planning_task_id`**, **`lease_epoch`** (of the plan task), **`subtasks`**, `reason`, `dry_run`, `idempotency_key`. Under limits in `propose` mode it makes nothing and returns a `proposal_id` for a person to answer |
-| `limits_get` | `GET /v1/limits` | **`repository_id`** |
 | `verification_submit` | `POST /v1/tasks/{task_id}/verification` | **`task_id`**, **`lease_epoch`**, **`role`** (`test` or `review`), **`commit_sha`**, `approved`, `findings`, `checks`, `container`, `done`, `idempotency_key` |
 | `capability_request` | `POST /v1/access/requests` | **`capability`**, **`reason`**, `limits` (such as `{"hosts":["pypi.org"]}`), `task_id`, `idempotency_key` |
 | `change_get` | `GET /v1/changes/{change_id}` | **`change_id`** |
@@ -425,3 +423,13 @@ defaults:
   concurrent agents never acting as each other. Needs `DATABASE_URL` (see
   [local development](LOCAL_DEVELOPMENT.md)).
 - `scripts/e2e.sh`: the real binaries, including MCP and CLI error parity.
+
+## Why there is no tool to split a task
+
+The tool list has a token budget (`the_tool_list_fits_the_token_budget`), and
+the eleven tools already sit at it. An agent that plans splits through the
+runner instead: it writes its subtasks in a `magentos-split` block, and the
+runner calls `POST /v1/tasks/{id}/split` with the plan task's lease. Under
+limits in `propose` mode that records a proposal for a person (see
+`docs/SUBTASKS.md`). A tool can be added when the list is trimmed enough to
+pay for it.

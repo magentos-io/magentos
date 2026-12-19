@@ -147,6 +147,78 @@ export const ENVIRONMENT_ROLLBACK: OperationSpec = {
   intervention: false,
 };
 
+export const DOCUMENT_SAVE: OperationSpec = {
+  id: "io.magentos.document.save",
+  title: "Save document",
+  capability: "io.magentos.document.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const DOCUMENT_ROLLBACK: OperationSpec = {
+  id: "io.magentos.document.rollback",
+  title: "Roll back document",
+  capability: "io.magentos.document.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const DOCUMENT_STATUS: OperationSpec = {
+  id: "io.magentos.document.status",
+  title: "Approve or draft document",
+  capability: "io.magentos.document.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const DOCUMENT_PROPOSAL_ANSWER: OperationSpec = {
+  id: "io.magentos.document.proposal.answer",
+  title: "Answer document proposal",
+  capability: "io.magentos.document.manage",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const FLOW_START: OperationSpec = {
+  id: "io.magentos.flow.start",
+  title: "Start flow",
+  capability: "io.magentos.task.create",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const FLOW_APPROVE: OperationSpec = {
+  id: "io.magentos.flow.approve",
+  title: "Approve flow step",
+  capability: "io.magentos.task.create",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const TASK_SPLIT: OperationSpec = {
+  id: "io.magentos.task.split",
+  title: "Split task",
+  capability: "io.magentos.task.create",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const FEATURE_MATERIALIZE: OperationSpec = {
+  id: "io.magentos.feature.materialize",
+  title: "Materialize feature",
+  capability: "io.magentos.task.create",
+  danger: "confirm",
+  intervention: false,
+};
+
+export const FEATURE_ANSWER: OperationSpec = {
+  id: "io.magentos.feature.answer",
+  title: "Answer feature decision",
+  capability: "io.magentos.document.manage",
+  danger: "safe",
+  intervention: false,
+};
+
 export const ENVIRONMENT_CHANGE_APPROVE: OperationSpec = {
   id: "io.magentos.environment.change.approve",
   title: "Approve environment change",
@@ -451,4 +523,4 @@ export const INSTRUCTION_UNASSIGN: OperationSpec = {
   intervention: false,
 };
 
-export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, VARIABLE_SET, VARIABLE_DELETE, ENVIRONMENT_PUT, ENVIRONMENT_DELETE, ENVIRONMENT_ROLLBACK, ENVIRONMENT_CHANGE_APPROVE, ENVIRONMENT_CHANGE_REJECT, RUNNER_HOST_TRUST, ENVIRONMENT_SYNC_LINK_CREATE, ENVIRONMENT_SYNC_LINK_DELETE, ENVIRONMENT_SYNC_LINK_RUN, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK, INSTRUCTION_APPROVE, INSTRUCTION_DELETE, INSTRUCTION_ASSIGN, INSTRUCTION_LOCK, INSTRUCTION_UNASSIGN];
+export const CATALOG: readonly OperationSpec[] = [TASK_CREATE, ISSUE_CREATE, TASK_ACCEPT_TICKET, TASK_UPDATE, TASK_DEPEND, TASK_UNDEPEND, TASK_RELEASE, TASK_DELETE, TAG_SET, TAG_REMOVE, SECRET_SET, SECRET_DELETE, VARIABLE_SET, VARIABLE_DELETE, ENVIRONMENT_PUT, ENVIRONMENT_DELETE, ENVIRONMENT_ROLLBACK, DOCUMENT_SAVE, DOCUMENT_ROLLBACK, DOCUMENT_STATUS, DOCUMENT_PROPOSAL_ANSWER, FLOW_START, FLOW_APPROVE, TASK_SPLIT, FEATURE_MATERIALIZE, FEATURE_ANSWER, ENVIRONMENT_CHANGE_APPROVE, ENVIRONMENT_CHANGE_REJECT, RUNNER_HOST_TRUST, ENVIRONMENT_SYNC_LINK_CREATE, ENVIRONMENT_SYNC_LINK_DELETE, ENVIRONMENT_SYNC_LINK_RUN, AGENT_DISABLE, AGENT_DRAIN, AGENT_RESUME, TASK_MESSAGE, CHANGE_APPROVE, CHANGE_REJECT, TASK_REQUEUE, DELIVERY_RETRY, CATALOG_CREATE, CATALOG_RENAME, PROJECT_UPDATE, REPOSITORY_UPDATE, CATALOG_MOVE, CATALOG_DELETE, GROUP_MEMBER_ADD, GROUP_MEMBER_REMOVE, ACCOUNT_DISABLE, ACCESS_GRANT, ACCESS_REVOKE, ACCESS_ANSWER, ACCESS_DELEGATION, KIT_SETTINGS, ROLE_DEFINE, ROLE_EDIT, ROLE_DELETE, ROLE_GIVE, ROLE_TAKE_BACK, INSTRUCTION_APPROVE, INSTRUCTION_DELETE, INSTRUCTION_ASSIGN, INSTRUCTION_LOCK, INSTRUCTION_UNASSIGN];

@@ -8,7 +8,7 @@ use magentos_contracts::{
 use std::collections::HashMap;
 
 use magentos_domain::authorization::{
-    AgentReach, Grant, GrantSource, Location, Reach, Role, Scope,
+    AgentReach, Grant, GrantScope, GrantSource, Location, Reach, Role,
 };
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -153,10 +153,10 @@ impl Store {
             };
             let scope = match (row.organization_id, row.project_id, row.agent_id) {
                 (Some(organization), None, None) => {
-                    Scope::Organization(OrganizationId(organization))
+                    GrantScope::Organization(OrganizationId(organization))
                 }
-                (None, Some(project), None) => Scope::Project(ProjectId(project)),
-                (None, None, Some(agent)) => Scope::Agent(AgentId(agent)),
+                (None, Some(project), None) => GrantScope::Project(ProjectId(project)),
+                (None, None, Some(agent)) => GrantScope::Agent(AgentId(agent)),
                 _ => return Err(StorageError::InvalidRoleBinding),
             };
             grants.push(Grant {
@@ -167,12 +167,12 @@ impl Store {
         }
         grants.extend(owned.into_iter().map(|project| Grant {
             role: Role::Predefined(PredefinedRole::Owner),
-            scope: Scope::Project(ProjectId(project)),
+            scope: GrantScope::Project(ProjectId(project)),
             source: GrantSource::ProjectOwner,
         }));
         grants.extend(agents.into_iter().map(|agent| Grant {
             role: Role::Predefined(PredefinedRole::Owner),
-            scope: Scope::Agent(AgentId(agent)),
+            scope: GrantScope::Agent(AgentId(agent)),
             source: GrantSource::AgentOwner,
         }));
         Ok(grants)

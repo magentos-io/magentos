@@ -638,7 +638,7 @@ impl Store {
 
 fn level_of(scope: SecretScope) -> Level {
     match scope {
-        SecretScope::Organization(_) | SecretScope::User(_) => Level::Owner,
+        SecretScope::Organization(_) | SecretScope::Owner(_) => Level::Owner,
         SecretScope::Project(_) => Level::Project,
         SecretScope::Repository(_) => Level::Repository,
     }
@@ -741,7 +741,7 @@ fn scope_of(
 ) -> Result<SecretScope, StorageError> {
     match (organization, user, project, repository) {
         (Some(id), None, None, None) => Ok(SecretScope::Organization(OrganizationId(id))),
-        (None, Some(id), None, None) => Ok(SecretScope::User(UserId(id))),
+        (None, Some(id), None, None) => Ok(SecretScope::Owner(UserId(id))),
         (None, None, Some(id), None) => Ok(SecretScope::Project(ProjectId(id))),
         (None, None, None, Some(id)) => Ok(SecretScope::Repository(RepositoryId(id))),
         _ => Err(StorageError::InvalidSecret),

@@ -113,7 +113,7 @@ async fn user_secrets_reach_only_the_projects_the_user_owns(pool: PgPool) {
     let organizations = project(&store, "org-project").await;
     set(
         &store,
-        SecretScope::User(owner),
+        SecretScope::Owner(owner),
         "MINE",
         SecretExposure::Checks,
     )
@@ -122,7 +122,7 @@ async fn user_secrets_reach_only_the_projects_the_user_owns(pool: PgPool) {
     let (task_id, holder, epoch) = claimed(&store, theirs, "a").await;
     assert_eq!(
         names(&store.task_secrets(task_id, holder, epoch).await.unwrap()),
-        [("MINE", SecretScope::User(owner))]
+        [("MINE", SecretScope::Owner(owner))]
     );
     let (task_id, holder, epoch) = claimed(&store, organizations, "b").await;
     assert!(

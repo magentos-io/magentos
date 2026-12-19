@@ -15,6 +15,7 @@ async fn a_round_reserves_the_ready_task_for_the_idle_slot(pool: PgPool) {
     let project = common::project(&store, "acme").await;
     let repository = common::repository(&store, project, "api").await;
     let create = |title: &str| CreateTaskRequest {
+        parent_task_id: None,
         kind: None,
         assigned_agent_id: None,
         repository_id: repository,

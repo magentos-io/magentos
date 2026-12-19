@@ -3,4 +3,4 @@
 /**
  * What a task asks of the agent that takes it.
  */
-export type TaskKind = "work" | "discussion" | "test" | "review";
+export type TaskKind = "work" | "discussion" | "test" | "review" | "design" | "plan" | "orchestrate";

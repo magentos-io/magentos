@@ -115,6 +115,10 @@ pub mod capability {
     /// whole deployment, define custom roles. A person gives only the
     /// permissions they hold there themselves.
     pub const ROLE_MANAGE: &str = "io.magentos.role.manage";
+    /// Save, approve, roll back, and answer proposals for the versioned
+    /// documents of a scope: the duty matrix, flows, limits, blueprints, and
+    /// feature briefs.
+    pub const DOCUMENT_MANAGE: &str = "io.magentos.document.manage";
 }
 
 /// `GET /v1/me`: the caller as authentication established it.

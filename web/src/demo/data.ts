@@ -176,6 +176,7 @@ export function seed(): DemoState {
       name,
       harness,
       model,
+      duty: "developer",
       created_at: ago(60 * 24 * 20),
       disabled_at: null,
       host_id: null,

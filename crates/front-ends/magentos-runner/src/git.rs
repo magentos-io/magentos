@@ -686,6 +686,18 @@ impl Worktree {
         Ok(text)
     }
 
+    /// How big the work is since `base`, committed or not: the files it
+    /// touches, the lines it adds and removes, and the top-level directories
+    /// it spreads over. Untracked files count as files and as one line each
+    /// of their size, so a harness that forgot `git add` is still measured.
+    pub async fn diff_stats(&self, base: &str) -> Result<DiffStats, GitError> {
+        let numstat = self.git(&["diff", "--numstat", base]).await?;
+        let untracked = self
+            .git(&["ls-files", "--others", "--exclude-standard"])
+            .await?;
+        Ok(DiffStats::from_git(&numstat, &untracked))
+    }
+
     /// How many commits the head has beyond `base`.
     pub async fn commits_since(&self, base: &str) -> Result<u32, GitError> {
         let count = self
@@ -695,9 +707,68 @@ impl Worktree {
     }
 }
 
+/// How big a piece of work is: what decides that it should be split.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DiffStats {
+    /// Files touched.
+    pub files: u32,
+    /// Lines added and removed.
+    pub lines: u32,
+    /// Top-level directories the files are in; a file at the root counts as
+    /// one directory, `.`.
+    pub top_level_dirs: u32,
+}
+
+impl DiffStats {
+    /// Reads `git diff --numstat` and the untracked paths.
+    pub fn from_git(numstat: &str, untracked: &str) -> Self {
+        let mut files = 0u32;
+        let mut lines = 0u32;
+        let mut dirs = std::collections::BTreeSet::new();
+        let mut top = |path: &str| {
+            let dir = path.split_once('/').map_or(".", |(dir, _)| dir);
+            dirs.insert(dir.to_owned());
+        };
+        for row in numstat.lines() {
+            let mut parts = row.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(path)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            files += 1;
+            // Binary files show `-`: they count as a file, not as lines.
+            lines += added.parse::<u32>().unwrap_or(0) + removed.parse::<u32>().unwrap_or(0);
+            top(path);
+        }
+        for path in untracked.lines().filter(|line| !line.is_empty()) {
+            files += 1;
+            lines += 1;
+            top(path);
+        }
+        Self {
+            files,
+            lines,
+            top_level_dirs: u32::try_from(dirs.len()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_stats_count_files_lines_and_top_level_directories() {
+        let stats = DiffStats::from_git(
+            "10\t2\tsrc/a.rs\n3\t0\tsrc/b/c.rs\n-\t-\tassets/logo.png\n1\t1\tREADME.md\n",
+            "docs/new.md\n",
+        );
+        assert_eq!(stats.files, 5);
+        assert_eq!(stats.lines, 10 + 2 + 3 + 1 + 1 + 1);
+        assert_eq!(stats.top_level_dirs, 4);
+        assert_eq!(DiffStats::from_git("", ""), DiffStats::default());
+    }
 
     #[test]
     fn a_credential_is_redacted_and_travels_in_the_environment() {

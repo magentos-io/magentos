@@ -78,6 +78,7 @@ async fn task_in(store: &Store, repository_id: RepositoryId, key: &str) -> TaskI
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id,

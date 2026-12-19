@@ -7,12 +7,15 @@ mod catalog;
 mod changes;
 mod connections;
 mod delete;
+mod documents;
 mod environments;
 mod events;
+mod features;
 mod groups;
 mod guardrails;
 mod instructions;
 mod kits;
+mod limits;
 mod logs;
 mod me;
 mod operations;
@@ -110,6 +113,41 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route(
             "/users/{user_id}",
             get(users::get::handler).delete(delete::user),
+        )
+        .route(
+            "/documents/proposals/{proposal_id}/answer",
+            post(documents::answer),
+        )
+        .route("/blueprints", get(documents::blueprints))
+        .route("/features/materialize", post(features::materialize))
+        .route("/features/{name}/answer", post(features::answer))
+        .route("/documents/{kind}", get(documents::list))
+        .route("/documents/{kind}/proposals", get(documents::proposals))
+        .route(
+            "/documents/{kind}/{name}",
+            get(documents::get).put(documents::save),
+        )
+        .route("/documents/{kind}/{name}/layers", get(documents::layers))
+        .route(
+            "/documents/{kind}/{name}/revisions",
+            get(documents::revisions),
+        )
+        .route(
+            "/documents/{kind}/{name}/revisions/{revision}",
+            get(documents::revision),
+        )
+        .route("/documents/{kind}/{name}/diff", get(documents::diff))
+        .route(
+            "/documents/{kind}/{name}/rollback",
+            post(documents::rollback),
+        )
+        .route(
+            "/documents/{kind}/{name}/status",
+            post(documents::set_status),
+        )
+        .route(
+            "/documents/{kind}/{name}/proposals",
+            post(documents::propose),
         )
         .route("/kits/catalog", get(kits::catalog))
         .route("/kits/reload", post(kits::reload))
@@ -519,6 +557,17 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/release", post(tasks::release::handler))
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
+        .route("/tasks/{task_id}/split", post(tasks::split::handler))
+        .route(
+            "/tasks/{task_id}/needs-split",
+            post(tasks::split::needs_split),
+        )
+        .route("/limits", get(limits::effective))
+        .route(
+            "/tasks/{task_id}/flow",
+            get(tasks::flow::get).post(tasks::flow::start),
+        )
+        .route("/tasks/{task_id}/flow/approve", post(tasks::flow::approve))
         .route(
             "/tasks/{task_id}/proposals",
             get(tasks::proposals::list).post(tasks::proposals::propose),

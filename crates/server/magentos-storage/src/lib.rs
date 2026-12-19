@@ -15,8 +15,11 @@ mod changes;
 mod command;
 mod dependencies;
 mod discussions;
+mod duties;
 mod environment_changes;
 mod environments;
+mod features;
+mod flows;
 mod groups;
 mod guardrails;
 mod history;
@@ -36,11 +39,13 @@ mod runner_hosts;
 mod secrets;
 mod signals;
 mod skills;
+mod splits;
 mod sync_links;
 mod tags;
 mod tasks;
 mod tracker_issues;
 mod verification;
+mod versioned;
 pub use access::AccessSnapshot;
 pub use attempts::{ATTEMPTS_CHANNEL, AttemptListener};
 pub use change_log::{ChangeContext, CommitBatch, CommitListener, with_change_context};
@@ -1588,6 +1593,9 @@ impl Store {
         {
             return Err(StorageError::AgentNotAssignable);
         }
+        if let Some(parent) = request.parent_task_id {
+            check_parent(&self.pool, parent, request.repository_id).await?;
+        }
         Ok(())
     }
 
@@ -1794,7 +1802,7 @@ impl Store {
                      WHERE id = $2
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
                                attempts, max_attempts, description, priority,
-                               assigned_agent_id, kind",
+                               assigned_agent_id, kind, parent_task_id",
                 )
                 .bind(TaskStatus::Ready.as_str())
                 .bind(task_id.0)
@@ -1842,6 +1850,7 @@ impl Store {
             "SELECT task.id, task.repository_id, task.title, task.base_sha, task.status,
                     task.version, task.created_at, task.attempts, task.max_attempts,
                     task.description, task.priority, task.assigned_agent_id, task.kind,
+                    task.parent_task_id,
                     project.id AS project_id,
                     project.organization_id, project.user_id,
                     repository.git_remote_url, repository.default_ref,
@@ -1921,6 +1930,7 @@ impl Store {
         let mut rows = sqlx::query_as::<_, TaskListRow>(&format!(
             "SELECT tasks.id, repository_id, title, base_sha, status, version, created_at,
                     attempts, max_attempts, {TASK_DESCRIPTION_EXCERPT}, priority, assigned_agent_id, kind,
+                    parent_task_id,
                     lease.holder_id AS lease_holder_id,
                     lease.epoch AS lease_epoch,
                     lease.expires_at AS lease_expires_at,
@@ -1945,6 +1955,7 @@ impl Store {
                ))
                AND ($9::timestamptz IS NULL OR (created_at, tasks.id) > ($9, $10::uuid))
                AND kind = $11
+               AND ($12::uuid IS NULL OR parent_task_id = $12)
              ORDER BY created_at, tasks.id
              LIMIT $5",
         ))
@@ -1959,6 +1970,7 @@ impl Store {
         .bind(filter.after.map(|cursor| cursor.created_at))
         .bind(filter.after.map(|cursor| cursor.id.0))
         .bind(filter.kind.unwrap_or_default().as_str())
+        .bind(filter.parent.map(|parent| parent.0))
         .fetch_all(&self.pool)
         .await?;
         let more = rows.len() > limit as usize;
@@ -2570,6 +2582,7 @@ pub(crate) async fn claim_locked(
     {
         return Err(StorageError::TaskAssignedElsewhere);
     }
+    duties::ensure_kind_allowed(transaction, task_id.0, agent).await?;
     next::ensure_verification_matches(transaction, task_id, agent).await?;
     if dependencies::waits(transaction, task_id).await? {
         return Err(StorageError::TaskWaitsOnDependencies);
@@ -2744,7 +2757,7 @@ async fn lock_task(
 ) -> Result<LockedTask, StorageError> {
     let row = sqlx::query(
         "SELECT repository_id, status, base_sha, attempts, max_attempts, assigned_agent_id,
-                kind = 'discussion' AS discussion
+                kind IN ('discussion', 'design', 'plan', 'orchestrate') AS discussion
          FROM tasks WHERE id = $1 FOR UPDATE",
     )
     .bind(task_id.0)
@@ -2857,6 +2870,26 @@ pub enum StorageError {
     /// Another service's event did not hold what its type promises.
     #[error("the event is not valid: {0}")]
     InvalidEvent(String),
+    /// The caller may not split this task: the capability, the mode, or the
+    /// lease it needs is missing.
+    #[error("{0}")]
+    SplitForbidden(String),
+    /// A limit stops the split: depth, subtasks, tree size, or how often.
+    #[error("{0}")]
+    SplitLimit(String),
+    /// The agent's duty does not take tasks of this kind.
+    #[error("the agent's duty does not take `{0}` tasks")]
+    DutyCannotClaim(String),
+    /// The versioned document or revision is absent.
+    #[error("document or revision does not exist")]
+    DocumentNotFound,
+    /// The document changed since the caller read it, or a proposal was
+    /// already answered.
+    #[error("{0}")]
+    DocumentConflict(String),
+    /// A scope's rules refuse the document.
+    #[error("{0}")]
+    DocumentRefused(String),
     /// The requested task is absent.
     #[error("task does not exist")]
     TaskNotFound,
@@ -3326,6 +3359,47 @@ impl TryFrom<RepositoryRow> for RepositoryResponse {
 
 /// Inserts a ready task and its tracker link, checked beforehand by
 /// [`Store::check_new_task`]; returns it with its `created` event.
+/// Verifies that a subtask may be added under `parent`: the parent exists,
+/// is open, is in the repository, and has fewer than
+/// [`magentos_contracts::MAX_SUBTASK_DEPTH`] ancestors.
+async fn check_parent(
+    pool: &PgPool,
+    parent: TaskId,
+    repository: RepositoryId,
+) -> Result<(), StorageError> {
+    let refuse = |message: &str| {
+        StorageError::InvalidRequest(magentos_contracts::ValidationError::InvalidSubtask(
+            message.to_owned(),
+        ))
+    };
+    let row: Option<(Uuid, String, i64)> = sqlx::query_as(
+        "WITH RECURSIVE ancestors AS (
+             SELECT id, parent_task_id, 0 AS depth FROM tasks WHERE id = $1
+             UNION ALL
+             SELECT task.id, task.parent_task_id, ancestors.depth + 1
+             FROM tasks task JOIN ancestors ON task.id = ancestors.parent_task_id
+         )
+         SELECT parent.repository_id, parent.status, (SELECT max(depth) FROM ancestors)::bigint
+         FROM tasks parent WHERE parent.id = $1",
+    )
+    .bind(parent.0)
+    .fetch_optional(pool)
+    .await?;
+    let Some((parent_repository, status, ancestors)) = row else {
+        return Err(StorageError::TaskNotFound);
+    };
+    if parent_repository != repository.0 {
+        return Err(refuse("a subtask is in the same repository as its parent"));
+    }
+    if matches!(status.as_str(), "completed" | "cancelled") {
+        return Err(refuse("a finished task takes no more subtasks"));
+    }
+    if ancestors + 1 > i64::from(magentos_contracts::MAX_SUBTASK_DEPTH) {
+        return Err(refuse("the subtasks would go deeper than the limit"));
+    }
+    Ok(())
+}
+
 pub(crate) async fn insert_task(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: CreateTaskRequest,
@@ -3334,11 +3408,11 @@ pub(crate) async fn insert_task(
     let row = sqlx::query_as::<_, TaskRow>(
         "INSERT INTO tasks
             (id, repository_id, title, base_sha, status, description, priority,
-             assigned_agent_id, kind, environment)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             assigned_agent_id, kind, environment, parent_task_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id, repository_id, title, base_sha, status, version, created_at,
                    attempts, max_attempts, description, priority,
-                   assigned_agent_id, kind",
+                   assigned_agent_id, kind, parent_task_id",
     )
     .bind(task_id)
     .bind(request.repository_id.0)
@@ -3355,6 +3429,7 @@ pub(crate) async fn insert_task(
             .as_ref()
             .map(magentos_contracts::EnvironmentName::as_str),
     )
+    .bind(request.parent_task_id.map(|parent| parent.0))
     .fetch_one(&mut **transaction)
     .await?;
 
@@ -3403,6 +3478,7 @@ struct TaskRow {
     priority: i32,
     assigned_agent_id: Option<Uuid>,
     kind: String,
+    parent_task_id: Option<Uuid>,
 }
 
 /// Filters for [`Store::list_tasks`]; the caller's project scope is separate.
@@ -3418,6 +3494,8 @@ pub struct TaskListFilter {
     pub tag: Option<TagSelector>,
     /// Restrict to one kind; work tasks when absent.
     pub kind: Option<TaskKind>,
+    /// Restrict to the subtasks of one task.
+    pub parent: Option<TaskId>,
     /// Start after this place in the listing.
     pub after: Option<TaskCursor>,
     /// Maximum number of tasks; defaults to 50 and is capped at 200.
@@ -3500,6 +3578,7 @@ impl From<TaskRow> for TaskResponse {
             max_attempts: count(row.max_attempts),
             assigned_agent_id: row.assigned_agent_id.map(AgentId),
             kind: TaskKind::parse(&row.kind).unwrap_or_default(),
+            parent_task_id: row.parent_task_id.map(TaskId),
         }
     }
 }
@@ -3524,6 +3603,7 @@ struct TaskDetailRow {
     priority: i32,
     assigned_agent_id: Option<Uuid>,
     kind: String,
+    parent_task_id: Option<Uuid>,
     project_id: Uuid,
     organization_id: Option<Uuid>,
     user_id: Option<Uuid>,
@@ -3591,6 +3671,7 @@ impl TryFrom<TaskDetailRow> for TaskDetailResponse {
                 max_attempts: count(row.max_attempts),
                 assigned_agent_id: row.assigned_agent_id.map(AgentId),
                 kind: TaskKind::parse(&row.kind).unwrap_or_default(),
+                parent_task_id: row.parent_task_id.map(TaskId),
             },
             project_id: ProjectId(row.project_id),
             owner,
@@ -3763,6 +3844,7 @@ mod tests {
             priority: 0,
             assigned_agent_id: None,
             kind: "work".to_owned(),
+            parent_task_id: None,
         });
 
         assert_eq!(task.mrn.as_str(), format!("mrn:io.magentos:task:{id}"));

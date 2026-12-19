@@ -44,7 +44,7 @@ impl Store {
                      WHERE id = $1
                      RETURNING id, repository_id, title, base_sha, status, version, created_at,
                                attempts, max_attempts, description, priority,
-                               assigned_agent_id, kind",
+                               assigned_agent_id, kind, parent_task_id",
                 )
                 .bind(task_id.0)
                 .bind(&request.title)

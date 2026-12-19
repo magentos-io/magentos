@@ -1008,6 +1008,18 @@ stopped. `attempts` counts the claims made so far, out of `max_attempts`
 (see [retry budget](#task-leases)). Task lists carry the same fields.
 
 `POST /v1/tasks` fails with `404 NOT_FOUND` when the repository does not exist.
+
+**Subtasks.** `parent_task_id` makes the new task a subtask of an open task of
+the same repository, at most two levels below the root (`400` otherwise). A
+task with subtasks that are not completed or cancelled is not claimable, and
+completes (or is cancelled, when every subtask was) in the transaction that
+finishes its last subtask; a failed subtask keeps it open for a person to
+decide. `GET /v1/tasks?parent={task_id}` lists a task's subtasks, and a task
+response carries its `parent_task_id`. Deleting a parent leaves its subtasks as
+top-level tasks. The CLI flag is `tasks create --parent`.
+
+New task kinds `design`, `plan`, and `orchestrate` are read-only like a
+discussion; agents with the matching duty take them (see `docs/DUTIES.md`).
 It accepts an optional `description` (at most 65,536 characters, the size of a
 GitHub issue body), an optional `priority` (-100 to 100, default 0), and an
 optional tracker link:

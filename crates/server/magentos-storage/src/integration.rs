@@ -1337,6 +1337,7 @@ pub(crate) async fn spawn_verification(
         let (task, event) = crate::insert_task(
             transaction,
             magentos_contracts::CreateTaskRequest {
+                parent_task_id: None,
                 repository_id: magentos_contracts::RepositoryId(repository_id),
                 title: format!("{verb} change {}", change.id.0),
                 base_sha: change.base_sha.clone(),

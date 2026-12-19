@@ -1482,6 +1482,7 @@ impl Operation {
                 issue,
             } => {
                 let request = CreateTaskRequest {
+                    parent_task_id: None,
                     kind: None,
                     repository_id: *repository_id,
                     title: title.clone(),

@@ -33,6 +33,7 @@ async fn task(store: &Store, repository_id: RepositoryId, key: &str, priority: i
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id,
@@ -943,6 +944,7 @@ async fn assigned(
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 repository_id,
                 title: format!("task {key}"),

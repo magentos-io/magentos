@@ -372,3 +372,15 @@ it, at once. **Also open an issue** first opens one in the repository's
 tracker (`POST /v1/connections/{id}/issues`) and links the task to it. Both
 calls go under keys of one intent, so **Try again** after a failure never
 opens a second issue (`domain/ask.ts`, `features/chat/AskBox.tsx`).
+
+## Duties, flows, and limits
+
+Project settings has a tab, "Duties, flows, and limits", that edits the
+versioned documents of the scope in the picker (`docs/DOCUMENTS.md`): the duty
+matrix, flows by name, the limits, and the blueprint catalog. A document is
+edited as JSON; each save is a revision, "Approve" lets consumers use it, the
+history lists revisions with a diff against the one before and a rollback, and
+a save over a newer revision is refused. The page only asks: the rules (a scope
+can only narrow, a locked document cannot be changed below, the hard floor)
+are the server's. Changing a document needs `io.magentos.document.manage`.
+

@@ -17,6 +17,7 @@ pub mod accounts;
 pub mod attempts;
 pub mod bus;
 pub mod config;
+pub mod flows;
 pub mod guardrails;
 pub mod handler;
 pub mod integration;
@@ -155,6 +156,11 @@ pub async fn run_deployment(
         config.settings.lease_sweep_interval,
         shutdown.clone(),
     ));
+    let flow_sweep = tokio::spawn(flows::sweep_flows(
+        store.clone(),
+        config.settings.lease_sweep_interval,
+        shutdown.clone(),
+    ));
     let pruner = tokio::spawn(attempts::prune_attempts(
         store.clone(),
         config.settings.attempt_retention,
@@ -176,6 +182,9 @@ pub async fn run_deployment(
     run_workers(workers, shutdown).await;
     if let Err(error) = sweep.await {
         tracing::error!(%error, "the lease sweep stopped abnormally");
+    }
+    if let Err(error) = flow_sweep.await {
+        tracing::error!(%error, "the flow sweep stopped abnormally");
     }
     if let Err(error) = pruner.await {
         tracing::error!(%error, "the attempt pruner stopped abnormally");

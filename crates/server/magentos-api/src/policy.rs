@@ -101,7 +101,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ("POST", "/access/can") => Some(Rule::Anyone),
 
         // Reading.
-        ("GET", "/tasks" | "/tasks/{task_id}") => everywhere(TASK_READ),
+        ("GET", "/tasks" | "/tasks/{task_id}" | "/tasks/{task_id}/flow") => everywhere(TASK_READ),
         (
             "GET",
             "/changes"
@@ -154,9 +154,12 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
 
         // Tasks.
         // A new task names its repository in the body: the handler checks it.
-        ("POST", "/tasks") => per_resource(TASK_CREATE),
+        ("POST", "/tasks" | "/features/materialize") => per_resource(TASK_CREATE),
         ("POST", "/tasks/{task_id}/proposals/{proposal_id}/accept")
         | ("PATCH", "/tasks/{task_id}")
+        | ("POST", "/tasks/{task_id}/split")
+        | ("POST", "/tasks/{task_id}/flow")
+        | ("POST", "/tasks/{task_id}/flow/approve")
         | ("PUT" | "DELETE", "/tasks/{task_id}/dependencies/{depends_on_task_id}") => {
             on(TASK_CREATE, Target::Task)
         }
@@ -411,6 +414,27 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             | "/kits/images/{image_id}",
         ) => everywhere(CATALOG_READ),
         (
+            "GET",
+            "/limits"
+            | "/blueprints"
+            | "/documents/{kind}"
+            | "/documents/{kind}/proposals"
+            | "/documents/{kind}/{name}"
+            | "/documents/{kind}/{name}/layers"
+            | "/documents/{kind}/{name}/revisions"
+            | "/documents/{kind}/{name}/revisions/{revision}"
+            | "/documents/{kind}/{name}/diff",
+        ) => everywhere(CATALOG_READ),
+        (
+            "PUT" | "POST",
+            "/features/{name}/answer"
+            | "/documents/{kind}/{name}"
+            | "/documents/{kind}/{name}/rollback"
+            | "/documents/{kind}/{name}/status"
+            | "/documents/{kind}/{name}/proposals"
+            | "/documents/proposals/{proposal_id}/answer",
+        ) => everywhere(DOCUMENT_MANAGE),
+        (
             "GET" | "POST" | "PUT" | "DELETE",
             "/access/grants"
             | "/access/grants/{grant_id}"
@@ -477,6 +501,7 @@ mod tests {
                 | ("POST", "/tasks/{task_id}/environment/changes")
                 | ("GET", "/tasks/{task_id}/skills")
                 | ("GET", "/tasks/{task_id}/instructions")
+                | ("POST", "/tasks/{task_id}/needs-split")
                 | ("GET", "/agents/me/signals")
                 | ("POST", "/access/requests")
                 | ("POST", "/kits/profile")

@@ -16,6 +16,7 @@ use crate::{
     StorageError, Store, TASK_LEASE_RESOURCE_TYPE, claim_locked,
     command::{Executed, request_hash},
     dependencies::unfinished_prerequisites,
+    duties,
 };
 
 const TASK_NEXT_SCOPE: &str = "tasks.next";
@@ -115,6 +116,7 @@ async fn pick(
     refused: &[Uuid],
 ) -> Result<Option<TaskId>, StorageError> {
     let (offer, offered) = offer(transaction, agent).await?;
+    let kinds = duties::allowed_kinds(transaction, agent).await?;
     let repository_id = request.repository_id;
     let claimable: Vec<&str> = TaskStatus::claimable()
         .iter()
@@ -139,6 +141,7 @@ async fn pick(
            AND ($4::uuid IS NULL OR task.repository_id = $4)
            AND (NOT $5 OR ({PROXIED_REPOSITORY}))
            AND (cardinality($6::uuid[]) = 0 OR task.repository_id = ANY($6))
+           AND task.kind = ANY($7)
          ORDER BY task.priority DESC, task.created_at, task.id
          LIMIT {PAGE}",
         requirement = REQUIREMENT_TAG,
@@ -149,6 +152,7 @@ async fn pick(
     .bind(repository_id.map(|id| id.0))
     .bind(request.proxied_repositories_only)
     .bind(&offered)
+    .bind(&kinds)
     .fetch_all(&mut **transaction)
     .await?;
     for candidate in &assigned {
@@ -176,6 +180,7 @@ async fn pick(
            AND ($4::uuid IS NULL OR task.repository_id = $4)
            AND (NOT $5 OR ({PROXIED_REPOSITORY}))
            AND (cardinality($6::uuid[]) = 0 OR task.repository_id = ANY($6))
+           AND task.kind = ANY($7)
          ORDER BY task.priority DESC, (reservation.cost->>'start_delay')::float8, task.id",
         requirement = REQUIREMENT_TAG,
     ))
@@ -185,6 +190,7 @@ async fn pick(
     .bind(repository_id.map(|id| id.0))
     .bind(request.proxied_repositories_only)
     .bind(&offered)
+    .bind(&kinds)
     .fetch_all(&mut **transaction)
     .await?;
     for candidate in &reserved {
@@ -212,6 +218,7 @@ async fn pick(
                AND ($5::uuid IS NULL OR task.repository_id = $5)
                AND (NOT $11 OR ({PROXIED_REPOSITORY}))
                AND (cardinality($12::uuid[]) = 0 OR task.repository_id = ANY($12))
+               AND task.kind = ANY($13)
                AND ($6::int IS NULL OR task.priority < $6
                     OR (task.priority = $6 AND (task.created_at, task.id) > ($7, $8)))
                AND NOT EXISTS (
@@ -242,6 +249,7 @@ async fn pick(
         .bind(agent.agent_id.0)
         .bind(request.proxied_repositories_only)
         .bind(&offered)
+        .bind(&kinds)
         .fetch_all(&mut **transaction)
         .await?;
         let Some(last) = candidates.last() else {
@@ -310,11 +318,22 @@ async fn offer(
         .bind(format!("io.magentos.runner_host:{scope}"))
         .execute(&mut **transaction)
         .await?;
-    let agent_tags: Vec<(String, String)> =
+    let mut agent_tags: Vec<(String, String)> =
         sqlx::query_as("SELECT key, value FROM resource_tags WHERE agent_id = $1")
             .bind(agent.agent_id.0)
             .fetch_all(&mut **transaction)
             .await?;
+    // The agent's duty is a label it offers, so a flow step's task, which
+    // requires its duty, goes only to agents that have it.
+    let duty: String = sqlx::query_scalar("SELECT duty FROM agents WHERE id = $1")
+        .bind(agent.agent_id.0)
+        .fetch_optional(&mut **transaction)
+        .await?
+        .unwrap_or_else(magentos_contracts::default_duty);
+    agent_tags.push((
+        format!("io.magentos.agent.label.duty.{duty}"),
+        String::new(),
+    ));
     let running: Vec<(String, String)> = sqlx::query_as(&format!(
         "SELECT tag.key, tag.value
          FROM leases lease

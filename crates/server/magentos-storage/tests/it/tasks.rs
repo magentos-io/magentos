@@ -51,6 +51,7 @@ fn create(
     priority: Option<i32>,
 ) -> CreateTaskRequest {
     CreateTaskRequest {
+        parent_task_id: None,
         kind: None,
         assigned_agent_id: None,
         repository_id,

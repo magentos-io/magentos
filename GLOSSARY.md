@@ -227,3 +227,6 @@ _Avoid_: Navigation, menu
 **Slot**:
 A named place in a page (`atelier.aside`) where other features may show a small widget, so one feature never imports another.
 
+**Document**:
+A setting people edit at runtime that keeps a numbered history: a kind, a scope, and a name. Every change that alters it is a revision, and a rollback is a new revision. See ADR 0021.
+_Avoid_: Config, preset

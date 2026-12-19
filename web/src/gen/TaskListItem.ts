@@ -75,4 +75,8 @@ assigned_agent_id?: AgentId,
  * What the task asks of its agent: `discussion` tasks are worked
  * read-only and end in a proposed ticket, not a change.
  */
-kind: TaskKind, };
+kind: TaskKind, 
+/**
+ * The task this one is a subtask of, when it is one.
+ */
+parent_task_id?: TaskId, };

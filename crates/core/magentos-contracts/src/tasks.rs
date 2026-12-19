@@ -13,6 +13,10 @@ use crate::{
 pub const MAX_TASK_DESCRIPTION_LENGTH: usize = 65_536;
 /// Most characters of a description a task list carries; `task_get` has it whole.
 pub const TASK_LIST_DESCRIPTION_LENGTH: usize = 280;
+/// How many levels of subtasks a task may have below it: a task, its
+/// subtasks, and their subtasks. Deployments may lower it (see the `limits`
+/// document), never raise it.
+pub const MAX_SUBTASK_DEPTH: u32 = 2;
 /// Lowest task priority.
 pub const MIN_TASK_PRIORITY: i32 = -100;
 /// Highest task priority.
@@ -194,6 +198,7 @@ mod tests {
     #[test]
     fn a_creation_checks_its_description_and_priority() {
         let request = |priority| CreateTaskRequest {
+            parent_task_id: None,
             assigned_agent_id: None,
             repository_id: crate::RepositoryId(uuid::Uuid::nil()),
             title: "Fix".into(),
@@ -214,6 +219,7 @@ mod tests {
     #[test]
     fn a_discussion_names_its_agent_and_mirrors_no_issue() {
         let request = |agent: bool, link: bool| CreateTaskRequest {
+            parent_task_id: None,
             assigned_agent_id: agent.then(|| crate::AgentId(uuid::Uuid::nil())),
             repository_id: crate::RepositoryId(uuid::Uuid::nil()),
             title: "Why does the clone fail?".into(),
@@ -238,6 +244,7 @@ mod tests {
             Err(ValidationError::InvalidDiscussion(_))
         ));
         let work_for_anyone = CreateTaskRequest {
+            parent_task_id: None,
             kind: Some(TaskKind::Work),
             ..request(false, false)
         };

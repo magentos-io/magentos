@@ -32,6 +32,7 @@ async fn task(store: &Store, project_id: ProjectId) -> TaskId {
     store
         .create_task(
             CreateTaskRequest {
+                parent_task_id: None,
                 kind: None,
                 assigned_agent_id: None,
                 repository_id: repository.id,
@@ -55,6 +56,7 @@ async fn agent(store: &Store, project_id: ProjectId, name: &str) -> AgentPrincip
         .create_agent(
             project_id,
             CreateAgentRequest {
+                duty: None,
                 name: name.to_owned(),
                 ..CreateAgentRequest::default()
             },
@@ -80,6 +82,7 @@ async fn profiled_agent(
         .create_agent(
             project_id,
             CreateAgentRequest {
+                duty: None,
                 name: name.to_owned(),
                 harness: Some(harness.to_owned()),
                 model: Some(model.to_owned()),
@@ -104,6 +107,7 @@ fn as_operator() -> ChangeContext {
 
 fn set_profile(harness: Option<Option<&str>>, model: Option<Option<&str>>) -> UpdateAgentRequest {
     UpdateAgentRequest {
+        duty: None,
         harness: harness.map(|value| value.map(str::to_owned)),
         model: model.map(|value| value.map(str::to_owned)),
     }
@@ -220,6 +224,7 @@ async fn agent_names_are_unique_per_project_and_go_with_a_forced_delete(pool: Pg
         .create_agent(
             project_id,
             CreateAgentRequest {
+                duty: None,
                 name: "claude".into(),
                 ..CreateAgentRequest::default()
             },
@@ -390,6 +395,7 @@ async fn invalid_profiles_are_refused_and_an_unknown_agent_is_not_found(pool: Pg
             .create_agent(
                 project_id,
                 CreateAgentRequest {
+                    duty: None,
                     name: "other".into(),
                     harness: None,
                     model: Some(bad.to_owned()),

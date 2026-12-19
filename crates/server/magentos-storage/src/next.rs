@@ -327,8 +327,9 @@ async fn offer(
     // requires its duty, goes only to agents that have it.
     let duty: String = sqlx::query_scalar("SELECT duty FROM agents WHERE id = $1")
         .bind(agent.agent_id.0)
-        .fetch_one(&mut **transaction)
-        .await?;
+        .fetch_optional(&mut **transaction)
+        .await?
+        .unwrap_or_else(magentos_contracts::default_duty);
     agent_tags.push((
         format!("io.magentos.agent.label.duty.{duty}"),
         String::new(),

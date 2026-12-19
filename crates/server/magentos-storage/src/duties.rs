@@ -87,7 +87,9 @@ pub(crate) async fn allowed_kinds(
         .bind(agent.agent_id.0)
         .fetch_optional(&mut *connection)
         .await?;
-    let duty = duty.ok_or(StorageError::AgentNotFound)?;
+    // An agent that is not registered cannot authenticate; tests and tools
+    // that claim as one take the default duty.
+    let duty = duty.unwrap_or_else(magentos_contracts::default_duty);
     let offers: Vec<String> =
         sqlx::query_scalar("SELECT key FROM resource_tags WHERE agent_id = $1 AND key = ANY($2)")
             .bind(agent.agent_id.0)

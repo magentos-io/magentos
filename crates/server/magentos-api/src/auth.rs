@@ -465,6 +465,8 @@ mod tests {
             (Method::PATCH, "/v1/repositories/{repository_id}"),
             (Method::GET, "/v1/repositories/{repository_id}/head"),
             (Method::POST, "/v1/tenants"),
+            (Method::GET, "/v1/me/preferences"),
+            (Method::PUT, "/v1/me/preferences"),
             (Method::GET, "/v1/tasks/{task_id}/split-proposals"),
             (
                 Method::POST,

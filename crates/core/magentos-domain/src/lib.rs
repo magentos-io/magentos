@@ -26,6 +26,7 @@ pub mod matching;
 pub mod matrix;
 pub mod placement;
 pub mod planner;
+pub mod preferences;
 mod push;
 mod retry;
 pub mod run_profile;

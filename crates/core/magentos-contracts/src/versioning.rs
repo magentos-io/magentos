@@ -48,16 +48,20 @@ pub enum DocumentKind {
     Blueprint,
     /// A feature being shaped before it becomes tasks.
     FeatureBrief,
+    /// One person's defaults: the flow to start with, the repository to work
+    /// in, what to be told about. They grant and limit nothing.
+    Preferences,
 }
 
 impl DocumentKind {
     /// Every kind.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::DutyMatrix,
         Self::Flow,
         Self::Limits,
         Self::Blueprint,
         Self::FeatureBrief,
+        Self::Preferences,
     ];
 
     /// Its name in the database and in routes.
@@ -68,6 +72,7 @@ impl DocumentKind {
             Self::Limits => "limits",
             Self::Blueprint => "blueprint",
             Self::FeatureBrief => "feature_brief",
+            Self::Preferences => "preferences",
         }
     }
 
@@ -77,9 +82,16 @@ impl DocumentKind {
     }
 
     /// Whether a scope's value of this kind can be locked against the scopes
-    /// below it. Briefs are working drafts and are never locked.
+    /// below it. Briefs are working drafts and preferences are a person's own;
+    /// neither is ever locked.
     pub const fn can_be_enforced(self) -> bool {
-        !matches!(self, Self::FeatureBrief)
+        !matches!(self, Self::FeatureBrief | Self::Preferences)
+    }
+
+    /// Whether a saved revision waits for a person to approve it. A person's
+    /// own preferences do not: no one else's say is needed.
+    pub const fn needs_approval(self) -> bool {
+        !matches!(self, Self::Preferences)
     }
 }
 
@@ -91,6 +103,23 @@ impl std::str::FromStr for DocumentKind {
             .ok_or_else(|| ValidationError::InvalidDocument(format!("unknown kind `{value}`")))
     }
 }
+
+/// `PUT /v1/me/preferences`: saves the caller's own preferences.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SavePreferencesRequest {
+    /// The preferences, as the `preferences` kind describes them.
+    #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue"))]
+    pub document: serde_json::Value,
+    /// The revision the caller saw, or 0 for none; refused when another was
+    /// saved since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
+}
+
+/// The name a person's preferences are kept under.
+pub const PREFERENCES_NAME: &str = "default";
 
 /// Whether a document may be used.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

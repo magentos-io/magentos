@@ -264,6 +264,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
                 .delete(delete::task),
         )
         .route("/me", get(me::handler))
+        .route(
+            "/me/preferences",
+            get(me::get_preferences).put(me::put_preferences),
+        )
         .route("/tree/{resource}/{id}", get(delete::tree))
         .route("/tags/{resource}/{id}", get(tags::list))
         .route(

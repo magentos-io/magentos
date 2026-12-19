@@ -96,6 +96,9 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
     let route = route.strip_prefix("/v1").unwrap_or(route);
     match (method.as_str(), route) {
         ("GET", "/me") => Some(Rule::Anyone),
+        // A person reads and writes their own preferences; the handler refuses
+        // anyone who is not a signed-in person.
+        ("GET" | "PUT", "/me/preferences") => Some(Rule::Anyone),
         // Anyone asks about themselves; the handler keeps asking about
         // someone else to administrators.
         ("POST", "/access/can") => Some(Rule::Anyone),

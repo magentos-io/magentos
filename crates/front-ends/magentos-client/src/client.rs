@@ -719,6 +719,24 @@ impl ApiClient {
         .await
     }
 
+    /// `GET /v1/me/preferences`: the caller's preferences.
+    pub async fn get_preferences(&self) -> Result<DocumentResponse, ApiError> {
+        self.send(self.http.get(self.route("me/preferences"))).await
+    }
+
+    /// `PUT /v1/me/preferences`: saves the caller's preferences.
+    pub async fn put_preferences(
+        &self,
+        request: &magentos_contracts::SavePreferencesRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        self.keyed(
+            self.http.put(self.route("me/preferences")).json(request),
+            key,
+        )
+        .await
+    }
+
     /// `GET /v1/blueprints`: the documents a deployment starts from.
     pub async fn list_blueprints(&self) -> Result<ListBlueprintsResponse, ApiError> {
         self.send(self.http.get(self.route("blueprints"))).await

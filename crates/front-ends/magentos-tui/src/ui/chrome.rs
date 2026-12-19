@@ -903,6 +903,42 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("secrets"),
             Span::raw("go to this host's runners, sealed to a key the host signed"),
         ])],
+        Operation::SaveDocument { .. } | Operation::RollbackDocument { .. } => {
+            vec![Line::from(vec![
+                label("history"),
+                Span::raw("adds a revision; earlier ones stay and a rollback can undo it"),
+            ])]
+        }
+        Operation::SetDocumentStatus { .. } => vec![Line::from(vec![
+            label("effect"),
+            Span::raw("only an approved revision is used by what reads the document"),
+        ])],
+        Operation::AnswerDocumentProposal { accept, .. } => vec![Line::from(vec![
+            label("proposal"),
+            Span::raw(if *accept {
+                "becomes a new revision of the document"
+            } else {
+                "is closed and changes nothing"
+            }),
+        ])],
+        Operation::StartFlow { .. } | Operation::ApproveFlowStep { .. } => {
+            vec![Line::from(vec![
+                label("flow"),
+                Span::raw("moves on to the next step, which makes its task"),
+            ])]
+        }
+        Operation::SplitTask { .. } => vec![Line::from(vec![
+            label("subtasks"),
+            Span::raw("are created under the task, within the limits"),
+        ])],
+        Operation::MaterializeFeature { .. } => vec![Line::from(vec![
+            label("tasks"),
+            Span::raw("the brief's task and its subtasks are created"),
+        ])],
+        Operation::AnswerFeatureDecision { .. } => vec![Line::from(vec![
+            label("brief"),
+            Span::raw("a new revision records the choice"),
+        ])],
         Operation::RollbackEnvironment { .. } => vec![Line::from(vec![
             label("restores"),
             Span::raw("its settings and variables; secrets stay as they are"),

@@ -562,6 +562,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route("/tasks/{task_id}/split", post(tasks::split::handler))
         .route(
+            "/tasks/{task_id}/split-proposals",
+            get(tasks::split::proposals),
+        )
+        .route(
+            "/tasks/{task_id}/split-proposals/{proposal_id}/answer",
+            post(tasks::split::answer_proposal),
+        )
+        .route(
             "/tasks/{task_id}/needs-split",
             post(tasks::split::needs_split),
         )

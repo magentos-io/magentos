@@ -2407,6 +2407,9 @@ impl App {
                 Some(*task_id)
             }
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
+            Operation::StartFlow { task_id, .. }
+            | Operation::ApproveFlowStep { task_id }
+            | Operation::SplitTask { task_id, .. } => Some(*task_id),
             Operation::DisableAgent { .. }
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
@@ -2420,6 +2423,12 @@ impl App {
             | Operation::DeleteVariable { .. }
             | Operation::PutEnvironment { .. }
             | Operation::RollbackEnvironment { .. }
+            | Operation::SaveDocument { .. }
+            | Operation::RollbackDocument { .. }
+            | Operation::SetDocumentStatus { .. }
+            | Operation::AnswerDocumentProposal { .. }
+            | Operation::MaterializeFeature { .. }
+            | Operation::AnswerFeatureDecision { .. }
             | Operation::ApproveEnvironmentChange { .. }
             | Operation::RejectEnvironmentChange { .. }
             | Operation::TrustRunnerHost { .. }

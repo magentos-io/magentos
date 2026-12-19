@@ -101,7 +101,13 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ("POST", "/access/can") => Some(Rule::Anyone),
 
         // Reading.
-        ("GET", "/tasks" | "/tasks/{task_id}" | "/tasks/{task_id}/flow") => everywhere(TASK_READ),
+        (
+            "GET",
+            "/tasks"
+            | "/tasks/{task_id}"
+            | "/tasks/{task_id}/flow"
+            | "/tasks/{task_id}/split-proposals",
+        ) => everywhere(TASK_READ),
         (
             "GET",
             "/changes"
@@ -160,6 +166,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
         ("POST", "/tasks/{task_id}/proposals/{proposal_id}/accept")
         | ("PATCH", "/tasks/{task_id}")
         | ("POST", "/tasks/{task_id}/split")
+        | ("POST", "/tasks/{task_id}/split-proposals/{proposal_id}/answer")
         | ("POST", "/tasks/{task_id}/flow")
         | ("POST", "/tasks/{task_id}/flow/approve")
         | ("PUT" | "DELETE", "/tasks/{task_id}/dependencies/{depends_on_task_id}") => {

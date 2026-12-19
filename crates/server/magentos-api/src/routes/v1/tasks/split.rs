@@ -61,3 +61,30 @@ pub(crate) async fn needs_split(
             .await?,
     ))
 }
+
+/// `GET /v1/tasks/{task_id}/split-proposals`: the splits agents proposed.
+pub(crate) async fn proposals(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(magentos_contracts::ListSplitProposalsResponse {
+        proposals: state.store.list_split_proposals(task_id).await?,
+    }))
+}
+
+/// `POST /v1/tasks/{task_id}/split-proposals/{proposal_id}/answer`: a person
+/// accepts a proposed split, which creates its subtasks, or rejects it.
+pub(crate) async fn answer_proposal(
+    State(state): State<AppState>,
+    Path((task_id, proposal_id)): Path<(TaskId, uuid::Uuid)>,
+    Caller(caller): Caller,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<magentos_contracts::AnswerSplitProposalRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .answer_split_proposal(&caller, task_id, proposal_id, request, &idempotency_key)
+            .await?,
+    ))
+}

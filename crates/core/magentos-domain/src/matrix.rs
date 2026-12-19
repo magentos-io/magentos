@@ -161,7 +161,7 @@ impl Matrix {
             let Some(matrix) = Self::from_document(&layer.document) else {
                 continue;
             };
-            let deployment = layer.scope == "deployment";
+            let deployment = layer.scope == magentos_contracts::Scope::Tenant;
             for (duty, entry) in matrix.duties {
                 match result.duties.get_mut(&duty) {
                     Some(current) if !deployment => {
@@ -260,7 +260,7 @@ impl Rules for MatrixRules {
             return Err("the matrix does not hold".to_owned());
         };
         let outer = Matrix::effective(&[Layer {
-            scope: "deployment".to_owned(),
+            scope: magentos_contracts::Scope::Tenant,
             document: outer.to_document(),
             enforced: false,
         }]);
@@ -291,7 +291,7 @@ mod tests {
 
     fn layer(scope: &str, document: Value) -> Layer {
         Layer {
-            scope: scope.to_owned(),
+            scope: magentos_contracts::Scope::parse(scope).unwrap(),
             document,
             enforced: false,
         }

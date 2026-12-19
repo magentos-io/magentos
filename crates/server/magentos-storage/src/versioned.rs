@@ -34,10 +34,6 @@ const DOCUMENT_STATUS_SCOPE: &str = "documents.status";
 const DOCUMENT_PROPOSE_SCOPE: &str = "documents.propose";
 const DOCUMENT_ANSWER_SCOPE: &str = "documents.answer";
 
-fn scope_label(scope: &str) -> String {
-    scope.to_owned()
-}
-
 #[derive(FromRow)]
 struct HeadRow {
     kind: String,
@@ -245,7 +241,7 @@ pub(crate) async fn layers_in(
             && head.status == DocumentStatus::Approved
         {
             layers.push(Layer {
-                scope: scope_label(parent.scope.as_str()),
+                scope: parent.scope,
                 document: head.document,
                 enforced: head.enforced,
             });

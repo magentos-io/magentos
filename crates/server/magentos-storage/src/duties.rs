@@ -38,7 +38,7 @@ pub(crate) async fn effective_matrix(
                 .is_ok()
         {
             layers.push(Layer {
-                scope: candidate.scope.as_str().to_owned(),
+                scope: candidate.scope,
                 document: head.document,
                 enforced: head.enforced,
             });
@@ -69,7 +69,7 @@ pub(crate) async fn effective_limits(
         {
             revision = head.revision;
             layers.push(Layer {
-                scope: candidate.scope.as_str().to_owned(),
+                scope: candidate.scope,
                 document: head.document,
                 enforced: head.enforced,
             });

@@ -132,6 +132,7 @@ function ProposalRow({ taskId, proposal }: { taskId: string; proposal: SplitProp
       </p>
       <ol className="m-0 flex flex-col gap-0.5 pl-5 text-[13px]">
         {proposal.subtasks.map((subtask, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the list never changes and its order is the plan: dependencies name positions
           <li key={`${index}-${subtask.title}`}>
             {subtask.title}
             {subtask.depends_on && subtask.depends_on.length > 0 && (

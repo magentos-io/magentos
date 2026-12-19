@@ -10,8 +10,8 @@ use crate::common;
 use common::{BASE_SHA, agent, project, repository, store};
 use magentos_contracts::{
     AgentPrincipal, ClaimTaskRequest, CreateInstructionRequest, CreateTaskRequest,
-    InstructionAssignment, InstructionOrigin, InstructionScope, InstructionStatus, OrganizationId,
-    RepositoryId, TaskId, UpdateInstructionRequest,
+    InstructionAssignment, InstructionOrigin, InstructionStatus, OrganizationId, RepositoryId,
+    Scope, TaskId, UpdateInstructionRequest,
 };
 use magentos_storage::{StorageError, Store};
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ async fn approved(store: &Store, name: &str, body: &str) -> Uuid {
         .id
 }
 
-fn at(scope: InstructionScope, scope_id: Uuid) -> InstructionAssignment {
+fn at(scope: Scope, scope_id: Uuid) -> InstructionAssignment {
     InstructionAssignment {
         scope,
         scope_id,
@@ -58,7 +58,7 @@ fn at(scope: InstructionScope, scope_id: Uuid) -> InstructionAssignment {
 
 fn locked_at_organization() -> InstructionAssignment {
     InstructionAssignment {
-        scope: InstructionScope::Organization,
+        scope: Scope::Organization,
         scope_id: ORGANIZATION.0,
         locked: true,
     }
@@ -116,7 +116,7 @@ async fn received(
     task_id: TaskId,
     holder: AgentPrincipal,
     epoch: i64,
-) -> Vec<(String, String, InstructionScope)> {
+) -> Vec<(String, String, Scope)> {
     store
         .task_instructions(task_id, holder, epoch)
         .await
@@ -139,7 +139,7 @@ async fn events(pool: &PgPool, event_type: &str) -> i64 {
         .unwrap()
 }
 
-fn owned(rows: &[(&str, &str, InstructionScope)]) -> Vec<(String, String, InstructionScope)> {
+fn owned(rows: &[(&str, &str, Scope)]) -> Vec<(String, String, Scope)> {
     rows.iter()
         .map(|(name, body, scope)| ((*name).to_owned(), (*body).to_owned(), *scope))
         .collect()
@@ -172,13 +172,9 @@ async fn an_instruction_is_a_draft_until_approved_and_a_change_makes_it_one_agai
         .unwrap();
     assert_eq!(replay.id, created.id);
 
-    assign(
-        &store,
-        created.id,
-        at(InstructionScope::Project, project_id.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, created.id, at(Scope::Project, project_id.0))
+        .await
+        .unwrap();
     // A draft is not delivered.
     let first = task_in(&store, repository_id, "1").await;
     let epoch = claim(&store, first, holder).await;
@@ -198,7 +194,7 @@ async fn an_instruction_is_a_draft_until_approved_and_a_change_makes_it_one_agai
     assert_eq!(approved.status, InstructionStatus::Approved);
     assert_eq!(
         received(&store, first, holder, epoch).await,
-        owned(&[("style", "Be terse.", InstructionScope::Project)])
+        owned(&[("style", "Be terse.", Scope::Project)])
     );
 
     // The same text changes nothing; a description alone keeps it approved;
@@ -253,7 +249,7 @@ async fn an_instruction_is_a_draft_until_approved_and_a_change_makes_it_one_agai
         .unwrap();
     assert_eq!(
         received(&store, second, holder, epoch).await,
-        owned(&[("style", "Be very terse.", InstructionScope::Project)])
+        owned(&[("style", "Be very terse.", Scope::Project)])
     );
 
     assert_eq!(
@@ -303,16 +299,10 @@ async fn a_task_gets_its_blocks_by_name_the_most_specific_winning(pool: PgPool) 
     let tests_repository = approved(&store, "tests", "repository tests").await;
     let style_agent = approved(&store, "style", "agent style").await;
     for (id, assignment) in [
-        (
-            style_org,
-            at(InstructionScope::Organization, ORGANIZATION.0),
-        ),
-        (style_project, at(InstructionScope::Project, project_id.0)),
-        (
-            tests_repository,
-            at(InstructionScope::Repository, repository_id.0),
-        ),
-        (style_agent, at(InstructionScope::Agent, agent_a.agent_id.0)),
+        (style_org, at(Scope::Organization, ORGANIZATION.0)),
+        (style_project, at(Scope::Project, project_id.0)),
+        (tests_repository, at(Scope::Repository, repository_id.0)),
+        (style_agent, at(Scope::Agent, agent_a.agent_id.0)),
     ] {
         assign(&store, id, assignment).await.unwrap();
     }
@@ -322,8 +312,8 @@ async fn a_task_gets_its_blocks_by_name_the_most_specific_winning(pool: PgPool) 
     assert_eq!(
         received(&store, task_a, agent_a, epoch).await,
         owned(&[
-            ("style", "agent style", InstructionScope::Agent),
-            ("tests", "repository tests", InstructionScope::Repository),
+            ("style", "agent style", Scope::Agent),
+            ("tests", "repository tests", Scope::Repository),
         ])
     );
     let task_b = task_in(&store, repository_id, "b").await;
@@ -331,15 +321,15 @@ async fn a_task_gets_its_blocks_by_name_the_most_specific_winning(pool: PgPool) 
     assert_eq!(
         received(&store, task_b, agent_b, epoch).await,
         owned(&[
-            ("style", "project style", InstructionScope::Project),
-            ("tests", "repository tests", InstructionScope::Repository),
+            ("style", "project style", Scope::Project),
+            ("tests", "repository tests", Scope::Repository),
         ])
     );
     let task_c = task_in(&store, elsewhere, "c").await;
     let epoch = claim(&store, task_c, agent_b).await;
     assert_eq!(
         received(&store, task_c, agent_b, epoch).await,
-        owned(&[("style", "project style", InstructionScope::Project)])
+        owned(&[("style", "project style", Scope::Project)])
     );
 }
 
@@ -357,9 +347,9 @@ async fn a_lower_block_of_a_locked_name_is_refused(pool: PgPool) {
 
     let lower = approved(&store, "security", "Whatever.").await;
     for assignment in [
-        at(InstructionScope::Project, project_id.0),
-        at(InstructionScope::Repository, repository_id.0),
-        at(InstructionScope::Agent, holder.agent_id.0),
+        at(Scope::Project, project_id.0),
+        at(Scope::Repository, repository_id.0),
+        at(Scope::Agent, holder.agent_id.0),
     ] {
         assert!(
             matches!(
@@ -382,7 +372,7 @@ async fn a_lower_block_of_a_locked_name_is_refused(pool: PgPool) {
     );
     // Another name is not concerned.
     let style = approved(&store, "style", "Terse.").await;
-    assign(&store, style, at(InstructionScope::Project, project_id.0))
+    assign(&store, style, at(Scope::Project, project_id.0))
         .await
         .unwrap();
 }
@@ -394,13 +384,9 @@ async fn locking_over_existing_redefinitions_is_refused(pool: PgPool) {
     let repository_id = repository(&store, project_id, "r").await;
     let holder = agent(&store, project_id, "a").await;
     let project_block = approved(&store, "security", "project").await;
-    assign(
-        &store,
-        project_block,
-        at(InstructionScope::Project, project_id.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, project_block, at(Scope::Project, project_id.0))
+        .await
+        .unwrap();
 
     let organization_block = approved(&store, "security", "organization").await;
     assert!(matches!(
@@ -411,7 +397,7 @@ async fn locking_over_existing_redefinitions_is_refused(pool: PgPool) {
     assign(
         &store,
         organization_block,
-        at(InstructionScope::Organization, ORGANIZATION.0),
+        at(Scope::Organization, ORGANIZATION.0),
     )
     .await
     .unwrap();
@@ -419,7 +405,7 @@ async fn locking_over_existing_redefinitions_is_refused(pool: PgPool) {
     let epoch = claim(&store, task_id, holder).await;
     assert_eq!(
         received(&store, task_id, holder, epoch).await,
-        owned(&[("security", "project", InstructionScope::Project)])
+        owned(&[("security", "project", Scope::Project)])
     );
 }
 
@@ -435,20 +421,16 @@ async fn unlocking_lets_a_lower_block_in(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        assign(
-            &store,
-            project_block,
-            at(InstructionScope::Project, project_id.0)
-        )
-        .await
-        .is_err()
+        assign(&store, project_block, at(Scope::Project, project_id.0))
+            .await
+            .is_err()
     );
 
     // Assigning again without the lock unlocks it.
     assign(
         &store,
         organization_block,
-        at(InstructionScope::Organization, ORGANIZATION.0),
+        at(Scope::Organization, ORGANIZATION.0),
     )
     .await
     .unwrap();
@@ -457,25 +439,15 @@ async fn unlocking_lets_a_lower_block_in(pool: PgPool) {
             .list_instruction_assignments(organization_block)
             .await
             .unwrap(),
-        [at(InstructionScope::Organization, ORGANIZATION.0)]
+        [at(Scope::Organization, ORGANIZATION.0)]
     );
-    assign(
-        &store,
-        project_block,
-        at(InstructionScope::Project, project_id.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, project_block, at(Scope::Project, project_id.0))
+        .await
+        .unwrap();
 
     // Taking it off the organisation works as well.
     store
-        .unassign_instruction(
-            project_block,
-            InstructionScope::Project,
-            project_id.0,
-            None,
-            "un-1",
-        )
+        .unassign_instruction(project_block, Scope::Project, project_id.0, None, "un-1")
         .await
         .unwrap();
     assign(&store, organization_block, locked_at_organization())
@@ -484,7 +456,7 @@ async fn unlocking_lets_a_lower_block_in(pool: PgPool) {
     store
         .unassign_instruction(
             organization_block,
-            InstructionScope::Organization,
+            Scope::Organization,
             ORGANIZATION.0,
             None,
             "un-2",
@@ -494,7 +466,7 @@ async fn unlocking_lets_a_lower_block_in(pool: PgPool) {
     assign(
         &store,
         repository_block,
-        at(InstructionScope::Repository, repository_id.0),
+        at(Scope::Repository, repository_id.0),
     )
     .await
     .unwrap();
@@ -510,11 +482,7 @@ async fn lock_and_lower_assignment_race_one_wins(pool: PgPool) {
         let project_block = approved(&store, &name, "project").await;
         let (locked, lower) = tokio::join!(
             assign(&store, organization_block, locked_at_organization()),
-            assign(
-                &store,
-                project_block,
-                at(InstructionScope::Project, project_id.0)
-            ),
+            assign(&store, project_block, at(Scope::Project, project_id.0)),
         );
         assert!(
             locked.is_ok() != lower.is_ok(),
@@ -534,7 +502,7 @@ async fn one_block_per_name_at_a_node(pool: PgPool) {
     let project_id = project(&store, "p").await;
     let first = approved(&store, "style", "one").await;
     let second = approved(&store, "style", "two").await;
-    let here = at(InstructionScope::Project, project_id.0);
+    let here = at(Scope::Project, project_id.0);
     assign(&store, first, here).await.unwrap();
     assert!(matches!(
         assign(&store, second, here).await,
@@ -555,7 +523,7 @@ async fn locked_outside_the_organization_is_refused(pool: PgPool) {
     let project_id = project(&store, "p").await;
     let id = approved(&store, "style", "x").await;
     let locked_project = InstructionAssignment {
-        scope: InstructionScope::Project,
+        scope: Scope::Project,
         scope_id: project_id.0,
         locked: true,
     };
@@ -579,13 +547,9 @@ async fn locked_outside_the_organization_is_refused(pool: PgPool) {
     );
     // An organisation's assignment names the instruction's own organisation.
     assert!(
-        assign(
-            &store,
-            id,
-            at(InstructionScope::Organization, Uuid::new_v4())
-        )
-        .await
-        .is_err()
+        assign(&store, id, at(Scope::Organization, Uuid::new_v4()))
+            .await
+            .is_err()
     );
 }
 
@@ -596,13 +560,9 @@ async fn the_delivery_event_names_versions_and_hashes_never_text(pool: PgPool) {
     let repository_id = repository(&store, project_id, "r").await;
     let holder = agent(&store, project_id, "a").await;
     let style = approved(&store, "style", "SECRET-LOOKING TEXT").await;
-    assign(
-        &store,
-        style,
-        at(InstructionScope::Organization, ORGANIZATION.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, style, at(Scope::Organization, ORGANIZATION.0))
+        .await
+        .unwrap();
     let task_id = task_in(&store, repository_id, "t").await;
     let epoch = claim(&store, task_id, holder).await;
     let delivered = store
@@ -695,18 +655,14 @@ async fn too_large_is_refused(pool: PgPool) {
     let a = approved(&store, "a", &big).await;
     let b = approved(&store, "b", &big).await;
     let c = approved(&store, "c", &big).await;
-    assign(
-        &store,
-        a,
-        at(InstructionScope::Organization, ORGANIZATION.0),
-    )
-    .await
-    .unwrap();
-    assign(&store, b, at(InstructionScope::Project, project_id.0))
+    assign(&store, a, at(Scope::Organization, ORGANIZATION.0))
+        .await
+        .unwrap();
+    assign(&store, b, at(Scope::Project, project_id.0))
         .await
         .unwrap();
     assert!(matches!(
-        assign(&store, c, at(InstructionScope::Project, project_id.0)).await,
+        assign(&store, c, at(Scope::Project, project_id.0)).await,
         Err(StorageError::InstructionsTooLarge(_))
     ));
     assert!(
@@ -722,24 +678,19 @@ async fn too_large_is_refused(pool: PgPool) {
         .await
         .unwrap();
     assert!(matches!(
-        assign(
-            &store,
-            draft.id,
-            at(InstructionScope::Project, project_id.0)
-        )
-        .await,
+        assign(&store, draft.id, at(Scope::Project, project_id.0)).await,
         Err(StorageError::InstructionsTooLarge(_))
     ));
 
     // On delivery: a repository's and an agent's that each fit their chain.
     store
-        .unassign_instruction(b, InstructionScope::Project, project_id.0, None, "un-b")
+        .unassign_instruction(b, Scope::Project, project_id.0, None, "un-b")
         .await
         .unwrap();
-    assign(&store, b, at(InstructionScope::Repository, repository_id.0))
+    assign(&store, b, at(Scope::Repository, repository_id.0))
         .await
         .unwrap();
-    assign(&store, c, at(InstructionScope::Agent, holder.agent_id.0))
+    assign(&store, c, at(Scope::Agent, holder.agent_id.0))
         .await
         .unwrap();
     let task_id = task_in(&store, repository_id, "t").await;
@@ -766,34 +717,22 @@ async fn effective_view_of_each_scope(pool: PgPool) {
     assign(&store, security, locked_at_organization())
         .await
         .unwrap();
-    assign(
-        &store,
-        style_org,
-        at(InstructionScope::Organization, ORGANIZATION.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, style_org, at(Scope::Organization, ORGANIZATION.0))
+        .await
+        .unwrap();
     assign(
         &store,
         style_repository,
-        at(InstructionScope::Repository, repository_id.0),
+        at(Scope::Repository, repository_id.0),
     )
     .await
     .unwrap();
-    assign(
-        &store,
-        tests_project,
-        at(InstructionScope::Project, project_id.0),
-    )
-    .await
-    .unwrap();
-    assign(
-        &store,
-        lint_agent,
-        at(InstructionScope::Agent, holder.agent_id.0),
-    )
-    .await
-    .unwrap();
+    assign(&store, tests_project, at(Scope::Project, project_id.0))
+        .await
+        .unwrap();
+    assign(&store, lint_agent, at(Scope::Agent, holder.agent_id.0))
+        .await
+        .unwrap();
 
     let view = |scope, scope_id| {
         let store = store.clone();
@@ -818,14 +757,14 @@ async fn effective_view_of_each_scope(pool: PgPool) {
     use InstructionOrigin::{DefinedHere, Inherited};
     let s = |name: &str| name.to_owned();
     assert_eq!(
-        view(InstructionScope::Organization, ORGANIZATION.0).await,
+        view(Scope::Organization, ORGANIZATION.0).await,
         [
             (s("security"), DefinedHere, None, true),
             (s("style"), DefinedHere, None, false),
         ]
     );
     assert_eq!(
-        view(InstructionScope::Project, project_id.0).await,
+        view(Scope::Project, project_id.0).await,
         [
             (s("security"), Inherited, None, true),
             (s("style"), Inherited, None, false),
@@ -833,7 +772,7 @@ async fn effective_view_of_each_scope(pool: PgPool) {
         ]
     );
     assert_eq!(
-        view(InstructionScope::Repository, repository_id.0).await,
+        view(Scope::Repository, repository_id.0).await,
         [
             (s("security"), Inherited, None, true),
             (s("style"), DefinedHere, Some(style_org), false),
@@ -841,7 +780,7 @@ async fn effective_view_of_each_scope(pool: PgPool) {
         ]
     );
     assert_eq!(
-        view(InstructionScope::Agent, holder.agent_id.0).await,
+        view(Scope::Agent, holder.agent_id.0).await,
         [
             (s("security"), Inherited, None, true),
             (s("style"), Inherited, None, false),
@@ -850,7 +789,7 @@ async fn effective_view_of_each_scope(pool: PgPool) {
         ]
     );
     let gauge = store
-        .scope_instructions(InstructionScope::Project, project_id.0)
+        .scope_instructions(Scope::Project, project_id.0)
         .await
         .unwrap();
     assert_eq!(
@@ -860,7 +799,7 @@ async fn effective_view_of_each_scope(pool: PgPool) {
     assert_eq!(gauge.limit_bytes, 32 * 1024);
     assert!(matches!(
         store
-            .scope_instructions(InstructionScope::Project, Uuid::new_v4())
+            .scope_instructions(Scope::Project, Uuid::new_v4())
             .await,
         Err(StorageError::ProjectNotFound)
     ));

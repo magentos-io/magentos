@@ -13,9 +13,9 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    ApproveInstructionRequest, CreateInstructionRequest, InstructionAssignment, InstructionScope,
-    ListInstructionAssignmentsResponse, OrganizationId, ScopeInstructionsQuery, SkillScanResponse,
-    TaskId, TaskInstructionsQuery, UpdateInstructionRequest, ValidationError,
+    ApproveInstructionRequest, CreateInstructionRequest, InstructionAssignment,
+    ListInstructionAssignmentsResponse, OrganizationId, Scope, ScopeInstructionsQuery,
+    SkillScanResponse, TaskId, TaskInstructionsQuery, UpdateInstructionRequest, ValidationError,
     validate_instruction_assignment, validate_instruction_body, validate_instruction_description,
     validate_instruction_name, validate_lease_epoch,
 };
@@ -169,7 +169,7 @@ pub(crate) async fn assign(
 /// `DELETE /v1/instructions/{id}/assignments/{scope}/{scope_id}`.
 pub(crate) async fn unassign(
     State(state): State<AppState>,
-    Path((instruction_id, scope, scope_id)): Path<(Uuid, InstructionScope, Uuid)>,
+    Path((instruction_id, scope, scope_id)): Path<(Uuid, Scope, Uuid)>,
     ActingUser(actor): ActingUser,
     IdempotencyKey(idempotency_key): IdempotencyKey,
 ) -> Result<impl IntoResponse, ApiError> {

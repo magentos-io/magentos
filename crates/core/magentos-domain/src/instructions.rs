@@ -5,8 +5,8 @@
 //! same [`render`], so the size checked is the size delivered.
 
 use magentos_contracts::{
-    InstructionOrigin, InstructionRef, InstructionScope, MAX_TASK_INSTRUCTIONS,
-    MAX_TASK_INSTRUCTIONS_BYTES, ScopeInstruction, TaskInstruction,
+    InstructionOrigin, InstructionRef, MAX_TASK_INSTRUCTIONS, MAX_TASK_INSTRUCTIONS_BYTES, Scope,
+    ScopeInstruction, TaskInstruction,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -74,10 +74,7 @@ pub fn render(instructions: &[TaskInstruction]) -> String {
 /// of delivery, where it comes from, what it replaces, and whether it is
 /// locked. `candidates` are the blocks assigned to the node and the nodes
 /// above it.
-pub fn effective(
-    candidates: Vec<TaskInstruction>,
-    here: (InstructionScope, Uuid),
-) -> Vec<ScopeInstruction> {
+pub fn effective(candidates: Vec<TaskInstruction>, here: (Scope, Uuid)) -> Vec<ScopeInstruction> {
     ordered(resolved(candidates))
         .into_iter()
         .map(|Resolved { winner, shadowed }| {
@@ -111,7 +108,7 @@ pub fn effective(
         .collect()
 }
 
-type Block = Resolved<TaskInstruction, InstructionScope>;
+type Block = Resolved<TaskInstruction, Scope>;
 
 fn resolved(candidates: Vec<TaskInstruction>) -> Vec<Block> {
     resolve_by_name(candidates.into_iter().map(|instruction| Assigned {
@@ -129,7 +126,7 @@ fn resolved(candidates: Vec<TaskInstruction>) -> Vec<Block> {
 fn ordered(blocks: Vec<Block>) -> Vec<Block> {
     let (mut first, rest): (Vec<_>, Vec<_>) = blocks
         .into_iter()
-        .partition(|block| block.winner.scope == InstructionScope::Organization);
+        .partition(|block| block.winner.scope == Scope::Organization);
     first.extend(rest);
     first
 }
@@ -137,13 +134,13 @@ fn ordered(blocks: Vec<Block>) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use InstructionScope::{Agent, Organization, Project, Repository};
+    use Scope::{Agent, Organization, Project, Repository};
 
-    fn node(scope: InstructionScope) -> Uuid {
+    fn node(scope: Scope) -> Uuid {
         Uuid::from_u128(scope as u128 + 1)
     }
 
-    fn block(name: &str, scope: InstructionScope, body: &str) -> TaskInstruction {
+    fn block(name: &str, scope: Scope, body: &str) -> TaskInstruction {
         TaskInstruction {
             instruction_id: Uuid::new_v4(),
             name: name.to_owned(),
@@ -156,7 +153,7 @@ mod tests {
         }
     }
 
-    fn names(instructions: &[TaskInstruction]) -> Vec<(&str, InstructionScope)> {
+    fn names(instructions: &[TaskInstruction]) -> Vec<(&str, Scope)> {
         instructions
             .iter()
             .map(|instruction| (instruction.name.as_str(), instruction.scope))

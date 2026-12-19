@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    CreateSkillRequest, ImportSkillRequest, SkillAssignment, SkillScope, UpdateSkillRequest,
+    CreateSkillRequest, ImportSkillRequest, Scope, SkillAssignment, UpdateSkillRequest,
 };
 use uuid::Uuid;
 
@@ -270,7 +270,7 @@ impl Command {
     }
 }
 
-fn scope(word: &str) -> Result<SkillScope, CliError> {
+fn scope(word: &str) -> Result<Scope, CliError> {
     serde_json::from_value(serde_json::Value::String(word.to_owned())).map_err(|_| {
         CliError::Context(format!(
             "{word:?} is not a scope: project, repository, or agent"

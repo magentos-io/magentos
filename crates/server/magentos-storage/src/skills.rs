@@ -3,9 +3,9 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    AgentPrincipal, DeliveredSkill, ListSkillsResponse, OrganizationId, SKILL_DELIVERED,
-    SkillAssignment, SkillDelivered, SkillResponse, SkillScope, SkillSource, SkillStatus, TaskId,
-    TaskSkill, TaskSkillsResponse, UserId, ValidationError, description_of, validate_skill_body,
+    AgentPrincipal, DeliveredSkill, ListSkillsResponse, OrganizationId, SKILL_DELIVERED, Scope,
+    SkillAssignment, SkillDelivered, SkillResponse, SkillSource, SkillStatus, TaskId, TaskSkill,
+    TaskSkillsResponse, UserId, ValidationError, description_of, validate_skill_body,
     validate_skill_name,
 };
 use magentos_domain::skills::{self, Candidate};
@@ -18,6 +18,7 @@ use crate::{
     command::{Audited, Executed, NewEvent, request_hash},
     inventory::{held_task, target_in_organization},
     organization_exists,
+    scope::ensure_allowed,
 };
 
 const COLUMNS: &str = "id, organization_id, name, description, body, version, content_hash, \
@@ -316,6 +317,7 @@ impl Store {
             200,
             async |transaction| {
                 let skill = lock(transaction, id).await?;
+                ensure_allowed(assignment.scope, magentos_contracts::scopes::SKILLS)?;
                 if !target_in_organization(
                     transaction,
                     assignment.scope.as_str(),
@@ -566,10 +568,6 @@ async fn lock(connection: &mut PgConnection, id: Uuid) -> Result<SkillResponse, 
     .ok_or(StorageError::SkillNotFound)
 }
 
-fn scope_of(scope: &str) -> SkillScope {
-    match scope {
-        "repository" => SkillScope::Repository,
-        "agent" => SkillScope::Agent,
-        _ => SkillScope::Project,
-    }
+fn scope_of(scope: &str) -> Scope {
+    Scope::parse(scope).unwrap_or(Scope::Project)
 }

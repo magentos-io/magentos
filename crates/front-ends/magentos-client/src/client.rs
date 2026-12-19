@@ -2087,7 +2087,7 @@ impl ApiClient {
     pub async fn unassign_instruction(
         &self,
         instruction_id: Uuid,
-        scope: magentos_contracts::InstructionScope,
+        scope: magentos_contracts::Scope,
         scope_id: Uuid,
         key: &str,
     ) -> Result<magentos_contracts::InstructionAssignment, ApiError> {
@@ -2102,7 +2102,7 @@ impl ApiClient {
     /// node receive, and where each block comes from.
     pub async fn scope_instructions(
         &self,
-        scope: magentos_contracts::InstructionScope,
+        scope: magentos_contracts::Scope,
         scope_id: Uuid,
     ) -> Result<magentos_contracts::ScopeInstructionsResponse, ApiError> {
         let request = self.http.get(self.route("instructions/effective")).query(&[

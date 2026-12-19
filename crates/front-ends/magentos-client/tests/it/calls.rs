@@ -824,7 +824,7 @@ async fn giving_a_role_posts_the_binding_under_a_key() {
 
 #[tokio::test]
 async fn instruction_calls_send_their_keys_and_read_an_empty_answer() {
-    use magentos_contracts::{InstructionAssignment, InstructionScope};
+    use magentos_contracts::{InstructionAssignment, Scope};
 
     let server = MockServer::start().await;
     let instruction = Uuid::new_v4();
@@ -863,7 +863,7 @@ async fn instruction_calls_send_their_keys_and_read_an_empty_answer() {
         .assign_instruction(
             instruction,
             &InstructionAssignment {
-                scope: InstructionScope::Organization,
+                scope: Scope::Organization,
                 scope_id: organization,
                 locked: true,
             },
@@ -876,7 +876,7 @@ async fn instruction_calls_send_their_keys_and_read_an_empty_answer() {
         .await
         .unwrap();
     let view = api
-        .scope_instructions(InstructionScope::Project, Uuid::new_v4())
+        .scope_instructions(Scope::Project, Uuid::new_v4())
         .await
         .unwrap();
     assert_eq!(view.limit_bytes, 32768);

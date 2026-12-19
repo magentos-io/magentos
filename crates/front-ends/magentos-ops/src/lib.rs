@@ -15,12 +15,12 @@ use magentos_contracts::{
     CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
     CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
     DelegationSetting, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
-    InstructionAssignment, InstructionScope, MoveGroupRequest, MoveProjectRequest,
-    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
-    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
-    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RunnerHostId, SecretExposure, SecretName,
-    SecretScope, SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
-    SyncLinkId, TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
+    InstructionAssignment, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
+    OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest,
+    RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind, ReviewChangeRequest,
+    RoleBindingId, RoleId, RoleRef, RunnerHostId, Scope, SecretExposure, SecretName, SecretScope,
+    SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest, SyncLinkId,
+    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
     UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
 use serde_json::Value;
@@ -862,7 +862,7 @@ pub enum Operation {
     /// Take an instruction off a node.
     UnassignInstruction {
         instruction_id: Uuid,
-        scope: InstructionScope,
+        scope: Scope,
         scope_id: Uuid,
     },
 }
@@ -2220,11 +2220,11 @@ mod tests {
     #[test]
     fn locking_an_instruction_is_its_own_operation_and_names_its_command() {
         let id = Uuid::nil();
-        use magentos_contracts::{InstructionAssignment, InstructionScope};
+        use magentos_contracts::{InstructionAssignment, Scope};
         let assign = |locked| Operation::AssignInstruction {
             instruction_id: id,
             assignment: InstructionAssignment {
-                scope: InstructionScope::Organization,
+                scope: Scope::Organization,
                 scope_id: id,
                 locked,
             },

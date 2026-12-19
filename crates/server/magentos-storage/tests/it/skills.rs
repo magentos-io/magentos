@@ -8,7 +8,7 @@ use crate::common;
 
 use common::{agent, project, store, task};
 use magentos_contracts::{
-    AgentPrincipal, ClaimTaskRequest, OrganizationId, ProjectId, SkillAssignment, SkillScope,
+    AgentPrincipal, ClaimTaskRequest, OrganizationId, ProjectId, Scope, SkillAssignment,
     SkillStatus, TaskId,
 };
 use magentos_storage::{StorageError, Store};
@@ -173,7 +173,7 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
         .unwrap()
         .id;
     let project_skill = SkillAssignment {
-        scope: SkillScope::Project,
+        scope: Scope::Project,
         scope_id: project_id.0,
     };
     for (id, assignment) in [
@@ -181,7 +181,7 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
         (
             style,
             SkillAssignment {
-                scope: SkillScope::Agent,
+                scope: Scope::Agent,
                 scope_id: holder.agent_id.0,
             },
         ),
@@ -200,11 +200,11 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
         .unwrap();
     for assignment in [
         SkillAssignment {
-            scope: SkillScope::Repository,
+            scope: Scope::Repository,
             scope_id: repository,
         },
         SkillAssignment {
-            scope: SkillScope::Agent,
+            scope: Scope::Agent,
             scope_id: holder.agent_id.0,
         },
     ] {
@@ -225,10 +225,7 @@ async fn a_task_gets_approved_skills_the_most_specific_winning(pool: PgPool) {
         .iter()
         .map(|s| (s.name.as_str(), s.scope))
         .collect();
-    assert_eq!(
-        names,
-        [("review", SkillScope::Agent), ("style", SkillScope::Agent)]
-    );
+    assert_eq!(names, [("review", Scope::Agent), ("style", Scope::Agent)]);
 
     // Only the current holder reads them, and the handover is an event.
     assert!(store.task_skills(task_id, holder, epoch + 1).await.is_err());
@@ -254,13 +251,13 @@ async fn an_assignment_names_something_of_the_organisation(pool: PgPool) {
     let store = store(&pool).await;
     let id = approved(&store, "review", "x").await;
     let nowhere = SkillAssignment {
-        scope: SkillScope::Project,
+        scope: Scope::Project,
         scope_id: Uuid::new_v4(),
     };
     assert!(store.assign_skill(id, nowhere, None, "a-1").await.is_err());
     let project_id = project(&store, "p").await;
     let here = SkillAssignment {
-        scope: SkillScope::Project,
+        scope: Scope::Project,
         scope_id: project_id.0,
     };
     store.assign_skill(id, here, None, "a-2").await.unwrap();

@@ -44,7 +44,7 @@ pub fn prepend(preamble: &str, prompt: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use magentos_contracts::{InstructionScope, TaskInstruction};
+    use magentos_contracts::{Scope, TaskInstruction};
     use uuid::Uuid;
 
     use super::*;
@@ -57,7 +57,7 @@ mod tests {
             version: 1,
             content_hash: format!("{:x}", Sha256::digest(body.as_bytes())),
             body: body.to_owned(),
-            scope: InstructionScope::Organization,
+            scope: Scope::Organization,
             scope_id: Uuid::nil(),
             locked: false,
         }

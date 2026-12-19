@@ -1293,6 +1293,20 @@ impl ApiClient {
             .await
     }
 
+    /// `GET /v1/tenants`: every tenant.
+    pub async fn list_tenants(&self) -> Result<magentos_contracts::ListTenantsResponse, ApiError> {
+        self.send(self.http.get(self.route("tenants"))).await
+    }
+
+    /// `POST /v1/tenants`.
+    pub async fn create_tenant(
+        &self,
+        request: &magentos_contracts::CreateTenantRequest,
+        key: &str,
+    ) -> Result<magentos_contracts::TenantResponse, ApiError> {
+        self.mutate("tenants", request, key).await
+    }
+
     /// `POST /v1/organizations`.
     pub async fn create_organization(
         &self,

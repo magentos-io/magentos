@@ -34,4 +34,5 @@ mod skills;
 mod tags;
 mod task_next;
 mod tasks;
+mod tenants;
 mod verification;

@@ -61,15 +61,16 @@ use magentos_contracts::{
     AgentId, AgentPrincipal, ClaimTaskRequest, ClaimTaskResponse, ConnectionAuthMethod,
     ConnectionId, ConnectionOwner, ConnectionProvider, ConnectionResponse, CreateConnectionRequest,
     CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest, CreateTaskRequest,
-    DeleteResourceResponse, EventEnvelope, LeaseResponse, OAuthClient, OrganizationId,
-    OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse, ReleaseTaskRequest, ReleasedBy,
-    RenewTaskRequest, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
-    ResourceTreeResponse, SetRepositoryConnectionRequest, StartDeviceAuthorizationRequest,
-    StartOAuthConnectionRequest, StartOAuthConnectionResponse, TASK_CLAIMED, TASK_LEASE_EXPIRED,
-    TASK_LEASE_RENEWED, TASK_RELEASED, TagSelector, TaskClaimed, TaskCursor, TaskDetailResponse,
-    TaskExternalLinkResponse, TaskId, TaskKind, TaskLeaseExpired, TaskLeaseRenewed, TaskListItem,
-    TaskReleased, TaskRepositoryResponse, TaskResponse, UpdateProjectRequest, UserId, UserResponse,
-    renew_before, validate_create_task, validate_update_project,
+    CreateTenantRequest, DeleteResourceResponse, EventEnvelope, LeaseResponse, OAuthClient,
+    OrganizationId, OrganizationResponse, ProjectId, ProjectOwner, ProjectResponse,
+    ReleaseTaskRequest, ReleasedBy, RenewTaskRequest, RepositoryId, RepositoryResponse,
+    ResourceKind, ResourceTreeNode, ResourceTreeResponse, SetRepositoryConnectionRequest,
+    StartDeviceAuthorizationRequest, StartOAuthConnectionRequest, StartOAuthConnectionResponse,
+    TASK_CLAIMED, TASK_LEASE_EXPIRED, TASK_LEASE_RENEWED, TASK_RELEASED, TagSelector, TaskClaimed,
+    TaskCursor, TaskDetailResponse, TaskExternalLinkResponse, TaskId, TaskKind, TaskLeaseExpired,
+    TaskLeaseRenewed, TaskListItem, TaskReleased, TaskRepositoryResponse, TaskResponse, TenantId,
+    TenantResponse, UpdateProjectRequest, UserId, UserResponse, renew_before, validate_create_task,
+    validate_create_tenant, validate_update_project,
 };
 use magentos_domain::TaskStatus;
 pub use outbox::{DeliveryId, OutboxDelivery, OutboxDestination, OutboxEvent};
@@ -89,6 +90,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../../migratio
 
 pub(crate) const TASK_LEASE_RESOURCE_TYPE: &str = "task";
 const ORGANIZATION_CREATE_SCOPE: &str = "organizations.create";
+const TENANT_CREATE_SCOPE: &str = "tenants.create";
 const ACCOUNT_APPLY_OPERATION: &str = "events.apply_account";
 const CONNECTION_CREATE_SCOPE: &str = "connections.create";
 const OAUTH_START_SCOPE: &str = "connections.oauth.start";
@@ -539,6 +541,60 @@ impl Store {
             },
         )
         .await
+    }
+
+    /// Creates a tenant.
+    pub async fn create_tenant(
+        &self,
+        request: CreateTenantRequest,
+        idempotency_key: &str,
+    ) -> Result<TenantResponse, StorageError> {
+        validate_create_tenant(&request).map_err(StorageError::InvalidRequest)?;
+        let hash = request_hash(TENANT_CREATE_SCOPE, &request)?;
+        self.run_command(
+            TENANT_CREATE_SCOPE,
+            idempotency_key,
+            &hash,
+            201,
+            async |transaction| {
+                let row = sqlx::query_as::<_, TenantRow>(
+                    "INSERT INTO tenants (id, slug, name) VALUES ($1, $2, $3)
+                     RETURNING id, slug, name, created_at",
+                )
+                .bind(Uuid::new_v4())
+                .bind(&request.slug)
+                .bind(&request.name)
+                .fetch_one(&mut **transaction)
+                .await?;
+                Ok(Executed {
+                    response: row.into(),
+                    events: Vec::new(),
+                })
+            },
+        )
+        .await
+    }
+
+    /// Returns a tenant by its stable identifier.
+    pub async fn get_tenant(&self, tenant_id: TenantId) -> Result<TenantResponse, StorageError> {
+        let row = sqlx::query_as::<_, TenantRow>(
+            "SELECT id, slug, name, created_at FROM tenants WHERE id = $1",
+        )
+        .bind(tenant_id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StorageError::TenantNotFound)?;
+        Ok(row.into())
+    }
+
+    /// Lists tenants oldest first.
+    pub async fn list_tenants(&self) -> Result<Vec<TenantResponse>, StorageError> {
+        let rows = sqlx::query_as::<_, TenantRow>(
+            "SELECT id, slug, name, created_at FROM tenants ORDER BY created_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(TenantResponse::from).collect())
     }
 
     /// Returns an organization by its stable identifier.
@@ -3253,6 +3309,26 @@ impl From<OrganizationRow> for OrganizationResponse {
         Self {
             id: OrganizationId(row.id),
             mrn: magentos_contracts::Mrn::new("organization", row.id),
+            name: row.name,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct TenantRow {
+    id: Uuid,
+    slug: String,
+    name: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<TenantRow> for TenantResponse {
+    fn from(row: TenantRow) -> Self {
+        Self {
+            id: TenantId(row.id),
+            mrn: magentos_contracts::Mrn::new("tenant", row.id),
+            slug: row.slug,
             name: row.name,
             created_at: row.created_at,
         }

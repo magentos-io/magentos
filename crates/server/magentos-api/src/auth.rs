@@ -464,6 +464,7 @@ mod tests {
             (Method::PATCH, "/v1/projects/{project_id}"),
             (Method::PATCH, "/v1/repositories/{repository_id}"),
             (Method::GET, "/v1/repositories/{repository_id}/head"),
+            (Method::POST, "/v1/tenants"),
             (Method::PATCH, "/v1/organizations/{organization_id}"),
             (Method::PATCH, "/v1/users/{user_id}"),
             (Method::PATCH, "/v1/groups/{group_id}"),

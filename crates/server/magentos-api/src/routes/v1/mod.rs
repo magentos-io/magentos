@@ -30,6 +30,7 @@ mod skills;
 mod sync_links;
 mod tags;
 mod tasks;
+mod tenants;
 mod users;
 mod verification;
 
@@ -83,6 +84,8 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/connections/oauth/device/poll",
             post(connections::oauth::poll_device),
         )
+        .route("/tenants", post(tenants::create).get(tenants::list))
+        .route("/tenants/{tenant_id}", get(tenants::get))
         .route(
             "/organizations",
             post(organizations::create::handler).get(organizations::list::handler),

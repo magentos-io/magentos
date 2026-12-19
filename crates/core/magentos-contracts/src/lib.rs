@@ -117,6 +117,7 @@ id_type!(TaskId);
 id_type!(AgentId);
 id_type!(AgentTokenId);
 id_type!(ServiceKeyId);
+id_type!(TenantId);
 id_type!(OrganizationId);
 id_type!(UserId);
 id_type!(ConnectionId);
@@ -236,6 +237,59 @@ impl Mrn {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Request for creating a tenant: a customer of the deployment, which holds
+/// organisations.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CreateTenantRequest {
+    /// Short name for addresses: lower-case letters, digits, and dashes.
+    pub slug: String,
+    /// Human-readable tenant name.
+    pub name: String,
+}
+
+/// Persisted tenant returned by the API.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TenantResponse {
+    /// Internal stable identifier.
+    pub id: TenantId,
+    /// Canonical external resource name.
+    pub mrn: Mrn,
+    /// Short name for addresses.
+    pub slug: String,
+    /// Human-readable tenant name.
+    pub name: String,
+    /// Server-assigned creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Tenants matching a listing, oldest first.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListTenantsResponse {
+    /// The tenants.
+    pub tenants: Vec<TenantResponse>,
+}
+
+/// Verifies a new tenant's slug and name.
+pub fn validate_create_tenant(request: &CreateTenantRequest) -> Result<(), ValidationError> {
+    validate_required("name", &request.name)?;
+    validate_required("slug", &request.slug)?;
+    let mut characters = request.slug.chars();
+    let first_ok = characters
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit());
+    if !first_ok
+        || !characters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        || request.slug.len() > 63
+    {
+        return Err(ValidationError::InvalidAccess(
+            "a tenant's slug is lower-case letters, digits, and dashes, at most 63".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Request for creating an organization.

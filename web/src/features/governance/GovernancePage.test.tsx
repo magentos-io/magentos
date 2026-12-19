@@ -59,7 +59,12 @@ function fakeApi() {
         case "/v1/organizations":
           return json({
             organizations: [
-              { id: ORG, mrn: `mrn:io.magentos:organization:${ORG}`, name: "acme", created_at: "2026-01-01T00:00:00Z" },
+              {
+                id: ORG,
+                mrn: `mrn:io.magentos:organization:${ORG}`,
+                name: "acme",
+                created_at: "2026-01-01T00:00:00Z",
+              },
             ],
             next_cursor: null,
           });
@@ -92,13 +97,16 @@ function fakeApi() {
           });
         }
         case "/v1/documents/duty_matrix/default/revisions":
-          return json({ revisions: [...revisions].reverse().map((r) => ({
-            ...r,
-            content_hash: "h",
-            author: null,
-            restored_from: null,
-            created_at: "2026-01-01T00:00:00Z",
-          })), has_more: false });
+          return json({
+            revisions: [...revisions].reverse().map((r) => ({
+              ...r,
+              content_hash: "h",
+              author: null,
+              restored_from: null,
+              created_at: "2026-01-01T00:00:00Z",
+            })),
+            has_more: false,
+          });
         case "/v1/blueprints":
           return json({
             blueprints: [

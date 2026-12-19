@@ -8,7 +8,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, ApiError, describeError } from "@/api/client";
+import { ApiError, api, describeError } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
 import { useScopeTarget } from "@/components/ScopeTarget";
 import { Button } from "@/components/ui/button";
@@ -40,7 +40,8 @@ const TABS: { id: DocumentKind | "blueprints"; label: string; about: string }[] 
   {
     id: "flow",
     label: "Flows",
-    about: "The steps a goal goes through: the duty, the kind of task, gates, and what a failure does.",
+    about:
+      "The steps a goal goes through: the duty, the kind of task, gates, and what a failure does.",
   },
   {
     id: "limits",
@@ -51,7 +52,8 @@ const TABS: { id: DocumentKind | "blueprints"; label: string; about: string }[] 
   {
     id: "blueprints",
     label: "Blueprints",
-    about: "Documents a deployment starts from. Installing one saves it here as a draft to approve.",
+    about:
+      "Documents a deployment starts from. Installing one saves it here as a draft to approve.",
   },
 ];
 
@@ -249,12 +251,12 @@ function Editor({
             />
             <Button onClick={save}>Save as a new revision</Button>
             {doc?.status === "draft" && (
-              <Button variant="secondary" onClick={() => setStatus("approved")}>
+              <Button variant="outline" onClick={() => setStatus("approved")}>
                 Approve revision {doc.revision}
               </Button>
             )}
             {doc?.status === "approved" && (
-              <Button variant="secondary" onClick={() => setStatus("draft")}>
+              <Button variant="outline" onClick={() => setStatus("draft")}>
                 Send back to draft
               </Button>
             )}
@@ -299,16 +301,18 @@ function Editor({
             })}
           </ul>
           {diff && (
-            <pre className="m-0 overflow-auto text-xs" aria-label="Diff">
-              {diff.changes.length === 0
-                ? "No difference."
-                : diff.changes
-                    .map(
-                      (change) =>
-                        `${change.path}: ${JSON.stringify(change.before ?? null)} → ${JSON.stringify(change.after ?? null)}`,
-                    )
-                    .join("\n")}
-            </pre>
+            <section aria-label="Diff">
+              <pre className="m-0 overflow-auto text-xs">
+                {diff.changes.length === 0
+                  ? "No difference."
+                  : diff.changes
+                      .map(
+                        (change) =>
+                          `${change.path}: ${JSON.stringify(change.before ?? null)} → ${JSON.stringify(change.after ?? null)}`,
+                      )
+                      .join("\n")}
+              </pre>
+            </section>
           )}
         </section>
       )}
@@ -355,7 +359,7 @@ function Blueprints({ scope }: { scope: ScopeRef }) {
             </span>
             <span className="text-muted-foreground">{blueprint.description}</span>
             {can(DOCUMENT_MANAGE) && (
-              <Button variant="secondary" onClick={() => install(blueprint)}>
+              <Button variant="outline" onClick={() => install(blueprint)}>
                 Install here
               </Button>
             )}

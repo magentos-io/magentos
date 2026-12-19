@@ -9,7 +9,7 @@ use axum::{
     response::IntoResponse,
 };
 use magentos_contracts::{
-    AccessScope, CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse,
+    Scope, CanRequest, CanResponse, CapabilityInfo, CapabilityListResponse,
     CapabilityRequest, DelegationResponse, DelegationSetting, GrantListResponse, GrantRequest,
     GrantSubject, Principal, RequestAnswer, RequestListResponse, RequestStatus, ScopeRef,
     UserPrincipal,
@@ -61,7 +61,7 @@ pub(crate) async fn can(
         }),
         Some(GrantSubject::Agent(agent)) => state.store.agent_principal(agent).await?,
     };
-    let scope = request.scope.unwrap_or(ScopeRef::DEPLOYMENT);
+    let scope = request.scope.unwrap_or(ScopeRef::TENANT);
     let chain = state.store.scope_chain(scope).await?;
     let decision = state
         .store
@@ -223,7 +223,7 @@ pub(crate) async fn answer(
 /// Which scope `GET /delegation` is about.
 #[derive(Deserialize)]
 pub(crate) struct ScopeQuery {
-    scope: Option<AccessScope>,
+    scope: Option<Scope>,
     id: Option<Uuid>,
 }
 
@@ -233,7 +233,7 @@ pub(crate) async fn get_delegation(
     Query(query): Query<ScopeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scope = ScopeRef {
-        scope: query.scope.unwrap_or(AccessScope::Deployment),
+        scope: query.scope.unwrap_or(Scope::Tenant),
         id: query.id,
     };
     let (settings, enabled) = state.store.delegation_at(scope).await?;

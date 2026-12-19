@@ -82,13 +82,13 @@ impl HeadRow {
 }
 
 fn parse_scope(scope: &str, scope_id: Uuid) -> Result<ScopeRef, StorageError> {
-    let scope = magentos_contracts::AccessScope::ALL
+    let scope = magentos_contracts::Scope::ALL
         .into_iter()
         .find(|candidate| candidate.as_str() == scope)
         .ok_or(StorageError::DocumentNotFound)?;
     Ok(ScopeRef {
         scope,
-        id: (scope != magentos_contracts::AccessScope::Deployment).then_some(scope_id),
+        id: (scope != magentos_contracts::Scope::Tenant).then_some(scope_id),
     })
 }
 

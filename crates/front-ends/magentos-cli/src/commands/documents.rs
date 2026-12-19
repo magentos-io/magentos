@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args as ClapArgs, Subcommand};
 use magentos_contracts::{
-    AccessScope, AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
+    Scope, AnswerDecisionRequest, AnswerProposalRequest, DocumentKind, DocumentStatus,
     MaterializeFeatureRequest, ProposeDocumentRequest, RepositoryId, RollbackDocumentRequest,
     SaveDocumentRequest, ScopeRef, SetDocumentStatusRequest, SplitTaskRequest, StartFlowRequest,
     SubtaskSpec, validate_save_document, validate_split,
@@ -35,7 +35,7 @@ pub(crate) struct ScopeArgs {
 
 impl ScopeArgs {
     fn scope_ref(&self) -> Result<ScopeRef, CliError> {
-        let scope = AccessScope::ALL
+        let scope = Scope::ALL
             .into_iter()
             .find(|candidate| candidate.as_str() == self.scope)
             .ok_or_else(|| {

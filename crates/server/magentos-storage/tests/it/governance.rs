@@ -125,7 +125,7 @@ async fn set_status(pool: &PgPool, task: TaskId, status: &str) {
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn documents_keep_a_history_and_roll_back(pool: PgPool) {
     let store = store(&pool).await;
-    let scope = ScopeRef::DEPLOYMENT;
+    let scope = ScopeRef::TENANT;
     let one = put(
         &store,
         DocumentKind::Limits,
@@ -205,7 +205,7 @@ async fn a_document_that_breaks_its_kinds_rules_is_refused(pool: PgPool) {
         DocumentKind::Limits,
         "default",
         save(
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             json!({"autonomy": {"classes": {"security_and_access": "autonomous"}}}),
         ),
     )
@@ -216,7 +216,7 @@ async fn a_document_that_breaks_its_kinds_rules_is_refused(pool: PgPool) {
         DocumentKind::DutyMatrix,
         "default",
         save(
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             json!({"duties": {"planner": {"kinds": ["work"]}}}),
         ),
     )
@@ -235,7 +235,7 @@ async fn inner_scopes_only_narrow_and_a_locked_document_blocks_them(pool: PgPool
         &store,
         DocumentKind::Limits,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         json!({"subtasks": {"mode": "propose", "max_children": 6}}),
     )
     .await;
@@ -266,7 +266,7 @@ async fn inner_scopes_only_narrow_and_a_locked_document_blocks_them(pool: PgPool
         SaveDocumentRequest {
             enforced: Some(true),
             ..save(
-                ScopeRef::DEPLOYMENT,
+                ScopeRef::TENANT,
                 json!({"subtasks": {"mode": "propose", "max_children": 6}}),
             )
         },
@@ -277,7 +277,7 @@ async fn inner_scopes_only_narrow_and_a_locked_document_blocks_them(pool: PgPool
         &store,
         DocumentKind::Limits,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         locked.revision,
     )
     .await;
@@ -294,7 +294,7 @@ async fn inner_scopes_only_narrow_and_a_locked_document_blocks_them(pool: PgPool
 #[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
 async fn a_proposal_becomes_a_revision_only_when_a_person_accepts_it(pool: PgPool) {
     let store = store(&pool).await;
-    let scope = ScopeRef::DEPLOYMENT;
+    let scope = ScopeRef::TENANT;
     let proposal = store
         .propose_document(
             &Principal::Operator,
@@ -448,7 +448,7 @@ async fn a_split_creates_subtasks_within_the_limits(pool: PgPool) {
         &store,
         DocumentKind::Limits,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         json!({"subtasks": {"mode": "direct", "max_children": 3}}),
     )
     .await;
@@ -556,7 +556,7 @@ async fn an_agent_splits_only_with_the_duty_the_mode_and_the_lease(pool: PgPool)
         &store,
         DocumentKind::Limits,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         limits_direct(),
     )
     .await;
@@ -605,7 +605,7 @@ async fn needs_split_makes_a_plan_task_only_when_the_limits_allow(pool: PgPool) 
         &store,
         DocumentKind::Limits,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         limits_direct(),
     )
     .await;
@@ -679,7 +679,7 @@ async fn a_flow_the_matrix_cannot_staff_does_not_start(pool: PgPool) {
         &store,
         DocumentKind::DutyMatrix,
         "default",
-        ScopeRef::DEPLOYMENT,
+        ScopeRef::TENANT,
         json!({"duties": {"architect": {"kinds": [], "capabilities": []}}}),
     )
     .await;

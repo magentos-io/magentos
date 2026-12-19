@@ -169,7 +169,7 @@ async fn an_image_is_accepted_only_when_the_build_matches_what_was_rendered(pool
     store
         .set_kit_settings(
             &Principal::Operator,
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             settings(ExecMode::Preset),
             &catalog,
             "s",
@@ -351,7 +351,7 @@ async fn an_image_needs_kits_to_be_on_and_the_capability(pool: PgPool) {
     store
         .set_kit_settings(
             &Principal::Operator,
-            ScopeRef::DEPLOYMENT,
+            ScopeRef::TENANT,
             settings(ExecMode::Preset),
             &catalog,
             "s",

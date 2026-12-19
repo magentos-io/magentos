@@ -58,7 +58,7 @@ impl RunRow {
         let step = usize::try_from(self.step).unwrap_or_default();
         let flow_scope = match self.flow_scope.as_str() {
             "builtin" => None,
-            other => magentos_contracts::AccessScope::ALL
+            other => magentos_contracts::Scope::ALL
                 .into_iter()
                 .find(|candidate| candidate.as_str() == other)
                 .map(|scope| ScopeRef {

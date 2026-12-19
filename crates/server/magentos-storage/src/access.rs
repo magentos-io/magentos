@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
-    AccessRequest, AccessScope, AgentId, CapabilityRequest, Decision, DelegationSetting, Grant,
+    AccessRequest, Scope, AgentId, CapabilityRequest, Decision, DelegationSetting, Grant,
     GrantRequest, GrantSource, GrantSubject, Params, Principal, RequestAnswer, RequestStatus,
     ScopeChain, ScopeRef, TaskId, UserId, ValidationError,
 };
@@ -549,9 +549,9 @@ pub(crate) async fn chain_in(
             ValidationError::InvalidAccess("the scope is malformed".into()),
         ));
     }
-    let mut scopes = vec![ScopeRef::DEPLOYMENT];
+    let mut scopes = vec![ScopeRef::TENANT];
     match (scope.scope, scope.id) {
-        (AccessScope::Organization, Some(id)) => {
+        (Scope::Organization, Some(id)) => {
             let found: bool =
                 sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM organizations WHERE id = $1)")
                     .bind(id)
@@ -562,7 +562,7 @@ pub(crate) async fn chain_in(
             }
             scopes.push(ScopeRef::organization(id));
         }
-        (AccessScope::Project, Some(id)) => {
+        (Scope::Project, Some(id)) => {
             let organization: Option<Option<Uuid>> =
                 sqlx::query_scalar("SELECT organization_id FROM projects WHERE id = $1")
                     .bind(id)
@@ -572,7 +572,7 @@ pub(crate) async fn chain_in(
             scopes.extend(organization.map(ScopeRef::organization));
             scopes.push(ScopeRef::project(id));
         }
-        (AccessScope::Repository, Some(id)) => {
+        (Scope::Repository, Some(id)) => {
             let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
                 "SELECT r.project_id, p.organization_id
                  FROM repositories r JOIN projects p ON p.id = r.project_id
@@ -639,7 +639,7 @@ async fn load_delegation(
         .filter_map(|(scope, id, enabled)| {
             Some(DelegationSetting {
                 scope: ScopeRef {
-                    scope: AccessScope::parse(&scope)?,
+                    scope: Scope::parse(&scope)?,
                     id,
                 },
                 enabled,
@@ -708,7 +708,7 @@ impl GrantRow {
             capability: self.capability,
             params: self.params.0,
             scope: ScopeRef {
-                scope: AccessScope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
+                scope: Scope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
                 id: self.scope_id,
             },
             expires_at: self.expires_at,
@@ -749,7 +749,7 @@ impl RequestRow {
             capability: self.capability,
             params: self.params.0,
             scope: ScopeRef {
-                scope: AccessScope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
+                scope: Scope::parse(&self.scope).ok_or(StorageError::InvalidStoredAccess)?,
                 id: self.scope_id,
             },
             reason: self.reason,

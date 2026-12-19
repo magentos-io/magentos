@@ -24,49 +24,65 @@ use crate::{AgentId, TaskId, UserId, ValidationError, capability};
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub enum AccessScope {
-    /// The whole deployment.
-    Deployment,
+pub enum Scope {
+    /// One tenant: everything of a customer of the deployment. Stored and
+    /// served as `deployment` before tenants existed, which is still read.
+    #[serde(alias = "deployment", alias = "instance")]
+    Tenant,
     /// Every project of an organisation.
     Organization,
     /// One project.
     Project,
     /// One repository.
     Repository,
+    /// One agent.
+    Agent,
+    /// One person's own layer: it only ever narrows.
+    User,
 }
 
-impl AccessScope {
+impl Scope {
     /// Every scope, widest first.
-    pub const ALL: [Self; 4] = [
-        Self::Deployment,
+    pub const ALL: [Self; 6] = [
+        Self::Tenant,
         Self::Organization,
         Self::Project,
         Self::Repository,
+        Self::Agent,
+        Self::User,
     ];
 
     /// Its name in the database and in routes.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Deployment => "deployment",
+            Self::Tenant => "tenant",
             Self::Organization => "organization",
             Self::Project => "project",
             Self::Repository => "repository",
+            Self::Agent => "agent",
+            Self::User => "user",
         }
     }
 
     /// Parses a stored name.
+    ///
+    /// `deployment` and `instance`, the names of the top level before tenants,
+    /// still parse, and mean the tenant.
     pub fn parse(value: &str) -> Option<Self> {
+        if matches!(value, "deployment" | "instance") {
+            return Some(Self::Tenant);
+        }
         Self::ALL.into_iter().find(|scope| scope.as_str() == value)
     }
 }
 
-impl fmt::Display for AccessScope {
+impl fmt::Display for Scope {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
 }
 
-impl FromStr for AccessScope {
+impl FromStr for Scope {
     type Err = ValidationError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -82,22 +98,22 @@ impl FromStr for AccessScope {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ScopeRef {
     /// The kind of scope.
-    pub scope: AccessScope,
+    pub scope: Scope,
     /// The resource; absent for the deployment.
     pub id: Option<Uuid>,
 }
 
 impl ScopeRef {
     /// The whole deployment.
-    pub const DEPLOYMENT: Self = Self {
-        scope: AccessScope::Deployment,
+    pub const TENANT: Self = Self {
+        scope: Scope::Tenant,
         id: None,
     };
 
     /// An organisation.
     pub const fn organization(id: Uuid) -> Self {
         Self {
-            scope: AccessScope::Organization,
+            scope: Scope::Organization,
             id: Some(id),
         }
     }
@@ -105,7 +121,7 @@ impl ScopeRef {
     /// A project.
     pub const fn project(id: Uuid) -> Self {
         Self {
-            scope: AccessScope::Project,
+            scope: Scope::Project,
             id: Some(id),
         }
     }
@@ -113,7 +129,7 @@ impl ScopeRef {
     /// A repository.
     pub const fn repository(id: Uuid) -> Self {
         Self {
-            scope: AccessScope::Repository,
+            scope: Scope::Repository,
             id: Some(id),
         }
     }
@@ -121,7 +137,7 @@ impl ScopeRef {
     /// Whether the reference is well formed: a resource for every scope but
     /// the deployment.
     pub fn is_well_formed(&self) -> bool {
-        (self.scope == AccessScope::Deployment) == self.id.is_none()
+        (self.scope == Scope::Tenant) == self.id.is_none()
     }
 }
 
@@ -132,24 +148,24 @@ impl ScopeRef {
 pub struct ScopeChain(pub Vec<ScopeRef>);
 
 impl ScopeChain {
-    /// A chain of only the deployment.
-    pub fn deployment() -> Self {
-        Self(vec![ScopeRef::DEPLOYMENT])
+    /// A chain of only the tenant.
+    pub fn tenant() -> Self {
+        Self(vec![ScopeRef::TENANT])
     }
 
     /// A chain from `scopes`, which must be widest first. The deployment is
     /// added when missing.
     pub fn new(scopes: impl IntoIterator<Item = ScopeRef>) -> Self {
         let mut chain: Vec<ScopeRef> = scopes.into_iter().collect();
-        if chain.first() != Some(&ScopeRef::DEPLOYMENT) {
-            chain.insert(0, ScopeRef::DEPLOYMENT);
+        if chain.first() != Some(&ScopeRef::TENANT) {
+            chain.insert(0, ScopeRef::TENANT);
         }
         Self(chain)
     }
 
     /// The scope the chain ends at.
     pub fn target(&self) -> ScopeRef {
-        self.0.last().copied().unwrap_or(ScopeRef::DEPLOYMENT)
+        self.0.last().copied().unwrap_or(ScopeRef::TENANT)
     }
 
     /// Whether `scope` is the target or one of the scopes wider than it.
@@ -160,7 +176,7 @@ impl ScopeChain {
     /// Whether the chain is widest first, with no scope twice and each one
     /// narrower than the one before.
     pub fn is_well_formed(&self) -> bool {
-        self.0.first() == Some(&ScopeRef::DEPLOYMENT)
+        self.0.first() == Some(&ScopeRef::TENANT)
             && self.0.iter().all(ScopeRef::is_well_formed)
             && self.0.windows(2).all(|pair| pair[0].scope < pair[1].scope)
     }
@@ -291,7 +307,7 @@ pub struct CapabilityDescriptor {
     /// Who has it without a grant.
     pub defaults: Defaults,
     /// The scopes a grant of it may name.
-    pub scopes: &'static [AccessScope],
+    pub scopes: &'static [Scope],
     /// How much harm misuse does.
     pub risk: Risk,
     /// Whether an agent may be granted it at all. A capability that is not
@@ -305,12 +321,12 @@ pub struct CapabilityDescriptor {
     pub params: &'static [&'static str],
 }
 
-const ALL_SCOPES: &[AccessScope] = &AccessScope::ALL;
-const DEPLOYMENT_ONLY: &[AccessScope] = &[AccessScope::Deployment];
-const NARROW_SCOPES: &[AccessScope] = &[
-    AccessScope::Organization,
-    AccessScope::Project,
-    AccessScope::Repository,
+const ALL_SCOPES: &[Scope] = &Scope::ALL;
+const TENANT_ONLY: &[Scope] = &[Scope::Tenant];
+const NARROW_SCOPES: &[Scope] = &[
+    Scope::Organization,
+    Scope::Project,
+    Scope::Repository,
 ];
 /// An hour: how long a grant to an agent lasts unless a capability says less.
 pub const DEFAULT_GRANT_TTL_SECONDS: u64 = 3600;
@@ -386,7 +402,7 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 35] = [
         name: capability::SHELL_USE,
         module: MODULE_SHELL,
         defaults: defaults(true, false, false),
-        scopes: DEPLOYMENT_ONLY,
+        scopes: TENANT_ONLY,
         risk: Risk::High,
         agent_grantable: false,
         requestable: false,
@@ -552,7 +568,7 @@ pub const BUILT_IN_CAPABILITIES: [CapabilityDescriptor; 35] = [
         name: access_capability::TOOL_REGISTRY_MANAGE,
         module: MODULE_KITS,
         defaults: defaults(true, false, false),
-        scopes: DEPLOYMENT_ONLY,
+        scopes: TENANT_ONLY,
         risk: Risk::High,
         agent_grantable: false,
         requestable: false,
@@ -852,7 +868,7 @@ pub struct CapabilityInfo {
     /// The module that offers it.
     pub module: String,
     /// The scopes it applies at.
-    pub scopes: Vec<AccessScope>,
+    pub scopes: Vec<Scope>,
     /// How much harm misuse does.
     pub risk: Risk,
     /// Whether an agent may be granted it.
@@ -1071,16 +1087,16 @@ mod access_tests {
         ]);
 
         assert!(chain.is_well_formed());
-        assert_eq!(chain.0[0], ScopeRef::DEPLOYMENT, "the deployment is added");
+        assert_eq!(chain.0[0], ScopeRef::TENANT, "the deployment is added");
         assert_eq!(chain.target(), ScopeRef::project(project));
         assert!(chain.covers(&ScopeRef::organization(organization)));
         assert!(!chain.covers(&ScopeRef::repository(Uuid::new_v4())));
         assert!(
-            !ScopeChain(vec![ScopeRef::project(project), ScopeRef::DEPLOYMENT]).is_well_formed()
+            !ScopeChain(vec![ScopeRef::project(project), ScopeRef::TENANT]).is_well_formed()
         );
         assert!(
             !ScopeRef {
-                scope: AccessScope::Project,
+                scope: Scope::Project,
                 id: None
             }
             .is_well_formed()
@@ -1089,8 +1105,8 @@ mod access_tests {
 
     #[test]
     fn scopes_and_statuses_round_trip_through_their_names() {
-        for scope in AccessScope::ALL {
-            assert_eq!(AccessScope::parse(scope.as_str()), Some(scope));
+        for scope in Scope::ALL {
+            assert_eq!(Scope::parse(scope.as_str()), Some(scope));
         }
         for status in [
             RequestStatus::Pending,
@@ -1101,10 +1117,10 @@ mod access_tests {
             assert_eq!(RequestStatus::parse(status.as_str()), Some(status));
         }
         assert_eq!(
-            "project".parse::<AccessScope>().unwrap(),
-            AccessScope::Project
+            "project".parse::<Scope>().unwrap(),
+            Scope::Project
         );
-        assert!("galaxy".parse::<AccessScope>().is_err());
+        assert!("galaxy".parse::<Scope>().is_err());
         let json = serde_json::to_string(&Params::with("hosts", set(&["a"]))).unwrap();
         assert_eq!(json, r#"{"hosts":["a"]}"#);
         assert_eq!(

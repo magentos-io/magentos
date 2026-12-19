@@ -3050,7 +3050,7 @@ fn access_operation(name: &str, argument: &str) -> Result<Operation, String> {
                     subject,
                     capability: (*capability).to_owned(),
                     params: Params::none(),
-                    scope: ScopeRef::DEPLOYMENT,
+                    scope: ScopeRef::TENANT,
                     ttl_seconds,
                 }),
             })
@@ -3068,7 +3068,7 @@ fn access_operation(name: &str, argument: &str) -> Result<Operation, String> {
         }),
         ("delegation", [state @ ("on" | "off")]) => Ok(Operation::SetDelegation {
             setting: DelegationSetting {
-                scope: ScopeRef::DEPLOYMENT,
+                scope: ScopeRef::TENANT,
                 enabled: *state == "on",
             },
         }),

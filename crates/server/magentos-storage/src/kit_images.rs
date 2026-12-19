@@ -422,13 +422,13 @@ struct ImageRow {
 
 impl ImageRow {
     fn into_image(self) -> Result<KitImage, StorageError> {
-        let scope = magentos_contracts::AccessScope::parse(&self.scope)
+        let scope = magentos_contracts::Scope::parse(&self.scope)
             .ok_or(StorageError::InvalidStoredAccess)?;
         Ok(KitImage {
             id: self.id,
             scope: ScopeRef {
                 scope,
-                id: (scope != magentos_contracts::AccessScope::Deployment).then_some(self.scope_id),
+                id: (scope != magentos_contracts::Scope::Tenant).then_some(self.scope_id),
             },
             pack_id: self.pack_id,
             pack_version: self.pack_version,

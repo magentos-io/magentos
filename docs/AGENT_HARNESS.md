@@ -23,6 +23,7 @@ cargo xtask check             # everything AGENTS.md asks before a commit
 cargo xtask check --no-test   # without the tests that need PostgreSQL
 cargo xtask check --web       # also check web/ when this branch did not change it
 cargo xtask check --verbose   # print each step's full output
+cargo xtask check --allow-weakened-tests   # accept what the review step flags, once a human has read it
 ```
 
 `cargo xtask docs serve` is not a check: it draws the architecture from the
@@ -66,6 +67,15 @@ magentos-mcp.exe`. Give the check its own build directory:
 | A lint suppression says why | `clippy::allow_attributes_without_reason` in `[workspace.lints]` |
 | No `unsafe`, `dbg!`, `todo!`, or `unimplemented!` | `[workspace.lints]` |
 | `web/src/gen` matches the Rust contracts | CI's drift check |
+| No test is weakened: an assertion or test removed from a file without one added back, `#[ignore]`, `.skip`, `.only`, `.todo` | the review step of `cargo xtask check` (`xtask/src/review.rs`); fails unless `--allow-weakened-tests` |
+| A human reads schema, credentials, secrets, policy, workflows, and dependency locks | the same step lists them by path; it never fails on them |
+
+The review step runs first, compares the working tree with where the branch
+left main, and always prints one explicit line per question: "no test weakened"
+or the files, "nothing sensitive touched" or the paths. It reads lines, so it
+sees a removed or disabled check but not a changed expected value, and a test
+moved to another file shows as removed. Read what it lists; do not accept it
+by reflex.
 
 Prefer `#[expect(lint, reason = "...")]` to `#[allow]`: it fails once the
 exception is no longer needed, so stale suppressions cannot pile up.

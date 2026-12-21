@@ -74,6 +74,8 @@ cargo xtask check
 
 It runs fmt, clippy, the architecture test, and the workspace tests, each once with every opt-in feature on, then `docker compose config --quiet` and, when `web/` changed on the branch, `npm run lint`, `typecheck`, `test`, and `build`. The tests need `DATABASE_URL`. Without PostgreSQL, run `cargo xtask check --no-test` and say that the tests did not run.
 
+A review step runs first. It fails when a test is weakened (an assertion or test removed without one added back, `#[ignore]`, `.skip`, `.only`) and lists the paths a human must read (migrations, identity, secrets, policy, workflows, lockfiles). Never pass `--allow-weakened-tests` on your own: report the files and let the user decide.
+
 Each step prints only its warnings, errors, failed tests, and panics, with the six lines after each (at most 100 lines a step); `--verbose` prints everything. When the excerpt is not enough, run the failing step on its own rather than the whole check with `--verbose`.
 
 Many rules above are enforced by checks, hooks, or the schema. [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md) lists which. When a check refuses your change, fix the cause rather than suppressing the check. For changes that cross crates, follow the project skills: `add-contract-field`, `add-state-table`, and `add-mutation-route`.

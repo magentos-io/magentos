@@ -8,6 +8,7 @@
 
 mod docs;
 mod layers;
+mod review;
 
 use std::{
     env,
@@ -17,6 +18,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: cargo xtask check [--no-test] [--web | --no-web] [--verbose]
+                         [--allow-weakened-tests]
        cargo xtask docs <command>
 
   check      fmt, clippy (with the tui, runner, and console features), the
@@ -25,6 +27,9 @@ const USAGE: &str = "usage: cargo xtask check [--no-test] [--web | --no-web] [--
   --no-test  skip the tests that need PostgreSQL (DATABASE_URL)
   --web      always check web/;  --no-web  never
   --verbose  print each step's full output, not only its warnings and errors
+  --allow-weakened-tests
+             accept a removed assertion or a skipped test the review step
+             would fail on, once a human has read it
 
   docs       the architecture of Magentos, extracted from the working tree
              (run `cargo xtask docs` for its commands)";
@@ -58,6 +63,7 @@ fn check_command(args: impl Iterator<Item = String>) -> ExitCode {
         tests: true,
         web: None,
         verbose: false,
+        allow_weakened_tests: false,
     };
     for arg in args {
         match arg.as_str() {
@@ -65,6 +71,7 @@ fn check_command(args: impl Iterator<Item = String>) -> ExitCode {
             "--web" => options.web = Some(true),
             "--no-web" => options.web = Some(false),
             "--verbose" => options.verbose = true,
+            "--allow-weakened-tests" => options.allow_weakened_tests = true,
             _ => {
                 eprintln!("unknown option {arg}\n\n{USAGE}");
                 return ExitCode::from(2);
@@ -78,6 +85,7 @@ struct Options {
     tests: bool,
     web: Option<bool>,
     verbose: bool,
+    allow_weakened_tests: bool,
 }
 
 fn check(options: &Options) -> ExitCode {
@@ -124,6 +132,12 @@ fn check(options: &Options) -> ExitCode {
         );
     }
 
+    // First: it is quick, and a weakened test should stop the check before the
+    // slow steps, not after them.
+    if !review::run(&root, options.allow_weakened_tests) {
+        eprintln!("\nxtask: failed: a test was weakened");
+        return ExitCode::FAILURE;
+    }
     for step in &steps {
         if !step.run(&root, options.verbose) {
             eprintln!("\nxtask: failed: {}", step.display());
@@ -323,13 +337,25 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Where this branch left main, and a label for reports. Without a main the
+/// base is HEAD, so only uncommitted changes count.
+fn base_revision(root: &Path) -> (String, String) {
+    ["main", "origin/main"]
+        .iter()
+        .find_map(|main| {
+            git(root, &["merge-base", "HEAD", main]).map(|sha| {
+                let sha = sha.trim().to_owned();
+                let label = format!("{main} ({})", sha.get(..9).unwrap_or(&sha));
+                (sha, label)
+            })
+        })
+        .unwrap_or_else(|| ("HEAD".to_owned(), "HEAD (no main found)".to_owned()))
+}
+
 /// Whether this branch or the working tree touches web/, compared with where
 /// the branch left main.
 fn web_changed(root: &Path) -> bool {
-    let base = ["main", "origin/main"]
-        .iter()
-        .find_map(|main| git(root, &["merge-base", "HEAD", main]))
-        .map_or_else(|| "HEAD".to_owned(), |sha| sha.trim().to_owned());
+    let (base, _) = base_revision(root);
     let committed = git(root, &["diff", "--name-only", &base, "--", "web"]).unwrap_or_default();
     let pending = git(root, &["status", "--porcelain", "--", "web"]).unwrap_or_default();
     !committed.trim().is_empty() || !pending.trim().is_empty()

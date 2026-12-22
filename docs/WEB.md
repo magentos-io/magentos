@@ -398,6 +398,14 @@ a person accepts. Both buttons need `io.magentos.task.create`; without it the
 card says who answers. Each answer is one intent under one key, made when the
 card is shown and renewed after it succeeds.
 
+## My preferences
+
+The account page shows a **My preferences** card to a signed-in person
+(`features/account/PreferencesCard.tsx`): the flow a new task starts with and
+three switches for what to be told about. It reads and saves
+`/v1/me/preferences`, which is the person's own user layer: it grants and
+limits nothing, needs no capability and no approval, and a save over a newer
+revision is refused.
+
 Not in the console yet: a wizard to create a task from a feature brief and a
-flow, a form editor for flows (the flow tab edits JSON), and a "my
-preferences" page for `GET`/`PUT /v1/me/preferences`.
+flow, and a form editor for flows (the flow tab edits JSON).

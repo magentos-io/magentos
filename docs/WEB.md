@@ -407,5 +407,13 @@ three switches for what to be told about. It reads and saves
 limits nothing, needs no capability and no approval, and a save over a newer
 revision is refused.
 
-Not in the console yet: a wizard to create a task from a feature brief and a
-flow, and a form editor for flows (the flow tab edits JSON).
+## New task with a flow
+
+The New task panel has a **Flow** field when the project has approved flow
+documents or the person set a default flow in their preferences. The default
+is preselected; "No flow" makes a plain task. Creating the task then starts the
+flow on it (`POST /v1/tasks/{id}/flow`), each call under its own key derived
+from the intent's, so a retry replays what already landed.
+
+Not in the console yet: creating tasks from a feature brief, and a form editor
+for flows (the flow tab edits JSON).

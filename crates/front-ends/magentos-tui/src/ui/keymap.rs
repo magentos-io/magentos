@@ -166,6 +166,13 @@ pub const NORMAL: &[Binding] = &[
         Everywhere,
     ),
     key(
+        Char('O'),
+        Action::Show(View::Documents),
+        "O",
+        "duties, flows, limits, and other documents",
+        Everywhere,
+    ),
+    key(
         Char('F'),
         Action::Show(View::Runners),
         "F",

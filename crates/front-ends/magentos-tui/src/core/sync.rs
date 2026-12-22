@@ -67,7 +67,7 @@ impl Affected {
             Query::Projects | Query::Repositories | Query::Catalog => self.catalog,
             // A move or delete preview depends on most tables; any commit
             // may change it.
-            Query::MovePreview(_) | Query::Tree(..) => self.log,
+            Query::MovePreview(_) | Query::Tree(..) | Query::Documents(_) => self.log,
             Query::Task(id) | Query::Changes(id) | Query::History(id) | Query::Tags(id) => {
                 self.tasks.contains(id)
             }

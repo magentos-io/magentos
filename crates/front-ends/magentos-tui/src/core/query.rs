@@ -4,12 +4,12 @@ use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, AlertList, AnalyticsName, ChangeDiffResponse,
     ChangeId, ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse,
-    DeadLetterResponse, Filter, FilterOp, InterventionReportQuery, InterventionReportResponse,
-    ListChangesQuery, ListDependenciesQuery, ListDependenciesResponse, ListTrackerIssuesQuery,
-    MeResponse, MetricQuery, MetricResult, MoveReport, ProjectId, ProjectOwner, ProjectResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeResponse,
-    TagResponse, TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange, TrackerIssue,
-    TrackerState,
+    DeadLetterResponse, DocumentKind, DocumentResponse, Filter, FilterOp, InterventionReportQuery,
+    InterventionReportResponse, ListChangesQuery, ListDependenciesQuery, ListDependenciesResponse,
+    ListTrackerIssuesQuery, MeResponse, MetricQuery, MetricResult, MoveReport, ProjectId,
+    ProjectOwner, ProjectResponse, RepositoryHeadResponse, RepositoryId, RepositoryResponse,
+    ResourceKind, ResourceTreeResponse, ScopeRef, TagResponse, TaskDetailResponse, TaskId,
+    TaskListItem, TimeGrain, TimeRange, TrackerIssue, TrackerState,
 };
 use uuid::Uuid;
 
@@ -118,6 +118,8 @@ pub enum Query {
     MovePreview(PlannedMove),
     /// A resource and everything it owns, which a forced delete takes.
     Tree(ResourceKind, Uuid),
+    /// The documents of every kind that one scope holds.
+    Documents(ScopeRef),
 }
 
 /// A move whose consequences are read before it is confirmed.
@@ -156,6 +158,7 @@ pub enum Answer {
     Catalog(Box<Catalog>),
     MovePreview(MoveReport),
     Tree(Box<ResourceTreeResponse>),
+    Documents(Vec<DocumentResponse>),
 }
 
 /// One repository and its open changes, oldest first.
@@ -221,7 +224,8 @@ impl Query {
             | Self::Dependencies(_)
             | Self::Catalog
             | Self::MovePreview(_)
-            | Self::Tree(..) => None,
+            | Self::Tree(..)
+            | Self::Documents(_) => None,
         }
     }
 
@@ -295,6 +299,15 @@ impl Query {
             }
             Self::Tree(resource, id) => {
                 Answer::Tree(Box::new(api.resource_tree(*resource, *id).await?))
+            }
+            Self::Documents(scope) => {
+                let mut documents = Vec::new();
+                for kind in DocumentKind::ALL {
+                    // A person's preferences are theirs: the list is of the
+                    // scope's own documents only.
+                    documents.extend(api.list_documents(kind, *scope).await?);
+                }
+                Answer::Documents(documents)
             }
             Self::Task(id) => Answer::Task(Box::new(api.get_task(*id).await?)),
             Self::Changes(id) => Answer::Changes(api.list_changes(*id).await?.changes),

@@ -86,6 +86,13 @@ A tab bar under the header switches between eight views, `1` to `8`:
   analytics lags the events; then each alert rule, firing or not, with the
   value it last read. It reads again when tasks change and on `ctrl-l`. Without
   an analytics service, it says so; the other views work as before.
+- **Documents** (`O`) lists the duty matrices, flows, limits, blueprints,
+  feature briefs, and preferences that one scope holds: the repository or
+  project in scope, else the whole deployment (see *Scope and filters*). Each
+  row shows the kind, name, revision, status (`draft` or `approved`), and
+  `locked` when the scopes below may only narrow it; beside the selected one
+  are its hash, age, and content. It is read-only for now: save, approve, and
+  roll back through `magentos documents` or the web console.
 - **Connections** (`0`) lists every connection by name with its provider,
   owner, and status (`reconnect_required` and `revoked` stand out), and beside
   the selected one its auth method, age, ID, settings, and the repositories
@@ -197,7 +204,7 @@ where the agents and the worker should have got on alone.
 
 | Key | Action |
 |---|---|
-| `1` … `9`, `0`, `A` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog, Connections, Analytics |
+| `1` … `9`, `0`, `A`, `O` | Home, Tasks, Changes, Agents, Log, Report, Queues, Graph, Catalog, Connections, Analytics, Documents |
 | `j` `k` `↓` `↑`, `g` `G` | Move; first and last row |
 | `tab` | Next pane, or the other tab of a task |
 | `⏎` | Open the selected item |

@@ -8,8 +8,8 @@ use magentos_contracts::{
     AgentCommand, AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry,
     ChangeLogEntryId, ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse,
     DeadLetterResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse,
-    DevicePollStatus, RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem,
-    TrackerIssue, capability,
+    DevicePollStatus, DocumentKey, RepositoryId, ResourceKind, ScopeRef, TagKey, TagSelector,
+    TaskId, TaskListItem, TrackerIssue, capability,
 };
 use magentos_contracts::{
     ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
@@ -171,6 +171,8 @@ pub struct Home {
     pub catalog: Cursor<Node>,
     /// Selection in the connections.
     pub connections: Cursor<ConnectionId>,
+    /// Selection in the documents.
+    pub documents: Cursor<DocumentKey>,
     /// A connection just made, to select once it is listed.
     pub arriving: Option<ConnectionId>,
     /// What the task list is filtered by.
@@ -197,6 +199,7 @@ pub enum Pane {
     Catalog,
     Connections,
     Analytics,
+    Documents,
 }
 
 impl Pane {
@@ -215,6 +218,7 @@ impl Pane {
             View::Catalog => &[Pane::Catalog],
             View::Connections => &[Pane::Connections],
             View::Analytics => &[Pane::Analytics],
+            View::Documents => &[Pane::Documents],
         }
     }
 }
@@ -783,6 +787,7 @@ impl App {
                 | Pane::DeadLetters
                 | Pane::Catalog
                 | Pane::Connections
+                | Pane::Documents
                 | Pane::Analytics => None,
             },
             Screen::Task(view) => Some(view.id),
@@ -1079,6 +1084,9 @@ impl App {
                 wanted.insert(Query::Catalog);
             }
             View::Analytics => wanted.extend([Query::Analytics(self.scope), Query::Alerts]),
+            View::Documents => {
+                wanted.insert(Query::Documents(self.document_scope()));
+            }
             View::Home | View::Tasks | View::Changes | View::Agents | View::Runners => {}
         }
         // The header shows the interventions trend.
@@ -2082,7 +2090,7 @@ impl App {
                     .selected_task()
                     .map(|id| Screen::Task(TaskView::new(id))),
                 // The catalog scopes instead; see `Action::Open`.
-                Pane::Catalog | Pane::Connections | Pane::Analytics => None,
+                Pane::Catalog | Pane::Connections | Pane::Documents | Pane::Analytics => None,
                 // A dead letter about a change opens the change, if known.
                 Pane::DeadLetters => {
                     let dead = self.selected_dead_letter_row(home)?;
@@ -2583,6 +2591,7 @@ impl App {
                 Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
                 Pane::Catalog => home.catalog.move_by(delta, &keys.catalog),
                 Pane::Connections => home.connections.move_by(delta, &keys.connections),
+                Pane::Documents => home.documents.move_by(delta, &keys.documents),
                 // Nothing to select: the rules are few, the table is short.
                 Pane::Analytics => {}
                 Pane::Tasks => {
@@ -2660,6 +2669,7 @@ impl App {
                         home.arriving = None;
                     }
                     home.connections.settle(&keys.connections);
+                    home.documents.settle(&keys.documents);
                 }
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
@@ -2717,6 +2727,22 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default(),
+            documents: self
+                .store
+                .documents(self.document_scope())
+                .iter()
+                .map(|document| document.key.clone())
+                .collect(),
+        }
+    }
+
+    /// Where the documents view looks: the repository or project in scope,
+    /// else the whole deployment.
+    pub fn document_scope(&self) -> ScopeRef {
+        match (self.scope.repository, self.scope.project) {
+            (Some(repository), _) => ScopeRef::repository(repository.0),
+            (None, Some(project)) => ScopeRef::project(project.0),
+            (None, None) => ScopeRef::TENANT,
         }
     }
 
@@ -2904,6 +2930,7 @@ struct HomeKeys {
     dead_letters: Vec<Uuid>,
     catalog: Vec<Node>,
     connections: Vec<ConnectionId>,
+    documents: Vec<DocumentKey>,
 }
 
 /// The reads the confirm dialog of `operation` shows.

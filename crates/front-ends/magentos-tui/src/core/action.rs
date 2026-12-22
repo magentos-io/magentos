@@ -137,11 +137,13 @@ pub enum View {
     Connections,
     /// The last days' metrics, and where the alert rules stand.
     Analytics,
+    /// The duty matrices, flows, limits, and other documents in scope.
+    Documents,
 }
 
 impl View {
     /// Every view, in the order of their keys.
-    pub const ALL: [View; 12] = [
+    pub const ALL: [View; 13] = [
         View::Home,
         View::Tasks,
         View::Changes,
@@ -154,6 +156,7 @@ impl View {
         View::Catalog,
         View::Connections,
         View::Analytics,
+        View::Documents,
     ];
 
     /// The key that shows the view, as the tab bar names it.
@@ -171,6 +174,7 @@ impl View {
             View::Catalog => "9",
             View::Connections => "0",
             View::Analytics => "A",
+            View::Documents => "O",
         }
     }
 
@@ -189,6 +193,7 @@ impl View {
             View::Catalog => "Catalog",
             View::Connections => "Connections",
             View::Analytics => "Analytics",
+            View::Documents => "Documents",
         }
     }
 }

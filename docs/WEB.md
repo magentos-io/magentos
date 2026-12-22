@@ -415,5 +415,15 @@ is preselected; "No flow" makes a plain task. Creating the task then starts the
 flow on it (`POST /v1/tasks/{id}/flow`), each call under its own key derived
 from the intent's, so a retry replays what already landed.
 
-Not in the console yet: creating tasks from a feature brief, and a form editor
-for flows (the flow tab edits JSON).
+## Editing a flow as a form
+
+On the governance page's Flows tab, a person who may manage documents edits a
+flow as a form (`features/governance/FlowForm.tsx`): its description and its
+steps, each with an id, the duty that does it, the kind of task it makes, a
+gate (starts at once, or a person approves), and what a failure does (stop,
+try again 2 to 5 times, or go back to an earlier step). Steps can be added,
+removed, and moved. The form and the JSON are one text, so "Edit as JSON"
+shows exactly what will be saved, and a document the form cannot show stays in
+the JSON editor. The server still checks the flow against the duty matrix.
+
+Not in the console yet: creating tasks from a feature brief.

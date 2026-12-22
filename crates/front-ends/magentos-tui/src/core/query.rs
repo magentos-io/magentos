@@ -4,12 +4,13 @@ use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, AlertList, AnalyticsName, ChangeDiffResponse,
     ChangeId, ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse,
-    DeadLetterResponse, DocumentKind, DocumentResponse, Filter, FilterOp, FlowRunResponse,
-    InterventionReportQuery, InterventionReportResponse, ListChangesQuery, ListDependenciesQuery,
-    ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse, MetricQuery, MetricResult,
-    MoveReport, ProjectId, ProjectOwner, ProjectResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, ResourceKind, ResourceTreeResponse, ScopeRef, TagResponse,
-    TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange, TrackerIssue, TrackerState,
+    DeadLetterResponse, DocumentKind, DocumentResponse, EffectiveLimitsResponse, Filter, FilterOp,
+    FlowRunResponse, InterventionReportQuery, InterventionReportResponse, ListChangesQuery,
+    ListDependenciesQuery, ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse,
+    MetricQuery, MetricResult, MoveReport, ProjectId, ProjectOwner, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeResponse,
+    ScopeRef, TagResponse, TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange,
+    TrackerIssue, TrackerState,
 };
 use uuid::Uuid;
 
@@ -122,6 +123,8 @@ pub enum Query {
     Documents(ScopeRef),
     /// The flow run of one task, if it has one.
     Flow(TaskId),
+    /// The limits in force at one repository.
+    Limits(RepositoryId),
 }
 
 /// A move whose consequences are read before it is confirmed.
@@ -162,6 +165,7 @@ pub enum Answer {
     Tree(Box<ResourceTreeResponse>),
     Documents(Vec<DocumentResponse>),
     Flow(Option<Box<FlowRunResponse>>),
+    Limits(Box<EffectiveLimitsResponse>),
 }
 
 /// One repository and its open changes, oldest first.
@@ -232,7 +236,8 @@ impl Query {
             | Self::Catalog
             | Self::MovePreview(_)
             | Self::Tree(..)
-            | Self::Documents(_) => None,
+            | Self::Documents(_)
+            | Self::Limits(_) => None,
         }
     }
 
@@ -316,6 +321,7 @@ impl Query {
                 }
                 Answer::Documents(documents)
             }
+            Self::Limits(id) => Answer::Limits(Box::new(api.effective_limits(*id).await?)),
             Self::Flow(id) => match api.get_flow_run(*id).await {
                 Ok(run) => Answer::Flow(Some(Box::new(run))),
                 // A task without a flow has no run to show.

@@ -166,6 +166,29 @@ mod tests {
     }
 
     #[test]
+    fn the_documents_view_shows_the_limits_in_force_at_the_repository() {
+        let mut app = app();
+        let repository = magentos_contracts::RepositoryId(uuid::Uuid::new_v4());
+        app.scope.repository = Some(repository);
+        let effects = app.update(Msg::Action(Action::Show(View::Documents)));
+        let asked = effects.iter().any(|effect| {
+            matches!(effect, crate::core::app::Effect::Fetch(fetch)
+                if fetch.query == Query::Limits(repository))
+        });
+        assert!(asked, "{effects:?}");
+
+        app.store.seed(
+            Query::Limits(repository),
+            Answer::Limits(Box::new(
+                serde_json::from_value(json!({"limits": {"max_depth": 2}, "revision": 4})).unwrap(),
+            )),
+        );
+        let shown = screen(&app, 120, 30);
+        assert!(shown.contains("Limits in force  revision 4"), "{shown}");
+        assert!(shown.contains("max_depth"), "{shown}");
+    }
+
+    #[test]
     fn the_analytics_view_shows_the_days_and_the_alerts() {
         let mut app = app();
         let effects = app.update(Msg::Action(Action::Show(View::Analytics)));

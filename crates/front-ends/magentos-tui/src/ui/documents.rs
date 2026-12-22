@@ -19,11 +19,25 @@ use crate::core::{
 
 /// Narrower than this, the content goes under the list.
 const SIDE_BY_SIDE: u16 = 110;
+/// Rows the limits panel takes, borders included.
+const LIMITS_ROWS: u16 = 5;
 /// Rows the content takes under the list, borders included.
 const DETAIL_ROWS: u16 = 14;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App, home: &Home, theme: &Theme) {
     let focused = home.pane == Pane::Documents;
+    let (limits, area) = match app.scope.repository {
+        Some(repository) => {
+            let [top, rest] =
+                Layout::vertical([Constraint::Length(LIMITS_ROWS), Constraint::Fill(1)])
+                    .areas(area);
+            (Some((top, repository)), rest)
+        }
+        None => (None, area),
+    };
+    if let Some((top, repository)) = limits {
+        limits_panel(frame, top, app, repository, theme);
+    }
     let scope = app.document_scope();
     let query = Query::Documents(scope);
     let documents = app.store.documents(scope);
@@ -154,4 +168,39 @@ fn status_style(document: &DocumentResponse, theme: &Theme) -> Style {
         DocumentStatus::Approved => theme.ok,
         DocumentStatus::Draft => theme.warn,
     }
+}
+
+/// The limits in force at the repository in scope, with the revision of the
+/// narrowest document that set them.
+fn limits_panel(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    repository: magentos_contracts::RepositoryId,
+    theme: &Theme,
+) {
+    let query = Query::Limits(repository);
+    let (title, body) = match app.store.limits(repository) {
+        Some(limits) => (
+            if limits.revision == 0 {
+                "Limits in force  built-in".to_owned()
+            } else {
+                format!("Limits in force  revision {}", limits.revision)
+            },
+            Line::styled(limits.limits.to_string(), theme.text),
+        ),
+        None => (
+            "Limits in force".to_owned(),
+            match app.store.error(&query) {
+                Some(error) => Line::styled(error.to_string(), theme.danger),
+                None => Line::styled("loading…", theme.dim),
+            },
+        ),
+    };
+    frame.render_widget(
+        Paragraph::new(body)
+            .wrap(Wrap { trim: true })
+            .block(super::home::pane(title, false, theme)),
+        area,
+    );
 }

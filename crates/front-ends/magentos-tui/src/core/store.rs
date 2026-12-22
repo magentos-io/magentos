@@ -10,10 +10,10 @@ use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, AlertList, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogEntry, ChangeResponse, DeadLetterResponse,
-    DocumentResponse, FlowRunResponse, InterventionReportResponse, ListDependenciesResponse,
-    MeResponse, MetricResult, MoveReport, ProjectResponse, RepositoryHeadResponse, RepositoryId,
-    RepositoryResponse, ResourceKind, ResourceTreeNode, ScopeRef, TagResponse, TaskDetailResponse,
-    TaskId, TaskListItem,
+    DocumentResponse, EffectiveLimitsResponse, FlowRunResponse, InterventionReportResponse,
+    ListDependenciesResponse, MeResponse, MetricResult, MoveReport, ProjectResponse,
+    RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeNode,
+    ScopeRef, TagResponse, TaskDetailResponse, TaskId, TaskListItem,
 };
 use uuid::Uuid;
 
@@ -332,6 +332,14 @@ impl Store {
     pub fn flow(&self, task: TaskId) -> Option<&FlowRunResponse> {
         match self.answer_of(&Query::Flow(task))? {
             Answer::Flow(run) => run.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The limits in force at a repository, once read.
+    pub fn limits(&self, repository: RepositoryId) -> Option<&EffectiveLimitsResponse> {
+        match self.answer_of(&Query::Limits(repository))? {
+            Answer::Limits(limits) => Some(limits),
             _ => None,
         }
     }

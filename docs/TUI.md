@@ -91,7 +91,9 @@ A tab bar under the header switches between eight views, `1` to `8`:
   project in scope, else the whole deployment (see *Scope and filters*). Each
   row shows the kind, name, revision, status (`draft` or `approved`), and
   `locked` when the scopes below may only narrow it; beside the selected one
-  are its hash, age, and content. It is read-only for now: save, approve, and
+  are its hash, age, and content. With a repository in scope, a panel above
+  the list shows the limits in force there (the revision of the narrowest
+  limits document, or *built-in*). It is read-only for now: save, approve, and
   roll back through `magentos documents` or the web console.
 - **Connections** (`0`) lists every connection by name with its provider,
   owner, and status (`reconnect_required` and `revoked` stand out), and beside

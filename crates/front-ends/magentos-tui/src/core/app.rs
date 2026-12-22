@@ -1098,6 +1098,9 @@ impl App {
             View::Analytics => wanted.extend([Query::Analytics(self.scope), Query::Alerts]),
             View::Documents => {
                 wanted.insert(Query::Documents(self.document_scope()));
+                if let Some(repository) = self.scope.repository {
+                    wanted.insert(Query::Limits(repository));
+                }
             }
             View::Home | View::Tasks | View::Changes | View::Agents | View::Runners => {}
         }

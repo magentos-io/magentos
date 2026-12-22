@@ -68,9 +68,11 @@ impl Affected {
             // A move or delete preview depends on most tables; any commit
             // may change it.
             Query::MovePreview(_) | Query::Tree(..) | Query::Documents(_) => self.log,
-            Query::Task(id) | Query::Changes(id) | Query::History(id) | Query::Tags(id) => {
-                self.tasks.contains(id)
-            }
+            Query::Task(id)
+            | Query::Changes(id)
+            | Query::History(id)
+            | Query::Tags(id)
+            | Query::Flow(id) => self.tasks.contains(id),
             Query::Agents(_) | Query::AgentTokens(_) => self.agents,
             Query::Report => self.report,
             // Analytics learns from the same events a moment later; a task

@@ -10,8 +10,8 @@ use magentos_client::ApiError;
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, AlertList, ChangeDiffResponse, ChangeId,
     ChangeIntegrationResponse, ChangeLogEntry, ChangeResponse, DeadLetterResponse,
-    DocumentResponse, InterventionReportResponse, ListDependenciesResponse, MeResponse,
-    MetricResult, MoveReport, ProjectResponse, RepositoryHeadResponse, RepositoryId,
+    DocumentResponse, FlowRunResponse, InterventionReportResponse, ListDependenciesResponse,
+    MeResponse, MetricResult, MoveReport, ProjectResponse, RepositoryHeadResponse, RepositoryId,
     RepositoryResponse, ResourceKind, ResourceTreeNode, ScopeRef, TagResponse, TaskDetailResponse,
     TaskId, TaskListItem,
 };
@@ -323,6 +323,15 @@ impl Store {
     pub fn move_preview(&self, planned: &PlannedMove) -> Option<&MoveReport> {
         match self.answer_of(&Query::MovePreview(planned.clone()))? {
             Answer::MovePreview(report) => Some(report),
+            _ => None,
+        }
+    }
+
+    /// The flow run of a task, once read; `None` while unread or when the task
+    /// has no flow.
+    pub fn flow(&self, task: TaskId) -> Option<&FlowRunResponse> {
+        match self.answer_of(&Query::Flow(task))? {
+            Answer::Flow(run) => run.as_deref(),
             _ => None,
         }
     }

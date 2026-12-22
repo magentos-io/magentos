@@ -236,7 +236,7 @@ pub const NORMAL: &[Binding] = &[
         Char('a'),
         Action::Approve,
         "a",
-        "approve the change",
+        "approve the change or flow step",
         Changes,
     ),
     key(Char('x'), Action::Reject, "x", "reject the change", Changes),

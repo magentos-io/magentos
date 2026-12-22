@@ -8,8 +8,8 @@ use magentos_contracts::{
     AgentCommand, AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry,
     ChangeLogEntryId, ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse,
     DeadLetterResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse,
-    DevicePollStatus, DocumentKey, RepositoryId, ResourceKind, ScopeRef, TagKey, TagSelector,
-    TaskId, TaskListItem, TrackerIssue, capability,
+    DevicePollStatus, DocumentKey, FlowRunStatus, RepositoryId, ResourceKind, ScopeRef, TagKey,
+    TagSelector, TaskId, TaskListItem, TrackerIssue, capability,
 };
 use magentos_contracts::{
     ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
@@ -333,6 +333,8 @@ pub enum Tab {
     #[default]
     Changes,
     History,
+    /// The flow the task runs, and the step it waits on.
+    Flow,
 }
 
 /// What an agent is doing, from its lease and its open changes.
@@ -979,6 +981,16 @@ impl App {
 
     /// The open change the operator's next verdict applies to: the change
     /// shown, or the one selected among the open changes or needs.
+    /// The task on screen, if its flow waits for a person to approve the
+    /// next step.
+    fn waiting_flow_task(&self) -> Option<TaskId> {
+        let Screen::Task(view) = self.screen() else {
+            return None;
+        };
+        let run = self.store.flow(view.id)?;
+        (run.status == FlowRunStatus::WaitingApproval).then_some(view.id)
+    }
+
     pub fn selected_open_change(&self) -> Option<ChangeId> {
         let id = match self.screen() {
             Screen::Change(view) => view.id,
@@ -1107,6 +1119,7 @@ impl App {
                     Query::Changes(view.id),
                     Query::History(view.id),
                     Query::Tags(view.id),
+                    Query::Flow(view.id),
                 ]),
                 // A change is read from its task's changes and history.
                 Screen::Change(view) => wanted.extend([
@@ -1194,7 +1207,8 @@ impl App {
                 Some(Screen::Task(view)) => {
                     view.tab = match view.tab {
                         Tab::Changes => Tab::History,
-                        Tab::History => Tab::Changes,
+                        Tab::History => Tab::Flow,
+                        Tab::Flow => Tab::Changes,
                     };
                 }
                 Some(Screen::Change(view)) => {
@@ -1357,6 +1371,14 @@ impl App {
                     });
                 } else {
                     self.say("only a failed or blocked task can be requeued", true);
+                }
+            }
+            Action::Approve
+                if matches!(self.screen(), Screen::Task(_))
+                    && self.waiting_flow_task().is_some() =>
+            {
+                if let Some(task_id) = self.waiting_flow_task() {
+                    self.ask(Operation::ApproveFlowStep { task_id });
                 }
             }
             Action::Approve | Action::Reject => {
@@ -2539,6 +2561,7 @@ impl App {
                 Query::Changes(task),
                 Query::History(task),
                 Query::Tags(task),
+                Query::Flow(task),
             ]);
         }
         Vec::new()
@@ -2606,6 +2629,7 @@ impl App {
             Some(Screen::Task(view)) => match view.tab {
                 Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
                 Tab::History => view.history.move_by(delta, &history_keys(store, view.id)),
+                Tab::Flow => {}
             },
             Some(Screen::Change(view)) => match view.focus {
                 ChangeFocus::Diff => {
@@ -3783,6 +3807,44 @@ mod tests {
                 task_id: id,
                 extra_attempts: 1
             }]
+        );
+    }
+
+    #[test]
+    fn a_flow_waiting_on_a_person_is_approved_from_the_task_screen() {
+        let waiting = task("shaped", "done", None);
+        let id = waiting.task.id;
+        let mut app = app(&[capability::TASK_CREATE], vec![waiting]);
+        press(&mut app, &[Action::NextPane, Action::Open]);
+        let run = |status: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::new_v4(), "root_task_id": id, "flow": "feature",
+                "flow_scope": null, "flow_revision": 0, "step": 1,
+                "step_id": "review", "attempt": 1, "status": status,
+                "current_task_id": null,
+                "created_at": "2026-11-10T13:00:00Z", "updated_at": "2026-11-10T13:30:00Z",
+            }))
+            .unwrap()
+        };
+
+        // A running flow has nothing to approve.
+        app.store.seed(
+            Query::Flow(id),
+            Answer::Flow(Some(Box::new(run("running")))),
+        );
+        press(&mut app, &[Action::Approve]);
+        assert!(app.prompt.is_none());
+
+        app.store.seed(
+            Query::Flow(id),
+            Answer::Flow(Some(Box::new(run("waiting_approval")))),
+        );
+        press(&mut app, &[Action::Approve]);
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+        let effects = press(&mut app, &[Action::Input('y')]);
+        assert_eq!(
+            runs(&effects),
+            [&Operation::ApproveFlowStep { task_id: id }]
         );
     }
 

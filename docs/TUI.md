@@ -130,7 +130,10 @@ Deeper screens replace the tab bar with where they are, such as
   description (*asks*), its repository, base, lease, *placement* (what it
   requires, and the agent the [planner](PLACEMENT.md) reserved it for, with
   the cost and the time left), tracker link, and tags,
-  then its changes and its change-log history (`tab` switches). Each change
+  then its changes, its change-log history, and its flow (`tab` switches). The
+  *Flow* tab shows the run's flow, step, try, status, and the revision it
+  pinned; when it waits for a person, `a` approves the next step after a
+  confirmation (the same key approves a change on the change screen). Each change
   says in *Why* why it stopped: the rejection note, the failed checks, or the
   worker's outcome. History
   rows show short values as `status claimed→ready` and agents by name. The

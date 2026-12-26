@@ -799,3 +799,156 @@ async fn a_brief_becomes_tasks_only_when_decisions_that_ask_have_a_persons_answe
     );
     assert_eq!(made.brief_revision, answered.revision);
 }
+
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_proposed_split_creates_nothing_until_a_person_accepts_it(pool: PgPool) {
+    let store = store(&pool).await;
+    let project_id = project(&store, "propose-split").await;
+    let repository_id = repository(&store, project_id, "propose-split").await;
+    let parent = make_task(&store, repository_id, "big").await;
+    let planner = agent(&store, project_id, "planner").await;
+    sqlx::query("UPDATE agents SET duty = 'planner' WHERE id = $1")
+        .bind(planner.agent_id.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    publish(
+        &store,
+        DocumentKind::Limits,
+        "default",
+        ScopeRef::TENANT,
+        json!({"subtasks": {"mode": "propose"}, "assist": {"enabled": true}}),
+    )
+    .await;
+    // The plan task the agent holds the lease of.
+    let plan = store
+        .create_task(
+            CreateTaskRequest {
+                parent_task_id: Some(parent),
+                kind: Some(magentos_contracts::TaskKind::Plan),
+                assigned_agent_id: None,
+                repository_id,
+                title: "Split: big".to_owned(),
+                base_sha: BASE_SHA.to_owned(),
+                description: None,
+                priority: None,
+                external_link: None,
+                environment: None,
+            },
+            "propose-plan",
+        )
+        .await
+        .unwrap()
+        .id;
+    sqlx::query(
+        "INSERT INTO leases (resource_type, resource_id, holder_id, epoch, expires_at)
+         VALUES ('task', $1, $2, 1, now() + interval '1 hour')",
+    )
+    .bind(plan.0)
+    .bind(planner.agent_id.0)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let request = SplitTaskRequest {
+        subtasks: vec![
+            SubtaskSpec {
+                title: "first".to_owned(),
+                description: None,
+                priority: None,
+                depends_on: vec![],
+            },
+            SubtaskSpec {
+                title: "second".to_owned(),
+                description: None,
+                priority: None,
+                depends_on: vec![0],
+            },
+        ],
+        reason: Some("too wide".to_owned()),
+        dry_run: false,
+        planning_task_id: Some(plan),
+        lease_epoch: Some(1),
+    };
+
+    let proposed = store
+        .split_task(
+            &Principal::Agent(planner),
+            parent,
+            request.clone(),
+            "propose-1",
+        )
+        .await
+        .unwrap();
+    let proposal = proposed.proposal_id.expect("a proposal, not subtasks");
+    assert!(proposed.children.is_empty());
+    assert_eq!(status_of(&pool, plan).await, "completed");
+    let made: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tasks WHERE parent_task_id = $1 AND title IN ('first', 'second')",
+    )
+    .bind(parent.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(made, 0, "nothing is made before a person answers");
+
+    // A replay returns the same proposal.
+    let replay = store
+        .split_task(&Principal::Agent(planner), parent, request, "propose-1")
+        .await
+        .unwrap();
+    assert_eq!(replay.proposal_id, Some(proposal));
+
+    // An agent cannot answer.
+    let refused = store
+        .answer_split_proposal(
+            &Principal::Agent(planner),
+            parent,
+            proposal,
+            magentos_contracts::AnswerSplitProposalRequest { accept: true },
+            "propose-agent",
+        )
+        .await;
+    assert!(matches!(refused, Err(StorageError::SplitForbidden(_))));
+
+    let listed = store.list_split_proposals(parent).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0].status,
+        magentos_contracts::SplitProposalStatus::Pending
+    );
+
+    let accepted = store
+        .answer_split_proposal(
+            &Principal::Operator,
+            parent,
+            proposal,
+            magentos_contracts::AnswerSplitProposalRequest { accept: true },
+            "propose-accept",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted.status,
+        magentos_contracts::SplitProposalStatus::Accepted
+    );
+    let made: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tasks WHERE parent_task_id = $1 AND title IN ('first', 'second')",
+    )
+    .bind(parent.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(made, 2);
+
+    // Answered once.
+    let again = store
+        .answer_split_proposal(
+            &Principal::Operator,
+            parent,
+            proposal,
+            magentos_contracts::AnswerSplitProposalRequest { accept: false },
+            "propose-again",
+        )
+        .await;
+    assert!(matches!(again, Err(StorageError::SplitForbidden(_))));
+}

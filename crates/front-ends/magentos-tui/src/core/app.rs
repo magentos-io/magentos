@@ -8,8 +8,8 @@ use magentos_contracts::{
     AgentCommand, AgentId, AgentResponse, ChangeId, ChangeLogCommit, ChangeLogEntry,
     ChangeLogEntryId, ChangeResponse, ConnectionId, ConnectionOwner, ConnectionResponse,
     DeadLetterResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse,
-    DevicePollStatus, RepositoryId, ResourceKind, TagKey, TagSelector, TaskId, TaskListItem,
-    TrackerIssue, capability,
+    DevicePollStatus, DocumentKey, FlowRunStatus, RepositoryId, ResourceKind, ScopeRef, TagKey,
+    TagSelector, TaskId, TaskListItem, TrackerIssue, capability,
 };
 use magentos_contracts::{
     ProjectOwner, normalize_email, validate_max_lease_seconds, validate_name,
@@ -171,6 +171,8 @@ pub struct Home {
     pub catalog: Cursor<Node>,
     /// Selection in the connections.
     pub connections: Cursor<ConnectionId>,
+    /// Selection in the documents.
+    pub documents: Cursor<DocumentKey>,
     /// A connection just made, to select once it is listed.
     pub arriving: Option<ConnectionId>,
     /// What the task list is filtered by.
@@ -197,6 +199,7 @@ pub enum Pane {
     Catalog,
     Connections,
     Analytics,
+    Documents,
 }
 
 impl Pane {
@@ -215,6 +218,7 @@ impl Pane {
             View::Catalog => &[Pane::Catalog],
             View::Connections => &[Pane::Connections],
             View::Analytics => &[Pane::Analytics],
+            View::Documents => &[Pane::Documents],
         }
     }
 }
@@ -329,6 +333,8 @@ pub enum Tab {
     #[default]
     Changes,
     History,
+    /// The flow the task runs, and the step it waits on.
+    Flow,
 }
 
 /// What an agent is doing, from its lease and its open changes.
@@ -783,6 +789,7 @@ impl App {
                 | Pane::DeadLetters
                 | Pane::Catalog
                 | Pane::Connections
+                | Pane::Documents
                 | Pane::Analytics => None,
             },
             Screen::Task(view) => Some(view.id),
@@ -974,6 +981,16 @@ impl App {
 
     /// The open change the operator's next verdict applies to: the change
     /// shown, or the one selected among the open changes or needs.
+    /// The task on screen, if its flow waits for a person to approve the
+    /// next step.
+    fn waiting_flow_task(&self) -> Option<TaskId> {
+        let Screen::Task(view) = self.screen() else {
+            return None;
+        };
+        let run = self.store.flow(view.id)?;
+        (run.status == FlowRunStatus::WaitingApproval).then_some(view.id)
+    }
+
     pub fn selected_open_change(&self) -> Option<ChangeId> {
         let id = match self.screen() {
             Screen::Change(view) => view.id,
@@ -1079,6 +1096,12 @@ impl App {
                 wanted.insert(Query::Catalog);
             }
             View::Analytics => wanted.extend([Query::Analytics(self.scope), Query::Alerts]),
+            View::Documents => {
+                wanted.insert(Query::Documents(self.document_scope()));
+                if let Some(repository) = self.scope.repository {
+                    wanted.insert(Query::Limits(repository));
+                }
+            }
             View::Home | View::Tasks | View::Changes | View::Agents | View::Runners => {}
         }
         // The header shows the interventions trend.
@@ -1099,6 +1122,7 @@ impl App {
                     Query::Changes(view.id),
                     Query::History(view.id),
                     Query::Tags(view.id),
+                    Query::Flow(view.id),
                 ]),
                 // A change is read from its task's changes and history.
                 Screen::Change(view) => wanted.extend([
@@ -1186,7 +1210,8 @@ impl App {
                 Some(Screen::Task(view)) => {
                     view.tab = match view.tab {
                         Tab::Changes => Tab::History,
-                        Tab::History => Tab::Changes,
+                        Tab::History => Tab::Flow,
+                        Tab::Flow => Tab::Changes,
                     };
                 }
                 Some(Screen::Change(view)) => {
@@ -1349,6 +1374,14 @@ impl App {
                     });
                 } else {
                     self.say("only a failed or blocked task can be requeued", true);
+                }
+            }
+            Action::Approve
+                if matches!(self.screen(), Screen::Task(_))
+                    && self.waiting_flow_task().is_some() =>
+            {
+                if let Some(task_id) = self.waiting_flow_task() {
+                    self.ask(Operation::ApproveFlowStep { task_id });
                 }
             }
             Action::Approve | Action::Reject => {
@@ -2082,7 +2115,7 @@ impl App {
                     .selected_task()
                     .map(|id| Screen::Task(TaskView::new(id))),
                 // The catalog scopes instead; see `Action::Open`.
-                Pane::Catalog | Pane::Connections | Pane::Analytics => None,
+                Pane::Catalog | Pane::Connections | Pane::Documents | Pane::Analytics => None,
                 // A dead letter about a change opens the change, if known.
                 Pane::DeadLetters => {
                     let dead = self.selected_dead_letter_row(home)?;
@@ -2407,6 +2440,10 @@ impl App {
                 Some(*task_id)
             }
             Operation::SetTag { id, .. } | Operation::RemoveTag { id, .. } => Some(TaskId(*id)),
+            Operation::StartFlow { task_id, .. }
+            | Operation::ApproveFlowStep { task_id }
+            | Operation::SplitTask { task_id, .. }
+            | Operation::AnswerSplitProposal { task_id, .. } => Some(*task_id),
             Operation::DisableAgent { .. }
             | Operation::CommandAgent { .. }
             | Operation::SetSecret { .. }
@@ -2420,6 +2457,12 @@ impl App {
             | Operation::DeleteVariable { .. }
             | Operation::PutEnvironment { .. }
             | Operation::RollbackEnvironment { .. }
+            | Operation::SaveDocument { .. }
+            | Operation::RollbackDocument { .. }
+            | Operation::SetDocumentStatus { .. }
+            | Operation::AnswerDocumentProposal { .. }
+            | Operation::MaterializeFeature { .. }
+            | Operation::AnswerFeatureDecision { .. }
             | Operation::ApproveEnvironmentChange { .. }
             | Operation::RejectEnvironmentChange { .. }
             | Operation::TrustRunnerHost { .. }
@@ -2521,6 +2564,7 @@ impl App {
                 Query::Changes(task),
                 Query::History(task),
                 Query::Tags(task),
+                Query::Flow(task),
             ]);
         }
         Vec::new()
@@ -2573,6 +2617,7 @@ impl App {
                 Pane::DeadLetters => home.dead_letters.move_by(delta, &keys.dead_letters),
                 Pane::Catalog => home.catalog.move_by(delta, &keys.catalog),
                 Pane::Connections => home.connections.move_by(delta, &keys.connections),
+                Pane::Documents => home.documents.move_by(delta, &keys.documents),
                 // Nothing to select: the rules are few, the table is short.
                 Pane::Analytics => {}
                 Pane::Tasks => {
@@ -2587,6 +2632,7 @@ impl App {
             Some(Screen::Task(view)) => match view.tab {
                 Tab::Changes => view.changes.move_by(delta, &change_keys(store, view.id)),
                 Tab::History => view.history.move_by(delta, &history_keys(store, view.id)),
+                Tab::Flow => {}
             },
             Some(Screen::Change(view)) => match view.focus {
                 ChangeFocus::Diff => {
@@ -2650,6 +2696,7 @@ impl App {
                         home.arriving = None;
                     }
                     home.connections.settle(&keys.connections);
+                    home.documents.settle(&keys.documents);
                 }
                 Screen::Task(view) => {
                     view.changes.settle(&change_keys(store, view.id));
@@ -2707,6 +2754,22 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default(),
+            documents: self
+                .store
+                .documents(self.document_scope())
+                .iter()
+                .map(|document| document.key.clone())
+                .collect(),
+        }
+    }
+
+    /// Where the documents view looks: the repository or project in scope,
+    /// else the whole deployment.
+    pub fn document_scope(&self) -> ScopeRef {
+        match (self.scope.repository, self.scope.project) {
+            (Some(repository), _) => ScopeRef::repository(repository.0),
+            (None, Some(project)) => ScopeRef::project(project.0),
+            (None, None) => ScopeRef::TENANT,
         }
     }
 
@@ -2894,6 +2957,7 @@ struct HomeKeys {
     dead_letters: Vec<Uuid>,
     catalog: Vec<Node>,
     connections: Vec<ConnectionId>,
+    documents: Vec<DocumentKey>,
 }
 
 /// The reads the confirm dialog of `operation` shows.
@@ -3746,6 +3810,44 @@ mod tests {
                 task_id: id,
                 extra_attempts: 1
             }]
+        );
+    }
+
+    #[test]
+    fn a_flow_waiting_on_a_person_is_approved_from_the_task_screen() {
+        let waiting = task("shaped", "done", None);
+        let id = waiting.task.id;
+        let mut app = app(&[capability::TASK_CREATE], vec![waiting]);
+        press(&mut app, &[Action::NextPane, Action::Open]);
+        let run = |status: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::new_v4(), "root_task_id": id, "flow": "feature",
+                "flow_scope": null, "flow_revision": 0, "step": 1,
+                "step_id": "review", "attempt": 1, "status": status,
+                "current_task_id": null,
+                "created_at": "2026-11-10T13:00:00Z", "updated_at": "2026-11-10T13:30:00Z",
+            }))
+            .unwrap()
+        };
+
+        // A running flow has nothing to approve.
+        app.store.seed(
+            Query::Flow(id),
+            Answer::Flow(Some(Box::new(run("running")))),
+        );
+        press(&mut app, &[Action::Approve]);
+        assert!(app.prompt.is_none());
+
+        app.store.seed(
+            Query::Flow(id),
+            Answer::Flow(Some(Box::new(run("waiting_approval")))),
+        );
+        press(&mut app, &[Action::Approve]);
+        assert!(matches!(app.prompt, Some(Prompt::Confirm { .. })));
+        let effects = press(&mut app, &[Action::Input('y')]);
+        assert_eq!(
+            runs(&effects),
+            [&Operation::ApproveFlowStep { task_id: id }]
         );
     }
 

@@ -2,8 +2,10 @@
 //! `magentos_domain::limits`) and, for an agent, the duty matrix.
 
 use magentos_contracts::{
-    CreateTaskRequest, Principal, RepositoryId, SplitTaskRequest, SplitTaskResponse, SplitUsage,
-    TASK_SPLIT, TaskId, TaskKind, TaskResponse, ValidationError, validate_split,
+    AnswerSplitProposalRequest, CreateTaskRequest, Principal, RepositoryId, SplitProposalResponse,
+    SplitProposalStatus, SplitTaskRequest, SplitTaskResponse, SplitUsage, SubtaskSpec, TASK_SPLIT,
+    TASK_SPLIT_PROPOSAL_ANSWERED, TASK_SPLIT_PROPOSED, TaskId, TaskKind, TaskResponse,
+    ValidationError, validate_split,
 };
 use magentos_domain::{limits::SubtaskMode, matrix::TASK_SPLIT as SPLIT_CAPABILITY};
 use sqlx::PgConnection;
@@ -105,8 +107,9 @@ async fn check(
     by: &Principal,
     task: TaskId,
     request: &SplitTaskRequest,
-) -> Result<(Facts, SplitUsage), StorageError> {
+) -> Result<(Facts, SplitUsage, bool), StorageError> {
     let facts = facts(&mut *connection, task.0).await?;
+    let mut propose = false;
     let (limits, revision) =
         effective_limits(&mut *connection, ScopeRef::repository(facts.repository_id)).await?;
     if matches!(facts.status.as_str(), "completed" | "cancelled") {
@@ -118,12 +121,13 @@ async fn check(
         if agent.project_id.0 != facts.project_id {
             return Err(StorageError::TaskNotFound);
         }
-        if limits.subtasks.mode != SubtaskMode::Direct {
+        if limits.subtasks.mode == SubtaskMode::Off {
             return Err(StorageError::SplitForbidden(
-                "agents split tasks only when the limits say `direct`; propose a split instead"
-                    .to_owned(),
+                "the limits do not let agents split tasks".to_owned(),
             ));
         }
+        // Under `propose` the split waits for a person.
+        propose = limits.subtasks.mode == SubtaskMode::Propose;
         let duty: String = sqlx::query_scalar("SELECT duty FROM agents WHERE id = $1")
             .bind(agent.agent_id.0)
             .fetch_one(&mut *connection)
@@ -229,7 +233,7 @@ async fn check(
         max_depth: limits.subtasks.max_depth,
         limits_revision: revision,
     };
-    Ok((facts, usage))
+    Ok((facts, usage, propose))
 }
 
 async fn database_now_in(
@@ -255,13 +259,14 @@ impl Store {
         validate_split(&request).map_err(StorageError::InvalidRequest)?;
         if request.dry_run {
             let mut connection = self.pool.acquire().await?;
-            let (_, usage) = check(&mut connection, by, task_id, &request).await?;
+            let (_, usage, _) = check(&mut connection, by, task_id, &request).await?;
             let parent = self.task_response(task_id).await?;
             return Ok(SplitTaskResponse {
                 parent,
                 children: Vec::new(),
                 dry_run: true,
                 usage,
+                proposal_id: None,
             });
         }
         let hash = request_hash(TASK_SPLIT_SCOPE, &(task_id, &request, by.actor_id()))?;
@@ -271,102 +276,7 @@ impl Store {
             idempotency_key,
             &hash,
             201,
-            async |transaction| {
-                lock_task(transaction, task_id).await?;
-                let (facts, usage) = check(transaction, &by, task_id, &request).await?;
-                let mut children: Vec<TaskResponse> = Vec::new();
-                let mut events = Vec::new();
-                for spec in &request.subtasks {
-                    let priority = spec.priority.map_or(facts.priority, |p| p.min(facts.priority));
-                    let (child, event) = insert_task(
-                        transaction,
-                        CreateTaskRequest {
-                            repository_id: RepositoryId(facts.repository_id),
-                            title: spec.title.clone(),
-                            base_sha: facts.base_sha.clone(),
-                            description: spec.description.clone(),
-                            priority: Some(priority),
-                            external_link: None,
-                            assigned_agent_id: None,
-                            kind: None,
-                            environment: None,
-                            parent_task_id: Some(task_id),
-                        },
-                    )
-                    .await?;
-                    sqlx::query(
-                        "INSERT INTO resource_tags (id, task_id, key, value)
-                         SELECT gen_random_uuid(), $2, key, value FROM resource_tags
-                         WHERE task_id = $1
-                           AND (starts_with(key, 'io.magentos.task.requires.')
-                                OR starts_with(key, 'io.magentos.task.excludes.')
-                                OR starts_with(key, 'requires.'))",
-                    )
-                    .bind(task_id.0)
-                    .bind(child.id.0)
-                    .execute(&mut **transaction)
-                    .await?;
-                    for dependency in &spec.depends_on {
-                        let earlier = &children[*dependency as usize];
-                        sqlx::query(
-                            "INSERT INTO task_dependencies (task_id, depends_on_task_id)
-                             VALUES ($1, $2)",
-                        )
-                        .bind(child.id.0)
-                        .bind(earlier.id.0)
-                        .execute(&mut **transaction)
-                        .await?;
-                    }
-                    events.push(event);
-                    children.push(child);
-                }
-                // A plan task under the task ends with the split it made: its
-                // lease ends and it completes, so the runner is done.
-                if let (Principal::Agent(_), Some(planning)) = (&by, request.planning_task_id)
-                    && planning != task_id
-                {
-                    sqlx::query(
-                        "UPDATE leases SET expires_at = LEAST(expires_at, now()),
-                             ended_at = COALESCE(ended_at, now()),
-                             ending = COALESCE(ending, 'released')
-                         WHERE resource_type = $1 AND resource_id = $2",
-                    )
-                    .bind(TASK_LEASE_RESOURCE_TYPE)
-                    .bind(planning.0)
-                    .execute(&mut **transaction)
-                    .await?;
-                    sqlx::query(
-                        "UPDATE tasks SET status = 'completed', version = version + 1
-                         WHERE id = $1 AND kind = 'plan'",
-                    )
-                    .bind(planning.0)
-                    .execute(&mut **transaction)
-                    .await?;
-                }
-                let parent = parent_in(transaction, task_id).await?;
-                events.push(NewEvent::new(
-                    "task",
-                    task_id.0,
-                    TASK_SPLIT,
-                    &serde_json::json!({
-                        "task_id": task_id,
-                        "children": children.iter().map(|child| child.id).collect::<Vec<_>>(),
-                        "agent_id": match by { Principal::Agent(agent) => Some(agent.agent_id.0), _ => None },
-                        "actor": by.acting_user(),
-                        "reason": request.reason,
-                        "limits_revision": usage.limits_revision,
-                    }),
-                )?);
-                Ok(Executed {
-                    response: SplitTaskResponse {
-                        parent,
-                        children,
-                        dry_run: false,
-                        usage,
-                    },
-                    events,
-                })
-            },
+            async |transaction| apply_split(transaction, &by, task_id, &request).await,
         )
         .await
     }
@@ -401,6 +311,311 @@ async fn parent_in(
     .fetch_one(&mut **transaction)
     .await?;
     Ok(TaskResponse::from(row))
+}
+
+/// A plan task under the task ends with the split it made or proposed: its
+/// lease ends and it completes, so the runner is done.
+async fn finish_planning(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    by: &Principal,
+    task_id: TaskId,
+    request: &SplitTaskRequest,
+) -> Result<(), StorageError> {
+    if let (Principal::Agent(_), Some(planning)) = (by, request.planning_task_id)
+        && planning != task_id
+    {
+        sqlx::query(
+            "UPDATE leases SET expires_at = LEAST(expires_at, now()),
+             ended_at = COALESCE(ended_at, now()),
+             ending = COALESCE(ending, 'released')
+         WHERE resource_type = $1 AND resource_id = $2",
+        )
+        .bind(TASK_LEASE_RESOURCE_TYPE)
+        .bind(planning.0)
+        .execute(&mut **transaction)
+        .await?;
+        sqlx::query(
+            "UPDATE tasks SET status = 'completed', version = version + 1
+         WHERE id = $1 AND kind = 'plan'",
+        )
+        .bind(planning.0)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Splits `task_id`, or, for an agent under limits that say `propose`, records
+/// the split for a person to answer and creates nothing.
+async fn apply_split(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    by: &Principal,
+    task_id: TaskId,
+    request: &SplitTaskRequest,
+) -> Result<Executed<SplitTaskResponse>, StorageError> {
+    lock_task(transaction, task_id).await?;
+    let (facts, usage, propose) = check(transaction, by, task_id, request).await?;
+    if propose && let Principal::Agent(agent) = by {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM split_proposals WHERE task_id = $1 AND status = 'pending')",
+        )
+        .bind(task_id.0)
+        .fetch_one(&mut **transaction)
+        .await?;
+        if waiting {
+            return Err(limit(
+                "a split of this task already waits for a person".to_owned(),
+            ));
+        }
+        let proposal_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO split_proposals
+                 (id, task_id, planning_task_id, agent_id, subtasks, reason)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(proposal_id)
+        .bind(task_id.0)
+        .bind(request.planning_task_id.map(|task| task.0))
+        .bind(agent.agent_id.0)
+        .bind(sqlx::types::Json(&request.subtasks))
+        .bind(&request.reason)
+        .execute(&mut **transaction)
+        .await?;
+        finish_planning(transaction, by, task_id, request).await?;
+        let parent = parent_in(transaction, task_id).await?;
+        let event = NewEvent::new(
+            "task",
+            task_id.0,
+            TASK_SPLIT_PROPOSED,
+            &serde_json::json!({
+                "task_id": task_id,
+                "proposal_id": proposal_id,
+                "agent_id": agent.agent_id.0,
+                "subtasks": request.subtasks.len(),
+                "reason": request.reason,
+                "limits_revision": usage.limits_revision,
+            }),
+        )?;
+        return Ok(Executed {
+            response: SplitTaskResponse {
+                parent,
+                children: Vec::new(),
+                dry_run: false,
+                usage,
+                proposal_id: Some(proposal_id),
+            },
+            events: vec![event],
+        });
+    }
+    let mut children: Vec<TaskResponse> = Vec::new();
+    let mut events = Vec::new();
+    for spec in &request.subtasks {
+        let priority = spec
+            .priority
+            .map_or(facts.priority, |p| p.min(facts.priority));
+        let (child, event) = insert_task(
+            transaction,
+            CreateTaskRequest {
+                repository_id: RepositoryId(facts.repository_id),
+                title: spec.title.clone(),
+                base_sha: facts.base_sha.clone(),
+                description: spec.description.clone(),
+                priority: Some(priority),
+                external_link: None,
+                assigned_agent_id: None,
+                kind: None,
+                environment: None,
+                parent_task_id: Some(task_id),
+            },
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO resource_tags (id, task_id, key, value)
+             SELECT gen_random_uuid(), $2, key, value FROM resource_tags
+             WHERE task_id = $1
+               AND (starts_with(key, 'io.magentos.task.requires.')
+                    OR starts_with(key, 'io.magentos.task.excludes.')
+                    OR starts_with(key, 'requires.'))",
+        )
+        .bind(task_id.0)
+        .bind(child.id.0)
+        .execute(&mut **transaction)
+        .await?;
+        for dependency in &spec.depends_on {
+            let earlier = &children[*dependency as usize];
+            sqlx::query(
+                "INSERT INTO task_dependencies (task_id, depends_on_task_id)
+                 VALUES ($1, $2)",
+            )
+            .bind(child.id.0)
+            .bind(earlier.id.0)
+            .execute(&mut **transaction)
+            .await?;
+        }
+        events.push(event);
+        children.push(child);
+    }
+    finish_planning(transaction, by, task_id, request).await?;
+    let parent = parent_in(transaction, task_id).await?;
+    events.push(NewEvent::new(
+        "task",
+        task_id.0,
+        TASK_SPLIT,
+        &serde_json::json!({
+            "task_id": task_id,
+            "children": children.iter().map(|child| child.id).collect::<Vec<_>>(),
+            "agent_id": match by { Principal::Agent(agent) => Some(agent.agent_id.0), _ => None },
+            "actor": by.acting_user(),
+            "reason": request.reason,
+            "limits_revision": usage.limits_revision,
+        }),
+    )?);
+    Ok(Executed {
+        response: SplitTaskResponse {
+            parent,
+            children,
+            dry_run: false,
+            usage,
+            proposal_id: None,
+        },
+        events,
+    })
+}
+
+const TASK_SPLIT_ANSWER_SCOPE: &str = "tasks.split_proposal.answer";
+
+#[derive(sqlx::FromRow)]
+struct ProposalRow {
+    id: Uuid,
+    task_id: Uuid,
+    planning_task_id: Option<Uuid>,
+    agent_id: Uuid,
+    subtasks: sqlx::types::Json<Vec<SubtaskSpec>>,
+    reason: Option<String>,
+    status: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+    decided_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+const PROPOSAL_COLUMNS: &str =
+    "id, task_id, planning_task_id, agent_id, subtasks, reason, status, created_at, decided_at";
+
+impl From<ProposalRow> for SplitProposalResponse {
+    fn from(row: ProposalRow) -> Self {
+        Self {
+            id: row.id,
+            task_id: TaskId(row.task_id),
+            planning_task_id: row.planning_task_id.map(TaskId),
+            agent_id: magentos_contracts::AgentId(row.agent_id),
+            subtasks: row.subtasks.0,
+            reason: row.reason,
+            status: SplitProposalStatus::parse(&row.status).unwrap_or_default(),
+            created_at: row.created_at,
+            decided_at: row.decided_at,
+        }
+    }
+}
+
+impl Store {
+    /// The splits agents proposed for a task, newest first.
+    pub async fn list_split_proposals(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<SplitProposalResponse>, StorageError> {
+        self.task_response(task_id).await?;
+        let rows = sqlx::query_as::<_, ProposalRow>(&format!(
+            "SELECT {PROPOSAL_COLUMNS} FROM split_proposals WHERE task_id = $1
+             ORDER BY created_at DESC, id"
+        ))
+        .bind(task_id.0)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(SplitProposalResponse::from).collect())
+    }
+
+    /// A person answers a proposed split. Accepting creates the subtasks, as
+    /// a split the person made, against the limits as they stand now;
+    /// rejecting creates nothing.
+    pub async fn answer_split_proposal(
+        &self,
+        by: &Principal,
+        task_id: TaskId,
+        proposal_id: Uuid,
+        request: AnswerSplitProposalRequest,
+        idempotency_key: &str,
+    ) -> Result<SplitProposalResponse, StorageError> {
+        if matches!(by, Principal::Agent(_)) {
+            return Err(StorageError::SplitForbidden(
+                "an agent proposes a split; a person answers it".to_owned(),
+            ));
+        }
+        let hash = request_hash(TASK_SPLIT_ANSWER_SCOPE, &(task_id, proposal_id, &request))?;
+        let by = *by;
+        self.run_command(
+            TASK_SPLIT_ANSWER_SCOPE,
+            idempotency_key,
+            &hash,
+            200,
+            async |transaction| {
+                lock_task(transaction, task_id).await?;
+                let row = sqlx::query_as::<_, ProposalRow>(&format!(
+                    "SELECT {PROPOSAL_COLUMNS} FROM split_proposals
+                     WHERE id = $1 AND task_id = $2 FOR UPDATE"
+                ))
+                .bind(proposal_id)
+                .bind(task_id.0)
+                .fetch_optional(&mut **transaction)
+                .await?
+                .ok_or(StorageError::SplitProposalNotFound)?;
+                if row.status != SplitProposalStatus::Pending.as_str() {
+                    return Err(StorageError::SplitForbidden(
+                        "the proposal was already answered".to_owned(),
+                    ));
+                }
+                let mut events = Vec::new();
+                if request.accept {
+                    let split = SplitTaskRequest {
+                        subtasks: row.subtasks.0.clone(),
+                        reason: row.reason.clone(),
+                        dry_run: false,
+                        planning_task_id: None,
+                        lease_epoch: None,
+                    };
+                    events.extend(apply_split(transaction, &by, task_id, &split).await?.events);
+                }
+                let status = if request.accept {
+                    SplitProposalStatus::Accepted
+                } else {
+                    SplitProposalStatus::Rejected
+                };
+                let updated = sqlx::query_as::<_, ProposalRow>(&format!(
+                    "UPDATE split_proposals SET status = $2, decided_at = now(), decided_by = $3
+                     WHERE id = $1 RETURNING {PROPOSAL_COLUMNS}"
+                ))
+                .bind(proposal_id)
+                .bind(status.as_str())
+                .bind(by.acting_user().map(|user| user.0))
+                .fetch_one(&mut **transaction)
+                .await?;
+                events.push(NewEvent::new(
+                    "task",
+                    task_id.0,
+                    TASK_SPLIT_PROPOSAL_ANSWERED,
+                    &serde_json::json!({
+                        "task_id": task_id,
+                        "proposal_id": proposal_id,
+                        "accepted": request.accept,
+                        "actor": by.acting_user(),
+                    }),
+                )?);
+                Ok(Executed {
+                    response: SplitProposalResponse::from(updated),
+                    events,
+                })
+            },
+        )
+        .await
+    }
 }
 
 const TASK_NEEDS_SPLIT_SCOPE: &str = "tasks.needs_split";

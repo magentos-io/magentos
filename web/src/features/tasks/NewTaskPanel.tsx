@@ -8,7 +8,7 @@
  * replayed, not repeated; the form stays frozen until it succeeds or is
  * discarded.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ExternalLink, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -47,7 +47,8 @@ import {
   takersHint,
   withRequirement,
 } from "@/domain/new-task";
-import { TAG_SET, TASK_CREATE, TASK_DEPEND } from "@/gen/ops";
+import type { DocumentResponse } from "@/gen/DocumentResponse";
+import { FLOW_START, TAG_SET, TASK_CREATE, TASK_DEPEND } from "@/gen/ops";
 import type { TaskResponse } from "@/gen/TaskResponse";
 import type { TrackerIssue } from "@/gen/TrackerIssue";
 import { cn } from "@/lib/utils";
@@ -59,11 +60,13 @@ const SOURCES = [
 ] as const satisfies readonly { value: TaskSource; label: string }[];
 
 /** Keys of one intent: the create, then each follow-up, so a retry replays them. */
-const intentKeys = (intent: string, draft: NewTaskDraft) => ({
+const intentKeys = (intent: string, draft: NewTaskDraft, flowName: string) => ({
   create: `web-${TASK_CREATE.id}-${intent}`,
   tag: (index: number) => `web-${TAG_SET.id}-${intent}-${index}`,
   depend: `web-${TASK_DEPEND.id}-${intent}`,
+  flowKey: `web-${FLOW_START.id}-${intent}`,
   draft,
+  flowName,
 });
 
 export function NewTaskPanel({ onClose }: { onClose: () => void }) {
@@ -87,6 +90,33 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
   const [dependsOn, setDependsOn] = useState("");
   const [intent, setIntent] = useState(uuid);
   const [another, setAnother] = useState(false);
+  // The flow the task runs under: the person's default until they choose.
+  const [flow, setFlow] = useState<string | null>(null);
+  const flows = useQuery({
+    queryKey: ["flows", projectId],
+    queryFn: ({ signal }) =>
+      api.get<DocumentResponse[]>(
+        "/v1/documents/flow",
+        { scope: "project", id: projectId },
+        signal,
+      ),
+    enabled: Boolean(projectId),
+    retry: false,
+  });
+  const preferences = useQuery({
+    queryKey: ["me", "preferences"],
+    queryFn: ({ signal }) => api.get<DocumentResponse>("/v1/me/preferences", undefined, signal),
+    retry: false,
+  });
+  const preferred = (preferences.data?.document as { default_flow?: string | null } | undefined)
+    ?.default_flow;
+  const flowNames = [
+    ...new Set([
+      ...(flows.data ?? []).filter((doc) => doc.status === "approved").map((doc) => doc.key.name),
+      ...(preferred ? [preferred] : []),
+    ]),
+  ];
+  const chosenFlow = flow ?? preferred ?? "";
 
   // The first repository is the usual one; a project with one has no choice to make.
   const firstRepository = repoList[0]?.id;
@@ -125,7 +155,14 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
   const problem = fromIssue && !issue ? "Pick the issue the task mirrors." : newTaskProblem(draft);
 
   const create = useMutation({
-    mutationFn: async ({ create, tag, depend, draft }: ReturnType<typeof intentKeys>) => {
+    mutationFn: async ({
+      create,
+      tag,
+      depend,
+      flowKey,
+      flowName,
+      draft,
+    }: ReturnType<typeof intentKeys>) => {
       const task = await api.post<TaskResponse>("/v1/tasks", createTaskRequest(draft), create);
       for (const [index, requirement] of draft.requirements.entries()) {
         await api.put(
@@ -136,6 +173,9 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
       }
       if (draft.dependsOn) {
         await api.put(`/v1/tasks/${task.id}/dependencies/${draft.dependsOn}`, undefined, depend);
+      }
+      if (flowName) {
+        await api.post(`/v1/tasks/${task.id}/flow`, { flow: flowName }, flowKey);
       }
       return task;
     },
@@ -163,6 +203,7 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
     setDescription("");
     setPriority("0");
     setDependsOn("");
+    setFlow(null);
   }
 
   const pickIssue = (picked: TrackerIssue) => {
@@ -186,7 +227,7 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
 
   const submit = (keepOpen: boolean) => {
     setAnother(keepOpen);
-    create.mutate(intentKeys(intent, draft));
+    create.mutate(intentKeys(intent, draft, chosenFlow));
   };
 
   const failure =
@@ -260,6 +301,27 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
           more={issues.hasNextPage ? () => void issues.fetchNextPage() : null}
           fetchingMore={issues.isFetchingNextPage}
         />
+      )}
+
+      {flowNames.length > 0 && (
+        <Field label="Flow" htmlFor="new-task-flow">
+          <Select
+            id="new-task-flow"
+            value={chosenFlow}
+            disabled={frozen}
+            onChange={(event) => setFlow(event.target.value)}
+            className="h-[34px] w-full"
+          >
+            <option value="">No flow: one task</option>
+            {flowNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+                {name === preferred ? " (my default)" : ""}
+              </option>
+            ))}
+          </Select>
+          <Help>The flow starts on the task once it is created, and asks you at its gates.</Help>
+        </Field>
       )}
 
       <Field label="Title" htmlFor="new-task-title">
@@ -408,7 +470,7 @@ export function NewTaskPanel({ onClose }: { onClose: () => void }) {
               variant="primary"
               size="lg"
               className="flex-1"
-              onClick={() => create.mutate(intentKeys(intent, draft))}
+              onClick={() => create.mutate(intentKeys(intent, draft, chosenFlow))}
             >
               Retry
             </Button>

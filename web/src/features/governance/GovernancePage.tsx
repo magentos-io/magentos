@@ -23,6 +23,7 @@ import type { RevisionDiffResponse } from "@/gen/RevisionDiffResponse";
 import type { ScopeRef } from "@/gen/ScopeRef";
 import { DOCUMENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { BUILT_IN_DUTIES, FlowForm, parseFlow } from "./FlowForm";
 
 const FIELD =
   "h-9 rounded-[7px] border border-border-strong bg-surface px-2 text-sm text-foreground";
@@ -158,6 +159,13 @@ function Editor({
   const [error, setError] = useState<string | null>(null);
   const [diff, setDiff] = useState<RevisionDiffResponse | null>(null);
   const shown = text ?? JSON.stringify(head.data?.document ?? {}, null, 2);
+  // A flow is edited as a form unless the person asks for the JSON, or what
+  // is typed is not a flow a form can show.
+  const [asJson, setAsJson] = useState(false);
+  const flow =
+    kind === "flow" && !asJson
+      ? parseFlow(head.data || text !== null ? shown : '{"steps":[]}')
+      : null;
 
   const refresh = () => client.invalidateQueries({ queryKey: key });
   const act = async (run: () => Promise<unknown>) => {
@@ -232,14 +240,29 @@ function Editor({
             </span>
           )}
         </h2>
-        <textarea
-          className={AREA}
-          aria-label="Document"
-          spellCheck={false}
-          value={shown}
-          readOnly={!mayEdit}
-          onChange={(event) => setText(event.target.value)}
-        />
+        {kind === "flow" && (
+          <div>
+            <Button variant="ghost" onClick={() => setAsJson(!asJson)}>
+              {asJson ? "Edit as a form" : "Edit as JSON"}
+            </Button>
+          </div>
+        )}
+        {flow && mayEdit ? (
+          <FlowForm
+            flow={flow}
+            duties={BUILT_IN_DUTIES}
+            onChange={(next) => setText(JSON.stringify(next, null, 2))}
+          />
+        ) : (
+          <textarea
+            className={AREA}
+            aria-label="Document"
+            spellCheck={false}
+            value={shown}
+            readOnly={!mayEdit}
+            onChange={(event) => setText(event.target.value)}
+          />
+        )}
         {mayEdit && (
           <div className="flex flex-wrap items-center gap-2">
             <input

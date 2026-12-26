@@ -5,6 +5,7 @@ mod catalog;
 mod change;
 mod chrome;
 mod connections;
+mod documents;
 pub mod format;
 mod graph;
 mod help;
@@ -132,6 +133,59 @@ mod tests {
             assert!(shown.contains("Tasks  3"), "{shown}");
             assert!(shown.contains("Bump the TLS stack"), "{shown}");
         }
+    }
+
+    #[test]
+    fn the_documents_view_lists_what_the_scope_holds_with_its_content() {
+        let mut app = app();
+        let effects = app.update(Msg::Action(Action::Show(View::Documents)));
+        let asked = effects.iter().any(|effect| {
+            matches!(effect, crate::core::app::Effect::Fetch(fetch)
+                if fetch.query == Query::Documents(app.document_scope()))
+        });
+        assert!(asked, "{effects:?}");
+
+        let documents = json!([{
+            "key": {"kind": "limits", "scope": {"scope": "tenant", "id": null}, "name": "default"},
+            "revision": 3, "status": "approved", "enforced": true,
+            "content_hash": "abc", "document": {"max_depth": 2},
+            "updated_by": null, "updated_at": null,
+        }]);
+        app.store.seed(
+            Query::Documents(app.document_scope()),
+            Answer::Documents(serde_json::from_value(documents).unwrap()),
+        );
+        for (width, height) in [(80, 24), (160, 40)] {
+            let shown = screen(&app, width, height);
+            assert!(shown.contains("Documents  1  at tenant"), "{shown}");
+            assert!(shown.contains("limits"), "{shown}");
+            assert!(shown.contains("approved"), "{shown}");
+            assert!(shown.contains("locked"), "{shown}");
+        }
+        assert!(screen(&app, 160, 40).contains("max_depth"));
+    }
+
+    #[test]
+    fn the_documents_view_shows_the_limits_in_force_at_the_repository() {
+        let mut app = app();
+        let repository = magentos_contracts::RepositoryId(uuid::Uuid::new_v4());
+        app.scope.repository = Some(repository);
+        let effects = app.update(Msg::Action(Action::Show(View::Documents)));
+        let asked = effects.iter().any(|effect| {
+            matches!(effect, crate::core::app::Effect::Fetch(fetch)
+                if fetch.query == Query::Limits(repository))
+        });
+        assert!(asked, "{effects:?}");
+
+        app.store.seed(
+            Query::Limits(repository),
+            Answer::Limits(Box::new(
+                serde_json::from_value(json!({"limits": {"max_depth": 2}, "revision": 4})).unwrap(),
+            )),
+        );
+        let shown = screen(&app, 120, 30);
+        assert!(shown.contains("Limits in force  revision 4"), "{shown}");
+        assert!(shown.contains("max_depth"), "{shown}");
     }
 
     #[test]

@@ -4,12 +4,13 @@ use magentos_client::{ApiClient, ApiError, TaskFilter};
 use magentos_contracts::{
     AgentId, AgentResponse, AgentTokenResponse, AlertList, AnalyticsName, ChangeDiffResponse,
     ChangeId, ChangeIntegrationResponse, ChangeLogEntry, ChangeLogQuery, ChangeResponse,
-    DeadLetterResponse, Filter, FilterOp, InterventionReportQuery, InterventionReportResponse,
-    ListChangesQuery, ListDependenciesQuery, ListDependenciesResponse, ListTrackerIssuesQuery,
-    MeResponse, MetricQuery, MetricResult, MoveReport, ProjectId, ProjectOwner, ProjectResponse,
+    DeadLetterResponse, DocumentKind, DocumentResponse, EffectiveLimitsResponse, Filter, FilterOp,
+    FlowRunResponse, InterventionReportQuery, InterventionReportResponse, ListChangesQuery,
+    ListDependenciesQuery, ListDependenciesResponse, ListTrackerIssuesQuery, MeResponse,
+    MetricQuery, MetricResult, MoveReport, ProjectId, ProjectOwner, ProjectResponse,
     RepositoryHeadResponse, RepositoryId, RepositoryResponse, ResourceKind, ResourceTreeResponse,
-    TagResponse, TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange, TrackerIssue,
-    TrackerState,
+    ScopeRef, TagResponse, TaskDetailResponse, TaskId, TaskListItem, TimeGrain, TimeRange,
+    TrackerIssue, TrackerState,
 };
 use uuid::Uuid;
 
@@ -118,6 +119,12 @@ pub enum Query {
     MovePreview(PlannedMove),
     /// A resource and everything it owns, which a forced delete takes.
     Tree(ResourceKind, Uuid),
+    /// The documents of every kind that one scope holds.
+    Documents(ScopeRef),
+    /// The flow run of one task, if it has one.
+    Flow(TaskId),
+    /// The limits in force at one repository.
+    Limits(RepositoryId),
 }
 
 /// A move whose consequences are read before it is confirmed.
@@ -156,6 +163,9 @@ pub enum Answer {
     Catalog(Box<Catalog>),
     MovePreview(MoveReport),
     Tree(Box<ResourceTreeResponse>),
+    Documents(Vec<DocumentResponse>),
+    Flow(Option<Box<FlowRunResponse>>),
+    Limits(Box<EffectiveLimitsResponse>),
 }
 
 /// One repository and its open changes, oldest first.
@@ -199,7 +209,11 @@ impl Query {
     /// The task this query is about, if it is about one.
     pub fn task(&self) -> Option<TaskId> {
         match self {
-            Self::Task(id) | Self::Changes(id) | Self::History(id) | Self::Tags(id) => Some(*id),
+            Self::Task(id)
+            | Self::Changes(id)
+            | Self::History(id)
+            | Self::Tags(id)
+            | Self::Flow(id) => Some(*id),
             Self::Me
             | Self::Projects
             | Self::Repositories
@@ -221,7 +235,9 @@ impl Query {
             | Self::Dependencies(_)
             | Self::Catalog
             | Self::MovePreview(_)
-            | Self::Tree(..) => None,
+            | Self::Tree(..)
+            | Self::Documents(_)
+            | Self::Limits(_) => None,
         }
     }
 
@@ -296,6 +312,22 @@ impl Query {
             Self::Tree(resource, id) => {
                 Answer::Tree(Box::new(api.resource_tree(*resource, *id).await?))
             }
+            Self::Documents(scope) => {
+                let mut documents = Vec::new();
+                for kind in DocumentKind::ALL {
+                    // A person's preferences are theirs: the list is of the
+                    // scope's own documents only.
+                    documents.extend(api.list_documents(kind, *scope).await?);
+                }
+                Answer::Documents(documents)
+            }
+            Self::Limits(id) => Answer::Limits(Box::new(api.effective_limits(*id).await?)),
+            Self::Flow(id) => match api.get_flow_run(*id).await {
+                Ok(run) => Answer::Flow(Some(Box::new(run))),
+                // A task without a flow has no run to show.
+                Err(error) if error.http_status == Some(404) => Answer::Flow(None),
+                Err(error) => return Err(error),
+            },
             Self::Task(id) => Answer::Task(Box::new(api.get_task(*id).await?)),
             Self::Changes(id) => Answer::Changes(api.list_changes(*id).await?.changes),
             Self::History(id) => Answer::History(

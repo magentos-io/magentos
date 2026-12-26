@@ -26,8 +26,15 @@ revision of the `limits` document that applied) without creating anything.
   `io.magentos.task.split` (`planner`, `architect`, `orchestrator` by default),
   the lease of a `design`, `plan`, or `orchestrate` task that is the task being
   split or one of its subtasks (`planning_task_id`, `lease_epoch`), and limits
-  in `direct` mode. In `propose` mode an agent proposes the split and a person
-  accepts it; in `off` mode nobody but a person splits.
+  in `direct` or `propose` mode. In `direct` mode the subtasks are created at
+  once. In `propose` mode the same call, with the same checks, records a
+  **split proposal** instead and creates nothing: the response carries
+  `proposal_id`, and the plan task ends. A person lists proposals with
+  `GET /v1/tasks/{id}/split-proposals` and answers one with
+  `POST /v1/tasks/{id}/split-proposals/{proposal_id}/answer` (`{"accept": true}`
+  creates the subtasks as a split that person made, against the limits as they
+  stand then; `false` creates nothing). At most one proposal per task waits at
+  a time, and agents cannot answer. In `off` mode nobody but a person splits.
 
 ## The limits document
 

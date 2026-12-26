@@ -334,3 +334,74 @@ async fn secret_operations_call_their_routes_and_never_show_the_value() {
         Some(format!("magentos secrets delete TEST_DATABASE_URL --project {project}").as_str())
     );
 }
+
+#[tokio::test]
+async fn flow_and_document_operations_call_their_routes_with_the_key() {
+    use magentos_contracts::StartFlowRequest;
+
+    let server = MockServer::start().await;
+    let task = Uuid::new_v4();
+    let proposal = Uuid::new_v4();
+    let run = json!({
+        "id": Uuid::new_v4(), "root_task_id": task, "flow": "ship", "flow_scope": null,
+        "flow_revision": 1, "step": 0, "step_id": "build", "attempt": 1,
+        "status": "running", "current_task_id": null,
+        "created_at": "2026-12-19T00:00:00Z", "updated_at": "2026-12-19T00:00:00Z",
+    });
+    for (route, body, answer) in [
+        (
+            format!("/v1/tasks/{task}/flow"),
+            Some(json!({"flow": "ship"})),
+            run.clone(),
+        ),
+        (format!("/v1/tasks/{task}/flow/approve"), None, run),
+    ] {
+        let mut mock = Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("Idempotency-Key", "key-2"));
+        if let Some(body) = body {
+            mock = mock.and(body_json(body));
+        }
+        mock.respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/documents/proposals/{proposal}/answer")))
+        .and(header("Idempotency-Key", "key-2"))
+        .and(body_json(json!({"accept": false})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = api(&server).await;
+
+    let start = Operation::StartFlow {
+        task_id: TaskId(task),
+        request: StartFlowRequest {
+            flow: "ship".to_owned(),
+        },
+    };
+    start.run(&api, "key-2").await.unwrap();
+    Operation::ApproveFlowStep {
+        task_id: TaskId(task),
+    }
+    .run(&api, "key-2")
+    .await
+    .unwrap();
+    // The body of an answer is not a proposal the client can read back: only
+    // the route, the key, and the refusal flag matter here.
+    let _ = Operation::AnswerDocumentProposal {
+        proposal_id: proposal,
+        accept: false,
+    }
+    .run(&api, "key-2")
+    .await;
+    assert_eq!(start.spec().id, "io.magentos.flow.start");
+    assert!(
+        magentos_ops::CATALOG
+            .iter()
+            .any(|spec| spec.id == "io.magentos.document.save")
+    );
+}

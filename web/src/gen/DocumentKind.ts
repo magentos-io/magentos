@@ -3,4 +3,4 @@
 /**
  * What a document is.
  */
-export type DocumentKind = "duty_matrix" | "flow" | "limits" | "blueprint" | "feature_brief";
+export type DocumentKind = "duty_matrix" | "flow" | "limits" | "blueprint" | "feature_brief" | "preferences";

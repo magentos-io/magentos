@@ -160,6 +160,13 @@ async fn require_manage(
     scope: ScopeRef,
 ) -> Result<magentos_contracts::ScopeChain, StorageError> {
     let chain = chain_in(transaction, scope).await?;
+    // A person edits their own layer without anyone's grant.
+    if scope.scope == magentos_contracts::Scope::User
+        && by.acting_user().is_some_and(|user| user.0 == scope.key())
+        && !matches!(by, Principal::Agent(_))
+    {
+        return Ok(chain);
+    }
     let snapshot = snapshot_in(
         transaction,
         by,
@@ -283,12 +290,12 @@ async fn write_head(
         "INSERT INTO documents
             (kind, scope, scope_id, name, revision, document, content_hash, status, enforced,
              updated_by)
-         VALUES ($1, $2, $3, $4, 1, $5, $6, 'draft', $7, $8)
+         VALUES ($1, $2, $3, $4, 1, $5, $6, $9, $7, $8)
          ON CONFLICT (kind, scope, scope_id, name) DO UPDATE SET
             revision = documents.revision + 1,
             document = EXCLUDED.document,
             content_hash = EXCLUDED.content_hash,
-            status = 'draft',
+            status = EXCLUDED.status,
             enforced = EXCLUDED.enforced,
             updated_by = EXCLUDED.updated_by,
             updated_at = now()
@@ -302,6 +309,11 @@ async fn write_head(
     .bind(content_hash(document))
     .bind(enforced)
     .bind(by.actor_id())
+    .bind(if kind.needs_approval() {
+        "draft"
+    } else {
+        "approved"
+    })
     .fetch_one(transaction)
     .await?;
     row.into_response()
@@ -341,6 +353,20 @@ fn refused(error: magentos_domain::versioning::Refusal) -> StorageError {
     StorageError::DocumentRefused(error.to_string())
 }
 
+/// Only preferences live at the user scope: a person's own layer chooses
+/// among what they may already do and never changes what the others hold.
+fn ensure_kind_at_scope(kind: DocumentKind, scope: ScopeRef) -> Result<(), StorageError> {
+    if scope.scope == magentos_contracts::Scope::User && kind != DocumentKind::Preferences {
+        return Err(StorageError::InvalidRequest(
+            ValidationError::InvalidDocument(format!(
+                "a {} document is not kept at the user scope",
+                kind.as_str()
+            )),
+        ));
+    }
+    Ok(())
+}
+
 /// The shared save: checks the rules and the revision the author saw, and
 /// returns the head unchanged when the document and the lock equal it.
 #[expect(
@@ -359,6 +385,7 @@ pub(crate) async fn save_in(
     reason: Option<&str>,
     restored_from: Option<i64>,
 ) -> Result<Executed<DocumentResponse>, StorageError> {
+    ensure_kind_at_scope(kind, scope)?;
     let chain = require_manage(&mut *transaction, by, scope).await?;
     lock(&mut *transaction, kind, scope, name).await?;
     let head = head_in(&mut *transaction, kind, scope, name).await?;

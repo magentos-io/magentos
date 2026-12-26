@@ -49,6 +49,7 @@ pub fn rules(kind: DocumentKind) -> &'static dyn Rules {
         DocumentKind::Flow => &crate::flow::FlowRules,
         DocumentKind::FeatureBrief => &crate::brief::BriefRules,
         DocumentKind::Blueprint => &Open,
+        DocumentKind::Preferences => &crate::preferences::PreferencesRules,
     }
 }
 

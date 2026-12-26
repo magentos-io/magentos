@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use magentos_contracts::{
-    ActorKind, AgentId, ChangeLogEntry, TaskAttemptResponse, TaskDetailResponse,
+    ActorKind, AgentId, ChangeLogEntry, FlowRunStatus, TaskAttemptResponse, TaskDetailResponse,
 };
 
 use super::{format, theme::Theme};
@@ -34,6 +34,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: 
     match view.tab {
         Tab::Changes => changes(frame, lists, app, view, theme),
         Tab::History => history(frame, lists, app, view, theme),
+        Tab::Flow => flow(frame, lists, app, view, theme),
     }
 }
 
@@ -186,6 +187,8 @@ fn tabs(app: &App, view: &TaskView, theme: &Theme) -> Line<'static> {
         tab(format!("Changes {changes}"), view.tab == Tab::Changes),
         Span::styled(" │ ", theme.dim),
         tab(format!("History {history}"), view.tab == Tab::History),
+        Span::styled(" │ ", theme.dim),
+        tab("Flow".to_owned(), view.tab == Tab::Flow),
         Span::raw(" "),
     ])
 }
@@ -276,6 +279,66 @@ fn changes(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Th
     let selected = view.changes.index(changes.iter().map(|change| change.id));
     let mut state = TableState::default().with_selected(Some(selected));
     frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// The flow a task runs: where it stands and what it waits for.
+fn flow(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {
+    let block = Block::bordered()
+        .title(tabs(app, view, theme))
+        .border_style(theme.focus);
+    let Some(run) = app.store.flow(view.id) else {
+        let text = match app.store.error(&Query::Flow(view.id)) {
+            Some(error) => Line::styled(error.to_string(), theme.danger),
+            None if app.store.is_loading(&Query::Flow(view.id)) => {
+                Line::styled("loading…", theme.dim)
+            }
+            None => Line::styled("this task runs no flow", theme.dim),
+        };
+        frame.render_widget(Paragraph::new(text).block(block), area);
+        return;
+    };
+    let label = |text: &'static str| Span::styled(format!("{text:<10}"), theme.dim);
+    let (status, style) = match run.status {
+        FlowRunStatus::Running => ("running", theme.ok),
+        FlowRunStatus::WaitingApproval => ("waits for approval", theme.warn),
+        FlowRunStatus::Completed => ("completed", theme.dim),
+        FlowRunStatus::Stopped => ("stopped: a person decides", theme.danger),
+    };
+    let mut lines = vec![
+        Line::from(vec![label("flow"), Span::raw(run.flow.clone())]),
+        Line::from(vec![
+            label("step"),
+            Span::raw(format!(
+                "{} (position {}, try {})",
+                run.step_id,
+                run.step + 1,
+                run.attempt
+            )),
+        ]),
+        Line::from(vec![label("status"), Span::styled(status, style)]),
+        Line::from(vec![
+            label("pinned"),
+            Span::styled(
+                if run.flow_revision == 0 {
+                    "built-in flow".to_owned()
+                } else {
+                    format!("revision {}", run.flow_revision)
+                },
+                theme.dim,
+            ),
+        ]),
+    ];
+    if let Some(task) = run.current_task_id {
+        lines.push(Line::from(vec![
+            label("task"),
+            Span::styled(task.0.to_string(), theme.dim),
+        ]));
+    }
+    if run.status == FlowRunStatus::WaitingApproval {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("a approves the next step", theme.warn));
+    }
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn history(frame: &mut Frame, area: Rect, app: &App, view: &TaskView, theme: &Theme) {

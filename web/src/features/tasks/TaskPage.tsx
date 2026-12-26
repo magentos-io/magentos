@@ -54,6 +54,7 @@ import { useNow } from "@/hooks/use-now";
 import { copy } from "@/lib/clipboard";
 import { ATTEMPT_WATCH, LOG_READ } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
+import { FlowCard, SplitProposalCard } from "./DecisionCards";
 import { LeaseTimeline } from "./LeaseTimeline";
 import type { TaskTab } from "./search-params";
 import { TaskInsights } from "./TaskInsights";
@@ -232,6 +233,8 @@ export function TaskPage() {
 
       <div className="flex flex-wrap items-start gap-3 px-[clamp(16px,3vw,40px)] pt-3.5 pb-6">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
+          <FlowCard taskId={taskId} />
+          <SplitProposalCard taskId={taskId} />
           <Card aria-label="Description">
             <CardHeader>
               <CardTitle>Description</CardTitle>

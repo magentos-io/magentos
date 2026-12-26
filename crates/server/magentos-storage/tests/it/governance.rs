@@ -510,6 +510,22 @@ async fn a_split_creates_subtasks_within_the_limits(pool: PgPool) {
         )
         .await;
     assert!(matches!(twice, Err(StorageError::SplitLimit(_))));
+    // Both refusals were recorded, though their transactions rolled back; a
+    // dry run is not a refusal.
+    let refusals: Vec<(String,)> = sqlx::query_as(
+        "SELECT payload->>'kind' FROM events
+         WHERE aggregate_id = $1 AND event_type = 'io.magentos.task.split_refused.v1'
+         ORDER BY id",
+    )
+    .bind(parent.0)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        refusals,
+        [("limit".to_owned(),), ("limit".to_owned(),)],
+        "one event per refused split"
+    );
     // The same key replays the same answer.
     let replay = store
         .split_task(

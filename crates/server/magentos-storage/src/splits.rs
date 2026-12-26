@@ -4,8 +4,8 @@
 use magentos_contracts::{
     AnswerSplitProposalRequest, CreateTaskRequest, Principal, RepositoryId, SplitProposalResponse,
     SplitProposalStatus, SplitTaskRequest, SplitTaskResponse, SplitUsage, SubtaskSpec, TASK_SPLIT,
-    TASK_SPLIT_PROPOSAL_ANSWERED, TASK_SPLIT_PROPOSED, TaskId, TaskKind, TaskResponse,
-    ValidationError, validate_split,
+    TASK_SPLIT_PROPOSAL_ANSWERED, TASK_SPLIT_PROPOSED, TASK_SPLIT_REFUSED, TaskId, TaskKind,
+    TaskResponse, ValidationError, validate_split,
 };
 use magentos_domain::{limits::SubtaskMode, matrix::TASK_SPLIT as SPLIT_CAPABILITY};
 use sqlx::PgConnection;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     StorageError, Store, TASK_LEASE_RESOURCE_TYPE, TaskRow,
-    command::{Executed, NewEvent, request_hash},
+    command::{Executed, NewEvent, append_event, request_hash},
     duties::{effective_limits, effective_matrix},
     insert_task, lock_task,
 };
@@ -271,14 +271,55 @@ impl Store {
         }
         let hash = request_hash(TASK_SPLIT_SCOPE, &(task_id, &request, by.actor_id()))?;
         let by = *by;
-        self.run_command(
-            TASK_SPLIT_SCOPE,
-            idempotency_key,
-            &hash,
-            201,
-            async |transaction| apply_split(transaction, &by, task_id, &request).await,
-        )
-        .await
+        let result = self
+            .run_command(
+                TASK_SPLIT_SCOPE,
+                idempotency_key,
+                &hash,
+                201,
+                async |transaction| apply_split(transaction, &by, task_id, &request).await,
+            )
+            .await;
+        // The refusal rolled its transaction back, so it is recorded in one of
+        // its own, for analytics and the audit trail.
+        if let Err(error @ (StorageError::SplitForbidden(_) | StorageError::SplitLimit(_))) =
+            &result
+        {
+            self.record_split_refusal(&by, task_id, error).await;
+        }
+        result
+    }
+
+    /// Records that a split was refused, as `task.split_refused`. Best
+    /// effort: failing to record it never changes the answer the caller gets.
+    async fn record_split_refusal(&self, by: &Principal, task_id: TaskId, error: &StorageError) {
+        let (kind, reason) = match error {
+            StorageError::SplitForbidden(reason) => ("forbidden", reason),
+            StorageError::SplitLimit(reason) => ("limit", reason),
+            _ => return,
+        };
+        let recorded = async {
+            let mut transaction = self.begin_change(TASK_SPLIT_SCOPE).await?;
+            // The aggregate's lock keeps its event sequence free of races.
+            lock_task(&mut transaction, task_id).await?;
+            let event = NewEvent::new(
+                "task",
+                task_id.0,
+                TASK_SPLIT_REFUSED,
+                &serde_json::json!({
+                    "task_id": task_id,
+                    "agent_id": match by { Principal::Agent(agent) => Some(agent.agent_id.0), _ => None },
+                    "actor": by.acting_user(),
+                    "kind": kind,
+                    "reason": reason,
+                }),
+            )?;
+            append_event(&mut transaction, &event).await?;
+            transaction.commit().await?;
+            Ok::<(), StorageError>(())
+        }
+        .await;
+        drop(recorded);
     }
 
     async fn task_response(&self, task_id: TaskId) -> Result<TaskResponse, StorageError> {

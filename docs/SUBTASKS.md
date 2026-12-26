@@ -55,7 +55,10 @@ can only tighten. Defaults:
 | `assist.enabled` | `false` | Whether features may be shaped by agents. |
 
 A refused split says which limit stopped it: `403` when the duty, mode, or
-lease is missing, `409` when a cap is reached.
+lease is missing, `409` when a cap is reached. Every refused split (not a dry
+run) is also recorded as an `io.magentos.task.split_refused.v1` event on the
+task, with the `kind` (`forbidden` or `limit`), the reason, and who asked, so
+the refusal is audited and counted by analytics (`task.split_refused`).
 
 ## What agents decide alone
 

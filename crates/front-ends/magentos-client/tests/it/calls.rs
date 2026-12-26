@@ -881,3 +881,112 @@ async fn instruction_calls_send_their_keys_and_read_an_empty_answer() {
         .unwrap();
     assert_eq!(view.limit_bytes, 32768);
 }
+
+fn document_body(kind: &str, name: &str, scope: serde_json::Value) -> serde_json::Value {
+    json!({
+        "key": {"kind": kind, "scope": scope, "name": name},
+        "revision": 3,
+        "status": "approved",
+        "enforced": false,
+        "content_hash": "abc",
+        "document": {},
+        "updated_by": null,
+        "updated_at": null,
+    })
+}
+
+#[tokio::test]
+async fn a_document_is_read_by_kind_name_and_scope() {
+    use magentos_contracts::{DocumentKey, DocumentKind, ScopeRef};
+    let server = MockServer::start().await;
+    let project = Uuid::new_v4();
+    Mock::given(method("GET"))
+        .and(path("/v1/documents/limits/default"))
+        .and(query_param("scope", "project"))
+        .and(query_param("id", project.to_string().as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(document_body(
+            "limits",
+            "default",
+            json!({"scope": "project", "id": project}),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let head = client(&server.uri())
+        .get_document(&DocumentKey {
+            kind: DocumentKind::Limits,
+            scope: ScopeRef::project(project),
+            name: "default".to_owned(),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(head.revision, 3);
+}
+
+#[tokio::test]
+async fn saving_a_document_puts_it_under_its_key() {
+    use magentos_contracts::{DocumentKind, SaveDocumentRequest, ScopeRef};
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/documents/flow/ship"))
+        .and(header("Idempotency-Key", "save-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(document_body(
+            "flow",
+            "ship",
+            json!({"scope": "tenant", "id": null}),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client(&server.uri())
+        .save_document(
+            DocumentKind::Flow,
+            "ship",
+            &SaveDocumentRequest {
+                scope: ScopeRef::TENANT,
+                document: json!({"steps": []}),
+                expected_revision: Some(2),
+                enforced: None,
+                reason: None,
+            },
+            "save-1",
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn approving_a_flow_step_posts_to_the_task_with_a_key() {
+    let server = MockServer::start().await;
+    let task = TaskId(Uuid::new_v4());
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/tasks/{}/flow/approve", task.0)))
+        .and(header("Idempotency-Key", "approve-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": Uuid::new_v4(),
+            "root_task_id": task,
+            "flow": "ship",
+            "flow_scope": null,
+            "flow_revision": 1,
+            "step": 1,
+            "step_id": "review",
+            "attempt": 1,
+            "status": "running",
+            "current_task_id": null,
+            "created_at": "2026-12-19T00:00:00Z",
+            "updated_at": "2026-12-19T00:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let run = client(&server.uri())
+        .approve_flow_step(task, "approve-1")
+        .await
+        .unwrap();
+
+    assert_eq!(run.step_id, "review");
+}

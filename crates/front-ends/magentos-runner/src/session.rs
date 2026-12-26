@@ -1940,7 +1940,11 @@ impl Session {
         match retry(Some(deadline), || api.split_task(target, &request, &key)).await {
             Ok(response) => {
                 self.emit(SessionEvent::Warning {
-                    message: format!("split into {} subtasks", response.children.len()),
+                    message: if response.proposal_id.is_some() {
+                        "proposed a split; a person decides whether it is made".to_owned()
+                    } else {
+                        format!("split into {} subtasks", response.children.len())
+                    },
                 });
                 true
             }

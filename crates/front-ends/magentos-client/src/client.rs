@@ -6,40 +6,44 @@ use magentos_contracts::{
     AGENT_SIGNALS_EVENT, ANALYTICS_LIVE_EVENT, ATTEMPT_ACTIVITY_EVENT, ATTEMPT_OUTPUT_EVENT,
     AccountResponse, AgentCommandRequest, AgentDrain, AgentDrainList, AgentId, AgentResponse,
     AgentTokenId, AgentTokenResponse, AlertList, AlertRule, AlertRuleSpec, AnalyticsName,
-    AttemptMessage, AttemptMessageList, AttemptOutputPage, AttemptOutputQuery,
-    CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse, ChangeId, ChangeIntegrationResponse,
-    ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery, ChangeResponse,
-    ChangeVerificationResponse, ClaimTaskRequest, ClaimTaskResponse, CodeFileResponse, CodeQuery,
-    CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId, ConnectionResponse,
-    CreateAccountRequest, CreateAgentRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
-    CreateTaskRequest, CreateTrackerIssueRequest, DeadLetterResponse, DefineMetricRequest,
-    DefinedMetric, DeleteResourceResponse, DeleteSecretResponse, DeviceAuthorizationPollResponse,
-    DeviceAuthorizationResponse, EnvironmentName, Estimate, EstimateName, EstimateQuery, Freshness,
-    GroupId, GroupMemberResponse, GroupResponse, InterventionReportQuery,
-    InterventionReportResponse, IssueAgentTokenRequest, ListAccountsResponse,
-    ListAgentTokensResponse, ListAgentsResponse, ListChangesQuery, ListChangesResponse,
-    ListConnectionsResponse, ListDeadLettersResponse, ListDependenciesQuery,
-    ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse, ListProjectsResponse,
-    ListRepositoriesResponse, ListRoleBindingsQuery, ListRoleBindingsResponse, ListRolesResponse,
-    ListSecretsResponse, ListTagsResponse, ListTasksResponse, ListTrackerIssuesQuery,
-    ListUsersResponse, MeResponse, MetricCatalog, MetricQuery, MetricResult, MoveGroupRequest,
-    MoveProjectRequest, MoveReport, MoveRepositoryRequest, NextTaskRequest, NextTaskResponse,
-    OrganizationResponse, PlacementPlan, PlacementPolicy, PlacementPolicyResponse,
-    PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList, ProjectId, ProjectOwner,
-    ProjectResponse, ProposeChangeRequest, ProposeTicketRequest, RegisterRunnerHostRequest,
-    ReleaseTaskRequest, RenameRequest, RenewTaskRequest, ReportAttemptRequest,
-    ReportAttemptResponse, ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse,
-    RepositoryHeadResponse, RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind,
-    ResourceTreeResponse, ReviewChangeRequest, RoleBindingId, RoleBindingResponse, RoleId,
-    RoleResponse, RunnerHostAvailability, RunnerHostId, RunnerHostList, RunnerHostResponse,
-    SecretName, SecretResponse, SecretScope, SendMessageRequest, SetSecretRequest, SetTagRequest,
-    SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartOAuthConnectionRequest,
-    StartOAuthConnectionResponse, SubmitVerificationRequest, TagResponse, TaskDependencyResponse,
-    TaskDetailResponse, TaskId, TaskResponse, TaskSecretsResponse, TicketProposal,
-    TrackerContainer, TrackerIssue, TrackerPage, TrackerPageRequest, UpdateAccountRequest,
-    UpdateAgentRequest, UpdateProjectRequest, UpdateRepositoryRequest, UpdateRoleRequest,
-    UpdateTaskRequest, UserId,
+    AnswerDecisionRequest, AnswerProposalRequest, AttemptMessage, AttemptMessageList,
+    AttemptOutputPage, AttemptOutputQuery, CHANGE_LOG_COMMITTED_EVENT, ChangeDiffResponse,
+    ChangeId, ChangeIntegrationResponse, ChangeLogPage, ChangeLogQuery, ChangeLogStreamQuery,
+    ChangeResponse, ChangeVerificationResponse, ClaimTaskRequest, ClaimTaskResponse,
+    CodeFileResponse, CodeQuery, CodeTreeResponse, CompleteOAuthConnectionRequest, ConnectionId,
+    ConnectionResponse, CreateAccountRequest, CreateAgentRequest, CreateGroupRequest,
+    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
+    CreateRoleBindingRequest, CreateRoleRequest, CreateTaskRequest, CreateTrackerIssueRequest,
+    DeadLetterResponse, DefineMetricRequest, DefinedMetric, DeleteResourceResponse,
+    DeleteSecretResponse, DeviceAuthorizationPollResponse, DeviceAuthorizationResponse,
+    DocumentKey, DocumentKind, DocumentResponse, EnvironmentName, Estimate, EstimateName,
+    EstimateQuery, FlowRunResponse, Freshness, GroupId, GroupMemberResponse, GroupResponse,
+    InterventionReportQuery, InterventionReportResponse, IssueAgentTokenRequest,
+    ListAccountsResponse, ListAgentTokensResponse, ListAgentsResponse, ListBlueprintsResponse,
+    ListChangesQuery, ListChangesResponse, ListConnectionsResponse, ListDeadLettersResponse,
+    ListDependenciesQuery, ListDependenciesResponse, ListGroupsResponse, ListOrganizationsResponse,
+    ListProjectsResponse, ListRepositoriesResponse, ListRevisionsResponse, ListRoleBindingsQuery,
+    ListRoleBindingsResponse, ListRolesResponse, ListSecretsResponse, ListTagsResponse,
+    ListTasksResponse, ListTrackerIssuesQuery, ListUsersResponse, MaterializeFeatureRequest,
+    MaterializeFeatureResponse, MeResponse, MetricCatalog, MetricQuery, MetricResult,
+    MoveGroupRequest, MoveProjectRequest, MoveReport, MoveRepositoryRequest, NextTaskRequest,
+    NextTaskResponse, OrganizationResponse, PlacementPlan, PlacementPolicy,
+    PlacementPolicyResponse, PollDeviceAuthorizationRequest, Price, PriceDefinition, PriceList,
+    ProjectId, ProjectOwner, ProjectResponse, ProposalResponse, ProposeChangeRequest,
+    ProposeDocumentRequest, ProposeTicketRequest, RegisterRunnerHostRequest, ReleaseTaskRequest,
+    RenameRequest, RenewTaskRequest, ReportAttemptRequest, ReportAttemptResponse,
+    ReportAvailabilityRequest, ReportEventsRequest, ReportEventsResponse, RepositoryHeadResponse,
+    RepositoryId, RepositoryResponse, RequeueTaskRequest, ResourceKind, ResourceTreeResponse,
+    ReviewChangeRequest, RevisionDiffResponse, RevisionResponse, RoleBindingId,
+    RoleBindingResponse, RoleId, RoleResponse, RollbackDocumentRequest, RunnerHostAvailability,
+    RunnerHostId, RunnerHostList, RunnerHostResponse, SaveDocumentRequest, ScopeRef, SecretName,
+    SecretResponse, SecretScope, SendMessageRequest, SetDocumentStatusRequest, SetSecretRequest,
+    SetTagRequest, SimulatePlacementRequest, StartDeviceAuthorizationRequest, StartFlowRequest,
+    StartOAuthConnectionRequest, StartOAuthConnectionResponse, SubmitVerificationRequest,
+    TagResponse, TaskDependencyResponse, TaskDetailResponse, TaskId, TaskResponse,
+    TaskSecretsResponse, TicketProposal, TrackerContainer, TrackerIssue, TrackerPage,
+    TrackerPageRequest, UpdateAccountRequest, UpdateAgentRequest, UpdateProjectRequest,
+    UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId,
 };
 use reqwest::{
     RequestBuilder,
@@ -534,6 +538,35 @@ impl ApiClient {
             .await
     }
 
+    /// `GET /v1/tasks/{task_id}/split-proposals`: the splits agents proposed.
+    pub async fn list_split_proposals(
+        &self,
+        task_id: TaskId,
+    ) -> Result<magentos_contracts::ListSplitProposalsResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("tasks/{}/split-proposals", task_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/split-proposals/{id}/answer`: a person accepts
+    /// a proposed split, which makes its subtasks, or rejects it.
+    pub async fn answer_split_proposal(
+        &self,
+        task_id: TaskId,
+        proposal_id: Uuid,
+        accept: bool,
+        key: &str,
+    ) -> Result<magentos_contracts::SplitProposalResponse, ApiError> {
+        self.mutate(
+            &format!("tasks/{}/split-proposals/{proposal_id}/answer", task_id.0),
+            &magentos_contracts::AnswerSplitProposalRequest { accept },
+            key,
+        )
+        .await
+    }
+
     /// `GET /v1/limits?repository_id=`: the limits in force at a repository.
     pub async fn effective_limits(
         &self,
@@ -545,6 +578,252 @@ impl ApiClient {
                 .query(&[("repository_id", repository_id.0)]),
         )
         .await
+    }
+
+    /// `GET /v1/documents/{kind}`: the documents of a kind that `scope` holds.
+    pub async fn list_documents(
+        &self,
+        kind: DocumentKind,
+        scope: ScopeRef,
+    ) -> Result<Vec<DocumentResponse>, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("documents/{}", kind.as_str())))
+                .query(&scope_query(scope)),
+        )
+        .await
+    }
+
+    /// `GET /v1/documents/{kind}/{name}`: a document's head at `scope`.
+    pub async fn get_document(&self, key: &DocumentKey) -> Result<DocumentResponse, ApiError> {
+        self.get_scoped(&document_path(key, ""), key.scope, &[])
+            .await
+    }
+
+    /// `GET /v1/documents/{kind}/{name}/layers`: the layers that apply at
+    /// `scope`, widest first.
+    pub async fn document_layers(
+        &self,
+        key: &DocumentKey,
+    ) -> Result<Vec<DocumentResponse>, ApiError> {
+        self.get_scoped(&document_path(key, "/layers"), key.scope, &[])
+            .await
+    }
+
+    /// `GET /v1/documents/{kind}/{name}/revisions`: its history, newest first.
+    pub async fn document_revisions(
+        &self,
+        key: &DocumentKey,
+        before: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<ListRevisionsResponse, ApiError> {
+        let mut extra = Vec::new();
+        if let Some(before) = before {
+            extra.push(("before", before.to_string()));
+        }
+        if let Some(limit) = limit {
+            extra.push(("limit", limit.to_string()));
+        }
+        self.get_scoped(&document_path(key, "/revisions"), key.scope, &extra)
+            .await
+    }
+
+    /// `GET /v1/documents/{kind}/{name}/revisions/{revision}`.
+    pub async fn document_revision(
+        &self,
+        key: &DocumentKey,
+        revision: i64,
+    ) -> Result<RevisionResponse, ApiError> {
+        self.get_scoped(
+            &document_path(key, &format!("/revisions/{revision}")),
+            key.scope,
+            &[],
+        )
+        .await
+    }
+
+    /// `GET /v1/documents/{kind}/{name}/diff?from=&to=`.
+    pub async fn document_diff(
+        &self,
+        key: &DocumentKey,
+        from: i64,
+        to: i64,
+    ) -> Result<RevisionDiffResponse, ApiError> {
+        self.get_scoped(
+            &document_path(key, "/diff"),
+            key.scope,
+            &[("from", from.to_string()), ("to", to.to_string())],
+        )
+        .await
+    }
+
+    /// `PUT /v1/documents/{kind}/{name}`: saves a revision.
+    pub async fn save_document(
+        &self,
+        kind: DocumentKind,
+        name: &str,
+        request: &SaveDocumentRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        let url = self.route(&format!("documents/{}/{name}", kind.as_str()));
+        self.keyed(self.http.put(url).json(request), key).await
+    }
+
+    /// `POST /v1/documents/{kind}/{name}/rollback`: a new revision that copies
+    /// an old one.
+    pub async fn rollback_document(
+        &self,
+        kind: DocumentKind,
+        name: &str,
+        request: &RollbackDocumentRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        self.mutate(
+            &format!("documents/{}/{name}/rollback", kind.as_str()),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `POST /v1/documents/{kind}/{name}/status`: approves a revision or
+    /// sends it back to draft.
+    pub async fn set_document_status(
+        &self,
+        kind: DocumentKind,
+        name: &str,
+        request: &SetDocumentStatusRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        self.mutate(
+            &format!("documents/{}/{name}/status", kind.as_str()),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `POST /v1/documents/{kind}/{name}/proposals`: proposes a revision.
+    pub async fn propose_document(
+        &self,
+        kind: DocumentKind,
+        name: &str,
+        request: &ProposeDocumentRequest,
+        key: &str,
+    ) -> Result<ProposalResponse, ApiError> {
+        self.mutate(
+            &format!("documents/{}/{name}/proposals", kind.as_str()),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `GET /v1/documents/{kind}/proposals`: the open proposals at `scope`.
+    pub async fn list_document_proposals(
+        &self,
+        kind: DocumentKind,
+        scope: ScopeRef,
+    ) -> Result<Vec<ProposalResponse>, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("documents/{}/proposals", kind.as_str())))
+                .query(&scope_query(scope)),
+        )
+        .await
+    }
+
+    /// `POST /v1/documents/proposals/{id}/answer`: accepts or rejects one.
+    pub async fn answer_document_proposal(
+        &self,
+        proposal_id: Uuid,
+        request: &AnswerProposalRequest,
+        key: &str,
+    ) -> Result<ProposalResponse, ApiError> {
+        self.mutate(
+            &format!("documents/proposals/{proposal_id}/answer"),
+            request,
+            key,
+        )
+        .await
+    }
+
+    /// `GET /v1/me/preferences`: the caller's preferences.
+    pub async fn get_preferences(&self) -> Result<DocumentResponse, ApiError> {
+        self.send(self.http.get(self.route("me/preferences"))).await
+    }
+
+    /// `PUT /v1/me/preferences`: saves the caller's preferences.
+    pub async fn put_preferences(
+        &self,
+        request: &magentos_contracts::SavePreferencesRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        self.keyed(
+            self.http.put(self.route("me/preferences")).json(request),
+            key,
+        )
+        .await
+    }
+
+    /// `GET /v1/blueprints`: the documents a deployment starts from.
+    pub async fn list_blueprints(&self) -> Result<ListBlueprintsResponse, ApiError> {
+        self.send(self.http.get(self.route("blueprints"))).await
+    }
+
+    /// `GET /v1/tasks/{task_id}/flow`: the flow run of a task.
+    pub async fn get_flow_run(&self, task_id: TaskId) -> Result<FlowRunResponse, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(&format!("tasks/{}/flow", task_id.0))),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/flow`: starts a flow on a task.
+    pub async fn start_flow(
+        &self,
+        task_id: TaskId,
+        request: &StartFlowRequest,
+        key: &str,
+    ) -> Result<FlowRunResponse, ApiError> {
+        self.mutate(&format!("tasks/{}/flow", task_id.0), request, key)
+            .await
+    }
+
+    /// `POST /v1/tasks/{task_id}/flow/approve`: approves the step the run
+    /// waits for.
+    pub async fn approve_flow_step(
+        &self,
+        task_id: TaskId,
+        key: &str,
+    ) -> Result<FlowRunResponse, ApiError> {
+        self.mutate(
+            &format!("tasks/{}/flow/approve", task_id.0),
+            &serde_json::json!({}),
+            key,
+        )
+        .await
+    }
+
+    /// `POST /v1/features/materialize`: turns an approved brief into tasks.
+    pub async fn materialize_feature(
+        &self,
+        request: &MaterializeFeatureRequest,
+        key: &str,
+    ) -> Result<MaterializeFeatureResponse, ApiError> {
+        self.mutate("features/materialize", request, key).await
+    }
+
+    /// `POST /v1/features/{name}/answer`: answers one decision of a brief.
+    pub async fn answer_feature_decision(
+        &self,
+        name: &str,
+        request: &AnswerDecisionRequest,
+        key: &str,
+    ) -> Result<DocumentResponse, ApiError> {
+        self.mutate(&format!("features/{name}/answer"), request, key)
+            .await
     }
 
     /// `GET /v1/changes/{change_id}`.
@@ -1286,6 +1565,21 @@ impl ApiClient {
     /// credentials.
     pub async fn list_connections(&self, limit: u32) -> Result<ListConnectionsResponse, ApiError> {
         self.list("connections", limit).await
+    }
+
+    async fn get_scoped<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        scope: ScopeRef,
+        extra: &[(&str, String)],
+    ) -> Result<T, ApiError> {
+        self.send(
+            self.http
+                .get(self.route(path))
+                .query(&scope_query(scope))
+                .query(extra),
+        )
+        .await
     }
 
     async fn list<T: DeserializeOwned>(&self, path: &str, limit: u32) -> Result<T, ApiError> {
@@ -2547,6 +2841,20 @@ pub fn git_proxy_repository(base_url: &Url, remote: &str) -> Option<RepositoryId
         .strip_prefix("git/")?
         .strip_suffix(".git")?;
     uuid::Uuid::parse_str(id).ok().map(RepositoryId)
+}
+
+/// The `scope` and `id` of a request that names a scope in its query.
+fn scope_query(scope: ScopeRef) -> Vec<(&'static str, String)> {
+    let mut query = vec![("scope", scope.scope.as_str().to_owned())];
+    if let Some(id) = scope.id {
+        query.push(("id", id.to_string()));
+    }
+    query
+}
+
+/// The path of a document, with `suffix` after its name.
+fn document_path(key: &DocumentKey, suffix: &str) -> String {
+    format!("documents/{}/{}{suffix}", key.kind.as_str(), key.name)
 }
 
 #[cfg(test)]

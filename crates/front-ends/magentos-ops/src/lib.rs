@@ -11,15 +11,17 @@ use std::fmt;
 
 use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
-    AgentCommand, AgentCommandRequest, AgentId, ChangeId, ConnectionId, CreateAccountRequest,
-    CreateGroupRequest, CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
-    CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
-    DelegationSetting, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
-    InstructionAssignment, MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest,
-    OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest,
-    RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind, ReviewChangeRequest,
-    RoleBindingId, RoleId, RoleRef, RunnerHostId, Scope, SecretExposure, SecretName, SecretScope,
-    SendMessageRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest, SyncLinkId,
+    AgentCommand, AgentCommandRequest, AgentId, AnswerDecisionRequest, AnswerProposalRequest,
+    ChangeId, ConnectionId, CreateAccountRequest, CreateGroupRequest, CreateOrganizationRequest,
+    CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
+    CreateSyncLinkRequest, CreateTaskRequest, DelegationSetting, DocumentKind, EnvironmentChangeId,
+    EnvironmentName, GrantRequest, GroupId, InstructionAssignment, MaterializeFeatureRequest,
+    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
+    ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer,
+    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
+    RollbackDocumentRequest, RunnerHostId, SaveDocumentRequest, Scope, SecretExposure, SecretName,
+    SecretScope, SendMessageRequest, SetDocumentStatusRequest, SetKitSettingsRequest,
+    SetSecretRequest, SetVariableRequest, SplitTaskRequest, StartFlowRequest, SyncLinkId,
     TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
     UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
 };
@@ -143,6 +145,86 @@ pub const ROLLBACK_ENVIRONMENT: Spec = Spec {
     title: "Roll back environment",
     capability: capability::ENVIRONMENT_MANAGE,
     danger: Danger::Confirm,
+    intervention: false,
+};
+/// Saves a revision of a versioned document.
+pub const SAVE_DOCUMENT: Spec = Spec {
+    id: "io.magentos.document.save",
+    title: "Save document",
+    capability: capability::DOCUMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Restores a document to an earlier revision, as a new one.
+pub const ROLLBACK_DOCUMENT: Spec = Spec {
+    id: "io.magentos.document.rollback",
+    title: "Roll back document",
+    capability: capability::DOCUMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Approves a document's revision, or sends it back to draft.
+pub const SET_DOCUMENT_STATUS: Spec = Spec {
+    id: "io.magentos.document.status",
+    title: "Approve or draft document",
+    capability: capability::DOCUMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Accepts or rejects a revision an agent proposed.
+pub const ANSWER_DOCUMENT_PROPOSAL: Spec = Spec {
+    id: "io.magentos.document.proposal.answer",
+    title: "Answer document proposal",
+    capability: capability::DOCUMENT_MANAGE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Starts a flow on a task.
+pub const START_FLOW: Spec = Spec {
+    id: "io.magentos.flow.start",
+    title: "Start flow",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Approves the step a flow waits for.
+pub const APPROVE_FLOW_STEP: Spec = Spec {
+    id: "io.magentos.flow.approve",
+    title: "Approve flow step",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Splits a task into subtasks within the limits.
+pub const SPLIT_TASK: Spec = Spec {
+    id: "io.magentos.task.split",
+    title: "Split task",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Accepts or rejects a split an agent proposed.
+pub const ANSWER_SPLIT_PROPOSAL: Spec = Spec {
+    id: "io.magentos.task.split.answer",
+    title: "Answer split proposal",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Turns an approved feature brief into tasks.
+pub const MATERIALIZE_FEATURE: Spec = Spec {
+    id: "io.magentos.feature.materialize",
+    title: "Materialize feature",
+    capability: capability::TASK_CREATE,
+    danger: Danger::Confirm,
+    intervention: false,
+};
+/// Answers one decision of a feature brief.
+pub const ANSWER_FEATURE_DECISION: Spec = Spec {
+    id: "io.magentos.feature.answer",
+    title: "Answer feature decision",
+    capability: capability::DOCUMENT_MANAGE,
+    danger: Danger::Safe,
     intervention: false,
 };
 /// Applies a change an agent proposed to an environment.
@@ -528,7 +610,7 @@ pub const UNASSIGN_INSTRUCTION: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 55] = [
+pub const CATALOG: [&Spec; 65] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -546,6 +628,16 @@ pub const CATALOG: [&Spec; 55] = [
     &PUT_ENVIRONMENT,
     &DELETE_ENVIRONMENT,
     &ROLLBACK_ENVIRONMENT,
+    &SAVE_DOCUMENT,
+    &ROLLBACK_DOCUMENT,
+    &SET_DOCUMENT_STATUS,
+    &ANSWER_DOCUMENT_PROPOSAL,
+    &START_FLOW,
+    &APPROVE_FLOW_STEP,
+    &SPLIT_TASK,
+    &ANSWER_SPLIT_PROPOSAL,
+    &MATERIALIZE_FEATURE,
+    &ANSWER_FEATURE_DECISION,
     &APPROVE_ENVIRONMENT_CHANGE,
     &REJECT_ENVIRONMENT_CHANGE,
     &TRUST_RUNNER_HOST,
@@ -648,6 +740,58 @@ pub enum Operation {
         scope: SecretScope,
         name: EnvironmentName,
         revision: i64,
+    },
+    /// Save a revision of a versioned document.
+    SaveDocument {
+        kind: DocumentKind,
+        name: String,
+        request: SaveDocumentRequest,
+    },
+    /// Restore a document to an earlier revision, as a new one.
+    RollbackDocument {
+        kind: DocumentKind,
+        name: String,
+        request: RollbackDocumentRequest,
+    },
+    /// Approve a document's revision, or send it back to draft.
+    SetDocumentStatus {
+        kind: DocumentKind,
+        name: String,
+        request: SetDocumentStatusRequest,
+    },
+    /// Accept or reject a revision an agent proposed.
+    AnswerDocumentProposal {
+        proposal_id: Uuid,
+        accept: bool,
+    },
+    /// Start a flow on a task.
+    StartFlow {
+        task_id: TaskId,
+        request: StartFlowRequest,
+    },
+    /// Approve the step a flow waits for.
+    ApproveFlowStep {
+        task_id: TaskId,
+    },
+    /// Split a task into subtasks within the limits.
+    SplitTask {
+        task_id: TaskId,
+        request: SplitTaskRequest,
+    },
+    /// Accept or reject a split an agent proposed.
+    AnswerSplitProposal {
+        task_id: TaskId,
+        proposal_id: Uuid,
+        accept: bool,
+    },
+    /// Turn an approved feature brief into tasks.
+    MaterializeFeature {
+        request: MaterializeFeatureRequest,
+    },
+    /// Answer one decision of a feature brief.
+    AnswerFeatureDecision {
+        name: String,
+        request: AnswerDecisionRequest,
     },
     /// Apply a change an agent proposed to an environment.
     ApproveEnvironmentChange {
@@ -944,6 +1088,16 @@ impl Operation {
             Self::PutEnvironment { .. } => &PUT_ENVIRONMENT,
             Self::DeleteEnvironment { .. } => &DELETE_ENVIRONMENT,
             Self::RollbackEnvironment { .. } => &ROLLBACK_ENVIRONMENT,
+            Self::SaveDocument { .. } => &SAVE_DOCUMENT,
+            Self::RollbackDocument { .. } => &ROLLBACK_DOCUMENT,
+            Self::SetDocumentStatus { .. } => &SET_DOCUMENT_STATUS,
+            Self::AnswerDocumentProposal { .. } => &ANSWER_DOCUMENT_PROPOSAL,
+            Self::StartFlow { .. } => &START_FLOW,
+            Self::ApproveFlowStep { .. } => &APPROVE_FLOW_STEP,
+            Self::SplitTask { .. } => &SPLIT_TASK,
+            Self::AnswerSplitProposal { .. } => &ANSWER_SPLIT_PROPOSAL,
+            Self::MaterializeFeature { .. } => &MATERIALIZE_FEATURE,
+            Self::AnswerFeatureDecision { .. } => &ANSWER_FEATURE_DECISION,
             Self::ApproveEnvironmentChange { .. } => &APPROVE_ENVIRONMENT_CHANGE,
             Self::RejectEnvironmentChange { .. } => &REJECT_ENVIRONMENT_CHANGE,
             Self::TrustRunnerHost { .. } => &TRUST_RUNNER_HOST,
@@ -1314,6 +1468,16 @@ impl Operation {
             | Self::DeleteVariable { .. }
             | Self::PutEnvironment { .. }
             | Self::RollbackEnvironment { .. }
+            | Self::SaveDocument { .. }
+            | Self::RollbackDocument { .. }
+            | Self::SetDocumentStatus { .. }
+            | Self::AnswerDocumentProposal { .. }
+            | Self::StartFlow { .. }
+            | Self::ApproveFlowStep { .. }
+            | Self::SplitTask { .. }
+            | Self::AnswerSplitProposal { .. }
+            | Self::MaterializeFeature { .. }
+            | Self::AnswerFeatureDecision { .. }
             | Self::ApproveEnvironmentChange { .. }
             | Self::RejectEnvironmentChange { .. }
             | Self::TrustRunnerHost { .. }
@@ -1399,6 +1563,53 @@ impl Operation {
                 name,
                 revision,
             } => json(api.rollback_environment(*scope, name, *revision, key).await),
+            Self::SaveDocument {
+                kind,
+                name,
+                request,
+            } => json(api.save_document(*kind, name, request, key).await),
+            Self::RollbackDocument {
+                kind,
+                name,
+                request,
+            } => json(api.rollback_document(*kind, name, request, key).await),
+            Self::SetDocumentStatus {
+                kind,
+                name,
+                request,
+            } => json(api.set_document_status(*kind, name, request, key).await),
+            Self::AnswerDocumentProposal {
+                proposal_id,
+                accept,
+            } => json(
+                api.answer_document_proposal(
+                    *proposal_id,
+                    &AnswerProposalRequest { accept: *accept },
+                    key,
+                )
+                .await,
+            ),
+            Self::StartFlow { task_id, request } => {
+                json(api.start_flow(*task_id, request, key).await)
+            }
+            Self::ApproveFlowStep { task_id } => json(api.approve_flow_step(*task_id, key).await),
+            Self::SplitTask { task_id, request } => {
+                json(api.split_task(*task_id, request, key).await)
+            }
+            Self::AnswerSplitProposal {
+                task_id,
+                proposal_id,
+                accept,
+            } => json(
+                api.answer_split_proposal(*task_id, *proposal_id, *accept, key)
+                    .await,
+            ),
+            Self::MaterializeFeature { request } => {
+                json(api.materialize_feature(request, key).await)
+            }
+            Self::AnswerFeatureDecision { name, request } => {
+                json(api.answer_feature_decision(name, request, key).await)
+            }
             Self::ApproveEnvironmentChange { change_id } => {
                 json(api.decide_environment_change(*change_id, true, key).await)
             }
@@ -1828,6 +2039,69 @@ impl fmt::Display for Operation {
                 "roll environment {name} of {} {} back to revision {revision}",
                 scope.resource().aggregate_type(),
                 scope.id()
+            ),
+            Self::SaveDocument { kind, name, .. } => {
+                write!(formatter, "save {} document {name}", kind.as_str())
+            }
+            Self::RollbackDocument {
+                kind,
+                name,
+                request,
+            } => write!(
+                formatter,
+                "roll {} document {name} back to revision {}",
+                kind.as_str(),
+                request.revision
+            ),
+            Self::SetDocumentStatus {
+                kind,
+                name,
+                request,
+            } => write!(
+                formatter,
+                "set {} document {name} to {}",
+                kind.as_str(),
+                request.status.as_str()
+            ),
+            Self::AnswerDocumentProposal {
+                proposal_id,
+                accept,
+            } => write!(
+                formatter,
+                "{} document proposal {proposal_id}",
+                if *accept { "accept" } else { "reject" }
+            ),
+            Self::StartFlow { task_id, request } => {
+                write!(
+                    formatter,
+                    "start flow {} on task {}",
+                    request.flow, task_id.0
+                )
+            }
+            Self::ApproveFlowStep { task_id } => {
+                write!(formatter, "approve the flow step of task {}", task_id.0)
+            }
+            Self::SplitTask { task_id, request } => write!(
+                formatter,
+                "split task {} into {} subtasks",
+                task_id.0,
+                request.subtasks.len()
+            ),
+            Self::AnswerSplitProposal {
+                task_id, accept, ..
+            } => write!(
+                formatter,
+                "{} the split proposed for task {}",
+                if *accept { "accept" } else { "reject" },
+                task_id.0
+            ),
+            Self::MaterializeFeature { request } => {
+                write!(formatter, "materialize feature {}", request.name)
+            }
+            Self::AnswerFeatureDecision { name, request } => write!(
+                formatter,
+                "answer decision {} of feature {name}",
+                request.decision_id
             ),
             Self::ApproveEnvironmentChange { change_id } => {
                 write!(formatter, "approve environment change {}", change_id.0)

@@ -384,3 +384,46 @@ a save over a newer revision is refused. The page only asks: the rules (a scope
 can only narrow, a locked document cannot be changed below, the hard floor)
 are the server's. Changing a document needs `io.magentos.document.manage`.
 
+
+## Decisions on a task
+
+The task page shows what waits for a person, above the description
+(`features/tasks/DecisionCards.tsx`). A **Flow** card names the task's flow
+run, its step and status, and when the run waits at a step that asks for
+approval it offers "Approve step" (`POST /v1/tasks/{id}/flow/approve`). A
+**Proposed split** card lists the subtasks an agent proposed under limits in
+`propose` mode and offers "Create the subtasks" or "Reject"
+(`POST /v1/tasks/{id}/split-proposals/{id}/answer`); nothing is created until
+a person accepts. Both buttons need `io.magentos.task.create`; without it the
+card says who answers. Each answer is one intent under one key, made when the
+card is shown and renewed after it succeeds.
+
+## My preferences
+
+The account page shows a **My preferences** card to a signed-in person
+(`features/account/PreferencesCard.tsx`): the flow a new task starts with and
+three switches for what to be told about. It reads and saves
+`/v1/me/preferences`, which is the person's own user layer: it grants and
+limits nothing, needs no capability and no approval, and a save over a newer
+revision is refused.
+
+## New task with a flow
+
+The New task panel has a **Flow** field when the project has approved flow
+documents or the person set a default flow in their preferences. The default
+is preselected; "No flow" makes a plain task. Creating the task then starts the
+flow on it (`POST /v1/tasks/{id}/flow`), each call under its own key derived
+from the intent's, so a retry replays what already landed.
+
+## Editing a flow as a form
+
+On the governance page's Flows tab, a person who may manage documents edits a
+flow as a form (`features/governance/FlowForm.tsx`): its description and its
+steps, each with an id, the duty that does it, the kind of task it makes, a
+gate (starts at once, or a person approves), and what a failure does (stop,
+try again 2 to 5 times, or go back to an earlier step). Steps can be added,
+removed, and moved. The form and the JSON are one text, so "Edit as JSON"
+shows exactly what will be saved, and a document the form cannot show stays in
+the JSON editor. The server still checks the flow against the duty matrix.
+
+Not in the console yet: creating tasks from a feature brief.

@@ -88,6 +88,83 @@ fn capabilities(
     all
 }
 
+/// The person the caller is, for what is theirs alone.
+fn own_user(caller: &Principal) -> Result<magentos_contracts::UserId, crate::error::ApiError> {
+    match caller {
+        Principal::User(user) => Ok(user.user_id),
+        _ => Err(crate::error::ApiError::Forbidden(
+            "preferences belong to a signed-in person".into(),
+        )),
+    }
+}
+
+/// `GET /v1/me/preferences`: the caller's preferences, or an empty document
+/// when they set none.
+pub(crate) async fn get_preferences(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+) -> Result<impl IntoResponse, crate::error::ApiError> {
+    let user = own_user(&caller)?;
+    match state
+        .store
+        .get_document(
+            magentos_contracts::DocumentKind::Preferences,
+            magentos_contracts::ScopeRef::user(user.0),
+            magentos_contracts::PREFERENCES_NAME,
+        )
+        .await
+    {
+        Ok(document) => Ok(Json(document)),
+        Err(magentos_storage::StorageError::DocumentNotFound) => {
+            Ok(Json(magentos_contracts::DocumentResponse {
+                key: magentos_contracts::DocumentKey {
+                    kind: magentos_contracts::DocumentKind::Preferences,
+                    scope: magentos_contracts::ScopeRef::user(user.0),
+                    name: magentos_contracts::PREFERENCES_NAME.to_owned(),
+                },
+                revision: 0,
+                status: magentos_contracts::DocumentStatus::Approved,
+                enforced: false,
+                content_hash: String::new(),
+                document: serde_json::json!({}),
+                updated_by: None,
+                updated_at: None,
+            }))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `PUT /v1/me/preferences`: saves the caller's preferences as their next
+/// revision. Only the caller edits them, and they need no approval.
+pub(crate) async fn put_preferences(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    crate::idempotency::IdempotencyKey(idempotency_key): crate::idempotency::IdempotencyKey,
+    crate::json::ApiJson(request): crate::json::ApiJson<magentos_contracts::SavePreferencesRequest>,
+) -> Result<impl IntoResponse, crate::error::ApiError> {
+    let user = own_user(&caller)?;
+    let save = magentos_contracts::SaveDocumentRequest {
+        scope: magentos_contracts::ScopeRef::user(user.0),
+        document: request.document,
+        expected_revision: request.expected_revision,
+        enforced: None,
+        reason: None,
+    };
+    Ok(Json(
+        state
+            .store
+            .save_document(
+                &caller,
+                magentos_contracts::DocumentKind::Preferences,
+                magentos_contracts::PREFERENCES_NAME,
+                save,
+                &idempotency_key,
+            )
+            .await?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use magentos_contracts::{

@@ -264,6 +264,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
                 .delete(delete::task),
         )
         .route("/me", get(me::handler))
+        .route(
+            "/me/preferences",
+            get(me::get_preferences).put(me::put_preferences),
+        )
         .route("/tree/{resource}/{id}", get(delete::tree))
         .route("/tags/{resource}/{id}", get(tags::list))
         .route(
@@ -561,6 +565,14 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         .route("/tasks/{task_id}/reports", post(tasks::reports::handler))
         .route("/tasks/{task_id}/requeue", post(tasks::requeue::handler))
         .route("/tasks/{task_id}/split", post(tasks::split::handler))
+        .route(
+            "/tasks/{task_id}/split-proposals",
+            get(tasks::split::proposals),
+        )
+        .route(
+            "/tasks/{task_id}/split-proposals/{proposal_id}/answer",
+            post(tasks::split::answer_proposal),
+        )
         .route(
             "/tasks/{task_id}/needs-split",
             post(tasks::split::needs_split),

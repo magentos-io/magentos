@@ -21,4 +21,9 @@ dry_run: boolean,
 /**
  * How the split stands against the limits.
  */
-usage: SplitUsage, };
+usage: SplitUsage, 
+/**
+ * The proposal a person must answer before anything is created, when an
+ * agent split under limits that say `propose`. No subtask exists yet.
+ */
+proposal_id?: string | null, };

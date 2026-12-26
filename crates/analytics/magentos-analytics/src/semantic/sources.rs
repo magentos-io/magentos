@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 12] = [
+pub const SOURCES: [Source; 13] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -277,6 +277,28 @@ pub const SOURCES: [Source; 12] = [
             ("task", "task_id"),
         ],
         measures: &["duration_seconds"],
+        rollup: None,
+    },
+    // What happened to each flow run: started, advanced, blocked at a gate,
+    // finished (docs/FLOWS.md).
+    Source {
+        name: "flow_events",
+        view: "flow_events",
+        times: &["occurred_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("flow", "flow"),
+            ("flow_scope", "flow_scope"),
+            ("step", "step_id"),
+            ("event", "event_type"),
+            ("status", "status"),
+            ("task", "task_id"),
+        ],
+        measures: &["run_seconds"],
         rollup: None,
     },
 ];

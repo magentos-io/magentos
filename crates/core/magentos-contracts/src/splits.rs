@@ -13,12 +13,17 @@ use crate::{TaskId, TaskResponse, ValidationError, validate_required, validate_t
 pub const MAX_SPLIT_SUBTASKS: usize = 100;
 /// Event queued when a task is split.
 pub const TASK_SPLIT: &str = "io.magentos.task.split.v1";
+/// Event queued when an agent proposes a split.
+pub const TASK_SPLIT_PROPOSED: &str = "io.magentos.task.split_proposed.v1";
+/// Event queued when a person answers a proposed split.
+pub const TASK_SPLIT_PROPOSAL_ANSWERED: &str = "io.magentos.task.split_proposal_answered.v1";
 /// Event queued when a split is refused.
 pub const TASK_SPLIT_REFUSED: &str = "io.magentos.task.split_refused.v1";
 
 /// One subtask to create.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SubtaskSpec {
     /// Concise work description.
@@ -36,7 +41,7 @@ pub struct SubtaskSpec {
 }
 
 /// `POST /v1/tasks/{task_id}/split`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitTaskRequest {
@@ -60,6 +65,7 @@ pub struct SplitTaskRequest {
 
 /// How a split stands against the limits.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitUsage {
     /// Subtasks the task has after the split, and its cap.
@@ -80,6 +86,7 @@ pub struct SplitUsage {
 
 /// What a split did, or would do.
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SplitTaskResponse {
     /// The task, now with subtasks.
@@ -90,6 +97,86 @@ pub struct SplitTaskResponse {
     pub dry_run: bool,
     /// How the split stands against the limits.
     pub usage: SplitUsage,
+    /// The proposal a person must answer before anything is created, when an
+    /// agent split under limits that say `propose`. No subtask exists yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_id: Option<uuid::Uuid>,
+}
+
+/// Where a proposed split stands.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum SplitProposalStatus {
+    /// Waiting for a person.
+    #[default]
+    Pending,
+    /// A person accepted it and the subtasks exist.
+    Accepted,
+    /// A person declined it.
+    Rejected,
+}
+
+impl SplitProposalStatus {
+    /// Its name in the database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    /// Parses a stored status.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "accepted" => Some(Self::Accepted),
+            "rejected" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+}
+
+/// A split an agent proposed, as the API reports it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SplitProposalResponse {
+    /// The proposal.
+    pub id: uuid::Uuid,
+    /// The task it would split.
+    pub task_id: TaskId,
+    /// The plan task whose agent proposed it.
+    pub planning_task_id: Option<TaskId>,
+    /// The agent that proposed it.
+    pub agent_id: crate::AgentId,
+    /// The subtasks it would create, in order.
+    pub subtasks: Vec<SubtaskSpec>,
+    /// Why the agent proposed it.
+    pub reason: Option<String>,
+    /// Where it stands.
+    pub status: SplitProposalStatus,
+    /// When it was proposed.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// When a person answered it.
+    pub decided_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Request for answering a proposed split.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AnswerSplitProposalRequest {
+    /// Whether to create the subtasks.
+    pub accept: bool,
+}
+
+/// The proposals of a task, newest first.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListSplitProposalsResponse {
+    /// The proposals.
+    pub proposals: Vec<SplitProposalResponse>,
 }
 
 /// Verifies a split request: subtasks with titles, priorities in range, and
@@ -196,6 +283,7 @@ pub struct NeedsSplitResponse {
 
 /// `GET /v1/limits`: the limits that apply at a repository.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct EffectiveLimitsResponse {
     /// The limits document, with the built-in values filled in.

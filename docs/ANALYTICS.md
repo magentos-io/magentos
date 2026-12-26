@@ -110,6 +110,20 @@ figure here claims it. The built-in metrics are `skill.deliveries`,
 and `version`, they relate what agents were given to how their attempts ended.
 That is a correlation, not a cause: skills go to the tasks they were assigned
 to. Nothing depends on them, and skills reach agents without analytics.
+
+One more view holds what happened to each [flow](FLOWS.md) run, from
+`io.magentos.flow.started.v1`, `step_advanced.v1`, `blocked.v1` and
+`finished.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `flow_events` | flow event | the `flow` and the `flow_scope` it came from, the `step`, the `event` (`started`, `step_advanced`, `blocked`, `finished`), the run's `status`, and `run_seconds` on a `finished` row |
+
+The built-in metrics are `flow.started`, `flow.finished`, `flow.completed`,
+`flow.blocked` and `flow.duration_p50`. `flow.completed` over `flow.finished`
+is the share of runs that went all the way; `flow.blocked` cut by `step` shows
+where runs wait. `agent`, `harness` and `model` are empty here: a run is not
+an attempt. Nothing depends on them, and flows run without analytics.
 Two more views hold what guardrails decided ([GUARDRAILS.md](GUARDRAILS.md)),
 from `io.magentos.guardrail.evaluated.v1`:
 

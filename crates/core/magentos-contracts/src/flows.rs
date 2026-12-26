@@ -57,7 +57,7 @@ impl FlowRunStatus {
 }
 
 /// `POST /v1/tasks/{task_id}/flow`: runs a flow on a task.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct StartFlowRequest {
@@ -106,7 +106,7 @@ pub const FEATURE_MATERIALIZED: &str = "io.magentos.feature.materialized.v1";
 
 /// `POST /v1/features/materialize`: turns an approved feature brief into a
 /// root task with its subtasks, in one idempotent step.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MaterializeFeatureRequest {
@@ -138,7 +138,7 @@ pub struct MaterializeFeatureResponse {
 
 /// `POST /v1/features/{name}/answer`: a person answers one decision of a
 /// feature brief, which saves the brief's next revision.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct AnswerDecisionRequest {

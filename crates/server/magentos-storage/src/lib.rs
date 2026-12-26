@@ -2931,6 +2931,9 @@ pub enum StorageError {
     /// lease it needs is missing.
     #[error("{0}")]
     SplitForbidden(String),
+    /// The proposed split is absent.
+    #[error("split proposal does not exist")]
+    SplitProposalNotFound,
     /// A limit stops the split: depth, subtasks, tree size, or how often.
     #[error("{0}")]
     SplitLimit(String),

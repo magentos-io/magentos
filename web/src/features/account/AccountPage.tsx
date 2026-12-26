@@ -5,6 +5,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Prop } from "@/components/ui/prop";
 import { CATALOG, type Danger } from "@/gen/ops";
 import { useWorkspace } from "@/workspace/context";
+import { PreferencesCard } from "./PreferencesCard";
 
 const DANGER: Record<Danger, { label: string; color: string; how: string }> = {
   safe: { label: "SAFE", color: "var(--status-done)", how: "runs at once, offers undo" },
@@ -62,6 +63,8 @@ export function AccountPage() {
           </Button>
         </div>
       </Card>
+
+      {me.principal.kind === "user" && <PreferencesCard />}
 
       <Card aria-label="Operations catalog">
         <CardHeader>

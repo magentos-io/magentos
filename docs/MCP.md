@@ -423,3 +423,13 @@ defaults:
   concurrent agents never acting as each other. Needs `DATABASE_URL` (see
   [local development](LOCAL_DEVELOPMENT.md)).
 - `scripts/e2e.sh`: the real binaries, including MCP and CLI error parity.
+
+## Why there is no tool to split a task
+
+The tool list has a token budget (`the_tool_list_fits_the_token_budget`), and
+the eleven tools already sit at it. An agent that plans splits through the
+runner instead: it writes its subtasks in a `magentos-split` block, and the
+runner calls `POST /v1/tasks/{id}/split` with the plan task's lease. Under
+limits in `propose` mode that records a proposal for a person (see
+`docs/SUBTASKS.md`). A tool can be added when the list is trimmed enough to
+pay for it.

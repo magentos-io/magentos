@@ -399,3 +399,12 @@ kind = "percentile"
 column = "run_seconds"
 percentile = 0.5
 filters = [{ dimension = "event", op = "eq", values = ["finished"] }]
+
+[[metrics]]
+name = "task.split_refused"
+description = "Splits the API refused, because the duty, mode, or lease did not allow them (forbidden) or a cap was reached (limit); cut by kind."
+unit = "count"
+source = "split_refusals"
+time = "occurred_at"
+kind = "simple"
+aggregate = "count"

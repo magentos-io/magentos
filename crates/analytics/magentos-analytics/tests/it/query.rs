@@ -390,6 +390,30 @@ async fn every_built_in_metric_compiles_and_runs(pool: PgPool) {
             .await
             .unwrap();
     }
+    // And two refused splits of it: one for a missing permission, one for a cap.
+    for (offset, kind) in ["forbidden", "limit"].into_iter().enumerate() {
+        magentos_analytics::Pipeline::new(pool.clone(), magentos_analytics::projections())
+            .apply(
+                magentos_contracts::EventEnvelope::new(
+                    10_020 + offset as i64,
+                    magentos_contracts::TASK_SPLIT_REFUSED,
+                    "task",
+                    first.task,
+                    9_020 + offset as i64,
+                    at(50 + offset as i64),
+                    serde_json::json!({
+                        "task_id": first.task,
+                        "agent_id": null,
+                        "actor": null,
+                        "kind": kind,
+                        "reason": "never kept",
+                    }),
+                ),
+                magentos_contracts::Trust::Observed,
+            )
+            .await
+            .unwrap();
+    }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     fs::create_dir_all(&dir).unwrap();
     let catalog = Catalog::built_in();

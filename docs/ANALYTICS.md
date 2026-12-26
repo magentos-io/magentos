@@ -254,7 +254,7 @@ one project's scope, to prove the second guard holds on its own.
 | `attempt.duration_p50`, `_p90` | seconds | From a claim to the end of its attempt |
 | `attempt.success_rate` | ratio | Ended attempts whose change was integrated |
 | `task.queue_depth_max`, `_avg` | count | Tasks waiting for a claim at the end of each hour, blocked ones included: the most, or the average, over a bucket |
-| `phase.duration_p50` | seconds | A phase of an attempt (`clone`, `prepare`, `harness`, `checks`, `push`), *reported* |
+| `phase.duration_p50` | seconds | A phase of an attempt (`clone`, `prepare`, `harness`, `checks`, `push`), *reported*; `push` is reported only for a session that has a commit to push |
 | `check.pass_rate` | ratio | Local check runs that passed, *reported* |
 | `check.duration_p50` | seconds | A local check run, *reported* |
 | `usage.tokens`, `usage.input_tokens`, `usage.output_tokens` | tokens | Model tokens used, *reported* |

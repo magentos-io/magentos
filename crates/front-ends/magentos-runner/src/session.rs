@@ -2116,7 +2116,9 @@ impl Session {
         );
         keeper.listening = false;
         let credential = self.git_credential(task.detail.repository.id);
-        let pushing_at = task.started(AttemptPhase::Push);
+        // The push phase starts once there is a commit to push: a session that
+        // left nothing never shows one.
+        let mut pushing_at = None;
         let pushing = keeper
             .guard(
                 async {
@@ -2129,6 +2131,7 @@ impl Session {
                     if worktree.commits_since(&task.base_sha).await? == 0 {
                         return Ok(None);
                     }
+                    pushing_at = Some(task.started(AttemptPhase::Push));
                     self.refuse_leaks(task, worktree).await?;
                     checkout
                         .repo
@@ -2139,9 +2142,9 @@ impl Session {
                 Watch::busy(),
             )
             .await;
-        match &pushing {
-            Ok(Ok(Some(_))) => task.phase(AttemptPhase::Push, pushing_at, true),
-            Ok(Err(_)) => task.phase(AttemptPhase::Push, pushing_at, false),
+        match (&pushing, pushing_at) {
+            (Ok(Ok(Some(_))), Some(at)) => task.phase(AttemptPhase::Push, at, true),
+            (Ok(Err(_)), Some(at)) => task.phase(AttemptPhase::Push, at, false),
             _ => {}
         }
         let sha = match pushing {
@@ -2300,7 +2303,7 @@ impl Session {
     async fn push_work(&self, task: &Task, checkout: &Checkout) -> Option<String> {
         let worktree = &checkout.worktree;
         let credential = self.git_credential(task.detail.repository.id);
-        let pushing_at = task.started(AttemptPhase::Push);
+        let mut pushing_at = None;
         let result = async {
             if self.shared.config.runner.commit_leftovers && worktree.is_dirty().await? {
                 let message = format!(
@@ -2318,6 +2321,7 @@ impl Session {
             if worktree.commits_since(&task.base_sha).await? == 0 {
                 return Ok(None);
             }
+            pushing_at = Some(task.started(AttemptPhase::Push));
             self.refuse_leaks(task, worktree).await?;
             checkout
                 .repo
@@ -2326,10 +2330,10 @@ impl Session {
                 .map(Some)
         }
         .await;
-        match &result {
-            Ok(Some(_)) => task.phase(AttemptPhase::Push, pushing_at, true),
-            Err(_) => task.phase(AttemptPhase::Push, pushing_at, false),
-            Ok(None) => {}
+        match (&result, pushing_at) {
+            (Ok(Some(_)), Some(at)) => task.phase(AttemptPhase::Push, at, true),
+            (Err(_), Some(at)) => task.phase(AttemptPhase::Push, at, false),
+            _ => {}
         }
         match result {
             Ok(Some(sha)) => {

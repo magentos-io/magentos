@@ -11,6 +11,7 @@ mod guardrails;
 mod points;
 mod reports;
 mod skills;
+mod split_refusals;
 mod verification;
 
 use std::sync::Arc;
@@ -30,6 +31,7 @@ pub use guardrails::Guardrails;
 pub use points::Points;
 pub use reports::{AGENT_SOURCE_PREFIX, Reports};
 pub use skills::Skills;
+pub use split_refusals::SplitRefusals;
 pub use verification::Verification;
 
 /// Every projection the service runs.
@@ -45,6 +47,7 @@ pub fn all() -> Vec<Arc<dyn Projection>> {
         Arc::new(Guardrails),
         Arc::new(Verification),
         Arc::new(Flows),
+        Arc::new(SplitRefusals),
         // Last: it erases what the others wrote for the same event.
         Arc::new(Erasure),
     ]

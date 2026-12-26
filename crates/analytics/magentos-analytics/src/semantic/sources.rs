@@ -55,7 +55,7 @@ const COMMON: [(&str, &str); 5] = [
 ];
 
 /// Every source.
-pub const SOURCES: [Source; 13] = [
+pub const SOURCES: [Source; 14] = [
     Source {
         name: "attempts",
         view: "attempts",
@@ -299,6 +299,23 @@ pub const SOURCES: [Source; 13] = [
             ("task", "task_id"),
         ],
         measures: &["run_seconds"],
+        rollup: None,
+    },
+    // Each split the API refused, by kind (docs/SUBTASKS.md).
+    Source {
+        name: "split_refusals",
+        view: "split_refusals",
+        times: &["occurred_at"],
+        dimensions: &[
+            COMMON[0],
+            COMMON[1],
+            COMMON[2],
+            COMMON[3],
+            COMMON[4],
+            ("kind", "kind"),
+            ("task", "task_id"),
+        ],
+        measures: &[],
         rollup: None,
     },
 ];

@@ -124,6 +124,17 @@ The built-in metrics are `flow.started`, `flow.finished`, `flow.completed`,
 is the share of runs that went all the way; `flow.blocked` cut by `step` shows
 where runs wait. `agent`, `harness` and `model` are empty here: a run is not
 an attempt. Nothing depends on them, and flows run without analytics.
+
+Refused splits are counted too, from `io.magentos.task.split_refused.v1`:
+
+| View | One row per | Holds |
+|---|---|---|
+| `split_refusals` | refused split | the `task`, the `agent` that asked (empty for a person), and the `kind`: `forbidden` (the duty, mode, or lease did not allow it) or `limit` (a cap was reached) |
+
+The built-in metric is `task.split_refused`; cut by `kind` and `agent` it shows
+whether limits are too tight or an agent keeps asking for what it may not do.
+The reason's text is not kept, and a dry run is not a refusal (see
+[SUBTASKS.md](SUBTASKS.md)).
 Two more views hold what guardrails decided ([GUARDRAILS.md](GUARDRAILS.md)),
 from `io.magentos.guardrail.evaluated.v1`:
 

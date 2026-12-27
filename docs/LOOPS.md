@@ -88,6 +88,23 @@ loop that does not exist is skipped. The claim returns the reasons in
 `attempt_loop.reasons`, the server records `io.magentos.task.loop_selected.v1`,
 and the timeline shows them.
 
+## Choosing with analytics
+
+Analytics keeps the loop of every attempt (`fact_attempt_loop`, from
+`io.magentos.task.loop_selected.v1`) and answers
+`GET /analytics/v1/loops/recommend?project=&repository=`: per loop, the attempts
+that ended, and the Beta of the chance they were integrated (recency-weighted,
+widening from the repository to the project to everything until it has five
+attempts). Only observed facts count.
+
+At the claim, the API asks for it with the caller's token, and when two or
+more allowed loops answer, one has enough attempts, the choice is
+Thompson-sampled among them: each loop draws its chance of success and the best
+draw runs, so a loop with little evidence still gets tried. A `pin` always
+wins, a forbidden loop is never drawn, and when analytics is not deployed, is
+away, or lags more than five minutes, the rules and the default decide. The
+reason says what was drawn.
+
 ## Adapting while it runs
 
 A loop may carry `adapt` rules: after the attempt went back `after_failures`

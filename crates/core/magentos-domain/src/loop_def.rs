@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -425,6 +426,20 @@ impl Selection {
     }
 }
 
+/// What analytics knows of a loop: the Beta of the chance its attempts are
+/// integrated, with the attempts that make it evidence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Advice {
+    /// The loop's name.
+    pub name: String,
+    /// Successes, weighted, plus one.
+    pub alpha: f64,
+    /// Failures, weighted, plus one.
+    pub beta: f64,
+    /// Whether enough attempts stand behind it.
+    pub sufficient: bool,
+}
+
 /// What a selection looks at.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Features {
@@ -441,6 +456,8 @@ pub struct Features {
 /// The loop chosen and why.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Choice {
+    /// Whether policy pinned it: nothing overrules a pin.
+    pub pinned: bool,
     /// The loop's name.
     pub name: String,
     /// Why, in order.
@@ -471,6 +488,7 @@ pub fn select_loop(
 ) -> Choice {
     let mut reasons = Vec::new();
     let default = || Choice {
+        pinned: false,
         name: STANDARD.to_owned(),
         reasons: Vec::new(),
     };
@@ -497,6 +515,7 @@ pub fn select_loop(
     {
         reasons.push(format!("`{pin}` is pinned by policy"));
         return Choice {
+            pinned: true,
             name: pin.clone(),
             reasons,
         };
@@ -509,6 +528,7 @@ pub fn select_loop(
                     .unwrap_or_else(|| format!("a rule picks `{}`", rule.loop_name)),
             );
             return Choice {
+                pinned: false,
                 name: rule.loop_name.clone(),
                 reasons,
             };
@@ -519,14 +539,96 @@ pub fn select_loop(
     {
         reasons.push(format!("no rule applied: the default `{name}`"));
         return Choice {
+            pinned: false,
             name: name.clone(),
             reasons,
         };
     }
     reasons.push("no rule applied: the standard loop".to_owned());
     Choice {
+        pinned: false,
         name: STANDARD.to_owned(),
         reasons,
+    }
+}
+
+/// Lets analytics choose among the loops policy allows: Thompson sampling,
+/// each loop drawing its chance of success from its Beta, the best draw
+/// winning, so a loop with little evidence still gets tried. A pin wins
+/// outright; a forbidden or unavailable loop is never drawn; fewer than two
+/// loops with evidence leave `choice` as the rules made it.
+pub fn sample_choice(
+    choice: Choice,
+    selection: Option<&Selection>,
+    advice: &[Advice],
+    available: impl Fn(&str) -> bool,
+    seed: u64,
+) -> Choice {
+    if choice.pinned {
+        return choice;
+    }
+    let allowed: Vec<&Advice> = advice
+        .iter()
+        .filter(|entry| {
+            available(&entry.name)
+                && !selection.is_some_and(|selection| selection.forbid.contains(&entry.name))
+        })
+        .collect();
+    if allowed.len() < 2 || !allowed.iter().any(|entry| entry.sufficient) {
+        return choice;
+    }
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut best: Option<(&Advice, f64)> = None;
+    for entry in allowed {
+        let (a, b) = (gamma(&mut rng, entry.alpha), gamma(&mut rng, entry.beta));
+        let draw = if a + b > 0.0 { a / (a + b) } else { 0.0 };
+        if best.is_none_or(|(_, top)| draw > top) {
+            best = Some((entry, draw));
+        }
+    }
+    let Some((entry, draw)) = best else {
+        return choice;
+    };
+    let mut reasons = choice.reasons;
+    reasons.push(format!(
+        "analytics: `{}` drew a {:.0}% chance of success",
+        entry.name,
+        draw * 100.0
+    ));
+    Choice {
+        pinned: false,
+        name: entry.name.clone(),
+        reasons,
+    }
+}
+
+fn normal(rng: &mut StdRng) -> f64 {
+    let u: f64 = rng.gen_range(f64::EPSILON..1.0);
+    let v: f64 = rng.r#gen();
+    (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+}
+
+/// A Gamma(`shape`, 1) draw (Marsaglia–Tsang).
+fn gamma(rng: &mut StdRng, shape: f64) -> f64 {
+    if shape <= 0.0 {
+        return 0.0;
+    }
+    if shape < 1.0 {
+        let u: f64 = rng.gen_range(f64::EPSILON..1.0);
+        return gamma(rng, shape + 1.0) * u.powf(1.0 / shape);
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        let x = normal(rng);
+        let v = (1.0 + c * x).powi(3);
+        if v <= 0.0 {
+            continue;
+        }
+        let u: f64 = rng.gen_range(f64::EPSILON..1.0);
+        if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
+            return d * v;
+        }
     }
 }
 
@@ -700,6 +802,44 @@ mod tests {
         assert!(LoopRules.narrows(&outer, &fewer.to_document()).is_ok());
         let removed = Loop::standard(2, false).to_document();
         assert!(LoopRules.narrows(&outer, &removed).is_err());
+    }
+
+    fn advice(name: &str, wins: f64, losses: f64) -> Advice {
+        Advice {
+            name: name.to_owned(),
+            alpha: 1.0 + wins,
+            beta: 1.0 + losses,
+            sufficient: true,
+        }
+    }
+
+    #[test]
+    fn analytics_favours_the_loop_that_succeeds_and_never_overrules_policy() {
+        let base = select_loop(&features(), None, |_| true);
+        let advice = [advice("standard", 2.0, 60.0), advice("quick", 60.0, 2.0)];
+        let wins = (0..50)
+            .filter(|seed| {
+                sample_choice(base.clone(), None, &advice, |_| true, *seed).name == "quick"
+            })
+            .count();
+        assert!(wins >= 48, "{wins}");
+        let forbidden = selection(json!({"forbid": ["quick"]}));
+        let choice = sample_choice(base.clone(), Some(&forbidden), &advice, |_| true, 1);
+        assert_eq!(choice.name, "standard", "only one loop is left to draw");
+        let pinned = selection(json!({"pin": "standard"}));
+        let choice = select_loop(&features(), Some(&pinned), |_| true);
+        let choice = sample_choice(choice, Some(&pinned), &advice, |_| true, 1);
+        assert_eq!(choice.name, "standard");
+        assert!(choice.pinned);
+    }
+
+    #[test]
+    fn without_evidence_the_rules_decide() {
+        let base = select_loop(&features(), None, |_| true);
+        let mut thin = [advice("standard", 0.0, 0.0), advice("quick", 1.0, 0.0)];
+        thin.iter_mut().for_each(|entry| entry.sufficient = false);
+        assert_eq!(sample_choice(base.clone(), None, &thin, |_| true, 3), base);
+        assert_eq!(sample_choice(base.clone(), None, &[], |_| true, 3), base);
     }
 
     fn features() -> Features {

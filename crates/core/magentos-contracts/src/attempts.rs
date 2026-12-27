@@ -197,6 +197,73 @@ pub struct ControlRequest {
     pub command: ControlCommand,
 }
 
+/// What starts the line of output that holds a [`LoopEvent`].
+pub const LOOP_LINE_PREFIX: &str = "@loop ";
+
+/// A step of an attempt's loop, as the runner reports it in the output (a
+/// `runner` line that starts with [`LOOP_LINE_PREFIX`] and holds this JSON).
+/// The console draws the attempt's timeline from them; `tasks tail` shows them
+/// as the lines they are.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "event")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum LoopEvent {
+    /// A module starts, in round `round` (from 1).
+    ModuleStarted {
+        /// The module's id.
+        module: String,
+        /// The round of the attempt.
+        round: u32,
+    },
+    /// A module ended.
+    ModuleEnded {
+        /// The module's id.
+        module: String,
+        /// Whether it did its work.
+        ok: bool,
+    },
+    /// A check ran.
+    CheckResult {
+        /// The check's name.
+        name: String,
+        /// Whether it passed.
+        passed: bool,
+    },
+    /// The attempt waits before a module: paused, or at a gate.
+    Waiting {
+        /// The module it is about to run.
+        module: String,
+        /// `paused` or `gate`.
+        reason: String,
+    },
+    /// The attempt goes on after waiting.
+    Resumed {
+        /// The module it runs next.
+        module: String,
+    },
+    /// The loop was edited and the attempt took it in.
+    LoopChanged {
+        /// The control revision it took in.
+        #[cfg_attr(test, ts(type = "number"))]
+        revision: i64,
+    },
+}
+
+impl LoopEvent {
+    /// The line of output that reports it.
+    pub fn to_line(&self) -> String {
+        format!(
+            "{LOOP_LINE_PREFIX}{}",
+            serde_json::to_string(self).unwrap_or_default()
+        )
+    }
+
+    /// The event a line of output reports, if it reports one.
+    pub fn from_line(line: &str) -> Option<Self> {
+        serde_json::from_str(line.strip_prefix(LOOP_LINE_PREFIX)?).ok()
+    }
+}
+
 /// Where a message stands.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

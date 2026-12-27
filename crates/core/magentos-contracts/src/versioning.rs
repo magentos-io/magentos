@@ -173,6 +173,25 @@ pub struct DocumentKey {
 /// The name of the one document a scope has, for kinds that have only one.
 pub const DEFAULT_DOCUMENT_NAME: &str = "default";
 
+/// The loop an attempt runs, pinned when the task is claimed: editing the
+/// document afterwards never changes an attempt in flight.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LoopPin {
+    /// The loop's name.
+    pub name: String,
+    /// The scope whose document applied (`tenant`, `project`, ...), or `None`
+    /// for a built-in loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// The revision of that document; 0 for a built-in loop.
+    pub revision: i64,
+    /// The loop as it was then.
+    #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue"))]
+    pub document: serde_json::Value,
+}
+
 /// A document as it stands now.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

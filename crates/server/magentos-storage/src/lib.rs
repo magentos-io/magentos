@@ -30,6 +30,7 @@ mod inventory;
 mod kit_images;
 mod kits;
 mod leases;
+mod loops;
 mod messages;
 mod next;
 mod outbox;

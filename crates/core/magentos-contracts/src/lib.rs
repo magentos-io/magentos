@@ -1040,6 +1040,10 @@ pub struct ClaimedTask {
     pub lease: ClaimTaskResponse,
     /// The task, its repository, and the history of its earlier attempts.
     pub task: TaskDetailResponse,
+    /// The loop this attempt runs, pinned at the claim. Absent from servers
+    /// that predate loops: the runner then runs the standard one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_loop: Option<LoopPin>,
 }
 
 /// Lease result returned after a successful or idempotently replayed claim or

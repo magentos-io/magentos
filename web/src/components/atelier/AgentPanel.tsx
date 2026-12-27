@@ -12,6 +12,7 @@ import { useRunnerHosts } from "@/api/queries";
 import { AgentCharacter } from "@/components/agent/AgentCharacter";
 import { PhaseChip, StepBar } from "@/components/agent/parts";
 import { type AgentView, useAtelier } from "@/components/atelier/AtelierProvider";
+import { AttemptTimeline } from "@/components/atelier/AttemptTimeline";
 import { AgentCommandButton } from "@/components/operations/AgentCommandButton";
 import { MessageBox } from "@/components/operations/MessageBox";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
@@ -97,6 +98,7 @@ function Panel({ view, onClose }: { view: AgentView; onClose: () => void }) {
         </div>
 
         {attempt && <LiveOutput task={attempt.task_id} epoch={attempt.lease_epoch} />}
+        {attempt && <LoopSteps task={attempt.task_id} epoch={attempt.lease_epoch} />}
 
         {attempt && (
           <div className="flex flex-col gap-2">
@@ -186,6 +188,13 @@ function LiveOutput({ task, epoch }: { task: string; epoch: number }) {
       </div>
     </div>
   );
+}
+
+/** The loop's steps and their controls, from the same output stream. */
+function LoopSteps({ task, epoch }: { task: string; epoch: number }) {
+  const { output } = useAttemptOutput(task);
+  const lines = output.epoch === epoch ? output.lines : [];
+  return <AttemptTimeline task={task} epoch={epoch} lines={lines} />;
 }
 
 function SentMessages({ task, epoch }: { task: string; epoch: number }) {

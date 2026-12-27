@@ -37,7 +37,7 @@ same pin. A loop with revision 0 is a built-in.
 
 ## Control inside an attempt
 
-`POST /v1/tasks/{task_id}/control` (capability `io.magentos.task.attempt.steer`,
+`POST /v1/tasks/{task_id}/control` (capability `io.magentos.attempt.steer`,
 idempotency key required) takes the attempt's `lease_epoch` and one command:
 
 | `command` | Effect |

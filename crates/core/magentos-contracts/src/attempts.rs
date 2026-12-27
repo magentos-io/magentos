@@ -466,6 +466,18 @@ pub fn validate_report_attempt(request: &ReportAttemptRequest) -> Result<(), Val
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_loop_event_survives_its_line() {
+        let event = LoopEvent::Waiting {
+            module: "verify".to_owned(),
+            reason: "gate".to_owned(),
+        };
+        let line = event.to_line();
+        assert!(line.starts_with(LOOP_LINE_PREFIX));
+        assert_eq!(LoopEvent::from_line(&line), Some(event));
+        assert_eq!(LoopEvent::from_line("cargo test"), None);
+    }
+
     fn report(lines: Vec<(i64, String)>) -> ReportAttemptRequest {
         ReportAttemptRequest {
             lease_epoch: 1,

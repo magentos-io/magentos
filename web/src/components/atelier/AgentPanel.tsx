@@ -18,6 +18,8 @@ import { MessageBox } from "@/components/operations/MessageBox";
 import { ReleaseLeaseDialog } from "@/components/operations/ReleaseLeaseDialog";
 import { Button } from "@/components/ui/button";
 import { tokens } from "@/domain/atelier";
+import { parseLoopEvent } from "@/domain/loopTimeline";
+import type { OutputLine } from "@/gen/OutputLine";
 import { AGENT_DRAIN, TASK_MESSAGE, TASK_RELEASE } from "@/gen/ops";
 import { AGENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
@@ -97,8 +99,7 @@ function Panel({ view, onClose }: { view: AgentView; onClose: () => void }) {
           <Stat label="Integrated" value={String(progress.integrated)} />
         </div>
 
-        {attempt && <LiveOutput task={attempt.task_id} epoch={attempt.lease_epoch} />}
-        {attempt && <LoopSteps task={attempt.task_id} epoch={attempt.lease_epoch} />}
+        {attempt && <AttemptView task={attempt.task_id} epoch={attempt.lease_epoch} />}
 
         {attempt && (
           <div className="flex flex-col gap-2">
@@ -163,10 +164,23 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** The attempt's last lines, as its runner prints them. */
-function LiveOutput({ task, epoch }: { task: string; epoch: number }) {
+/** The attempt's output and its loop, from one stream. */
+function AttemptView({ task, epoch }: { task: string; epoch: number }) {
   const { output, error } = useAttemptOutput(task);
-  const lines = output.epoch === epoch ? output.lines.slice(-6) : [];
+  const all = output.epoch === epoch ? output.lines : [];
+  return (
+    <>
+      <LiveOutput lines={all.filter((line) => !isLoopLine(line)).slice(-6)} error={error} />
+      <AttemptTimeline task={task} epoch={epoch} lines={all} />
+    </>
+  );
+}
+
+const isLoopLine = (line: OutputLine) =>
+  line.source === "runner" && parseLoopEvent(line.text) !== null;
+
+/** The attempt's last lines, as its runner prints them. */
+function LiveOutput({ lines, error }: { lines: OutputLine[]; error: string | null }) {
   return (
     <div className="flex flex-col gap-2">
       <span className="text-[13px] font-semibold">Live output</span>
@@ -188,13 +202,6 @@ function LiveOutput({ task, epoch }: { task: string; epoch: number }) {
       </div>
     </div>
   );
-}
-
-/** The loop's steps and their controls, from the same output stream. */
-function LoopSteps({ task, epoch }: { task: string; epoch: number }) {
-  const { output } = useAttemptOutput(task);
-  const lines = output.epoch === epoch ? output.lines : [];
-  return <AttemptTimeline task={task} epoch={epoch} lines={lines} />;
 }
 
 function SentMessages({ task, epoch }: { task: string; epoch: number }) {

@@ -28,6 +28,7 @@ use magentos_contracts::{
     SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind, VerificationSubmission,
     VerifiedChange, task_branch,
 };
+use magentos_domain::loop_def;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -1152,8 +1153,13 @@ impl Session {
         };
         let asking = |wait| self.emit(SessionEvent::Asking { wait });
         let reply_wait = config.lease.effective_reply_wait();
-        let (mut round, mut fixes, mut replies) = (0, 0, 0);
+        let (mut round, mut replies) = (0, 0);
+        // The loop this attempt runs: today the standard one, the harness and
+        // the checks with `fix_rounds` returns to the harness.
+        let def = loop_def::Loop::standard(config.prompt.fix_rounds, !checks.is_empty());
+        let mut state = loop_def::State::default();
         loop {
+            state.position = 0;
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
             let rendered = match prompt::render(&checkout.template, &values) {
@@ -1300,6 +1306,7 @@ impl Session {
                 }
                 return Finish::Propose;
             }
+            state.position = 1;
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
@@ -1353,10 +1360,11 @@ impl Session {
             });
             failed_check.clone_from(&failed.name);
             failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
-            if fixes == config.prompt.fix_rounds {
-                break;
+            // The loop decides whether another round may fix it.
+            match loop_def::next(&def, &mut state, loop_def::Event::Failed) {
+                loop_def::Outcome::Run(_) | loop_def::Outcome::AwaitApproval(_) => {}
+                loop_def::Outcome::Finish | loop_def::Outcome::Stop => break,
             }
-            fixes += 1;
         }
         Finish::release(format!("the check {failed_check} still fails"))
     }

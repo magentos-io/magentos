@@ -42,6 +42,9 @@ pub enum DocumentKind {
     DutyMatrix,
     /// The steps a task goes through.
     Flow,
+    /// What one attempt does: the modules it runs, in order, and the gates
+    /// and caps around them.
+    Loop,
     /// Caps on splitting, thresholds, and what agents decide on their own.
     Limits,
     /// A catalog entry: a flow, a duty set, or a limits preset.
@@ -55,9 +58,10 @@ pub enum DocumentKind {
 
 impl DocumentKind {
     /// Every kind.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::DutyMatrix,
         Self::Flow,
+        Self::Loop,
         Self::Limits,
         Self::Blueprint,
         Self::FeatureBrief,
@@ -69,6 +73,7 @@ impl DocumentKind {
         match self {
             Self::DutyMatrix => "duty_matrix",
             Self::Flow => "flow",
+            Self::Loop => "loop",
             Self::Limits => "limits",
             Self::Blueprint => "blueprint",
             Self::FeatureBrief => "feature_brief",

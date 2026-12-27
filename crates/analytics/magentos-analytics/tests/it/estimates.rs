@@ -181,3 +181,57 @@ async fn an_agent_estimates_from_its_own_project_only(pool: PgPool) {
         json!({"family": "beta", "alpha": 1.0, "beta": 1.0})
     );
 }
+
+#[sqlx::test(migrator = "magentos_analytics::MIGRATOR")]
+async fn loops_are_ranked_by_how_their_attempts_ended(pool: PgPool) {
+    let pipeline = Pipeline::new(pool.clone(), projections());
+    let ids = six_tasks(&pipeline).await;
+    // The attempts whose change was integrated ran `quick`, the rest `standard`.
+    sqlx::query(
+        "INSERT INTO fact_attempt_loop (task_id, lease_epoch, loop_name, loop_revision, selected_at)
+         SELECT task_id, lease_epoch,
+                CASE WHEN outcome = 'integrated' THEN 'quick' ELSE 'standard' END, 0, now()
+         FROM fact_attempt",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let issuer = TestIssuer::new();
+    let app = router(AppState::new(pool, issuer.authenticator()));
+    let operator = issuer.operator_token();
+
+    let (status, body) = get(
+        &app,
+        &format!(
+            "/analytics/v1/loops/recommend?project={}&repository={}",
+            ids.project, ids.repository
+        ),
+        &operator,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["level"], "repository");
+    let loops = body["loops"].as_array().unwrap();
+    assert_eq!(loops[0]["name"], "quick");
+    assert_eq!(loops[0]["sufficient"], true);
+    let chance = |entry: &Value| {
+        let (a, b) = (
+            entry["alpha"].as_f64().unwrap(),
+            entry["beta"].as_f64().unwrap(),
+        );
+        a / (a + b)
+    };
+    assert!(chance(&loops[0]) > chance(&loops[1]));
+
+    // A repository with no attempt falls back to everything.
+    let (_, body) = get(
+        &app,
+        &format!(
+            "/analytics/v1/loops/recommend?repository={}",
+            Uuid::new_v4()
+        ),
+        &operator,
+    )
+    .await;
+    assert_eq!(body["level"], "all");
+}

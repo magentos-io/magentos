@@ -145,7 +145,10 @@ impl Store {
                     "task",
                     task_id.0,
                     event_type,
-                    &Audited::new(actor, &(&request, &response)),
+                    &Audited::new(
+                        actor,
+                        &serde_json::json!({"request": &request, "control": &response}),
+                    ),
                 )?;
                 Ok(Executed {
                     response,

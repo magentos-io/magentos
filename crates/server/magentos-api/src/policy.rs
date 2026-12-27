@@ -160,7 +160,9 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             | "/tasks/{task_id}/output"
             | "/tasks/{task_id}/output/stream",
         ) => per_resource(ATTEMPT_WATCH),
-        ("POST", "/tasks/{task_id}/messages") => per_resource(ATTEMPT_STEER),
+        ("POST", "/tasks/{task_id}/messages" | "/tasks/{task_id}/control") => {
+            per_resource(ATTEMPT_STEER)
+        }
         ("POST", "/agents/{agent_id}/commands") => per_resource(AGENT_STOP),
 
         // Tasks.

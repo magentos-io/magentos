@@ -3,14 +3,21 @@
 //! never changes an attempt in flight.
 
 use magentos_contracts::{DocumentKind, DocumentStatus, LoopPin, ScopeRef, TaskId};
+use std::collections::{BTreeMap, BTreeSet};
+
 use magentos_domain::{
-    loop_def::{self, Loop, LoopRules},
+    loop_def::{self, Features, Loop, LoopRules, Selection, select_loop},
     versioning::Rules,
 };
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{StorageError, Store, access::chain_in, versioned::head_in};
+use crate::{
+    StorageError, Store,
+    access::chain_in,
+    command::{NewEvent, append_event},
+    versioned::head_in,
+};
 
 /// The loop called `name` that applies at `scope`: an outer scope's locked
 /// document wins, otherwise the nearest scope's, otherwise the built-in loop.
@@ -34,6 +41,7 @@ async fn resolve_loop(
             scope: Some(candidate.scope.as_str().to_owned()),
             revision: head.revision,
             document: head.document,
+            reasons: Vec::new(),
         };
         if head.enforced {
             return Ok(Some(pin));
@@ -51,53 +59,74 @@ async fn resolve_loop(
             scope: None,
             revision: 0,
             document: def.to_document(),
+            reasons: Vec::new(),
         }))
 }
 
 impl Store {
     /// Pins the loop of the attempt `task` makes under `lease_epoch`, and
-    /// returns it. Asked again, it returns what was pinned, whatever the
-    /// documents say by now.
+    /// returns it. The loop is the one the `selection` document of the
+    /// repository's scopes picks for the task, else `standard`. Asked again,
+    /// it returns what was pinned, whatever the documents say by now.
     pub async fn pin_loop(&self, task: TaskId, lease_epoch: i64) -> Result<LoopPin, StorageError> {
         let mut transaction = self.begin_change("loops.pin").await?;
-        let stored: Option<(String, Option<String>, i64, Json<serde_json::Value>)> =
-            sqlx::query_as(
-                "SELECT loop_name, loop_scope, loop_revision, loop FROM attempt_loops
-                 WHERE task_id = $1 AND lease_epoch = $2",
-            )
-            .bind(task.0)
-            .bind(lease_epoch)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        if let Some((name, scope, revision, document)) = stored {
-            return Ok(LoopPin {
-                name,
-                scope,
-                revision,
-                document: document.0,
-            });
+        if let Some(pin) = pinned_in(&mut transaction, task, lease_epoch).await? {
+            return Ok(pin);
         }
-        let repository: Uuid = sqlx::query_scalar("SELECT repository_id FROM tasks WHERE id = $1")
+        let (repository, kind, priority, description): (Uuid, String, i32, String) =
+            sqlx::query_as(
+                "SELECT repository_id, kind, priority, description FROM tasks WHERE id = $1",
+            )
             .bind(task.0)
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(StorageError::TaskNotFound)?;
-        let pin = resolve_loop(
-            &mut transaction,
-            ScopeRef::repository(repository),
-            loop_def::STANDARD,
-        )
-        .await?
-        .unwrap_or_else(|| LoopPin {
+        let tags: Vec<String> =
+            sqlx::query_scalar("SELECT key FROM resource_tags WHERE task_id = $1 ORDER BY key")
+                .bind(task.0)
+                .fetch_all(&mut *transaction)
+                .await?;
+        let features = Features {
+            kind,
+            tags,
+            description_chars: description.chars().count(),
+            priority,
+        };
+        let scope = ScopeRef::repository(repository);
+        let selection = resolve_loop(&mut transaction, scope, SELECTION)
+            .await?
+            .and_then(|pin| serde_json::from_value::<Selection>(pin.document).ok());
+        // Which of the loops the selection names exist.
+        let mut available = BTreeSet::new();
+        let mut names: BTreeSet<String> = selection
+            .iter()
+            .flat_map(|selection| selection.names().into_iter().map(str::to_owned))
+            .collect();
+        names.insert(loop_def::STANDARD.to_owned());
+        let mut resolved = BTreeMap::new();
+        for name in names {
+            if let Some(pin) = resolve_loop(&mut transaction, scope, &name).await?
+                && Loop::from_document(&pin.document).is_some()
+            {
+                available.insert(name.clone());
+                resolved.insert(name, pin);
+            }
+        }
+        let choice = select_loop(&features, selection.as_ref(), |name| {
+            available.contains(name)
+        });
+        let mut pin = resolved.remove(&choice.name).unwrap_or_else(|| LoopPin {
             name: loop_def::STANDARD.to_owned(),
             scope: None,
             revision: 0,
             document: Loop::standard(1, true).to_document(),
+            reasons: Vec::new(),
         });
+        pin.reasons = choice.reasons;
         sqlx::query(
             "INSERT INTO attempt_loops
-                 (task_id, lease_epoch, loop_name, loop_scope, loop_revision, loop)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+                 (task_id, lease_epoch, loop_name, loop_scope, loop_revision, loop, reasons)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(task.0)
         .bind(lease_epoch)
@@ -105,8 +134,24 @@ impl Store {
         .bind(&pin.scope)
         .bind(pin.revision)
         .bind(Json(&pin.document))
+        .bind(Json(&pin.reasons))
         .execute(&mut *transaction)
         .await?;
+        let event = NewEvent::new(
+            "task",
+            task.0,
+            "io.magentos.task.loop_selected.v1",
+            &serde_json::json!({
+                "task_id": task,
+                "lease_epoch": lease_epoch,
+                "loop": pin.name,
+                "scope": pin.scope,
+                "revision": pin.revision,
+                "reasons": pin.reasons,
+                "features": features,
+            }),
+        )?;
+        append_event(&mut transaction, &event).await?;
         transaction.commit().await?;
         Ok(pin)
     }
@@ -117,22 +162,44 @@ impl Store {
         task: TaskId,
         lease_epoch: i64,
     ) -> Result<Option<LoopPin>, StorageError> {
-        let stored: Option<(String, Option<String>, i64, Json<serde_json::Value>)> =
-            sqlx::query_as(
-                "SELECT loop_name, loop_scope, loop_revision, loop FROM attempt_loops
-                 WHERE task_id = $1 AND lease_epoch = $2",
-            )
-            .bind(task.0)
-            .bind(lease_epoch)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(stored.map(|(name, scope, revision, document)| LoopPin {
+        let mut connection = self.pool.acquire().await?;
+        pinned_in(&mut connection, task, lease_epoch).await
+    }
+}
+
+/// The name of the document that says which loop a task gets.
+const SELECTION: &str = "selection";
+
+type PinRow = (
+    String,
+    Option<String>,
+    i64,
+    Json<serde_json::Value>,
+    Json<Vec<String>>,
+);
+
+async fn pinned_in(
+    connection: &mut PgConnection,
+    task: TaskId,
+    lease_epoch: i64,
+) -> Result<Option<LoopPin>, StorageError> {
+    let stored: Option<PinRow> = sqlx::query_as(
+        "SELECT loop_name, loop_scope, loop_revision, loop, reasons FROM attempt_loops
+         WHERE task_id = $1 AND lease_epoch = $2",
+    )
+    .bind(task.0)
+    .bind(lease_epoch)
+    .fetch_optional(connection)
+    .await?;
+    Ok(
+        stored.map(|(name, scope, revision, document, reasons)| LoopPin {
             name,
             scope,
             revision,
             document: document.0,
-        }))
-    }
+            reasons: reasons.0,
+        }),
+    )
 }
 
 #[cfg(test)]

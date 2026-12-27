@@ -1176,6 +1176,17 @@ impl Session {
             .iter()
             .position(|module| module.kind == loop_def::ModuleKind::Checks)
             .unwrap_or(1);
+        if let (Some(live), Some(pin)) = (&live, &task.attempt_loop) {
+            live.line(
+                OutputSource::Runner,
+                &LoopEvent::LoopSelected {
+                    name: pin.name.clone(),
+                    revision: pin.revision,
+                    reasons: pin.reasons.clone(),
+                }
+                .to_line(),
+            );
+        }
         let mut state = loop_def::State::default();
         loop {
             match self

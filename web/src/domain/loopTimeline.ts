@@ -23,6 +23,8 @@ export type Timeline = {
   steps: TimelineStep[];
   /** Times the attempt took an edited loop in. */
   edits: number;
+  /** The loop the attempt runs and why, once it said. */
+  selected: { name: string; revision: number; reasons: string[] } | null;
   /** What the attempt waits for now, if it waits. */
   waiting: { module: string; reason: string } | null;
 };
@@ -42,12 +44,16 @@ export function loopTimeline(lines: OutputLine[]): Timeline {
   const steps: TimelineStep[] = [];
   let edits = 0;
   let waiting: Timeline["waiting"] = null;
+  let selected: Timeline["selected"] = null;
   const last = (module: string) => [...steps].reverse().find((step) => step.module === module);
   for (const line of lines) {
     if (line.source !== "runner") continue;
     const event = parseLoopEvent(line.text);
     if (!event) continue;
     switch (event.event) {
+      case "loop_selected":
+        selected = { name: event.name, revision: event.revision, reasons: event.reasons };
+        break;
       case "module_started":
         steps.push({ module: event.module, round: event.round, state: "running", checks: [] });
         break;
@@ -75,5 +81,5 @@ export function loopTimeline(lines: OutputLine[]): Timeline {
         break;
     }
   }
-  return { steps, edits, waiting };
+  return { steps, edits, selected, waiting };
 }

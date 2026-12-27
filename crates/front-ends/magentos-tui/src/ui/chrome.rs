@@ -677,6 +677,10 @@ fn consequences(operation: &Operation, app: &App, theme: &Theme) -> Vec<Line<'st
             label("agent"),
             Span::raw(app.agent_name(*agent_id)),
         ])],
+        Operation::ControlAttempt { request, .. } => vec![Line::from(vec![
+            label("control"),
+            Span::raw(format!("{:?}", request.command)),
+        ])],
         Operation::SendMessage { body, .. } => {
             vec![Line::from(vec![label("message"), Span::raw(body.clone())])]
         }

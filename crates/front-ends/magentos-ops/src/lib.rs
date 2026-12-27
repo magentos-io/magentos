@@ -12,18 +12,19 @@ use std::fmt;
 use magentos_client::{ApiClient, ApiError, idempotency_key};
 use magentos_contracts::{
     AgentCommand, AgentCommandRequest, AgentId, AnswerDecisionRequest, AnswerProposalRequest,
-    ChangeId, ConnectionId, CreateAccountRequest, CreateGroupRequest, CreateOrganizationRequest,
-    CreateProjectRequest, CreateRepositoryRequest, CreateRoleBindingRequest, CreateRoleRequest,
-    CreateSyncLinkRequest, CreateTaskRequest, DelegationSetting, DocumentKind, EnvironmentChangeId,
-    EnvironmentName, GrantRequest, GroupId, InstructionAssignment, MaterializeFeatureRequest,
-    MoveGroupRequest, MoveProjectRequest, MoveRepositoryRequest, OrganizationId, ProjectId,
-    ProjectOwner, PutEnvironmentRequest, ReleaseTaskRequest, RepositoryId, RequestAnswer,
-    RequeueTaskRequest, ResourceKind, ReviewChangeRequest, RoleBindingId, RoleId, RoleRef,
-    RollbackDocumentRequest, RunnerHostId, SaveDocumentRequest, Scope, SecretExposure, SecretName,
-    SecretScope, SendMessageRequest, SetDocumentStatusRequest, SetKitSettingsRequest,
-    SetSecretRequest, SetVariableRequest, SplitTaskRequest, StartFlowRequest, SyncLinkId,
-    TaskExternalLinkRequest, TaskId, UpdateProjectRequest, UpdateRepositoryRequest,
-    UpdateRoleRequest, UpdateTaskRequest, UserId, capability,
+    ChangeId, ConnectionId, ControlRequest, CreateAccountRequest, CreateGroupRequest,
+    CreateOrganizationRequest, CreateProjectRequest, CreateRepositoryRequest,
+    CreateRoleBindingRequest, CreateRoleRequest, CreateSyncLinkRequest, CreateTaskRequest,
+    DelegationSetting, DocumentKind, EnvironmentChangeId, EnvironmentName, GrantRequest, GroupId,
+    InstructionAssignment, MaterializeFeatureRequest, MoveGroupRequest, MoveProjectRequest,
+    MoveRepositoryRequest, OrganizationId, ProjectId, ProjectOwner, PutEnvironmentRequest,
+    ReleaseTaskRequest, RepositoryId, RequestAnswer, RequeueTaskRequest, ResourceKind,
+    ReviewChangeRequest, RoleBindingId, RoleId, RoleRef, RollbackDocumentRequest, RunnerHostId,
+    SaveDocumentRequest, Scope, SecretExposure, SecretName, SecretScope, SendMessageRequest,
+    SetDocumentStatusRequest, SetKitSettingsRequest, SetSecretRequest, SetVariableRequest,
+    SplitTaskRequest, StartFlowRequest, SyncLinkId, TaskExternalLinkRequest, TaskId,
+    UpdateProjectRequest, UpdateRepositoryRequest, UpdateRoleRequest, UpdateTaskRequest, UserId,
+    capability,
 };
 use serde_json::Value;
 use url::Url;
@@ -366,6 +367,15 @@ pub const SEND_MESSAGE: Spec = Spec {
     intervention: true,
 };
 
+/// Pauses, resumes, gates, or edits the loop of an attempt in flight.
+pub const CONTROL_ATTEMPT: Spec = Spec {
+    id: "io.magentos.task.control",
+    title: "Control attempt",
+    capability: capability::ATTEMPT_STEER,
+    danger: Danger::Safe,
+    intervention: true,
+};
+
 /// Approves a change: the worker merges it once its checks pass and the
 /// repository's policy has the approvals it requires.
 pub const APPROVE_CHANGE: Spec = Spec {
@@ -610,7 +620,7 @@ pub const UNASSIGN_INSTRUCTION: Spec = Spec {
 };
 
 /// Every kind of operation, for help screens and palettes.
-pub const CATALOG: [&Spec; 65] = [
+pub const CATALOG: [&Spec; 66] = [
     &CREATE_TASK,
     &OPEN_ISSUE,
     &ACCEPT_TICKET,
@@ -648,6 +658,7 @@ pub const CATALOG: [&Spec; 65] = [
     &DRAIN_AGENT,
     &RESUME_AGENT,
     &SEND_MESSAGE,
+    &CONTROL_ATTEMPT,
     &APPROVE_CHANGE,
     &REJECT_CHANGE,
     &REQUEUE_TASK,
@@ -861,6 +872,11 @@ pub enum Operation {
         task_id: TaskId,
         lease_epoch: i64,
         body: String,
+    },
+    /// Pause, resume, approve a gate of, or edit the loop of an attempt.
+    ControlAttempt {
+        task_id: TaskId,
+        request: ControlRequest,
     },
     /// Approve a change, with an optional note for the record.
     ApproveChange {
@@ -1111,6 +1127,7 @@ impl Operation {
             Self::SetKitSettings { .. } => &SET_KIT_SETTINGS,
             Self::DisableAgent { .. } => &DISABLE_AGENT,
             Self::SendMessage { .. } => &SEND_MESSAGE,
+            Self::ControlAttempt { .. } => &CONTROL_ATTEMPT,
             Self::CommandAgent {
                 command: AgentCommand::Drain,
                 ..
@@ -1175,6 +1192,10 @@ impl Operation {
             } => Some(format!(
                 "magentos tasks send --task-id {} --epoch {lease_epoch} --message '…'",
                 task_id.0
+            )),
+            Self::ControlAttempt { task_id, request } => Some(format!(
+                "magentos tasks control --task-id {} --epoch {} …",
+                task_id.0, request.lease_epoch
             )),
             Self::CommandAgent { agent_id, command } => Some(format!(
                 "magentos agents {} --agent-id {}",
@@ -1651,6 +1672,9 @@ impl Operation {
                     body: body.clone(),
                 };
                 json(api.send_message(*task_id, &request, key).await)
+            }
+            Self::ControlAttempt { task_id, request } => {
+                json(api.control_attempt(*task_id, request, key).await)
             }
             Self::CommandAgent { agent_id, command } => {
                 let request = AgentCommandRequest { command: *command };
@@ -2185,6 +2209,9 @@ impl fmt::Display for Operation {
             }
             Self::SendMessage { task_id, .. } => {
                 write!(formatter, "message the agent on task {}", task_id.0)
+            }
+            Self::ControlAttempt { task_id, .. } => {
+                write!(formatter, "control the attempt on task {}", task_id.0)
             }
             Self::CommandAgent { agent_id, command } => {
                 write!(formatter, "{} agent {}", verb(*command), agent_id.0)

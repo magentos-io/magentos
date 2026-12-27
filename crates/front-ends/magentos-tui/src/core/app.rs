@@ -2472,6 +2472,7 @@ impl App {
             | Operation::DeleteEnvironment { .. } => None,
             Operation::RequeueTask { task_id, .. }
             | Operation::EditTask { task_id, .. }
+            | Operation::ControlAttempt { task_id, .. }
             | Operation::SendMessage { task_id, .. } => Some(*task_id),
             Operation::RetryDeadLetter { .. }
             | Operation::CreateTask { .. }

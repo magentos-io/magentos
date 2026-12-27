@@ -24,6 +24,8 @@ import type { ScopeRef } from "@/gen/ScopeRef";
 import { DOCUMENT_MANAGE } from "@/workspace/capabilities";
 import { useWorkspace } from "@/workspace/context";
 import { BUILT_IN_DUTIES, FlowForm, parseFlow } from "./FlowForm";
+import { LoopForm, parseLoop } from "./LoopForm";
+import { LoopPreview } from "./LoopPreview";
 
 const FIELD =
   "h-9 rounded-[7px] border border-border-strong bg-surface px-2 text-sm text-foreground";
@@ -43,6 +45,12 @@ const TABS: { id: DocumentKind | "blueprints"; label: string; about: string }[] 
     label: "Flows",
     about:
       "The steps a goal goes through: the duty, the kind of task, gates, and what a failure does.",
+  },
+  {
+    id: "loop",
+    label: "Loops",
+    about:
+      "What one attempt does: the harness, the checks, gates, and how often it goes back. A loop named selection says which loop a task gets.",
   },
   {
     id: "limits",
@@ -98,25 +106,31 @@ export function GovernancePage() {
 const DEFAULT_NAME = "default";
 
 function DocumentEditor({ kind, scope }: { kind: DocumentKind; scope: ScopeRef }) {
-  const [name, setName] = useState(kind === "flow" ? "" : DEFAULT_NAME);
+  const named = kind === "flow" || kind === "loop";
+  const [name, setName] = useState(named ? "" : DEFAULT_NAME);
   const { can } = useWorkspace();
   const mayEdit = can(DOCUMENT_MANAGE);
   return (
     <div className="flex flex-col gap-3">
-      {kind === "flow" && (
+      {named && (
         <input
           className={FIELD}
-          aria-label="Flow name"
-          placeholder="Flow name, such as design-plan-build"
+          aria-label={kind === "loop" ? "Loop name" : "Flow name"}
+          placeholder={
+            kind === "loop"
+              ? "Loop name, such as standard, or selection"
+              : "Flow name, such as design-plan-build"
+          }
           value={name}
           onChange={(event) => setName(event.target.value.trim())}
         />
       )}
       {name === "" ? (
-        <Empty>Name the flow to open or create it.</Empty>
+        <Empty>Name the {kind === "loop" ? "loop" : "flow"} to open or create it.</Empty>
       ) : (
         <Editor kind={kind} name={name} scope={scope} mayEdit={mayEdit} />
       )}
+      {kind === "loop" && <LoopPreview scope={scope} />}
     </div>
   );
 }
@@ -165,6 +179,13 @@ function Editor({
   const flow =
     kind === "flow" && !asJson
       ? parseFlow(head.data || text !== null ? shown : '{"steps":[]}')
+      : null;
+
+  // A loop is edited as a form too, unless it is the selection (rules, not
+  // modules) or what is typed is not a loop a form can show.
+  const loop =
+    kind === "loop" && !asJson
+      ? parseLoop(head.data || text !== null ? shown : '{"modules":[]}')
       : null;
 
   const refresh = () => client.invalidateQueries({ queryKey: key });
@@ -240,7 +261,7 @@ function Editor({
             </span>
           )}
         </h2>
-        {kind === "flow" && (
+        {(kind === "flow" || kind === "loop") && (
           <div>
             <Button variant="ghost" onClick={() => setAsJson(!asJson)}>
               {asJson ? "Edit as a form" : "Edit as JSON"}
@@ -253,6 +274,8 @@ function Editor({
             duties={BUILT_IN_DUTIES}
             onChange={(next) => setText(JSON.stringify(next, null, 2))}
           />
+        ) : loop && mayEdit ? (
+          <LoopForm loop={loop} onChange={(next) => setText(JSON.stringify(next, null, 2))} />
         ) : (
           <textarea
             className={AREA}

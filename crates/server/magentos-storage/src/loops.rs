@@ -98,45 +98,7 @@ impl Store {
             description_chars: description.chars().count(),
             priority,
         };
-        let scope = ScopeRef::repository(repository);
-        let selection = resolve_loop(&mut transaction, scope, SELECTION)
-            .await?
-            .and_then(|pin| serde_json::from_value::<Selection>(pin.document).ok());
-        // Which of the loops the selection names exist.
-        let mut available = BTreeSet::new();
-        let mut names: BTreeSet<String> = selection
-            .iter()
-            .flat_map(|selection| selection.names().into_iter().map(str::to_owned))
-            .collect();
-        names.insert(loop_def::STANDARD.to_owned());
-        names.extend(advice.iter().map(|entry| entry.name.clone()));
-        let mut resolved = BTreeMap::new();
-        for name in names {
-            if let Some(pin) = resolve_loop(&mut transaction, scope, &name).await?
-                && Loop::from_document(&pin.document).is_some()
-            {
-                available.insert(name.clone());
-                resolved.insert(name, pin);
-            }
-        }
-        let choice = select_loop(&features, selection.as_ref(), |name| {
-            available.contains(name)
-        });
-        let choice = sample_choice(
-            choice,
-            selection.as_ref(),
-            advice,
-            |name| available.contains(name),
-            seed,
-        );
-        let mut pin = resolved.remove(&choice.name).unwrap_or_else(|| LoopPin {
-            name: loop_def::STANDARD.to_owned(),
-            scope: None,
-            revision: 0,
-            document: Loop::standard(1, true).to_document(),
-            reasons: Vec::new(),
-        });
-        pin.reasons = choice.reasons;
+        let pin = choose_in(&mut transaction, repository, &features, advice, seed).await?;
         sqlx::query(
             "INSERT INTO attempt_loops
                  (task_id, lease_epoch, loop_name, loop_scope, loop_revision, loop, reasons)
@@ -170,6 +132,22 @@ impl Store {
         Ok(pin)
     }
 
+    /// The loop a task with `features` would get in `repository` by the rules
+    /// alone: nothing is written, and analytics is not asked.
+    pub async fn preview_loop(
+        &self,
+        repository: Uuid,
+        features: &Features,
+    ) -> Result<LoopPin, StorageError> {
+        let mut connection = self.pool.acquire().await?;
+        let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM repositories WHERE id = $1")
+            .bind(repository)
+            .fetch_optional(&mut *connection)
+            .await?;
+        exists.ok_or(StorageError::RepositoryNotFound)?;
+        choose_in(&mut connection, repository, features, &[], 0).await
+    }
+
     /// The loop pinned to an attempt, if one was.
     pub async fn pinned_loop(
         &self,
@@ -179,6 +157,57 @@ impl Store {
         let mut connection = self.pool.acquire().await?;
         pinned_in(&mut connection, task, lease_epoch).await
     }
+}
+
+/// The loop the selection of a repository's scopes gives a task with
+/// `features`, sampled among `advice`, with the reasons.
+async fn choose_in(
+    connection: &mut PgConnection,
+    repository: Uuid,
+    features: &Features,
+    advice: &[Advice],
+    seed: u64,
+) -> Result<LoopPin, StorageError> {
+    let scope = ScopeRef::repository(repository);
+    let selection = resolve_loop(connection, scope, SELECTION)
+        .await?
+        .and_then(|pin| serde_json::from_value::<Selection>(pin.document).ok());
+    // Which of the loops the selection names exist.
+    let mut available = BTreeSet::new();
+    let mut names: BTreeSet<String> = selection
+        .iter()
+        .flat_map(|selection| selection.names().into_iter().map(str::to_owned))
+        .collect();
+    names.insert(loop_def::STANDARD.to_owned());
+    names.extend(advice.iter().map(|entry| entry.name.clone()));
+    let mut resolved = BTreeMap::new();
+    for name in names {
+        if let Some(pin) = resolve_loop(connection, scope, &name).await?
+            && Loop::from_document(&pin.document).is_some()
+        {
+            available.insert(name.clone());
+            resolved.insert(name, pin);
+        }
+    }
+    let choice = select_loop(features, selection.as_ref(), |name| {
+        available.contains(name)
+    });
+    let choice = sample_choice(
+        choice,
+        selection.as_ref(),
+        advice,
+        |name| available.contains(name),
+        seed,
+    );
+    let mut pin = resolved.remove(&choice.name).unwrap_or_else(|| LoopPin {
+        name: loop_def::STANDARD.to_owned(),
+        scope: None,
+        revision: 0,
+        document: Loop::standard(1, true).to_document(),
+        reasons: Vec::new(),
+    });
+    pin.reasons = choice.reasons;
+    Ok(pin)
 }
 
 /// The name of the document that says which loop a task gets.

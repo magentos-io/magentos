@@ -90,12 +90,12 @@ impl Store {
             return Ok(NextTaskResponse { claimed: None });
         };
         let task = self.get_task(lease.task_id, Some(agent.project_id)).await?;
-        let attempt_loop = Some(self.pin_loop(lease.task_id, lease.lease_epoch).await?);
         Ok(NextTaskResponse {
             claimed: Some(ClaimedTask {
                 lease,
                 task,
-                attempt_loop,
+                // The API pins it, once analytics has been asked.
+                attempt_loop: None,
             }),
         })
     }

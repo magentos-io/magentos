@@ -11,7 +11,7 @@
 use chrono::{DateTime, Utc};
 use magentos_contracts::{
     Distribution, ESTIMATES_UPDATED, Estimate, EstimateLevel, EstimateName, EstimateQuery,
-    EstimatesUpdated, ProjectId, Trust,
+    EstimatesUpdated, LoopOutcome, LoopRecommendations, ProjectId, Trust,
 };
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 
@@ -241,4 +241,88 @@ async fn summarize(
          FROM weighted"
     ));
     sql.build_query_as().fetch_one(&mut **transaction).await
+}
+
+/// How attempts fared under each loop, at the narrowest scope of `query` with
+/// [`MIN_SAMPLES`] attempts, most promising first. A loop with fewer attempts
+/// than that is listed, not `sufficient`, with a prior that still lets a
+/// caller explore it.
+pub async fn recommend_loops(
+    pool: &PgPool,
+    scope: Scope,
+    query: &EstimateQuery,
+) -> Result<LoopRecommendations, AnalyticsError> {
+    let mut levels = Vec::new();
+    if query.repository.is_some() {
+        levels.push(EstimateLevel::Repository);
+    }
+    if query.project.is_some() {
+        levels.push(EstimateLevel::Project);
+    }
+    levels.push(EstimateLevel::All);
+    let mut transaction = db::begin_read(pool, scope).await?;
+    let mut chosen = None;
+    for level in levels {
+        let mut sql = QueryBuilder::<Postgres>::new(
+            "WITH facts AS (
+                 SELECT looped.loop_name, attempt.outcome = 'integrated' AS ok,
+                        power(0.5, EXTRACT(EPOCH FROM now() - attempt.ended_at) / 86400 / ",
+        );
+        sql.push_bind(HALF_LIFE_DAYS);
+        sql.push(
+            ")::float8 AS w
+                 FROM fact_attempt_loop looped
+                 JOIN attempts attempt
+                   ON attempt.task_id = looped.task_id AND attempt.lease_epoch = looped.lease_epoch
+                 WHERE attempt.trust = 'observed' AND attempt.ended_at IS NOT NULL
+                   AND attempt.outcome IS NOT NULL",
+        );
+        match level {
+            EstimateLevel::Repository => {
+                sql.push(" AND attempt.repository_id = ")
+                    .push_bind(query.repository.map(|repository| repository.0));
+            }
+            EstimateLevel::Project => {
+                sql.push(" AND attempt.project_id = ")
+                    .push_bind(query.project.map(|project| project.0));
+            }
+            _ => {}
+        }
+        sql.push(
+            ")
+             SELECT loop_name, count(*) AS samples,
+                    COALESCE(sum(w) FILTER (WHERE ok), 0)::float8 AS wins,
+                    COALESCE(sum(w) FILTER (WHERE NOT ok), 0)::float8 AS losses
+             FROM facts GROUP BY loop_name",
+        );
+        let rows: Vec<(String, i64, f64, f64)> =
+            sql.build_query_as().fetch_all(&mut *transaction).await?;
+        let total: i64 = rows.iter().map(|row| row.1).sum();
+        chosen = Some((level, rows));
+        if total >= MIN_SAMPLES {
+            break;
+        }
+    }
+    transaction.commit().await?;
+    let (level, rows) = chosen.expect("every query has the widest level");
+    let mut loops: Vec<LoopOutcome> = rows
+        .into_iter()
+        .map(|(name, samples, wins, losses)| LoopOutcome {
+            name,
+            samples: u64::try_from(samples).unwrap_or_default(),
+            alpha: 1.0 + wins,
+            beta: 1.0 + losses,
+            sufficient: samples >= MIN_SAMPLES,
+        })
+        .collect();
+    loops.sort_by(|a, b| {
+        (b.alpha / (b.alpha + b.beta))
+            .total_cmp(&(a.alpha / (a.alpha + a.beta)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(LoopRecommendations {
+        level,
+        loops,
+        freshness: freshness::current(pool).await?,
+    })
 }

@@ -6,7 +6,7 @@ use magentos_contracts::{DocumentKind, DocumentStatus, LoopPin, ScopeRef, TaskId
 use std::collections::{BTreeMap, BTreeSet};
 
 use magentos_domain::{
-    loop_def::{self, Features, Loop, LoopRules, Selection, select_loop},
+    loop_def::{self, Advice, Features, Loop, LoopRules, Selection, sample_choice, select_loop},
     versioning::Rules,
 };
 use sqlx::{PgConnection, types::Json};
@@ -68,7 +68,13 @@ impl Store {
     /// returns it. The loop is the one the `selection` document of the
     /// repository's scopes picks for the task, else `standard`. Asked again,
     /// it returns what was pinned, whatever the documents say by now.
-    pub async fn pin_loop(&self, task: TaskId, lease_epoch: i64) -> Result<LoopPin, StorageError> {
+    pub async fn pin_loop(
+        &self,
+        task: TaskId,
+        lease_epoch: i64,
+        advice: &[Advice],
+        seed: u64,
+    ) -> Result<LoopPin, StorageError> {
         let mut transaction = self.begin_change("loops.pin").await?;
         if let Some(pin) = pinned_in(&mut transaction, task, lease_epoch).await? {
             return Ok(pin);
@@ -103,6 +109,7 @@ impl Store {
             .flat_map(|selection| selection.names().into_iter().map(str::to_owned))
             .collect();
         names.insert(loop_def::STANDARD.to_owned());
+        names.extend(advice.iter().map(|entry| entry.name.clone()));
         let mut resolved = BTreeMap::new();
         for name in names {
             if let Some(pin) = resolve_loop(&mut transaction, scope, &name).await?
@@ -115,6 +122,13 @@ impl Store {
         let choice = select_loop(&features, selection.as_ref(), |name| {
             available.contains(name)
         });
+        let choice = sample_choice(
+            choice,
+            selection.as_ref(),
+            advice,
+            |name| available.contains(name),
+            seed,
+        );
         let mut pin = resolved.remove(&choice.name).unwrap_or_else(|| LoopPin {
             name: loop_def::STANDARD.to_owned(),
             scope: None,
@@ -140,7 +154,7 @@ impl Store {
         let event = NewEvent::new(
             "task",
             task.0,
-            "io.magentos.task.loop_selected.v1",
+            magentos_contracts::TASK_LOOP_SELECTED,
             &serde_json::json!({
                 "task_id": task,
                 "lease_epoch": lease_epoch,
@@ -218,14 +232,17 @@ mod tests {
         // A fresh database has no task: the pin needs one.
         let Some(task) = task else {
             assert!(matches!(
-                store.pin_loop(TaskId(Uuid::new_v4()), 1).await,
+                store.pin_loop(TaskId(Uuid::new_v4()), 1, &[], 0).await,
                 Err(StorageError::TaskNotFound)
             ));
             return;
         };
-        let first = store.pin_loop(TaskId(task), 1).await.unwrap();
+        let first = store.pin_loop(TaskId(task), 1, &[], 0).await.unwrap();
         assert_eq!(first.name, "standard");
         assert_eq!(first.revision, 0);
-        assert_eq!(store.pin_loop(TaskId(task), 1).await.unwrap(), first);
+        assert_eq!(
+            store.pin_loop(TaskId(task), 1, &[], 0).await.unwrap(),
+            first
+        );
     }
 }

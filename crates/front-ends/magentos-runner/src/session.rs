@@ -1374,6 +1374,16 @@ impl Session {
                 Err(finish) => return finish,
             }
             state.position = checks_at;
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleStarted {
+                        module: def.modules[checks_at].id.clone(),
+                        round,
+                    }
+                    .to_line(),
+                );
+            }
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
@@ -1499,20 +1509,20 @@ impl Session {
         let mut told = false;
         loop {
             let control = Self::control_of(keeper, task);
-            if let Some(control) = &control {
-                if control.revision > *applied {
-                    *applied = control.revision;
-                    // The server validated it; an unreadable one changes nothing.
-                    if let Some(edited) = control
-                        .edited_loop
-                        .as_ref()
-                        .and_then(loop_def::Loop::from_document)
-                    {
-                        *def = edited;
-                        report(&LoopEvent::LoopChanged {
-                            revision: control.revision,
-                        });
-                    }
+            if let Some(control) = &control
+                && control.revision > *applied
+            {
+                *applied = control.revision;
+                // The server validated it; an unreadable one changes nothing.
+                if let Some(edited) = control
+                    .edited_loop
+                    .as_ref()
+                    .and_then(loop_def::Loop::from_document)
+                {
+                    *def = edited;
+                    report(&LoopEvent::LoopChanged {
+                        revision: control.revision,
+                    });
                 }
             }
             let module = def.modules.get(position);

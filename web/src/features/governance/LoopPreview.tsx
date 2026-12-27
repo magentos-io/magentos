@@ -12,7 +12,9 @@ import type { LoopPin } from "@/gen/LoopPin";
 import type { ScopeRef } from "@/gen/ScopeRef";
 
 export function LoopPreview({ scope }: { scope: ScopeRef }) {
-  const [repository, setRepository] = useState(scope.scope === "repository" ? (scope.id ?? "") : "");
+  const [repository, setRepository] = useState(
+    scope.scope === "repository" ? (scope.id ?? "") : "",
+  );
   const [tags, setTags] = useState("");
   const [size, setSize] = useState(0);
   const ready = /^[0-9a-f-]{36}$/i.test(repository);
@@ -55,7 +57,7 @@ export function LoopPreview({ scope }: { scope: ScopeRef }) {
         <p className="m-0 text-xs text-[#b4232a]">{describeError(preview.error)}</p>
       )}
       {preview.data && (
-        <p className="m-0 text-sm" aria-label="Preview result">
+        <p className="m-0 text-sm" role="status" aria-label="Preview result">
           <strong>{preview.data.name}</strong>
           {preview.data.reasons?.length ? ` — ${preview.data.reasons.join("; ")}` : ""}
         </p>

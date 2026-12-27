@@ -61,7 +61,8 @@ export function loopFailureFor(
   action: LoopFailure["action"],
   earlier: readonly LoopModule[],
 ): LoopFailure {
-  if (action === "back") return { action: "back", to: earlier[earlier.length - 1]?.id ?? "", max: 2 };
+  if (action === "back")
+    return { action: "back", to: earlier[earlier.length - 1]?.id ?? "", max: 2 };
   return { action: "stop" };
 }
 
@@ -140,7 +141,10 @@ export function LoopForm({
                 value={failure.action}
                 onChange={(event) =>
                   setModule(index, {
-                    on_failure: loopFailureFor(event.target.value as LoopFailure["action"], earlier),
+                    on_failure: loopFailureFor(
+                      event.target.value as LoopFailure["action"],
+                      earlier,
+                    ),
                   })
                 }
               >
@@ -293,10 +297,7 @@ export function LoopForm({
           variant="outline"
           disabled={loop.modules.length === 0}
           onClick={() =>
-            setAdapt([
-              ...adapt,
-              { after_failures: 2, gate_before: loop.modules[0]?.id ?? "" },
-            ])
+            setAdapt([...adapt, { after_failures: 2, gate_before: loop.modules[0]?.id ?? "" }])
           }
         >
           <Plus className="size-4" aria-hidden /> Gate after repeated failures

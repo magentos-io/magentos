@@ -297,6 +297,28 @@ impl Rules for LoopRules {
     }
 }
 
+/// Verifies that `edited`, which replaces the loop `pinned` for the rest of an
+/// attempt, is a valid loop and keeps every gate of the pinned one: a person
+/// editing a running attempt may add, skip, and reorder modules, never open
+/// a gate that someone closed.
+pub fn check_edit(pinned: &Value, edited: &Value) -> Result<(), String> {
+    LoopRules.validate(edited)?;
+    let (Some(pinned), Some(edited)) = (Loop::from_document(pinned), Loop::from_document(edited))
+    else {
+        return Err("the loop does not read".to_owned());
+    };
+    for module in pinned.modules.iter().filter(|m| m.gate == Gate::Approval) {
+        let kept = edited
+            .modules
+            .iter()
+            .any(|m| m.id == module.id && m.gate == Gate::Approval);
+        if !kept {
+            return Err(format!("the gate of module `{}` must stay", module.id));
+        }
+    }
+    Ok(())
+}
+
 /// The loops a deployment starts with, as `(name, description, document)`.
 pub fn built_in() -> Vec<(&'static str, &'static str, Loop)> {
     let gated = {
@@ -407,6 +429,23 @@ mod tests {
         assert!(LoopRules.narrows(&outer, &fewer.to_document()).is_ok());
         let removed = Loop::standard(2, false).to_document();
         assert!(LoopRules.narrows(&outer, &removed).is_err());
+    }
+
+    #[test]
+    fn an_edit_may_reorder_and_add_but_keeps_gates() {
+        let pinned = checked().to_document();
+        let mut more = checked();
+        more.modules.push(Module {
+            id: "again".to_owned(),
+            kind: ModuleKind::Harness,
+            gate: Gate::Auto,
+            on_failure: OnFailure::Stop,
+        });
+        assert!(check_edit(&pinned, &more.to_document()).is_ok());
+        let mut open = checked();
+        open.modules[1].gate = Gate::Auto;
+        assert!(check_edit(&pinned, &open.to_document()).is_err());
+        assert!(check_edit(&pinned, &json!({"modules": []})).is_err());
     }
 
     fn checked() -> Loop {

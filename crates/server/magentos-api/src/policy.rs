@@ -431,6 +431,7 @@ pub(crate) fn rule(method: &Method, route: &str) -> Option<Rule> {
             "GET",
             "/limits"
             | "/blueprints"
+            | "/loops/preview"
             | "/documents/{kind}"
             | "/documents/{kind}/proposals"
             | "/documents/{kind}/{name}"

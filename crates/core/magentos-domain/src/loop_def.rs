@@ -238,7 +238,9 @@ impl Rules for LoopRules {
     fn validate(&self, document: &Value) -> Result<(), String> {
         // The document named `selection` says which loop a task gets.
         if document.get("modules").is_none()
-            && (document.get("rules").is_some() || document.get("default").is_some())
+            && ["pin", "forbid", "default", "rules"]
+                .iter()
+                .any(|key| document.get(key).is_some())
         {
             return validate_selection(document);
         }

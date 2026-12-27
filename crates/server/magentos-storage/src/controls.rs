@@ -15,6 +15,16 @@ use crate::{
 
 const CONTROL_SCOPE: &str = "attempts.control";
 
+type WireRow = (
+    Uuid,
+    i64,
+    bool,
+    Vec<String>,
+    Vec<String>,
+    Option<Json<serde_json::Value>>,
+    i64,
+);
+
 type ControlRow = (
     bool,
     Vec<String>,
@@ -151,15 +161,7 @@ impl Store {
         &self,
         holder: Uuid,
     ) -> Result<Vec<AttemptControl>, StorageError> {
-        let rows: Vec<(
-            Uuid,
-            i64,
-            bool,
-            Vec<String>,
-            Vec<String>,
-            Option<Json<serde_json::Value>>,
-            i64,
-        )> = sqlx::query_as(
+        let rows: Vec<WireRow> = sqlx::query_as(
             "SELECT control.task_id, control.lease_epoch, control.paused, control.approved,
                         control.rejected, control.edited_loop, control.revision
                  FROM attempt_controls control

@@ -8,7 +8,7 @@ import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { newIdempotencyKey } from "@/api/idempotency";
-import { type Timeline, type TimelineStep, loopTimeline } from "@/domain/loopTimeline";
+import { loopTimeline, type Timeline, type TimelineStep } from "@/domain/loopTimeline";
 import type { ControlRequest } from "@/gen/ControlRequest";
 import type { OutputLine } from "@/gen/OutputLine";
 import { TASK_CONTROL } from "@/gen/ops";
@@ -52,8 +52,8 @@ export function AttemptTimeline({
         </span>
       )}
       <ol aria-label="Loop timeline" className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
-        {timeline.steps.map((step, index) => (
-          <li key={`${step.module}-${step.round}-${index}`} className="flex flex-col">
+        {timeline.steps.map((step) => (
+          <li key={`${step.module}-${step.round}`} className="flex flex-col">
             <span>
               <span aria-hidden>{MARK[step.state]}</span> {step.module}{" "}
               <span className="text-muted-foreground">round {step.round}</span>

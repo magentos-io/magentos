@@ -496,6 +496,17 @@ magentos analytics define expired.toml --project <id>
   by no one else. A stored metric that stops checking after a source changes
   is left out of the catalog, with a warning in the service's log.
 
+### Loops
+
+`fact_attempt_loop` records the loop each attempt ran (projection
+`attempt_loops`, from `io.magentos.task.loop_selected.v1`).
+`GET /analytics/v1/loops/recommend?project=&repository=` returns, per loop, the
+attempts that ended, the Beta of the chance they were integrated, and whether
+that is `sufficient` (5 attempts), at the narrowest scope that has enough. The
+control plane samples among them when it pins a loop (see
+[LOOPS.md](LOOPS.md)); `AnalyticsClient::recommend_loops` returns `None` when
+analytics is away or lags.
+
 ## Alerts and SLOs
 
 An alert rule reads one metric over a window ending now, as its project (or

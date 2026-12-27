@@ -47,6 +47,48 @@ pub(crate) async fn blueprints() -> impl IntoResponse {
     })
 }
 
+/// What `GET /loops/preview` asks: a sample task.
+#[derive(Deserialize)]
+pub(crate) struct PreviewQuery {
+    repository: Uuid,
+    #[serde(default)]
+    kind: Option<String>,
+    /// Comma-separated.
+    #[serde(default)]
+    tags: Option<String>,
+    #[serde(default)]
+    description_chars: usize,
+    #[serde(default)]
+    priority: i32,
+}
+
+/// `GET /loops/preview`: which loop a sample task would get in a repository,
+/// and why, by the rules alone.
+pub(crate) async fn preview_loop(
+    State(state): State<AppState>,
+    Query(query): Query<PreviewQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let features = magentos_domain::loop_def::Features {
+        kind: query.kind.unwrap_or_else(|| "work".to_owned()),
+        tags: query
+            .tags
+            .iter()
+            .flat_map(|tags| tags.split(','))
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        description_chars: query.description_chars,
+        priority: query.priority,
+    };
+    Ok(Json(
+        state
+            .store
+            .preview_loop(query.repository, &features)
+            .await?,
+    ))
+}
+
 /// `GET /documents/{kind}`: the documents of a kind that a scope holds.
 pub(crate) async fn list(
     State(state): State<AppState>,

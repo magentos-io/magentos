@@ -22,11 +22,11 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
-    LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
-    ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind, VerificationSubmission,
-    VerifiedChange, task_branch,
+    AgentId, AgentSignals, AttemptControl, AttemptPhase, CapabilityKey, ClaimedTask, Constraint,
+    HeldLease, LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage,
+    ProposeChangeRequest, ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
+    RepositoryId, SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind,
+    VerificationSubmission, VerifiedChange, task_branch,
 };
 use magentos_domain::loop_def;
 use rand::Rng;
@@ -89,6 +89,12 @@ pub enum Shutdown {
 
 /// Most rounds started only to deliver messages.
 const MAX_REPLY_ROUNDS: u32 = 5;
+
+/// Longest an attempt stays paused or at a gate before it releases the task.
+const MAX_PAUSE: Duration = Duration::from_secs(60 * 60);
+
+/// How often a paused attempt reads its controls again, signals or not.
+const CONTROL_POLL: Duration = Duration::from_secs(5);
 
 /// The least a discussion waits for the person's next message before it
 /// ends: a person thinks, reads code, or steps away between messages.
@@ -1158,19 +1164,29 @@ impl Session {
         let (mut round, mut replies) = (0, 0);
         // The loop this attempt runs: today the standard one, the harness and
         // the checks with `fix_rounds` returns to the harness.
-        let def = self.resolve_loop(task, config.prompt.fix_rounds, !checks.is_empty());
-        let harness_at = def
+        let mut def = self.resolve_loop(task, config.prompt.fix_rounds, !checks.is_empty());
+        let mut applied = 0;
+        let mut harness_at = def
             .modules
             .iter()
             .position(|module| module.kind == loop_def::ModuleKind::Harness)
             .unwrap_or(0);
-        let checks_at = def
+        let mut checks_at = def
             .modules
             .iter()
             .position(|module| module.kind == loop_def::ModuleKind::Checks)
             .unwrap_or(1);
         let mut state = loop_def::State::default();
         loop {
+            match self
+                .boundary(keeper, task, &mut def, harness_at, &mut applied)
+                .await
+            {
+                Ok(()) => {}
+                Err(finish) => return finish,
+            }
+            harness_at = Self::module_at(&def, loop_def::ModuleKind::Harness, harness_at);
+            checks_at = Self::module_at(&def, loop_def::ModuleKind::Checks, checks_at);
             state.position = harness_at;
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
@@ -1318,6 +1334,13 @@ impl Session {
                 }
                 return Finish::Propose;
             }
+            match self
+                .boundary(keeper, task, &mut def, checks_at, &mut applied)
+                .await
+            {
+                Ok(()) => {}
+                Err(finish) => return finish,
+            }
             state.position = checks_at;
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
@@ -1379,6 +1402,85 @@ impl Session {
             }
         }
         Finish::release(format!("the check {failed_check} still fails"))
+    }
+
+    /// The position of the first module of `kind` in `def`, or `fallback`.
+    fn module_at(def: &loop_def::Loop, kind: loop_def::ModuleKind, fallback: usize) -> usize {
+        def.modules
+            .iter()
+            .position(|module| module.kind == kind)
+            .unwrap_or(fallback)
+    }
+
+    /// What people decided about this attempt, as the latest signals say.
+    fn control_of(keeper: &Keeper, task: &Task) -> Option<AttemptControl> {
+        keeper
+            .signals
+            .borrow()
+            .controls
+            .iter()
+            .find(|control| control.task_id == task.id && control.lease_epoch == task.epoch)
+            .cloned()
+    }
+
+    /// Stops at the boundary before the module at `position` while the attempt
+    /// is paused or the module's gate is closed, and takes in an edited loop
+    /// (at most once per edit, counted by `applied`). The lease keeps renewing
+    /// while it waits; after `MAX_PAUSE` the task is released.
+    async fn boundary(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        def: &mut loop_def::Loop,
+        position: usize,
+        applied: &mut i64,
+    ) -> Result<(), Finish> {
+        let waiting_since = Instant::now();
+        let mut signals = keeper.signals.clone();
+        loop {
+            let control = Self::control_of(keeper, task);
+            if let Some(control) = &control {
+                if control.revision > *applied {
+                    *applied = control.revision;
+                    // The server validated it; an unreadable one changes nothing.
+                    if let Some(edited) = control
+                        .edited_loop
+                        .as_ref()
+                        .and_then(loop_def::Loop::from_document)
+                    {
+                        *def = edited;
+                    }
+                }
+            }
+            let module = def.modules.get(position);
+            let id = module.map(|module| module.id.as_str());
+            if let (Some(control), Some(id)) = (&control, id)
+                && control.rejected.iter().any(|name| name == id)
+            {
+                return Err(Finish::release(format!(
+                    "the gate before `{id}` was refused"
+                )));
+            }
+            let gated = module.is_some_and(|module| module.gate == loop_def::Gate::Approval)
+                && !control.as_ref().is_some_and(|control| {
+                    id.is_some_and(|id| control.approved.iter().any(|name| name == id))
+                });
+            let paused = control.as_ref().is_some_and(|control| control.paused);
+            if !paused && !gated {
+                return Ok(());
+            }
+            if waiting_since.elapsed() >= MAX_PAUSE {
+                return Err(Finish::release(
+                    "the attempt waited too long to be resumed or approved".to_owned(),
+                ));
+            }
+            let wait = async {
+                let _ = tokio::time::timeout(CONTROL_POLL, signals.changed()).await;
+            };
+            if let Err(interrupt) = keeper.guard(wait, Watch::busy()).await {
+                return Err(Finish::from(interrupt));
+            }
+        }
     }
 
     /// The loop this attempt runs. The built-in `standard` loop takes its

@@ -35,7 +35,26 @@ document) pinned to that lease epoch in `attempt_loops`. Editing the document
 afterwards never changes an attempt in flight; a replayed claim returns the
 same pin. A loop with revision 0 is a built-in.
 
+## Control inside an attempt
+
+`POST /v1/tasks/{task_id}/control` (capability `io.magentos.task.attempt.steer`,
+idempotency key required) takes the attempt's `lease_epoch` and one command:
+
+| `command` | Effect |
+| --- | --- |
+| `pause` / `resume` | The attempt stops before its next module, or goes on. |
+| `approve` / `reject` (`module`) | Opens or refuses the gate before a module; a refusal releases the task. |
+| `edit_loop` (`document`) | Replaces the loop for the modules still to run. It must be valid and keep every gate of the pinned loop; it is recorded as an `io.magentos.task.loop_changed.v1` event. |
+
+`magentos tasks control --task-id <id> pause|resume|approve <module>|reject <module>|loop <file>`.
+
+The decision is stored per lease epoch (`attempt_controls`) and reaches the
+runner in its signals (`controls`). The runner checks it at every module
+boundary, keeps renewing the lease while it waits, and releases the task
+after an hour paused or at a gate. Pausing never interrupts a module that is
+running: that stays with `tasks send`.
+
 ## Not yet
 
-Gates are recorded but the runner does not yet wait on them, and a loop can
-only be chosen by name (`standard`).
+The runner does not yet tell the server that it waits at a gate or has applied
+a command, and a loop can only be chosen by name (`standard`).

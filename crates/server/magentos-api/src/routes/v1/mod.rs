@@ -639,6 +639,7 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
             "/tasks/{task_id}/messages",
             get(attempts::messages).post(attempts::send_message),
         )
+        .route("/tasks/{task_id}/control", post(attempts::control))
         .route("/tasks/{task_id}/output", get(attempts::output))
         .route(
             "/tasks/{task_id}/output/stream",

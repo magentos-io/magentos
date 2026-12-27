@@ -13,6 +13,7 @@ mod catalog;
 mod change_log;
 mod changes;
 mod command;
+mod controls;
 mod dependencies;
 mod discussions;
 mod duties;

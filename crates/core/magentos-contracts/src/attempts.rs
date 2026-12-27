@@ -157,6 +157,46 @@ pub struct SendMessageRequest {
     pub body: String,
 }
 
+/// What a person asks of an attempt in flight.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "command")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum ControlCommand {
+    /// Stop between modules until resumed.
+    Pause,
+    /// Go on after a pause.
+    Resume,
+    /// Let the attempt pass the gate before `module`.
+    Approve {
+        /// The module whose gate it is.
+        module: String,
+    },
+    /// Refuse the gate before `module`: the attempt releases the task.
+    Reject {
+        /// The module whose gate it is.
+        module: String,
+    },
+    /// Replace the loop the attempt runs from its next module on. The new
+    /// loop must be valid and keep every gate of the pinned one.
+    EditLoop {
+        /// The new loop document.
+        #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue"))]
+        document: serde_json::Value,
+    },
+}
+
+/// `POST /v1/tasks/{task_id}/control`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ControlRequest {
+    /// The attempt's lease epoch, so a command cannot reach a later agent.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// What to do.
+    #[serde(flatten)]
+    pub command: ControlCommand,
+}
+
 /// Where a message stands.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

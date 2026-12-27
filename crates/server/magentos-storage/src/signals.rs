@@ -64,7 +64,9 @@ impl Store {
         .bind(agent.agent_id.0)
         .fetch_all(&mut *transaction)
         .await?;
+        let controls = self.controls_of(agent.agent_id.0).await?;
         Ok(AgentSignals {
+            controls,
             messages: messages
                 .into_iter()
                 .map(|(id, task, lease_epoch, body)| PendingMessage {

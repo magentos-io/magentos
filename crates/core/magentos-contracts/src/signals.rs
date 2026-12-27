@@ -20,6 +20,32 @@ pub struct HeldLease {
     pub lease_epoch: i64,
 }
 
+/// What people decided about an attempt in flight (`POST /v1/tasks/{id}/control`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct AttemptControl {
+    /// The task.
+    pub task_id: TaskId,
+    /// The attempt's lease epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// Whether the attempt is asked to stop between modules.
+    pub paused: bool,
+    /// The modules whose gates were approved.
+    #[serde(default)]
+    pub approved: Vec<String>,
+    /// The modules whose gates were refused.
+    #[serde(default)]
+    pub rejected: Vec<String>,
+    /// The loop that replaces the pinned one, once edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue | null"))]
+    pub edited_loop: Option<serde_json::Value>,
+    /// Counts every command, so a runner can tell what it has applied.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub revision: i64,
+}
+
 /// A message waiting for the agent's runner.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PendingMessage {
@@ -46,6 +72,9 @@ pub struct AgentSignals {
     /// Messages not yet delivered, for the leases held.
     #[serde(default)]
     pub messages: Vec<PendingMessage>,
+    /// What people decided about the attempts the agent runs.
+    #[serde(default)]
+    pub controls: Vec<AttemptControl>,
 }
 
 /// What an agent can be asked to do.

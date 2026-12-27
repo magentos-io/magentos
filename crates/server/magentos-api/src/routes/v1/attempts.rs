@@ -17,9 +17,9 @@ use axum::{
     },
 };
 use magentos_contracts::{
-    AttemptActivityList, AttemptMessageList, AttemptOutputQuery, LIVE_ATTEMPT_SECONDS,
-    MAX_OUTPUT_PAGE, SendMessageRequest, TaskId, capability, validate_attempt_output_query,
-    validate_send_message,
+    AttemptActivityList, AttemptMessageList, AttemptOutputQuery, ControlRequest,
+    LIVE_ATTEMPT_SECONDS, MAX_OUTPUT_PAGE, SendMessageRequest, TaskId, capability,
+    validate_attempt_output_query, validate_send_message,
 };
 
 use crate::{
@@ -201,6 +201,24 @@ pub(crate) async fn messages(
     }
     messages.retain(|message| watchable[&message.lease_epoch]);
     Ok(Json(AttemptMessageList { messages }))
+}
+
+/// `POST /v1/tasks/{task_id}/control`: pauses, resumes, approves a gate of,
+/// or edits the loop of the attempt a lease epoch names.
+pub(crate) async fn control(
+    State(state): State<AppState>,
+    Path(task_id): Path<TaskId>,
+    grants: CallerGrants,
+    ActingUser(actor): ActingUser,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+    ApiJson(request): ApiJson<ControlRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_on_task(&state, &grants, capability::ATTEMPT_STEER, task_id).await?;
+    let control = state
+        .store
+        .control_attempt(task_id, request, actor, &idempotency_key)
+        .await?;
+    Ok(Json(control))
 }
 
 /// `POST /v1/tasks/{task_id}/messages`: tells the agent working on it

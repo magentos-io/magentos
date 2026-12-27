@@ -244,3 +244,15 @@ A named place in a page (`atelier.aside`) where other features may show a small 
 **Document**:
 A setting people edit at runtime that keeps a numbered history: a kind, a scope, and a name. Every change that alters it is a revision, and a rollback is a new revision. See ADR 0021.
 _Avoid_: Config, preset
+
+**Loop**:
+What one attempt does once its agent holds the lease: an ordered list of modules, with gates and bounded returns, as a versioned document of kind `loop`. The attempt pins the revision it started with. See `docs/LOOPS.md` and ADR 0023.
+_Avoid_: Workflow, pipeline (a flow is the tasks of a goal, not what an attempt does)
+
+**Module**:
+One step of a loop: run the harness, or run the repository's checks. It holds no command.
+_Avoid_: Plugin, stage
+
+**Gate**:
+A module that waits for a person to approve before it starts, in a flow step or a loop module.
+_Avoid_: Checkpoint

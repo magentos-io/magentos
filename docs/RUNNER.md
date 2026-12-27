@@ -548,6 +548,16 @@ with `POST /v1/tasks/{id}/verification` instead of proposing.
 Their output streams like any attempt's (see *Watching attempts*), so the
 console follows a test or a review while it runs.
 
+## Loops
+
+An attempt runs the loop the claim pinned to it (`attempt_loop`, see
+[LOOPS.md](LOOPS.md)): the built-in `standard` loop takes `fix_rounds` from
+`.magentos.toml`. Between modules the runner reads what people decided
+(`controls` in the signals): it stops while the attempt is paused or at a gate,
+keeps renewing the lease, takes in an edited loop, and releases the task after an
+hour of waiting or when a gate is refused. Each step is written to the output as
+an `@loop {...}` line.
+
 ## Messages
 
 People who may watch an attempt can tell its agent something while it works:

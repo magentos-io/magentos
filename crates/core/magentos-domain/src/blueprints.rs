@@ -7,7 +7,7 @@
 use magentos_contracts::{BlueprintResponse, DEFAULT_DOCUMENT_NAME, DocumentKind};
 use serde_json::Value;
 
-use crate::{flow, limits::Limits, matrix};
+use crate::{flow, limits::Limits, loop_def, matrix};
 
 /// The built-in blueprints, flows first.
 pub fn catalog() -> Vec<BlueprintResponse> {
@@ -21,6 +21,17 @@ pub fn catalog() -> Vec<BlueprintResponse> {
             document: flow.to_document(),
         })
         .collect();
+    blueprints.extend(
+        loop_def::built_in()
+            .into_iter()
+            .map(|(name, description, def)| BlueprintResponse {
+                name: name.to_owned(),
+                kind: DocumentKind::Loop,
+                install_as: name.to_owned(),
+                description: description.to_owned(),
+                document: def.to_document(),
+            }),
+    );
     blueprints.push(BlueprintResponse {
         name: "default-duties".to_owned(),
         kind: DocumentKind::DutyMatrix,

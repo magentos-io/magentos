@@ -23,11 +23,12 @@ use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
     AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
-    NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
+    LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
     ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
     SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind, VerificationSubmission,
     VerifiedChange, task_branch,
 };
+use magentos_domain::loop_def;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -485,6 +486,7 @@ impl Session {
         signals: watch::Receiver<AgentSignals>,
     ) -> Outcome {
         let detail = claimed.task;
+        let attempt_loop = claimed.attempt_loop;
         let lease = Lease::granted(&claimed.lease, sent, sent_at);
         let task_id = detail.task.id;
         let (live, feed) = Live::spawn(
@@ -517,6 +519,7 @@ impl Session {
             slug,
             detail,
             reporter,
+            attempt_loop,
         };
         self.shared.occupy(
             self.credentials.agent_id,
@@ -1152,8 +1155,23 @@ impl Session {
         };
         let asking = |wait| self.emit(SessionEvent::Asking { wait });
         let reply_wait = config.lease.effective_reply_wait();
-        let (mut round, mut fixes, mut replies) = (0, 0, 0);
+        let (mut round, mut replies) = (0, 0);
+        // The loop this attempt runs: today the standard one, the harness and
+        // the checks with `fix_rounds` returns to the harness.
+        let def = self.resolve_loop(task, config.prompt.fix_rounds, !checks.is_empty());
+        let harness_at = def
+            .modules
+            .iter()
+            .position(|module| module.kind == loop_def::ModuleKind::Harness)
+            .unwrap_or(0);
+        let checks_at = def
+            .modules
+            .iter()
+            .position(|module| module.kind == loop_def::ModuleKind::Checks)
+            .unwrap_or(1);
+        let mut state = loop_def::State::default();
         loop {
+            state.position = harness_at;
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
             let rendered = match prompt::render(&checkout.template, &values) {
@@ -1300,6 +1318,7 @@ impl Session {
                 }
                 return Finish::Propose;
             }
+            state.position = checks_at;
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
@@ -1353,12 +1372,35 @@ impl Session {
             });
             failed_check.clone_from(&failed.name);
             failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
-            if fixes == config.prompt.fix_rounds {
-                break;
+            // The loop decides whether another round may fix it.
+            match loop_def::next(&def, &mut state, loop_def::Event::Failed) {
+                loop_def::Outcome::Run(_) | loop_def::Outcome::AwaitApproval(_) => {}
+                loop_def::Outcome::Finish | loop_def::Outcome::Stop => break,
             }
-            fixes += 1;
         }
         Finish::release(format!("the check {failed_check} still fails"))
+    }
+
+    /// The loop this attempt runs. The built-in `standard` loop takes its
+    /// rounds from the repository's `.magentos.toml`, so no configuration
+    /// breaks; a loop a person wrote is used as it was pinned. A loop that
+    /// does not read, or is not meant for the harness and checks, falls back
+    /// to the standard one.
+    fn resolve_loop(&self, task: &Task, fix_rounds: u32, with_checks: bool) -> loop_def::Loop {
+        let standard = || loop_def::Loop::standard(fix_rounds, with_checks);
+        let Some(pin) = &task.attempt_loop else {
+            return standard();
+        };
+        if pin.revision == 0 {
+            return standard();
+        }
+        loop_def::Loop::from_document(&pin.document)
+            .filter(|def| {
+                def.modules
+                    .iter()
+                    .any(|module| module.kind == loop_def::ModuleKind::Harness)
+            })
+            .unwrap_or_else(standard)
     }
 
     /// Tests or reviews the change the task is about, then reports.
@@ -2411,6 +2453,8 @@ struct Task {
     detail: TaskDetailResponse,
     /// Tells analytics how the attempt goes.
     reporter: Reporter,
+    /// The loop the server pinned to the attempt, when it sent one.
+    attempt_loop: Option<LoopPin>,
 }
 
 impl Task {

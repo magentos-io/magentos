@@ -109,7 +109,7 @@ pub(crate) enum DocumentCommand {
 /// A kind at a scope.
 #[derive(ClapArgs)]
 pub(crate) struct KindArgs {
-    /// duty_matrix, flow, limits, blueprint, or feature_brief.
+    /// duty_matrix, flow, loop, limits, blueprint, or feature_brief.
     kind: String,
     #[command(flatten)]
     scope: ScopeArgs,
@@ -118,7 +118,7 @@ pub(crate) struct KindArgs {
 /// A document.
 #[derive(ClapArgs)]
 pub(crate) struct NameArgs {
-    /// duty_matrix, flow, limits, blueprint, or feature_brief.
+    /// duty_matrix, flow, loop, limits, blueprint, or feature_brief.
     kind: String,
     /// The document's name; `default` for kinds that have one per scope.
     #[arg(default_value = "default")]

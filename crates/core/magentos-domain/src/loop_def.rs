@@ -79,6 +79,17 @@ pub struct Module {
     pub on_failure: OnFailure,
 }
 
+/// A change a failing attempt makes to itself: once the attempt went back
+/// `after_failures` times, a person approves before `gate_before` runs again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adapt {
+    /// Returns made so far, from 1.
+    pub after_failures: u32,
+    /// The module that then waits for approval.
+    pub gate_before: String,
+}
+
 /// The loop document.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +99,9 @@ pub struct Loop {
     pub description: String,
     /// The modules, in order.
     pub modules: Vec<Module>,
+    /// What the attempt changes about itself as it fails.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapt: Vec<Adapt>,
 }
 
 impl Loop {
@@ -131,7 +145,16 @@ impl Loop {
             description: "The harness, then the checks, fixing failures in further rounds."
                 .to_owned(),
             modules,
+            adapt: Vec::new(),
         }
+    }
+
+    /// Whether the module `id` waits for approval because the attempt went
+    /// back `failures` times.
+    pub fn adapted_gate(&self, id: &str, failures: u32) -> bool {
+        self.adapt
+            .iter()
+            .any(|rule| rule.gate_before == id && failures >= rule.after_failures)
     }
 }
 
@@ -228,6 +251,22 @@ impl Rules for LoopRules {
         }
         if def.modules[0].kind != ModuleKind::Harness {
             return Err("the first module runs the harness: checks need work to check".to_owned());
+        }
+        if def.adapt.len() > 10 {
+            return Err("a loop has at most 10 adaptations".to_owned());
+        }
+        for rule in &def.adapt {
+            if !(1..=MAX_BACK_ROUNDS).contains(&rule.after_failures) {
+                return Err(format!(
+                    "an adaptation waits for 1 to {MAX_BACK_ROUNDS} failures"
+                ));
+            }
+            if def.position(&rule.gate_before).is_none() {
+                return Err(format!(
+                    "an adaptation gates `{}`, which is not a module",
+                    rule.gate_before
+                ));
+            }
         }
         let mut seen = BTreeSet::new();
         for (index, module) in def.modules.iter().enumerate() {
@@ -602,6 +641,21 @@ mod tests {
             next(&def, &mut state, Event::Succeeded),
             Outcome::AwaitApproval(1)
         );
+    }
+
+    #[test]
+    fn repeated_failures_gate_a_module() {
+        let mut def = Loop::standard(3, true);
+        def.adapt.push(Adapt {
+            after_failures: 2,
+            gate_before: "work".to_owned(),
+        });
+        LoopRules.validate(&def.to_document()).expect("valid");
+        assert!(!def.adapted_gate("work", 1));
+        assert!(def.adapted_gate("work", 2));
+        assert!(!def.adapted_gate("verify", 5));
+        def.adapt[0].gate_before = "nowhere".to_owned();
+        assert!(LoopRules.validate(&def.to_document()).is_err());
     }
 
     #[test]

@@ -37,7 +37,7 @@ same pin. A loop with revision 0 is a built-in.
 
 ## Control inside an attempt
 
-`POST /v1/tasks/{task_id}/control` (capability `io.magentos.task.attempt.steer`,
+`POST /v1/tasks/{task_id}/control` (capability `io.magentos.attempt.steer`,
 idempotency key required) takes the attempt's `lease_epoch` and one command:
 
 | `command` | Effect |
@@ -53,6 +53,15 @@ runner in its signals (`controls`). The runner checks it at every module
 boundary, keeps renewing the lease while it waits, and releases the task
 after an hour paused or at a gate. Pausing never interrupts a module that is
 running: that stays with `tasks send`.
+
+## Watching
+
+The runner writes each step of the loop as a `runner` line of the attempt's
+output that starts with `@loop ` and holds JSON (`LoopEvent`: `module_started`,
+`module_ended`, `check_result`, `waiting`, `resumed`, `loop_changed`). The
+console's agent panel draws them as the attempt's timeline, with Pause,
+Resume, Approve and Reject beside it. `magentos tasks tail` shows them as the
+plain lines they are.
 
 ## Not yet
 

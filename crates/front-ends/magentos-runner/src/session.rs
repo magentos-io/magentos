@@ -23,7 +23,7 @@ use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
     AgentId, AgentSignals, AttemptControl, AttemptPhase, CapabilityKey, ClaimedTask, Constraint,
-    HeldLease, LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage,
+    HeldLease, LoopEvent, LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage,
     ProposeChangeRequest, ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
     RepositoryId, SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind,
     VerificationSubmission, VerifiedChange, task_branch,
@@ -1236,6 +1236,16 @@ impl Session {
                 Some(container) => container.wrap(spec),
                 None => spec,
             };
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleStarted {
+                        module: def.modules[harness_at].id.clone(),
+                        round: round + 1,
+                    }
+                    .to_line(),
+                );
+            }
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
             let started_at = task.started(AttemptPhase::Harness);
@@ -1294,6 +1304,16 @@ impl Session {
             self.emit(SessionEvent::HarnessExited {
                 code: status.code(),
             });
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleEnded {
+                        module: def.modules[harness_at].id.clone(),
+                        ok: status.success(),
+                    }
+                    .to_line(),
+                );
+            }
             if !status.success() {
                 let how = status.code().map_or_else(
                     || "on a signal".to_owned(),
@@ -1378,6 +1398,26 @@ impl Session {
                 }
                 let passed = outcomes.iter().all(|outcome| outcome.passed);
                 task.phase(AttemptPhase::Checks, started_at, passed);
+                if let Some(live) = &live {
+                    for outcome in &outcomes {
+                        live.line(
+                            OutputSource::Runner,
+                            &LoopEvent::CheckResult {
+                                name: outcome.name.clone(),
+                                passed: outcome.passed,
+                            }
+                            .to_line(),
+                        );
+                    }
+                    live.line(
+                        OutputSource::Runner,
+                        &LoopEvent::ModuleEnded {
+                            module: def.modules[checks_at].id.clone(),
+                            ok: passed,
+                        }
+                        .to_line(),
+                    );
+                }
             }
             let Some(failed) = outcomes.iter().find(|outcome| !outcome.passed) else {
                 self.emit(SessionEvent::ChecksPassed {
@@ -1437,6 +1477,13 @@ impl Session {
     ) -> Result<(), Finish> {
         let waiting_since = Instant::now();
         let mut signals = keeper.signals.clone();
+        let live = self.shared.live_of(&self.credentials.name);
+        let report = |event: &LoopEvent| {
+            if let Some(live) = &live {
+                live.line(OutputSource::Runner, &event.to_line());
+            }
+        };
+        let mut told = false;
         loop {
             let control = Self::control_of(keeper, task);
             if let Some(control) = &control {
@@ -1449,6 +1496,9 @@ impl Session {
                         .and_then(loop_def::Loop::from_document)
                     {
                         *def = edited;
+                        report(&LoopEvent::LoopChanged {
+                            revision: control.revision,
+                        });
                     }
                 }
             }
@@ -1466,8 +1516,19 @@ impl Session {
                     id.is_some_and(|id| control.approved.iter().any(|name| name == id))
                 });
             let paused = control.as_ref().is_some_and(|control| control.paused);
+            let module_id = id.unwrap_or_default().to_owned();
             if !paused && !gated {
+                if told {
+                    report(&LoopEvent::Resumed { module: module_id });
+                }
                 return Ok(());
+            }
+            if !told {
+                told = true;
+                report(&LoopEvent::Waiting {
+                    module: module_id,
+                    reason: if paused { "paused" } else { "gate" }.to_owned(),
+                });
             }
             if waiting_since.elapsed() >= MAX_PAUSE {
                 return Err(Finish::release(

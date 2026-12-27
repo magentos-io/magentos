@@ -307,6 +307,14 @@ export const TASK_MESSAGE: OperationSpec = {
   intervention: true,
 };
 
+export const TASK_CONTROL: OperationSpec = {
+  id: "io.magentos.task.control",
+  title: "Control attempt",
+  capability: "io.magentos.attempt.steer",
+  danger: "safe",
+  intervention: true,
+};
+
 export const CHANGE_APPROVE: OperationSpec = {
   id: "io.magentos.change.approve",
   title: "Approve change",

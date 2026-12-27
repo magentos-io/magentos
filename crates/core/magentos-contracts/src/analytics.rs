@@ -1104,6 +1104,38 @@ pub struct Estimate {
     pub freshness: Freshness,
 }
 
+/// How attempts fared under one loop.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LoopOutcome {
+    /// The loop's name.
+    pub name: String,
+    /// Attempts that ended under it.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub samples: u64,
+    /// Successes, weighted by recency, plus one: the Beta of the chance an
+    /// attempt is integrated.
+    pub alpha: f64,
+    /// Failures, weighted, plus one.
+    pub beta: f64,
+    /// Whether `samples` reaches what an estimate rests on; below it, the
+    /// numbers are a prior to explore, not evidence to rank by.
+    pub sufficient: bool,
+}
+
+/// `GET /analytics/v1/loops/recommend`: the loops with attempts at the
+/// narrowest scope that has enough, best chance of success first.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct LoopRecommendations {
+    /// Whose facts they were drawn from.
+    pub level: EstimateLevel,
+    /// The loops, most promising first.
+    pub loops: Vec<LoopOutcome>,
+    /// How current the facts are.
+    pub freshness: Freshness,
+}
+
 /// OpenTelemetry metric points an agent sent to the OTLP receiver
 /// (`POST /analytics/v1/otlp/v1/metrics`), as one event per export.
 pub const TELEMETRY_POINTS_REPORTED: &str = "io.magentos.telemetry.points_reported.v1";

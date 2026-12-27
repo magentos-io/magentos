@@ -118,6 +118,10 @@ pub fn router(state: AppState) -> Router {
             get(estimate),
         )
         .route(
+            &format!("{PATH_PREFIX}/v1/loops/recommend"),
+            get(recommend_loops),
+        )
+        .route(
             &format!("{PATH_PREFIX}/v1/prices"),
             get(prices).post(define_price),
         )
@@ -290,6 +294,16 @@ async fn estimate(
 ) -> Result<impl IntoResponse, AnalyticsError> {
     Ok(Json(
         estimates::estimate(&state.pool, caller.scope, name, &query).await?,
+    ))
+}
+
+async fn recommend_loops(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(query): Query<EstimateQuery>,
+) -> Result<impl IntoResponse, AnalyticsError> {
+    Ok(Json(
+        estimates::recommend_loops(&state.pool, caller.scope, &query).await?,
     ))
 }
 

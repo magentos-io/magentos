@@ -140,7 +140,7 @@ impl Store {
         let event = NewEvent::new(
             "task",
             task.0,
-            "io.magentos.task.loop_selected.v1",
+            magentos_contracts::TASK_LOOP_SELECTED,
             &serde_json::json!({
                 "task_id": task,
                 "lease_epoch": lease_epoch,

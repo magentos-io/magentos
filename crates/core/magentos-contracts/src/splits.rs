@@ -20,6 +20,9 @@ pub const TASK_SPLIT_PROPOSAL_ANSWERED: &str = "io.magentos.task.split_proposal_
 /// Event queued when a split is refused.
 pub const TASK_SPLIT_REFUSED: &str = "io.magentos.task.split_refused.v1";
 
+/// Event queued when an attempt is given its loop, and why.
+pub const TASK_LOOP_SELECTED: &str = "io.magentos.task.loop_selected.v1";
+
 /// One subtask to create.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

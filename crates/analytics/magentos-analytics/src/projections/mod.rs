@@ -1,6 +1,7 @@
 //! The projections the service runs. Adding one is a module here and a line
 //! in [`all`]; its tables go in a migration of `migrations/analytics/`.
 
+mod attempt_loops;
 mod attempts;
 mod availability;
 mod catalog;
@@ -21,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 use crate::projection::{Projection, ProjectionError};
 
+pub use attempt_loops::AttemptLoops;
 pub use attempts::Attempts;
 pub use availability::Availability;
 pub use catalog::Catalog;
@@ -48,6 +50,7 @@ pub fn all() -> Vec<Arc<dyn Projection>> {
         Arc::new(Verification),
         Arc::new(Flows),
         Arc::new(SplitRefusals),
+        Arc::new(AttemptLoops),
         // Last: it erases what the others wrote for the same event.
         Arc::new(Erasure),
     ]

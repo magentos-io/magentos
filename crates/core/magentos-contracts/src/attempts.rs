@@ -208,6 +208,16 @@ pub const LOOP_LINE_PREFIX: &str = "@loop ";
 #[serde(rename_all = "snake_case", tag = "event")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum LoopEvent {
+    /// The loop the attempt runs, and why.
+    LoopSelected {
+        /// The loop's name.
+        name: String,
+        /// The revision of its document; 0 for a built-in loop.
+        #[cfg_attr(test, ts(type = "number"))]
+        revision: i64,
+        /// Why this loop and not another.
+        reasons: Vec<String>,
+    },
     /// A module starts, in round `round` (from 1).
     ModuleStarted {
         /// The module's id.

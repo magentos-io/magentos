@@ -190,6 +190,9 @@ pub struct LoopPin {
     /// The loop as it was then.
     #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue"))]
     pub document: serde_json::Value,
+    /// Why this loop and not another, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
 }
 
 /// A document as it stands now.

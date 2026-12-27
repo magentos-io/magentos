@@ -3,7 +3,7 @@
 //! boundaries.
 
 use magentos_contracts::{AttemptControl, ControlCommand, ControlRequest, TaskId, UserId};
-use magentos_domain::loop_def::{self, Gate, Loop};
+use magentos_domain::loop_def::{self, Loop};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -77,9 +77,7 @@ impl Store {
                 let mut edited = edited.map(|document| document.0);
                 let gated = |document: &serde_json::Value, module: &str| {
                     Loop::from_document(document).is_some_and(|def| {
-                        def.modules.iter().any(|candidate| {
-                            candidate.id == module && candidate.gate == Gate::Approval
-                        })
+                        def.modules.iter().any(|candidate| candidate.id == module)
                     })
                 };
                 match &request.command {
@@ -88,7 +86,7 @@ impl Store {
                     ControlCommand::Approve { module } | ControlCommand::Reject { module } => {
                         if !gated(edited.as_ref().unwrap_or(&pinned), module) {
                             return Err(StorageError::DocumentRefused(format!(
-                                "module `{module}` has no gate in the loop the attempt runs"
+                                "`{module}` is not a module of the loop the attempt runs"
                             )));
                         }
                         let approve = matches!(request.command, ControlCommand::Approve { .. });

@@ -79,6 +79,17 @@ pub struct Module {
     pub on_failure: OnFailure,
 }
 
+/// A change a failing attempt makes to itself: once the attempt went back
+/// `after_failures` times, a person approves before `gate_before` runs again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adapt {
+    /// Returns made so far, from 1.
+    pub after_failures: u32,
+    /// The module that then waits for approval.
+    pub gate_before: String,
+}
+
 /// The loop document.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +99,9 @@ pub struct Loop {
     pub description: String,
     /// The modules, in order.
     pub modules: Vec<Module>,
+    /// What the attempt changes about itself as it fails.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapt: Vec<Adapt>,
 }
 
 impl Loop {
@@ -131,7 +145,16 @@ impl Loop {
             description: "The harness, then the checks, fixing failures in further rounds."
                 .to_owned(),
             modules,
+            adapt: Vec::new(),
         }
+    }
+
+    /// Whether the module `id` waits for approval because the attempt went
+    /// back `failures` times.
+    pub fn adapted_gate(&self, id: &str, failures: u32) -> bool {
+        self.adapt
+            .iter()
+            .any(|rule| rule.gate_before == id && failures >= rule.after_failures)
     }
 }
 
@@ -212,6 +235,12 @@ pub struct LoopRules;
 
 impl Rules for LoopRules {
     fn validate(&self, document: &Value) -> Result<(), String> {
+        // The document named `selection` says which loop a task gets.
+        if document.get("modules").is_none()
+            && (document.get("rules").is_some() || document.get("default").is_some())
+        {
+            return validate_selection(document);
+        }
         let def: Loop =
             serde_json::from_value(document.clone()).map_err(|error| error.to_string())?;
         if def.modules.is_empty() || def.modules.len() > MAX_MODULES {
@@ -222,6 +251,22 @@ impl Rules for LoopRules {
         }
         if def.modules[0].kind != ModuleKind::Harness {
             return Err("the first module runs the harness: checks need work to check".to_owned());
+        }
+        if def.adapt.len() > 10 {
+            return Err("a loop has at most 10 adaptations".to_owned());
+        }
+        for rule in &def.adapt {
+            if !(1..=MAX_BACK_ROUNDS).contains(&rule.after_failures) {
+                return Err(format!(
+                    "an adaptation waits for 1 to {MAX_BACK_ROUNDS} failures"
+                ));
+            }
+            if def.position(&rule.gate_before).is_none() {
+                return Err(format!(
+                    "an adaptation gates `{}`, which is not a module",
+                    rule.gate_before
+                ));
+            }
         }
         let mut seen = BTreeSet::new();
         for (index, module) in def.modules.iter().enumerate() {
@@ -261,6 +306,24 @@ impl Rules for LoopRules {
     /// An inner scope keeps every module of the outer one, never lowers a
     /// gate, and never raises a cap on returns; it may add modules and gates.
     fn narrows(&self, outer: &Value, inner: &Value) -> Result<(), String> {
+        if let (Some(outer), Some(inner)) = (
+            serde_json::from_value::<Selection>(outer.clone())
+                .ok()
+                .filter(|_| outer.get("modules").is_none()),
+            serde_json::from_value::<Selection>(inner.clone())
+                .ok()
+                .filter(|_| inner.get("modules").is_none()),
+        ) {
+            // An inner scope may forbid more, never allow what is forbidden.
+            return match outer
+                .forbid
+                .iter()
+                .find(|name| !inner.forbid.contains(name))
+            {
+                Some(name) => Err(format!("the loop `{name}` is forbidden above and stays so")),
+                None => Ok(()),
+            };
+        }
         let (Some(outer), Some(inner)) = (Loop::from_document(outer), Loop::from_document(inner))
         else {
             return Ok(());
@@ -295,6 +358,199 @@ impl Rules for LoopRules {
         }
         Ok(())
     }
+}
+
+/// When a rule of a selection applies. Every field given must hold.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct When {
+    /// The task's kind (`work`, `plan`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// A tag the task carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// The description is at least this long, in characters: a rough size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_description_chars: Option<usize>,
+    /// The task's priority is at least this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_priority: Option<i32>,
+}
+
+/// One rule: a condition and the loop it picks.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectRule {
+    /// When it applies.
+    #[serde(default)]
+    pub when: When,
+    /// The loop it picks.
+    #[serde(rename = "loop")]
+    pub loop_name: String,
+    /// What to say about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The document named `selection`: which loop a task gets. Policy comes
+/// first: `pin` wins, `forbid` removes loops from every later choice. Then
+/// the first rule that applies, then `default`, then `standard`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    /// The loop every task gets, whatever the rules say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+    /// Loops no task gets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forbid: Vec<String>,
+    /// The loop when no rule applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// The rules, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<SelectRule>,
+}
+
+impl Selection {
+    /// Every loop name the selection mentions.
+    pub fn names(&self) -> BTreeSet<&str> {
+        self.pin
+            .iter()
+            .chain(&self.default)
+            .map(String::as_str)
+            .chain(self.rules.iter().map(|rule| rule.loop_name.as_str()))
+            .collect()
+    }
+}
+
+/// What a selection looks at.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Features {
+    /// The task's kind.
+    pub kind: String,
+    /// The task's tags.
+    pub tags: Vec<String>,
+    /// Characters in the task's description.
+    pub description_chars: usize,
+    /// The task's priority.
+    pub priority: i32,
+}
+
+/// The loop chosen and why.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Choice {
+    /// The loop's name.
+    pub name: String,
+    /// Why, in order.
+    pub reasons: Vec<String>,
+}
+
+impl When {
+    fn holds(&self, features: &Features) -> bool {
+        self.kind.as_ref().is_none_or(|kind| *kind == features.kind)
+            && self
+                .tag
+                .as_ref()
+                .is_none_or(|tag| features.tags.contains(tag))
+            && self
+                .min_description_chars
+                .is_none_or(|min| features.description_chars >= min)
+            && self.min_priority.is_none_or(|min| features.priority >= min)
+    }
+}
+
+/// Which loop a task gets. `available` says whether a loop of that name
+/// exists and may run; a pinned, matched, or default loop that is not
+/// available, or is forbidden, is skipped and the reason says so.
+pub fn select_loop(
+    features: &Features,
+    selection: Option<&Selection>,
+    available: impl Fn(&str) -> bool,
+) -> Choice {
+    let mut reasons = Vec::new();
+    let default = || Choice {
+        name: STANDARD.to_owned(),
+        reasons: Vec::new(),
+    };
+    let Some(selection) = selection else {
+        let mut choice = default();
+        choice
+            .reasons
+            .push("no selection is set: the standard loop".to_owned());
+        return choice;
+    };
+    let usable = |name: &str, reasons: &mut Vec<String>| {
+        if selection.forbid.iter().any(|forbidden| forbidden == name) {
+            reasons.push(format!("`{name}` is forbidden"));
+            false
+        } else if !available(name) {
+            reasons.push(format!("`{name}` is not available"));
+            false
+        } else {
+            true
+        }
+    };
+    if let Some(pin) = &selection.pin
+        && usable(pin, &mut reasons)
+    {
+        reasons.push(format!("`{pin}` is pinned by policy"));
+        return Choice {
+            name: pin.clone(),
+            reasons,
+        };
+    }
+    for rule in &selection.rules {
+        if rule.when.holds(features) && usable(&rule.loop_name, &mut reasons) {
+            reasons.push(
+                rule.reason
+                    .clone()
+                    .unwrap_or_else(|| format!("a rule picks `{}`", rule.loop_name)),
+            );
+            return Choice {
+                name: rule.loop_name.clone(),
+                reasons,
+            };
+        }
+    }
+    if let Some(name) = &selection.default
+        && usable(name, &mut reasons)
+    {
+        reasons.push(format!("no rule applied: the default `{name}`"));
+        return Choice {
+            name: name.clone(),
+            reasons,
+        };
+    }
+    reasons.push("no rule applied: the standard loop".to_owned());
+    Choice {
+        name: STANDARD.to_owned(),
+        reasons,
+    }
+}
+
+fn validate_selection(document: &Value) -> Result<(), String> {
+    let selection: Selection =
+        serde_json::from_value(document.clone()).map_err(|error| error.to_string())?;
+    if selection.rules.len() > 50 {
+        return Err("a selection has at most 50 rules".to_owned());
+    }
+    for name in selection
+        .names()
+        .into_iter()
+        .chain(selection.forbid.iter().map(String::as_str))
+    {
+        if name.is_empty() || name.len() > 64 {
+            return Err(format!("`{name}` is not a loop name"));
+        }
+    }
+    if let Some(pin) = &selection.pin
+        && selection.forbid.contains(pin)
+    {
+        return Err(format!("`{pin}` is both pinned and forbidden"));
+    }
+    Ok(())
 }
 
 /// Verifies that `edited`, which replaces the loop `pinned` for the rest of an
@@ -388,6 +644,21 @@ mod tests {
     }
 
     #[test]
+    fn repeated_failures_gate_a_module() {
+        let mut def = Loop::standard(3, true);
+        def.adapt.push(Adapt {
+            after_failures: 2,
+            gate_before: "work".to_owned(),
+        });
+        LoopRules.validate(&def.to_document()).expect("valid");
+        assert!(!def.adapted_gate("work", 1));
+        assert!(def.adapted_gate("work", 2));
+        assert!(!def.adapted_gate("verify", 5));
+        def.adapt[0].gate_before = "nowhere".to_owned();
+        assert!(LoopRules.validate(&def.to_document()).is_err());
+    }
+
+    #[test]
     fn built_in_loops_are_valid() {
         for (_, _, def) in built_in() {
             LoopRules.validate(&def.to_document()).expect("valid");
@@ -429,6 +700,85 @@ mod tests {
         assert!(LoopRules.narrows(&outer, &fewer.to_document()).is_ok());
         let removed = Loop::standard(2, false).to_document();
         assert!(LoopRules.narrows(&outer, &removed).is_err());
+    }
+
+    fn features() -> Features {
+        Features {
+            kind: "work".to_owned(),
+            tags: vec!["security".to_owned()],
+            description_chars: 1200,
+            priority: 0,
+        }
+    }
+
+    fn selection(document: serde_json::Value) -> Selection {
+        serde_json::from_value(document).expect("a selection")
+    }
+
+    #[test]
+    fn without_a_selection_the_standard_loop_is_chosen() {
+        let choice = select_loop(&features(), None, |_| true);
+        assert_eq!(choice.name, "standard");
+    }
+
+    #[test]
+    fn the_first_rule_that_applies_wins_and_says_why() {
+        let selection = selection(json!({"rules": [
+            {"when": {"tag": "docs"}, "loop": "quick"},
+            {"when": {"tag": "security", "min_description_chars": 1000}, "loop": "checked-by-a-person",
+             "reason": "security work of some size"}
+        ]}));
+        let choice = select_loop(&features(), Some(&selection), |_| true);
+        assert_eq!(choice.name, "checked-by-a-person");
+        assert_eq!(choice.reasons, ["security work of some size"]);
+    }
+
+    #[test]
+    fn policy_wins_over_rules_and_forbidding_skips_a_loop() {
+        let pinned = selection(json!({"pin": "checked-by-a-person",
+            "rules": [{"loop": "quick"}]}));
+        assert_eq!(
+            select_loop(&features(), Some(&pinned), |_| true).name,
+            "checked-by-a-person"
+        );
+        let forbidden = selection(json!({"forbid": ["quick"], "default": "standard",
+            "rules": [{"loop": "quick"}]}));
+        let choice = select_loop(&features(), Some(&forbidden), |_| true);
+        assert_eq!(choice.name, "standard");
+        assert!(
+            choice
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("forbidden"))
+        );
+    }
+
+    #[test]
+    fn an_unavailable_loop_falls_back_to_the_standard_one() {
+        let selection = selection(json!({"rules": [{"loop": "missing"}]}));
+        let choice = select_loop(&features(), Some(&selection), |name| name == "standard");
+        assert_eq!(choice.name, "standard");
+    }
+
+    #[test]
+    fn a_selection_validates_and_an_inner_one_cannot_unforbid() {
+        let outer = json!({"forbid": ["quick"]});
+        assert!(LoopRules.validate(&outer).is_ok());
+        assert!(
+            LoopRules
+                .validate(&json!({"pin": "a", "forbid": ["a"]}))
+                .is_err()
+        );
+        assert!(
+            LoopRules
+                .narrows(&outer, &json!({"default": "standard"}))
+                .is_err()
+        );
+        assert!(
+            LoopRules
+                .narrows(&outer, &json!({"forbid": ["quick", "x"]}))
+                .is_ok()
+        );
     }
 
     #[test]

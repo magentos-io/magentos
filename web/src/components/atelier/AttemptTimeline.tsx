@@ -37,13 +37,20 @@ export function AttemptTimeline({
       api.post(`/v1/tasks/${task}/control`, request, newIdempotencyKey(TASK_CONTROL.id)),
     onError: (error) => toast.error(error instanceof Error ? error.message : "Not applied"),
   });
-  if (timeline.steps.length === 0 && !timeline.waiting) return null;
+  if (timeline.steps.length === 0 && !timeline.waiting && !timeline.selected) return null;
   const may = offers(TASK_CONTROL);
   const send = (command: ControlRequest["command"], extra: object = {}) =>
     control.mutate({ lease_epoch: epoch, command, ...extra } as ControlRequest);
   return (
     <div className="flex flex-col gap-2">
       <span className="text-[13px] font-semibold">Loop</span>
+      {timeline.selected && (
+        <span className="text-xs text-muted-foreground">
+          {timeline.selected.name}
+          {timeline.selected.revision > 0 ? ` r${timeline.selected.revision}` : ""}
+          {timeline.selected.reasons.length > 0 && ` — ${timeline.selected.reasons.join("; ")}`}
+        </span>
+      )}
       <ol aria-label="Loop timeline" className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
         {timeline.steps.map((step, index) => (
           <li key={`${step.module}-${step.round}-${index}`} className="flex flex-col">

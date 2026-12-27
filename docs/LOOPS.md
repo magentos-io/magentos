@@ -63,6 +63,37 @@ console's agent panel draws them as the attempt's timeline, with Pause,
 Resume, Approve and Reject beside it. `magentos tasks tail` shows them as the
 plain lines they are.
 
+## Choosing a loop
+
+A loop document named `selection` says which loop a task gets. It is read at
+the claim, from the repository's scopes (an enforced outer one wins):
+
+```json
+{
+  "pin": null,
+  "forbid": ["quick"],
+  "default": "standard",
+  "rules": [
+    {"when": {"tag": "security", "min_description_chars": 1000},
+     "loop": "checked-by-a-person", "reason": "security work of some size"}
+  ]
+}
+```
+
+Policy comes first: `pin` wins, `forbid` removes loops from every later
+choice, and an inner scope may forbid more but never allow what an outer one
+forbids. Then the first rule whose `when` holds (`kind`, `tag`,
+`min_description_chars`, `min_priority`), then `default`, then `standard`. A
+loop that does not exist is skipped. The claim returns the reasons in
+`attempt_loop.reasons`, the server records `io.magentos.task.loop_selected.v1`,
+and the timeline shows them.
+
+## Adapting while it runs
+
+A loop may carry `adapt` rules: after the attempt went back `after_failures`
+times, a person must approve before `gate_before` runs again (the runner waits
+as at any gate, reporting `waiting`).
+
 ## Not yet
 
 The runner does not yet tell the server that it waits at a gate or has applied

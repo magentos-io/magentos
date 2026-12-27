@@ -1176,10 +1176,22 @@ impl Session {
             .iter()
             .position(|module| module.kind == loop_def::ModuleKind::Checks)
             .unwrap_or(1);
+        if let (Some(live), Some(pin)) = (&live, &task.attempt_loop) {
+            live.line(
+                OutputSource::Runner,
+                &LoopEvent::LoopSelected {
+                    name: pin.name.clone(),
+                    revision: pin.revision,
+                    reasons: pin.reasons.clone(),
+                }
+                .to_line(),
+            );
+        }
         let mut state = loop_def::State::default();
         loop {
+            let failures: u32 = state.returns.iter().sum();
             match self
-                .boundary(keeper, task, &mut def, harness_at, &mut applied)
+                .boundary(keeper, task, &mut def, harness_at, &mut applied, failures)
                 .await
             {
                 Ok(()) => {}
@@ -1355,7 +1367,7 @@ impl Session {
                 return Finish::Propose;
             }
             match self
-                .boundary(keeper, task, &mut def, checks_at, &mut applied)
+                .boundary(keeper, task, &mut def, checks_at, &mut applied, failures)
                 .await
             {
                 Ok(()) => {}
@@ -1474,6 +1486,7 @@ impl Session {
         def: &mut loop_def::Loop,
         position: usize,
         applied: &mut i64,
+        failures: u32,
     ) -> Result<(), Finish> {
         let waiting_since = Instant::now();
         let mut signals = keeper.signals.clone();
@@ -1511,10 +1524,11 @@ impl Session {
                     "the gate before `{id}` was refused"
                 )));
             }
-            let gated = module.is_some_and(|module| module.gate == loop_def::Gate::Approval)
-                && !control.as_ref().is_some_and(|control| {
-                    id.is_some_and(|id| control.approved.iter().any(|name| name == id))
-                });
+            let gated = module.is_some_and(|module| {
+                module.gate == loop_def::Gate::Approval || def.adapted_gate(&module.id, failures)
+            }) && !control.as_ref().is_some_and(|control| {
+                id.is_some_and(|id| control.approved.iter().any(|name| name == id))
+            });
             let paused = control.as_ref().is_some_and(|control| control.paused);
             let module_id = id.unwrap_or_default().to_owned();
             if !paused && !gated {

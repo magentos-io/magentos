@@ -353,7 +353,6 @@ fn lint_node(name: &str, node: &Condition, path: &str, out: &mut Vec<LintWarning
             if of.len() == 1 {
                 warn(path, "a group of one child is the child");
             }
-            drop(warn);
             for (index, child) in of.iter().enumerate() {
                 lint_node(name, child, &format!("{path}.of[{index}]"), out);
             }
@@ -362,7 +361,6 @@ fn lint_node(name: &str, node: &Condition, path: &str, out: &mut Vec<LintWarning
             if matches!(of.as_ref(), Condition::Not { .. }) {
                 warn(path, "a double negation is the condition itself");
             }
-            drop(warn);
             lint_node(name, of, &format!("{path}.of"), out);
         }
         Condition::RefMatches { pattern } | Condition::PathMatches { pattern }

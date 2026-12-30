@@ -1,6 +1,7 @@
 //! Task commands.
 
 pub(crate) mod claim;
+pub(crate) mod control;
 pub(crate) mod create;
 pub(crate) mod depend;
 pub(crate) mod get;
@@ -68,6 +69,8 @@ pub(crate) enum Command {
     Tail(tail::Args),
     /// Tell the agent working on a task something.
     Send(send::Args),
+    /// Pause, resume, approve a gate of, or edit the loop of an attempt.
+    Control(control::Args),
     /// Acquire a task lease.
     Claim(claim::Args),
     /// Extend a task lease.
@@ -97,6 +100,7 @@ impl Command {
             Self::Next(args) => next::run(client, args).await,
             Self::Tail(args) => tail::run(client, args).await,
             Self::Send(args) => send::run(client, args).await,
+            Self::Control(args) => control::run(client, args).await,
             Self::Claim(args) => claim::run(client, args).await,
             Self::Renew(args) => renew::run(client, args).await,
             Self::Release(args) => release::run(client, args).await,

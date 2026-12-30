@@ -91,7 +91,12 @@ impl Store {
         };
         let task = self.get_task(lease.task_id, Some(agent.project_id)).await?;
         Ok(NextTaskResponse {
-            claimed: Some(ClaimedTask { lease, task }),
+            claimed: Some(ClaimedTask {
+                lease,
+                task,
+                // The API pins it, once analytics has been asked.
+                attempt_loop: None,
+            }),
         })
     }
 }

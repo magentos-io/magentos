@@ -13,7 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use magentos_contracts::{Estimate, EstimateName, EstimateQuery, MetricQuery, MetricResult};
+use magentos_contracts::{
+    Estimate, EstimateName, EstimateQuery, LoopRecommendations, MetricQuery, MetricResult,
+};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -122,6 +124,40 @@ impl AnalyticsClient {
             .await
             .insert(key, (Instant::now(), estimate.clone()));
         fresh_estimate(estimate, max_lag)
+    }
+
+    /// How attempts fared under each loop, or `None` when analytics is
+    /// away, refuses, or lags more than `max_lag`.
+    pub async fn recommend_loops(
+        &self,
+        query: &EstimateQuery,
+        max_lag: Duration,
+    ) -> Option<LoopRecommendations> {
+        let mut url = self.base.join("analytics/v1/loops/recommend").ok()?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            if let Some(project) = query.project {
+                pairs.append_pair("project", &project.0.to_string());
+            }
+            if let Some(repository) = query.repository {
+                pairs.append_pair("repository", &repository.0.to_string());
+            }
+        }
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .inspect_err(|error| tracing::debug!(%error, "analytics is unreachable"))
+            .ok()?;
+        if !response.status().is_success() {
+            tracing::debug!(status = %response.status(), "analytics refused loops");
+            return None;
+        }
+        let answer: LoopRecommendations = response.json().await.ok()?;
+        let lag = answer.freshness.lag_seconds.unwrap_or_default();
+        (lag <= max_lag.as_secs_f64()).then_some(answer)
     }
 
     async fn ask(&self, query: &MetricQuery) -> Option<MetricResult> {

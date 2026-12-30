@@ -22,6 +22,7 @@ pub mod image;
 pub mod instructions;
 pub mod inventory;
 pub mod limits;
+pub mod loop_def;
 pub mod matching;
 pub mod matrix;
 pub mod placement;

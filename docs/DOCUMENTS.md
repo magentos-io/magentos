@@ -25,6 +25,11 @@ scope. A scope that sets `enforced` locks the document against the scopes
 below it, and a narrower scope may only narrow (each kind defines how). Briefs
 are never enforced.
 
+## Loops
+
+The `loop` kind holds what one attempt does; a loop named `selection` says which
+loop a task gets. Both are documents like the others (see [LOOPS.md](LOOPS.md)).
+
 ## Preferences
 
 Kind `preferences`, name `default`, at the **user** scope (ADR 0022): a person's

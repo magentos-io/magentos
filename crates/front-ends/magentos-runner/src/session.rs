@@ -22,12 +22,13 @@ use std::{
 use chrono::{DateTime, Utc};
 use magentos_client::{ApiClient, ClientError, derived_key, idempotency_key};
 use magentos_contracts::{
-    AgentId, AgentSignals, AttemptPhase, CapabilityKey, ClaimedTask, Constraint, HeldLease,
-    NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage, ProposeChangeRequest,
-    ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest, RepositoryId,
-    SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind, VerificationSubmission,
-    VerifiedChange, task_branch,
+    AgentId, AgentSignals, AttemptControl, AttemptPhase, CapabilityKey, ClaimedTask, Constraint,
+    HeldLease, LoopEvent, LoopPin, NextTaskRequest, NextTaskResponse, OutputSource, PendingMessage,
+    ProposeChangeRequest, ProposeTicketRequest, Quantity, ReleaseTaskRequest, RenewTaskRequest,
+    RepositoryId, SubmitVerificationRequest, TaskDetailResponse, TaskId, TaskKind,
+    VerificationSubmission, VerifiedChange, task_branch,
 };
+use magentos_domain::loop_def;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -88,6 +89,12 @@ pub enum Shutdown {
 
 /// Most rounds started only to deliver messages.
 const MAX_REPLY_ROUNDS: u32 = 5;
+
+/// Longest an attempt stays paused or at a gate before it releases the task.
+const MAX_PAUSE: Duration = Duration::from_secs(60 * 60);
+
+/// How often a paused attempt reads its controls again, signals or not.
+const CONTROL_POLL: Duration = Duration::from_secs(5);
 
 /// The least a discussion waits for the person's next message before it
 /// ends: a person thinks, reads code, or steps away between messages.
@@ -485,6 +492,7 @@ impl Session {
         signals: watch::Receiver<AgentSignals>,
     ) -> Outcome {
         let detail = claimed.task;
+        let attempt_loop = claimed.attempt_loop;
         let lease = Lease::granted(&claimed.lease, sent, sent_at);
         let task_id = detail.task.id;
         let (live, feed) = Live::spawn(
@@ -517,6 +525,7 @@ impl Session {
             slug,
             detail,
             reporter,
+            attempt_loop,
         };
         self.shared.occupy(
             self.credentials.agent_id,
@@ -1152,8 +1161,45 @@ impl Session {
         };
         let asking = |wait| self.emit(SessionEvent::Asking { wait });
         let reply_wait = config.lease.effective_reply_wait();
-        let (mut round, mut fixes, mut replies) = (0, 0, 0);
+        let (mut round, mut replies) = (0, 0);
+        // The loop this attempt runs: today the standard one, the harness and
+        // the checks with `fix_rounds` returns to the harness.
+        let mut def = self.resolve_loop(task, config.prompt.fix_rounds, !checks.is_empty());
+        let mut applied = 0;
+        let mut harness_at = def
+            .modules
+            .iter()
+            .position(|module| module.kind == loop_def::ModuleKind::Harness)
+            .unwrap_or(0);
+        let mut checks_at = def
+            .modules
+            .iter()
+            .position(|module| module.kind == loop_def::ModuleKind::Checks)
+            .unwrap_or(1);
+        if let (Some(live), Some(pin)) = (&live, &task.attempt_loop) {
+            live.line(
+                OutputSource::Runner,
+                &LoopEvent::LoopSelected {
+                    name: pin.name.clone(),
+                    revision: pin.revision,
+                    reasons: pin.reasons.clone(),
+                }
+                .to_line(),
+            );
+        }
+        let mut state = loop_def::State::default();
         loop {
+            let failures: u32 = state.returns.iter().sum();
+            match self
+                .boundary(keeper, task, &mut def, harness_at, &mut applied, failures)
+                .await
+            {
+                Ok(()) => {}
+                Err(finish) => return finish,
+            }
+            harness_at = Self::module_at(&def, loop_def::ModuleKind::Harness, harness_at);
+            checks_at = Self::module_at(&def, loop_def::ModuleKind::Checks, checks_at);
+            state.position = harness_at;
             let values =
                 prompt::values(&task.detail, &task.branch, checks, None, failure.as_deref());
             let rendered = match prompt::render(&checkout.template, &values) {
@@ -1202,6 +1248,16 @@ impl Session {
                 Some(container) => container.wrap(spec),
                 None => spec,
             };
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleStarted {
+                        module: def.modules[harness_at].id.clone(),
+                        round: round + 1,
+                    }
+                    .to_line(),
+                );
+            }
             self.emit(SessionEvent::HarnessStarted { round });
             let started = Instant::now();
             let started_at = task.started(AttemptPhase::Harness);
@@ -1260,6 +1316,16 @@ impl Session {
             self.emit(SessionEvent::HarnessExited {
                 code: status.code(),
             });
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleEnded {
+                        module: def.modules[harness_at].id.clone(),
+                        ok: status.success(),
+                    }
+                    .to_line(),
+                );
+            }
             if !status.success() {
                 let how = status.code().map_or_else(
                     || "on a signal".to_owned(),
@@ -1300,6 +1366,24 @@ impl Session {
                 }
                 return Finish::Propose;
             }
+            match self
+                .boundary(keeper, task, &mut def, checks_at, &mut applied, failures)
+                .await
+            {
+                Ok(()) => {}
+                Err(finish) => return finish,
+            }
+            state.position = checks_at;
+            if let Some(live) = &live {
+                live.line(
+                    OutputSource::Runner,
+                    &LoopEvent::ModuleStarted {
+                        module: def.modules[checks_at].id.clone(),
+                        round,
+                    }
+                    .to_line(),
+                );
+            }
             let log = task.run_dir.join("checks.log");
             let gate = &self.shared.checks_gate;
             let mut checks_started = None;
@@ -1336,6 +1420,26 @@ impl Session {
                 }
                 let passed = outcomes.iter().all(|outcome| outcome.passed);
                 task.phase(AttemptPhase::Checks, started_at, passed);
+                if let Some(live) = &live {
+                    for outcome in &outcomes {
+                        live.line(
+                            OutputSource::Runner,
+                            &LoopEvent::CheckResult {
+                                name: outcome.name.clone(),
+                                passed: outcome.passed,
+                            }
+                            .to_line(),
+                        );
+                    }
+                    live.line(
+                        OutputSource::Runner,
+                        &LoopEvent::ModuleEnded {
+                            module: def.modules[checks_at].id.clone(),
+                            ok: passed,
+                        }
+                        .to_line(),
+                    );
+                }
             }
             let Some(failed) = outcomes.iter().find(|outcome| !outcome.passed) else {
                 self.emit(SessionEvent::ChecksPassed {
@@ -1353,12 +1457,137 @@ impl Session {
             });
             failed_check.clone_from(&failed.name);
             failure = Some(format!("$ {}\n{}", failed.name, failed.tail));
-            if fixes == config.prompt.fix_rounds {
-                break;
+            // The loop decides whether another round may fix it.
+            match loop_def::next(&def, &mut state, loop_def::Event::Failed) {
+                loop_def::Outcome::Run(_) | loop_def::Outcome::AwaitApproval(_) => {}
+                loop_def::Outcome::Finish | loop_def::Outcome::Stop => break,
             }
-            fixes += 1;
         }
         Finish::release(format!("the check {failed_check} still fails"))
+    }
+
+    /// The position of the first module of `kind` in `def`, or `fallback`.
+    fn module_at(def: &loop_def::Loop, kind: loop_def::ModuleKind, fallback: usize) -> usize {
+        def.modules
+            .iter()
+            .position(|module| module.kind == kind)
+            .unwrap_or(fallback)
+    }
+
+    /// What people decided about this attempt, as the latest signals say.
+    fn control_of(keeper: &Keeper, task: &Task) -> Option<AttemptControl> {
+        keeper
+            .signals
+            .borrow()
+            .controls
+            .iter()
+            .find(|control| control.task_id == task.id && control.lease_epoch == task.epoch)
+            .cloned()
+    }
+
+    /// Stops at the boundary before the module at `position` while the attempt
+    /// is paused or the module's gate is closed, and takes in an edited loop
+    /// (at most once per edit, counted by `applied`). The lease keeps renewing
+    /// while it waits; after `MAX_PAUSE` the task is released.
+    async fn boundary(
+        &self,
+        keeper: &mut Keeper,
+        task: &Task,
+        def: &mut loop_def::Loop,
+        position: usize,
+        applied: &mut i64,
+        failures: u32,
+    ) -> Result<(), Finish> {
+        let waiting_since = Instant::now();
+        let mut signals = keeper.signals.clone();
+        let live = self.shared.live_of(&self.credentials.name);
+        let report = |event: &LoopEvent| {
+            if let Some(live) = &live {
+                live.line(OutputSource::Runner, &event.to_line());
+            }
+        };
+        let mut told = false;
+        loop {
+            let control = Self::control_of(keeper, task);
+            if let Some(control) = &control
+                && control.revision > *applied
+            {
+                *applied = control.revision;
+                // The server validated it; an unreadable one changes nothing.
+                if let Some(edited) = control
+                    .edited_loop
+                    .as_ref()
+                    .and_then(loop_def::Loop::from_document)
+                {
+                    *def = edited;
+                    report(&LoopEvent::LoopChanged {
+                        revision: control.revision,
+                    });
+                }
+            }
+            let module = def.modules.get(position);
+            let id = module.map(|module| module.id.as_str());
+            if let (Some(control), Some(id)) = (&control, id)
+                && control.rejected.iter().any(|name| name == id)
+            {
+                return Err(Finish::release(format!(
+                    "the gate before `{id}` was refused"
+                )));
+            }
+            let gated = module.is_some_and(|module| {
+                module.gate == loop_def::Gate::Approval || def.adapted_gate(&module.id, failures)
+            }) && !control.as_ref().is_some_and(|control| {
+                id.is_some_and(|id| control.approved.iter().any(|name| name == id))
+            });
+            let paused = control.as_ref().is_some_and(|control| control.paused);
+            let module_id = id.unwrap_or_default().to_owned();
+            if !paused && !gated {
+                if told {
+                    report(&LoopEvent::Resumed { module: module_id });
+                }
+                return Ok(());
+            }
+            if !told {
+                told = true;
+                report(&LoopEvent::Waiting {
+                    module: module_id,
+                    reason: if paused { "paused" } else { "gate" }.to_owned(),
+                });
+            }
+            if waiting_since.elapsed() >= MAX_PAUSE {
+                return Err(Finish::release(
+                    "the attempt waited too long to be resumed or approved".to_owned(),
+                ));
+            }
+            let wait = async {
+                let _ = tokio::time::timeout(CONTROL_POLL, signals.changed()).await;
+            };
+            if let Err(interrupt) = keeper.guard(wait, Watch::busy()).await {
+                return Err(Finish::from(interrupt));
+            }
+        }
+    }
+
+    /// The loop this attempt runs. The built-in `standard` loop takes its
+    /// rounds from the repository's `.magentos.toml`, so no configuration
+    /// breaks; a loop a person wrote is used as it was pinned. A loop that
+    /// does not read, or is not meant for the harness and checks, falls back
+    /// to the standard one.
+    fn resolve_loop(&self, task: &Task, fix_rounds: u32, with_checks: bool) -> loop_def::Loop {
+        let standard = || loop_def::Loop::standard(fix_rounds, with_checks);
+        let Some(pin) = &task.attempt_loop else {
+            return standard();
+        };
+        if pin.revision == 0 {
+            return standard();
+        }
+        loop_def::Loop::from_document(&pin.document)
+            .filter(|def| {
+                def.modules
+                    .iter()
+                    .any(|module| module.kind == loop_def::ModuleKind::Harness)
+            })
+            .unwrap_or_else(standard)
     }
 
     /// Tests or reviews the change the task is about, then reports.
@@ -2411,6 +2640,8 @@ struct Task {
     detail: TaskDetailResponse,
     /// Tells analytics how the attempt goes.
     reporter: Reporter,
+    /// The loop the server pinned to the attempt, when it sent one.
+    attempt_loop: Option<LoopPin>,
 }
 
 impl Task {

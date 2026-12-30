@@ -59,3 +59,7 @@ cargo xtask check    # fmt, clippy, architecture, tests, Compose, and web/ when 
 ```
 
 See the [architecture](docs/ARCHITECTURE.md) (`cargo xtask docs serve` draws it from the code), [local development](docs/LOCAL_DEVELOPMENT.md), [deployment](docs/DEPLOYMENT.md) (Docker, Kubernetes, AWS), [API conventions](docs/API.md), [MCP](docs/MCP.md), [console](docs/TUI.md), [web console](docs/WEB.md), and [contributor guidance](CONTRIBUTING.md) for setup and implementation rules.
+
+## License
+
+Magentos is licensed under the [Apache License 2.0](LICENSE).

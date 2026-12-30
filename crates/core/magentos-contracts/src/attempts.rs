@@ -157,6 +157,123 @@ pub struct SendMessageRequest {
     pub body: String,
 }
 
+/// What a person asks of an attempt in flight.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "command")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum ControlCommand {
+    /// Stop between modules until resumed.
+    Pause,
+    /// Go on after a pause.
+    Resume,
+    /// Let the attempt pass the gate before `module`.
+    Approve {
+        /// The module whose gate it is.
+        module: String,
+    },
+    /// Refuse the gate before `module`: the attempt releases the task.
+    Reject {
+        /// The module whose gate it is.
+        module: String,
+    },
+    /// Replace the loop the attempt runs from its next module on. The new
+    /// loop must be valid and keep every gate of the pinned one.
+    EditLoop {
+        /// The new loop document.
+        #[cfg_attr(test, ts(type = "import('./serde_json/JsonValue').JsonValue"))]
+        document: serde_json::Value,
+    },
+}
+
+/// `POST /v1/tasks/{task_id}/control`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ControlRequest {
+    /// The attempt's lease epoch, so a command cannot reach a later agent.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub lease_epoch: i64,
+    /// What to do.
+    #[serde(flatten)]
+    pub command: ControlCommand,
+}
+
+/// What starts the line of output that holds a [`LoopEvent`].
+pub const LOOP_LINE_PREFIX: &str = "@loop ";
+
+/// A step of an attempt's loop, as the runner reports it in the output (a
+/// `runner` line that starts with [`LOOP_LINE_PREFIX`] and holds this JSON).
+/// The console draws the attempt's timeline from them; `tasks tail` shows them
+/// as the lines they are.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "event")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum LoopEvent {
+    /// The loop the attempt runs, and why.
+    LoopSelected {
+        /// The loop's name.
+        name: String,
+        /// The revision of its document; 0 for a built-in loop.
+        #[cfg_attr(test, ts(type = "number"))]
+        revision: i64,
+        /// Why this loop and not another.
+        reasons: Vec<String>,
+    },
+    /// A module starts, in round `round` (from 1).
+    ModuleStarted {
+        /// The module's id.
+        module: String,
+        /// The round of the attempt.
+        round: u32,
+    },
+    /// A module ended.
+    ModuleEnded {
+        /// The module's id.
+        module: String,
+        /// Whether it did its work.
+        ok: bool,
+    },
+    /// A check ran.
+    CheckResult {
+        /// The check's name.
+        name: String,
+        /// Whether it passed.
+        passed: bool,
+    },
+    /// The attempt waits before a module: paused, or at a gate.
+    Waiting {
+        /// The module it is about to run.
+        module: String,
+        /// `paused` or `gate`.
+        reason: String,
+    },
+    /// The attempt goes on after waiting.
+    Resumed {
+        /// The module it runs next.
+        module: String,
+    },
+    /// The loop was edited and the attempt took it in.
+    LoopChanged {
+        /// The control revision it took in.
+        #[cfg_attr(test, ts(type = "number"))]
+        revision: i64,
+    },
+}
+
+impl LoopEvent {
+    /// The line of output that reports it.
+    pub fn to_line(&self) -> String {
+        format!(
+            "{LOOP_LINE_PREFIX}{}",
+            serde_json::to_string(self).unwrap_or_default()
+        )
+    }
+
+    /// The event a line of output reports, if it reports one.
+    pub fn from_line(line: &str) -> Option<Self> {
+        serde_json::from_str(line.strip_prefix(LOOP_LINE_PREFIX)?).ok()
+    }
+}
+
 /// Where a message stands.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -358,6 +475,18 @@ pub fn validate_report_attempt(request: &ReportAttemptRequest) -> Result<(), Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loop_event_survives_its_line() {
+        let event = LoopEvent::Waiting {
+            module: "verify".to_owned(),
+            reason: "gate".to_owned(),
+        };
+        let line = event.to_line();
+        assert!(line.starts_with(LOOP_LINE_PREFIX));
+        assert_eq!(LoopEvent::from_line(&line), Some(event));
+        assert_eq!(LoopEvent::from_line("cargo test"), None);
+    }
 
     fn report(lines: Vec<(i64, String)>) -> ReportAttemptRequest {
         ReportAttemptRequest {

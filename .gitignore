@@ -21,3 +21,5 @@ docker/dex/
 .magentos/agents/
 .magentos/runs/
 .magentos/worktrees/
+
+magentos.toml

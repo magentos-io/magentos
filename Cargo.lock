@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-analytics"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-analytics-client"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "magentos-contracts",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-api"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2428,7 +2428,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-auth-token"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-cli"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "axum",
  "chrono",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-client"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-contracts"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "schemars 1.2.3",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-crypto"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-domain"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "magentos-contracts",
@@ -2546,7 +2546,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-identity"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "async-nats",
@@ -2578,7 +2578,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-mcp"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "axum",
  "chrono",
@@ -2606,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-ops"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "magentos-client",
  "magentos-contracts",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-providers"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2639,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-runner"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-shell"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "axum",
  "clap",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-storage"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -2706,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-tui"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "crossterm",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "magentos-worker"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -6334,7 +6334,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "serde",
  "serde_json",

@@ -1,0 +1,9 @@
+# Used by CircleCI (`--profile ci`): a JUnit report that CircleCI reads for its
+# test insights (timing, failures, flaky tests). Written to
+# target/nextest/ci/junit.xml.
+[profile.ci]
+fail-fast = false
+retries = 1                      # a test that passes on retry is reported as flaky
+
+[profile.ci.junit]
+path = "junit.xml"

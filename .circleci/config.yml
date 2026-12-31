@@ -24,8 +24,18 @@ jobs:
           name: Wait for PostgreSQL
           command: dockerize -wait tcp://localhost:5432 -timeout 1m
       - run:
+          name: Install cargo-nextest
+          command: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ~/.cargo/bin
+      - run:
           name: Build and test
-          command: cargo llvm-cov --workspace --all-features --locked --no-report
+          command: cargo llvm-cov nextest --profile ci --workspace --all-features --locked --no-report
+      - run:
+          name: Doc tests
+          command: cargo llvm-cov --doc --workspace --all-features --locked --no-report
+      - store_test_results:
+          path: target/nextest/ci
+      - store_artifacts:
+          path: target/nextest/ci/junit.xml
       - run:
           name: Coverage report
           command: cargo llvm-cov report --lcov --output-path lcov.info

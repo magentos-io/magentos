@@ -97,7 +97,10 @@
 ---
 {{- $mcEnv := include "magentos.userEnv" (dict
   "MAGENTOS_API_URL" (printf "http://%s-api:8080" $name)
-  "MAGENTOS_MCP_ALLOWED_HOSTS" (printf "mcp.%s" $v.host)) }}
+  "MAGENTOS_MCP_ALLOWED_HOSTS" (printf "mcp.%s" $v.host)
+  "MAGENTOS_IDENTITY_ISSUER" (printf "%s/identity" $v.publicUrl)
+  "MAGENTOS_IDENTITY_URL" $identityUrl
+  "MAGENTOS_MCP_PUBLIC_URL" (printf "https://mcp.%s/mcp" $v.host)) }}
 {{- $mcEnv = printf "%s\n%s\n%s" $mcEnv (include "magentos.userEnv" $v.mcp.env) (include "magentos.secretEnv" $v.mcp.secretEnv) }}
 {{ include "magentos.workload" (dict
   "root" . "component" "mcp" "port" 8090 "probe" "/healthz"

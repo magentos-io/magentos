@@ -24,7 +24,7 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use magentos_auth_token::{
-    AccessTokenVerifier, HttpKeySource, JWKS_PATH, TokenKind, is_access_token,
+    AccessTokenVerifier, HttpKeySource, IDENTITY_PATH, JWKS_PATH, TokenKind, is_access_token,
 };
 
 use axum::{
@@ -81,8 +81,9 @@ pub struct SignInConfig {
     /// `https://example.com/identity`: the tokens' issuer, and the
     /// authorization server clients are told about.
     pub issuer: Url,
-    /// Where this server reads the identity service's keys, when not under
-    /// the issuer.
+    /// The identity service's own address, such as `http://identity:8085`,
+    /// where this server reads its keys when the issuer is not reachable
+    /// from here.
     pub keys_url: Option<Url>,
     /// This endpoint's public URL, such as `https://mcp.example.com/mcp`:
     /// the protected resource that tokens are for.
@@ -134,14 +135,19 @@ pub const PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource
 impl SignIn {
     /// Trusts the tokens of the identity service that `config` names.
     pub fn new(config: &SignInConfig) -> Result<Self, url::ParseError> {
-        let mut base = config
-            .keys_url
-            .clone()
-            .unwrap_or_else(|| config.issuer.clone());
-        if !base.path().ends_with('/') {
-            base.set_path(&format!("{}/", base.path()));
-        }
-        let keys = Arc::new(HttpKeySource::new(base.join(JWKS_PATH)?));
+        let with_slash = |url: &Url| {
+            let mut url = url.clone();
+            if !url.path().ends_with('/') {
+                url.set_path(&format!("{}/", url.path()));
+            }
+            url
+        };
+        let keys_base = match &config.keys_url {
+            // The identity service itself: its routes are under `/identity`.
+            Some(service) => with_slash(service).join(&format!("{IDENTITY_PATH}/"))?,
+            None => with_slash(&config.issuer),
+        };
+        let keys = Arc::new(HttpKeySource::new(keys_base.join(JWKS_PATH)?));
         let issuer = config.issuer.as_str().trim_end_matches('/').to_owned();
         let mut metadata = config.resource.clone();
         metadata.set_path(PROTECTED_RESOURCE_PATH);

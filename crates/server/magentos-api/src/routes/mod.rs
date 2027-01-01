@@ -46,6 +46,14 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/readyz", get(health::ready))
         .nest("/v1", v1::router(state.clone()))
         .route("/identity/{*path}", any(crate::proxy::identity))
+        .route(
+            "/.well-known/oauth-authorization-server/identity",
+            get(crate::proxy::identity_discovery),
+        )
+        .route(
+            "/.well-known/openid-configuration/identity",
+            get(crate::proxy::identity_discovery),
+        )
         .route("/analytics/{*path}", any(crate::proxy::analytics))
         .merge(crate::git::router());
     #[cfg(feature = "console")]

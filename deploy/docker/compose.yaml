@@ -170,8 +170,14 @@ services:
     environment:
       MAGENTOS_API_URL: http://api:8080
       MAGENTOS_MCP_ALLOWED_HOSTS: mcp.${MAGENTOS_HOST:?set MAGENTOS_HOST}
+      # Browser sign-in for MCP clients: where tokens come from, and this
+      # endpoint's public address.
+      MAGENTOS_IDENTITY_ISSUER: ${MAGENTOS_PUBLIC_URL:?set MAGENTOS_PUBLIC_URL}/identity
+      MAGENTOS_IDENTITY_URL: http://identity:8085
+      MAGENTOS_MCP_PUBLIC_URL: https://mcp.${MAGENTOS_HOST}/mcp
     depends_on:
       - api
+      - identity
     networks: [backend]
 
   # The only published service: terminates TLS (a Let's Encrypt certificate for

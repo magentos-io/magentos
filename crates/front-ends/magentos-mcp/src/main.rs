@@ -32,23 +32,21 @@ struct Args {
     )]
     allowed_hosts: Vec<String>,
 
-    /// Public URL of the identity service, such as
-    /// `https://example.com/identity`. With `--public-url`, clients may sign
-    /// in through the browser instead of sending a `mag_` token.
-    #[arg(long, env = "MAGENTOS_IDENTITY_PUBLIC_URL", requires = "public_url")]
-    identity_public_url: Option<Url>,
+    /// The identity service's issuer, its public URL such as
+    /// `https://example.com/identity` (the API's `MAGENTOS_IDENTITY_ISSUER`).
+    /// With `--public-url`, clients may sign in through the browser instead
+    /// of sending a `mag_` token.
+    #[arg(long, env = "MAGENTOS_IDENTITY_ISSUER", requires = "public_url")]
+    identity_issuer: Option<Url>,
 
-    /// Where this server reads the identity service's keys, when that is not
-    /// its public URL (such as inside the cluster).
-    #[arg(long, env = "MAGENTOS_IDENTITY_URL", requires = "identity_public_url")]
+    /// Where this server reads the identity service's keys, such as
+    /// `http://identity:8085` inside a cluster, when the issuer's address is
+    /// not reachable from here (the API's `MAGENTOS_IDENTITY_URL`).
+    #[arg(long, env = "MAGENTOS_IDENTITY_URL", requires = "identity_issuer")]
     identity_url: Option<Url>,
 
     /// Public URL of this endpoint, such as `https://mcp.example.com/mcp`.
-    #[arg(
-        long,
-        env = "MAGENTOS_MCP_PUBLIC_URL",
-        requires = "identity_public_url"
-    )]
+    #[arg(long, env = "MAGENTOS_MCP_PUBLIC_URL", requires = "identity_issuer")]
     public_url: Option<Url>,
 }
 
@@ -82,7 +80,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 &args.listen,
                 args.allowed_hosts,
             )?;
-            if let (Some(issuer), Some(resource)) = (args.identity_public_url, args.public_url) {
+            if let (Some(issuer), Some(resource)) = (args.identity_issuer, args.public_url) {
                 config = config.with_sign_in(SignInConfig {
                     issuer,
                     keys_url: args.identity_url,

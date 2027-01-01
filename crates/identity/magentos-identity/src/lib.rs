@@ -16,6 +16,7 @@ pub mod events;
 pub mod import;
 pub mod keys;
 pub mod login;
+pub mod oauth;
 pub mod providers;
 pub mod publish;
 mod routes;

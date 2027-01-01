@@ -42,7 +42,7 @@ use std::borrow::Cow;
 use crate::{
     agents,
     device::{self, PollError},
-    login,
+    login, oauth,
     routes::AppState,
     sessions::{self, SessionHolder},
 };
@@ -80,6 +80,7 @@ pub struct TokenRequest {
     redirect_uri: Option<String>,
     refresh_token: Option<String>,
     device_code: Option<String>,
+    client_id: Option<String>,
 }
 
 /// The form of `POST /identity/v1/logout`.
@@ -357,17 +358,33 @@ async fn sign_in(
     let code = required(&request.code, "code is required")?;
     let verifier = required(&request.code_verifier, "code_verifier is required")?;
     let redirect_uri = required(&request.redirect_uri, "redirect_uri is required")?;
-    let (token, holder) = login::redeem(
-        &state.pool,
-        state.sign_in.sessions,
-        code,
-        verifier,
-        redirect_uri,
-        user_agent,
-    )
-    .await
-    .map_err(database)?
-    .map_err(|error| {
+    // A connected client names itself; the console and the CLI do not.
+    let redeemed = match request.client_id.as_deref().map(str::trim) {
+        Some(client_id) if !client_id.is_empty() => {
+            oauth::redeem(
+                &state.pool,
+                state.sign_in.sessions,
+                code,
+                verifier,
+                redirect_uri,
+                client_id,
+                user_agent,
+            )
+            .await
+        }
+        _ => {
+            login::redeem(
+                &state.pool,
+                state.sign_in.sessions,
+                code,
+                verifier,
+                redirect_uri,
+                user_agent,
+            )
+            .await
+        }
+    };
+    let (token, holder) = redeemed.map_err(database)?.map_err(|error| {
         tracing::info!(%error, "a sign-in code was refused");
         OAuthError::invalid_grant("the code is not valid")
     })?;

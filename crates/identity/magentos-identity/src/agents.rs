@@ -41,7 +41,7 @@ pub enum AgentKeyError {
 }
 
 /// What an agent is, as far as its keys are concerned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownAgent {
     /// The agent.
     pub agent_id: AgentId,
@@ -51,6 +51,8 @@ pub struct KnownAgent {
     pub disabled_at: Option<DateTime<Utc>>,
     /// The person who registered it; `None` when the operator did.
     pub owner_id: Option<magentos_contracts::UserId>,
+    /// Its name, when the event carried one.
+    pub name: Option<String>,
 }
 
 /// Records what an agent event says about an agent. Events may arrive more
@@ -60,18 +62,20 @@ pub async fn record_agent(
     agent: KnownAgent,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO known_agents (agent_id, project_id, disabled_at, owner_id)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO known_agents (agent_id, project_id, disabled_at, owner_id, name)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (agent_id) DO UPDATE
             SET project_id = EXCLUDED.project_id,
                 disabled_at = EXCLUDED.disabled_at,
                 owner_id = EXCLUDED.owner_id,
+                name = COALESCE(EXCLUDED.name, known_agents.name),
                 updated_at = now()",
     )
     .bind(agent.agent_id.0)
     .bind(agent.project_id.0)
     .bind(agent.disabled_at)
     .bind(agent.owner_id.map(|owner| owner.0))
+    .bind(agent.name)
     .execute(&mut **transaction)
     .await?;
     Ok(())

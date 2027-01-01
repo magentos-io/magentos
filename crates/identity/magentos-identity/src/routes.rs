@@ -138,6 +138,17 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/providers", get(crate::login::list_providers))
         .route("/v1/login/{slug}", get(crate::login::start))
         .route("/v1/oidc/callback", get(crate::login::callback))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(crate::oauth::metadata),
+        )
+        .route("/v1/oauth/register", post(crate::oauth::register))
+        .route("/v1/oauth/authorize", get(crate::oauth::authorize))
+        .route("/v1/oauth/login/{slug}", get(crate::oauth::login))
+        .route(
+            "/v1/oauth/consent",
+            get(crate::oauth::consent).post(crate::oauth::decide),
+        )
         .route("/v1/device/authorize", post(crate::device::authorize))
         .route("/v1/device", get(crate::device::device_page))
         .route("/v1/device/login/{slug}", post(crate::device::login))

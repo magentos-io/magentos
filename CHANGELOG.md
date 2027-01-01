@@ -1,3 +1,20 @@
+# [3.2.0](https://github.com/magentos-io/magentos/compare/v3.1.0...v3.2.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **mcp:** enable browser sign-in only when fully configured ([69d9d3b](https://github.com/magentos-io/magentos/commit/69d9d3b5e152c2041b4d1cae1b60f2172048b1b8))
+
+
+### Features
+
+* **identity:** keep agent owners and add the act claim ([fe80e03](https://github.com/magentos-io/magentos/commit/fe80e03c32cc5085e04ad8c939958e9c0bfcd9d3))
+* **identity:** limit connected clients to the mcp tools and let people end their sessions ([28af3d2](https://github.com/magentos-io/magentos/commit/28af3d2454767ddf12bbb5545e63bf156440710e))
+* **identity:** sign connected clients in through the browser ([6b20caa](https://github.com/magentos-io/magentos/commit/6b20caa4252b26781144be9b85635ed855a59cc5))
+* **infra:** serve mcp sign-in discovery and configure the mcp server ([2d8e7bc](https://github.com/magentos-io/magentos/commit/2d8e7bcc7431b3c50b61171e31369ffa70157198))
+* **mcp:** let clients sign in through the browser ([d4bcc0c](https://github.com/magentos-io/magentos/commit/d4bcc0cb2ac3ef54bb38d3d55af8d4c4799dc6ea))
+* **web:** list and end connected apps on the account page ([b0e4ea8](https://github.com/magentos-io/magentos/commit/b0e4ea85f2ba5dd90aa99384b916cfa982ba0665))
+
 # [3.1.0](https://github.com/magentos-io/magentos/compare/v3.0.0...v3.1.0) (2026-12-30)
 
 

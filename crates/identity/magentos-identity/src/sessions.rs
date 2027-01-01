@@ -162,17 +162,26 @@ pub async fn create(
     insert(transaction, policy, user_id, provider_id, user_agent, None).await
 }
 
-/// Starts a session of a connected client, which acts as `agent_id` for
-/// `user_id`.
+/// What a connected client's session acts as, and how it came about.
+#[derive(Clone, Copy, Debug)]
+pub struct Grant<'a> {
+    /// The agent whose tokens the session gets.
+    pub agent_id: Uuid,
+    /// The client that holds the session.
+    pub client_id: &'a str,
+    /// The authorization request the person approved.
+    pub authorization_id: Uuid,
+}
+
+/// Starts a session of a connected client, which acts as the agent of
+/// `grant` for `user_id`.
 pub async fn create_delegated(
     transaction: &mut Transaction<'_, Postgres>,
     policy: SessionPolicy,
     user_id: Uuid,
     provider_id: Uuid,
     user_agent: Option<&str>,
-    agent_id: Uuid,
-    client_id: &str,
-    authorization_id: Uuid,
+    grant: Grant<'_>,
 ) -> Result<(String, Uuid), sqlx::Error> {
     insert(
         transaction,
@@ -180,7 +189,7 @@ pub async fn create_delegated(
         user_id,
         provider_id,
         user_agent,
-        Some((agent_id, client_id, authorization_id)),
+        Some((grant.agent_id, grant.client_id, grant.authorization_id)),
     )
     .await
 }

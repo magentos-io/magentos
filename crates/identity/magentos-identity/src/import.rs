@@ -34,6 +34,9 @@ pub struct Imported {
 
 type UserRow = (Uuid, String, DateTime<Utc>);
 
+/// An agent: id, project, when disabled, owner, and name.
+type AgentRow = (Uuid, Uuid, Option<DateTime<Utc>>, Option<Uuid>, String);
+
 type TokenRow = (
     Uuid,
     Uuid,
@@ -53,7 +56,7 @@ pub async fn import_control_plane(
         .max_connections(1)
         .connect(source_url)
         .await?;
-    let agents = sqlx::query_as::<_, (Uuid, Uuid, Option<DateTime<Utc>>, Option<Uuid>, String)>(
+    let agents = sqlx::query_as::<_, AgentRow>(
         "SELECT id, project_id, disabled_at, owner_id, name FROM agents ORDER BY created_at, id",
     )
     .fetch_all(&source)
@@ -75,7 +78,7 @@ pub async fn import_control_plane(
 
 async fn copy(
     identity: &PgPool,
-    agents: &[(Uuid, Uuid, Option<DateTime<Utc>>, Option<Uuid>, String)],
+    agents: &[AgentRow],
     tokens: &[TokenRow],
     users: &[UserRow],
 ) -> Result<Imported, sqlx::Error> {

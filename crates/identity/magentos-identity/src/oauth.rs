@@ -1029,9 +1029,11 @@ pub async fn redeem(
                     grant.user_id,
                     grant.provider_id,
                     user_agent,
-                    grant.agent_id,
-                    &grant.client_id,
-                    grant.id,
+                    sessions::Grant {
+                        agent_id: grant.agent_id,
+                        client_id: &grant.client_id,
+                        authorization_id: grant.id,
+                    },
                 )
                 .await?;
                 Ok((

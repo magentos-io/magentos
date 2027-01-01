@@ -36,17 +36,17 @@ struct Args {
     /// `https://example.com/identity` (the API's `MAGENTOS_IDENTITY_ISSUER`).
     /// With `--public-url`, clients may sign in through the browser instead
     /// of sending a `mag_` token.
-    #[arg(long, env = "MAGENTOS_IDENTITY_ISSUER", requires = "public_url")]
+    #[arg(long, env = "MAGENTOS_IDENTITY_ISSUER")]
     identity_issuer: Option<Url>,
 
     /// Where this server reads the identity service's keys, such as
     /// `http://identity:8085` inside a cluster, when the issuer's address is
     /// not reachable from here (the API's `MAGENTOS_IDENTITY_URL`).
-    #[arg(long, env = "MAGENTOS_IDENTITY_URL", requires = "identity_issuer")]
+    #[arg(long, env = "MAGENTOS_IDENTITY_URL")]
     identity_url: Option<Url>,
 
     /// Public URL of this endpoint, such as `https://mcp.example.com/mcp`.
-    #[arg(long, env = "MAGENTOS_MCP_PUBLIC_URL", requires = "identity_issuer")]
+    #[arg(long, env = "MAGENTOS_MCP_PUBLIC_URL")]
     public_url: Option<Url>,
 }
 
@@ -80,6 +80,12 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 &args.listen,
                 args.allowed_hosts,
             )?;
+            if args.identity_issuer.is_some() != args.public_url.is_some() {
+                tracing::warn!(
+                    "browser sign-in needs both MAGENTOS_IDENTITY_ISSUER and \
+                     MAGENTOS_MCP_PUBLIC_URL; only agent tokens are accepted"
+                );
+            }
             if let (Some(issuer), Some(resource)) = (args.identity_issuer, args.public_url) {
                 config = config.with_sign_in(SignInConfig {
                     issuer,

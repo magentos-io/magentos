@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # MCP clients sign in through the browser, as an agent their user owns

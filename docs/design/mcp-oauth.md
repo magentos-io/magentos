@@ -1,6 +1,6 @@
 # MCP sign-in through the browser: technical diagrams
 
-Status: proposed, see [ADR 0024](../adr/0024-mcp-sign-in-through-the-browser.md).
+Status: implemented, see [ADR 0024](../adr/0024-mcp-sign-in-through-the-browser.md).
 The diagrams are Mermaid, which GitHub renders.
 
 ## 1. Modules and seams
@@ -341,3 +341,27 @@ stateDiagram-v2
   then consents; a JIT sign-in; a refused email; an account with no agent that
   onboards and resumes; a resume after expiry; a resume by someone else's
   session.
+
+## 10. As built, where it differs from the plan
+
+- **Agent names.** `known_agents` keeps the agent's `name` as well as its
+  `owner_id`, so the consent screen can show agents by name. Both come from the
+  agent events; `magentos-identity import` fills them for agents that existed
+  before.
+- **One settings name.** The MCP server reads the API's own
+  `MAGENTOS_IDENTITY_ISSUER` (the issuer URL, ending in `/identity`) and
+  `MAGENTOS_IDENTITY_URL`, plus its own `MAGENTOS_MCP_PUBLIC_URL`. Sign-in turns
+  on only when both the issuer and the public URL are set.
+- **The attempt constraint.** `login_attempts` answers exactly one of a client,
+  a device, or an authorization request; migration `0008` widens that check.
+- **Replay.** Sessions record the authorization that opened them
+  (`oauth_authorization_id`), so a code that comes back after it was spent
+  revokes them.
+- **Discovery.** The API forwards `/.well-known/oauth-authorization-server/identity`
+  and `/.well-known/openid-configuration/identity` to the identity service,
+  for clients that look under an issuer with a path.
+- **`resource`.** It is recorded on the authorization and validated as a URL,
+  but tokens keep the audience `io.magentos`.
+- **Not built.** Per-IP rate limiting of registration (it is bounded globally),
+  a console screen to list and end connected sessions, and the `act` claim in
+  the change log's operation text (`sid` and `sub` already identify the agent).

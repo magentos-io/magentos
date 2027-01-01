@@ -9,6 +9,7 @@ license.workspace = true
 axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
+magentos-auth-token.workspace = true
 magentos-client.workspace = true
 magentos-contracts = { workspace = true, features = ["schemars"] }
 rmcp.workspace = true

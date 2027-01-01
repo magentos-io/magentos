@@ -17,7 +17,7 @@ use tracing_subscriber::EnvFilter;
 
 pub use config::{Config, ConfigError};
 pub use magentos_client::{ApiClient, ApiError};
-pub use streamable_http::{HttpConfig, HttpConfigError, serve_http};
+pub use streamable_http::{HttpConfig, HttpConfigError, SignInConfig, serve_http};
 pub use tools::MagentosTools;
 
 /// Log filter used when `RUST_LOG` is unset.

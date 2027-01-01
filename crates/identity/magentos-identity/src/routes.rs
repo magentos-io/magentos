@@ -142,6 +142,11 @@ pub fn router(state: AppState) -> Router {
             "/.well-known/oauth-authorization-server",
             get(crate::oauth::metadata),
         )
+        // Clients that look under an issuer with a path try this name too.
+        .route(
+            "/.well-known/openid-configuration",
+            get(crate::oauth::metadata),
+        )
         .route("/v1/oauth/register", post(crate::oauth::register))
         .route("/v1/oauth/authorize", get(crate::oauth::authorize))
         .route("/v1/oauth/login/{slug}", get(crate::oauth::login))

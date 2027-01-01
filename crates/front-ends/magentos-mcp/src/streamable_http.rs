@@ -11,14 +11,25 @@
 //! (never the operator token). The API decides whether it is valid, for the
 //! project it belongs to, on every call.
 //!
+//! With sign-in configured ([`SignIn`]), a client may instead send the access
+//! token of an agent that its person delegated through the browser (see
+//! `docs/design/mcp-oauth.md`). The server checks that token itself, against
+//! the identity service's keys, so that an expired one answers `401` with a
+//! challenge pointing at the authorization server, which is what makes an
+//! OAuth client sign in or refresh. The API still judges every call.
+//!
 //! TLS ends at the ingress in front of this server; it speaks plain HTTP and
 //! listens on loopback unless told otherwise.
 
 use std::{net::SocketAddr, sync::Arc};
 
+use magentos_auth_token::{
+    AccessTokenVerifier, HttpKeySource, JWKS_PATH, TokenKind, is_access_token,
+};
+
 use axum::{
     Json, Router,
-    extract::Request,
+    extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -59,6 +70,23 @@ pub struct HttpConfig {
     /// A request for any other host is refused, which keeps a browser on a
     /// hostile page from reaching a server bound to a private address.
     pub allowed_hosts: Vec<String>,
+    /// Browser sign-in, when configured; without it only `mag_` tokens work.
+    pub sign_in: Option<SignInConfig>,
+}
+
+/// Where clients sign in, for the servers that let them.
+#[derive(Debug, Clone)]
+pub struct SignInConfig {
+    /// The identity service's public URL, such as
+    /// `https://example.com/identity`: the tokens' issuer, and the
+    /// authorization server clients are told about.
+    pub issuer: Url,
+    /// Where this server reads the identity service's keys, when not under
+    /// the issuer.
+    pub keys_url: Option<Url>,
+    /// This endpoint's public URL, such as `https://mcp.example.com/mcp`:
+    /// the protected resource that tokens are for.
+    pub resource: Url,
 }
 
 impl HttpConfig {
@@ -78,7 +106,93 @@ impl HttpConfig {
                 .map(|host| host.trim().to_owned())
                 .filter(|host| !host.is_empty())
                 .collect(),
+            sign_in: None,
         })
+    }
+
+    /// The same settings, letting clients sign in through the browser.
+    pub fn with_sign_in(mut self, sign_in: SignInConfig) -> Self {
+        self.sign_in = Some(sign_in);
+        self
+    }
+}
+
+/// What the server needs to check an agent's access token and to tell
+/// clients where to get one.
+pub struct SignIn {
+    verifier: AccessTokenVerifier,
+    issuer: String,
+    resource: String,
+    /// Where the protected-resource document is served, for the challenge.
+    metadata_url: String,
+}
+
+/// Path, at the server's root, of the protected-resource document
+/// (RFC 9728).
+pub const PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource";
+
+impl SignIn {
+    /// Trusts the tokens of the identity service that `config` names.
+    pub fn new(config: &SignInConfig) -> Result<Self, url::ParseError> {
+        let mut base = config
+            .keys_url
+            .clone()
+            .unwrap_or_else(|| config.issuer.clone());
+        if !base.path().ends_with('/') {
+            base.set_path(&format!("{}/", base.path()));
+        }
+        let keys = Arc::new(HttpKeySource::new(base.join(JWKS_PATH)?));
+        let issuer = config.issuer.as_str().trim_end_matches('/').to_owned();
+        let mut metadata = config.resource.clone();
+        metadata.set_path(PROTECTED_RESOURCE_PATH);
+        metadata.set_query(None);
+        Ok(Self {
+            verifier: AccessTokenVerifier::with_key_source(&issuer, keys),
+            issuer,
+            resource: config.resource.as_str().to_owned(),
+            metadata_url: metadata.to_string(),
+        })
+    }
+
+    /// Trusts the tokens `verifier` checks, for clients told to sign in at
+    /// `issuer`, with this endpoint at `resource`.
+    pub fn with_verifier(verifier: AccessTokenVerifier, issuer: &Url, resource: &Url) -> Self {
+        let mut metadata = resource.clone();
+        metadata.set_path(PROTECTED_RESOURCE_PATH);
+        metadata.set_query(None);
+        Self {
+            verifier,
+            issuer: issuer.as_str().trim_end_matches('/').to_owned(),
+            resource: resource.as_str().to_owned(),
+            metadata_url: metadata.to_string(),
+        }
+    }
+
+    /// The `WWW-Authenticate` challenge: it names the protected-resource
+    /// document, and why the presented token (if any) was refused.
+    fn challenge(&self, error: Option<&str>) -> HeaderValue {
+        let error = error
+            .map(|error| format!(", error=\"{error}\""))
+            .unwrap_or_default();
+        HeaderValue::from_str(&format!(
+            "Bearer resource_metadata=\"{}\"{error}",
+            self.metadata_url
+        ))
+        .unwrap_or_else(|_| HeaderValue::from_static("Bearer"))
+    }
+
+    /// `GET /.well-known/oauth-protected-resource` (RFC 9728).
+    async fn document(State(sign_in): State<Arc<Self>>) -> Response {
+        (
+            [(header::CACHE_CONTROL, "public, max-age=60")],
+            Json(json!({
+                "resource": sign_in.resource,
+                "authorization_servers": [sign_in.issuer],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": ["io.magentos.mcp"],
+            })),
+        )
+            .into_response()
     }
 }
 
@@ -122,6 +236,8 @@ enum TokenProblem {
          the MCP server never accepts any other kind"
     )]
     NotAnAgentToken,
+    #[error("the access token is expired or not valid: sign in again")]
+    Expired,
 }
 
 /// Reads the agent token from `Authorization: Bearer <token>`.
@@ -144,30 +260,78 @@ fn bearer_token(headers: &HeaderMap) -> Result<AgentToken, TokenProblem> {
     Ok(AgentToken(token.to_owned()))
 }
 
-/// Refuses a request without an agent token, in the API's error envelope, and
-/// hands the token to the tools through the request's extensions.
-async fn require_agent_token(mut request: Request, next: Next) -> Response {
-    match bearer_token(request.headers()) {
+/// The bearer credential of a request, whatever it is.
+fn raw_bearer(headers: &HeaderMap) -> Option<&str> {
+    let (scheme, token) = headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .split_once(' ')?;
+    (scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty()).then(|| token.trim())
+}
+
+fn unauthenticated(problem: &TokenProblem, challenge: HeaderValue) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, challenge)],
+        Json(json!({
+            "code": "UNAUTHENTICATED",
+            "message": problem.to_string(),
+            "retryable": false,
+        })),
+    )
+        .into_response()
+}
+
+/// Refuses a request without a usable credential, in the API's error
+/// envelope, and hands the token to the tools through the request's
+/// extensions. An agent key (`mag_...`) is only checked for its shape; with
+/// sign-in configured, the access token of a delegated agent is verified.
+async fn require_agent_token(
+    State(sign_in): State<Option<Arc<SignIn>>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let challenge = |error: Option<&str>| {
+        sign_in.as_ref().map_or_else(
+            || HeaderValue::from_static("Bearer"),
+            |s| s.challenge(error),
+        )
+    };
+    let problem = match bearer_token(request.headers()) {
         Ok(token) => {
+            request.extensions_mut().insert(token);
+            return next.run(request).await;
+        }
+        Err(problem) => problem,
+    };
+    let Some(sign_in) = sign_in.as_ref() else {
+        return unauthenticated(&problem, challenge(None));
+    };
+    let Some(bearer) = raw_bearer(request.headers()).filter(|token| is_access_token(token)) else {
+        let error = (problem != TokenProblem::Missing).then_some("invalid_token");
+        return unauthenticated(&problem, challenge(error));
+    };
+    match sign_in.verifier.verify(bearer).await {
+        Ok(claims) if claims.kind == TokenKind::Agent => {
+            let token = AgentToken(bearer.to_owned());
             request.extensions_mut().insert(token);
             next.run(request).await
         }
-        Err(problem) => (
-            StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))],
-            Json(json!({
-                "code": "UNAUTHENTICATED",
-                "message": problem.to_string(),
-                "retryable": false,
-            })),
-        )
-            .into_response(),
+        Ok(_) => unauthenticated(
+            &TokenProblem::NotAnAgentToken,
+            challenge(Some("invalid_token")),
+        ),
+        Err(error) => {
+            tracing::info!(%error, "an access token was refused");
+            unauthenticated(&TokenProblem::Expired, challenge(Some("invalid_token")))
+        }
     }
 }
 
 /// The HTTP application: the MCP endpoint behind the token check, and a health
 /// check beside it. `api` carries no token of its own.
-pub fn router(api: ApiClient, allowed_hosts: &[String]) -> Router {
+pub fn router(api: ApiClient, allowed_hosts: &[String], sign_in: Option<Arc<SignIn>>) -> Router {
     let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"]
         .map(String::from)
         .into_iter()
@@ -186,10 +350,22 @@ pub fn router(api: ApiClient, allowed_hosts: &[String]) -> Router {
     );
     let mcp = Router::new()
         .route_service("/", service)
-        .layer(middleware::from_fn(require_agent_token));
-    Router::new()
+        .layer(middleware::from_fn_with_state(
+            sign_in.clone(),
+            require_agent_token,
+        ));
+    let mut router = Router::new()
         .route(HEALTH_PATH, get(|| async { StatusCode::NO_CONTENT }))
-        .nest(MCP_PATH, mcp)
+        .nest(MCP_PATH, mcp);
+    if let Some(sign_in) = sign_in {
+        // RFC 9728 serves the document at the well-known path with the
+        // resource's own path appended, and clients also try it without.
+        let document = get(SignIn::document).with_state(sign_in);
+        router = router
+            .route(PROTECTED_RESOURCE_PATH, document.clone())
+            .route(&format!("{PROTECTED_RESOURCE_PATH}{MCP_PATH}"), document);
+    }
+    router
 }
 
 /// Serves the tools over Streamable HTTP until `shutdown` completes.
@@ -204,7 +380,13 @@ pub async fn serve_http(
         "Magentos MCP server listening on {}{MCP_PATH}",
         listener.local_addr()?,
     );
-    axum::serve(listener, router(api, &config.allowed_hosts))
+    let sign_in = config
+        .sign_in
+        .as_ref()
+        .map(SignIn::new)
+        .transpose()?
+        .map(Arc::new);
+    axum::serve(listener, router(api, &config.allowed_hosts, sign_in))
         .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())

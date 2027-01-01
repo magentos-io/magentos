@@ -25,7 +25,7 @@ use sqlx::PgPool;
 
 use crate::{
     accounts::{self, AccountError},
-    agents,
+    agents, connected,
     error::IdentityError,
     keys::KeyRing,
     login::SignInPolicy,
@@ -89,6 +89,7 @@ impl AppState {
                 idle_timeout: chrono::Duration::days(14),
                 max_lifetime: chrono::Duration::days(90),
             },
+            oauth_resources: Vec::new(),
         });
         Self {
             pool,
@@ -153,6 +154,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/oauth/consent",
             get(crate::oauth::consent).post(crate::oauth::decide),
+        )
+        .route("/v1/oauth/sessions", get(list_connected_sessions))
+        .route(
+            "/v1/oauth/sessions/{session_id}",
+            delete(revoke_connected_session),
         )
         .route("/v1/device/authorize", post(crate::device::authorize))
         .route("/v1/device", get(crate::device::device_page))
@@ -232,6 +238,17 @@ impl FromRequestParts<AppState> for Caller {
 }
 
 impl Caller {
+    /// The person a console or CLI token signs in. Connected sessions are
+    /// each person's own: not the operator's, not an agent's.
+    fn person(&self) -> Result<uuid::Uuid, IdentityError> {
+        match (self.0.kind, self.0.subject_id()) {
+            (TokenKind::User, Some(user_id)) => Ok(user_id),
+            _ => Err(IdentityError::Forbidden(
+                "only a signed-in person has connected sessions".to_owned(),
+            )),
+        }
+    }
+
     /// Only the operator and administrators manage agent keys and accounts
     /// for now; organization admins will, within their organizations, once
     /// roles exist.
@@ -278,6 +295,40 @@ impl<S: Send + Sync> FromRequestParts<S> for IdempotencyKey {
         }
         Ok(Self(key.to_owned()))
     }
+}
+
+/// `GET /identity/v1/oauth/sessions`: the sessions of connected clients that
+/// the caller approved.
+async fn list_connected_sessions(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<impl IntoResponse, IdentityError> {
+    let user_id = caller.person()?;
+    Ok(Json(magentos_contracts::ListConnectedSessionsResponse {
+        sessions: connected::list(&state.pool, user_id).await?,
+    }))
+}
+
+/// `DELETE /identity/v1/oauth/sessions/{session_id}`: ends a session of a
+/// connected client that the caller approved. The client's access token
+/// lasts until it expires; its next refresh fails.
+async fn revoke_connected_session(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(session_id): Path<magentos_contracts::ConnectedSessionId>,
+    IdempotencyKey(idempotency_key): IdempotencyKey,
+) -> Result<impl IntoResponse, IdentityError> {
+    let user_id = caller.person()?;
+    Ok(Json(
+        connected::revoke(
+            &state.pool,
+            user_id,
+            session_id,
+            Some(&caller.0.sub),
+            &idempotency_key,
+        )
+        .await?,
+    ))
 }
 
 /// `POST /identity/v1/agents/{agent_id}/tokens`: issues a key, shown in this

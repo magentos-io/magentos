@@ -59,7 +59,7 @@ const AUTHORIZATION_SECONDS: i64 = 30 * 60;
 /// How long the client has to redeem its code.
 const CODE_SECONDS: i64 = 60;
 /// A client nobody used for this long is forgotten.
-const CLIENT_DAYS: i64 = 30;
+pub(crate) const CLIENT_DAYS: i64 = 30;
 /// Clients that may exist at once, and that may register in an hour: the
 /// registration is open to anyone, so it is bounded.
 const MAX_CLIENTS: i64 = 5_000;
@@ -69,8 +69,8 @@ const MAX_URI_LENGTH: usize = 2_048;
 const MAX_STATE_LENGTH: usize = 512;
 /// Agents the consent screen lists.
 const MAX_AGENTS_LISTED: i64 = 50;
-/// The scope the service advertises: the agent's own permissions limit it.
-const SCOPE: &str = "io.magentos.mcp";
+/// The scope the service advertises and puts in the tokens it issues.
+const SCOPE: &str = magentos_auth_token::MCP_SCOPE;
 /// Cookie that ties the consent screen to the browser that signed in.
 const BROWSER_COOKIE: &str = "magentos_oauth";
 /// Schemes a client may never be redirected to.
@@ -423,6 +423,18 @@ pub(crate) async fn authorize(
         .is_some_and(|resource| resource.len() > MAX_URI_LENGTH || Url::parse(resource).is_err())
     {
         return refuse("invalid_target", "resource must be an absolute URL");
+    }
+    // Tokens are for the MCP endpoints this deployment runs, when it says which.
+    let known = &state.sign_in.oauth_resources;
+    if !known.is_empty()
+        && resource.is_some_and(|resource| {
+            Url::parse(resource).is_ok_and(|url| !known.iter().any(|known| known == url.as_str()))
+        })
+    {
+        return refuse(
+            "invalid_target",
+            "this resource is not one this service issues tokens for",
+        );
     }
     let providers = state.providers.list();
     if providers.is_empty() {

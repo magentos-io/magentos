@@ -183,6 +183,7 @@ async fn service_with(
             idle_timeout: chrono::Duration::days(14),
             max_lifetime: chrono::Duration::days(90),
         },
+        oauth_resources: vec!["https://mcp.example.test/mcp".to_owned()],
     };
     router(
         AppState::new(

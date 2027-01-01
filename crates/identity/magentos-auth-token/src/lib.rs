@@ -22,7 +22,7 @@ pub use authenticate::{
     ACCESS_TOKEN_TYPE, AuthenticateError, Authenticator, CredentialExchange, ExchangeError,
     ExchangedToken, HttpExchange, IDENTITY_PATH, TOKEN_EXCHANGE_GRANT, TOKEN_PATH, is_access_token,
 };
-pub use claims::{AccessClaims, Actor, InstanceRole, TokenKind};
+pub use claims::{AccessClaims, Actor, InstanceRole, MCP_SCOPE, TokenKind};
 pub use sign::{SignError, SigningKey};
 pub use verify::{AccessTokenVerifier, HttpKeySource, KeySource, VerifyError};
 

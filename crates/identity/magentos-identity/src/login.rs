@@ -76,6 +76,9 @@ pub struct SignInPolicy {
     pub bootstrap_admins: Vec<String>,
     /// How long sessions last.
     pub sessions: SessionPolicy,
+    /// The resources (MCP endpoints) a connected client may ask tokens for,
+    /// as exact URLs; empty accepts any URL.
+    pub oauth_resources: Vec<String>,
 }
 
 impl SignInPolicy {
@@ -94,6 +97,7 @@ impl SignInPolicy {
                 idle_timeout: duration(settings.session_idle_timeout),
                 max_lifetime: duration(settings.session_max_lifetime),
             },
+            oauth_resources: settings.oauth_resources.clone(),
         }
     }
 

@@ -9,7 +9,7 @@
 //! lifetime, on logout, or when its account is disabled.
 
 use chrono::{DateTime, Utc};
-use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, Actor, TokenKind};
+use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, Actor, MCP_SCOPE, TokenKind};
 use magentos_contracts::{
     AGENT_TOKEN_PREFIX_LENGTH, AGENT_TOKEN_SECRET_LENGTH, InstanceRole, ProjectId,
     SESSION_TOKEN_MARKER,
@@ -85,7 +85,7 @@ impl SessionHolder {
                 act: Some(Actor {
                     sub: AccessClaims::subject(TokenKind::User, Some(self.user_id)),
                 }),
-                scopes: Vec::new(),
+                scopes: vec![MCP_SCOPE.to_owned()],
             };
         }
         AccessClaims {
@@ -243,6 +243,7 @@ struct SessionRow {
     deleted_at: Option<DateTime<Utc>>,
     instance_role: String,
     agent_id: Option<Uuid>,
+    oauth_client_id: Option<String>,
     agent_project_id: Option<Uuid>,
     agent_owner_id: Option<Uuid>,
     agent_disabled_at: Option<DateTime<Utc>>,
@@ -309,7 +310,7 @@ pub async fn refresh(
         "SELECT s.id, s.user_id, s.provider_id, s.token_hash, s.previous_token_hash,
                 s.idle_expires_at, s.expires_at, s.revoked_at,
                 (now() - s.refreshed_at) <= make_interval(secs => $2) AS in_grace,
-                a.status, a.deleted_at, a.instance_role, s.agent_id,
+                a.status, a.deleted_at, a.instance_role, s.agent_id, s.oauth_client_id,
                 k.project_id AS agent_project_id, k.owner_id AS agent_owner_id,
                 k.disabled_at AS agent_disabled_at, k.deleted_at AS agent_deleted_at
          FROM sessions s JOIN accounts a ON a.user_id = s.user_id
@@ -367,6 +368,18 @@ pub async fn refresh(
     .bind(policy.idle_timeout.num_seconds() as f64)
     .execute(&mut *transaction)
     .await?;
+    // A client whose session is in use is not forgotten as unused.
+    if let Some(client_id) = &session.oauth_client_id {
+        sqlx::query(
+            "UPDATE oauth_clients
+             SET last_used_at = now(), expires_at = now() + make_interval(days => $2)
+             WHERE client_id = $1",
+        )
+        .bind(client_id)
+        .bind(crate::oauth::CLIENT_DAYS as i32)
+        .execute(&mut *transaction)
+        .await?;
+    }
     transaction.commit().await?;
     Ok(Ok((Some(next), session.holder())))
 }

@@ -75,7 +75,8 @@ async fn a_client_without_a_token_is_told_where_to_sign_in() {
 async fn the_access_token_of_a_delegated_agent_is_accepted() {
     let issuer = TestIssuer::new();
     let base = start(&issuer).await;
-    let token = issuer.agent_token(Uuid::new_v4(), ProjectId(Uuid::new_v4()));
+    let token =
+        issuer.delegated_agent_token(Uuid::new_v4(), ProjectId(Uuid::new_v4()), Uuid::new_v4());
 
     let response = call(&base, Some(&format!("Bearer {token}"))).await;
 
@@ -99,7 +100,11 @@ async fn tokens_that_are_not_an_agents_or_not_valid_are_refused_with_a_challenge
     let base = start(&issuer).await;
     let user = issuer.user_token(Uuid::new_v4());
     let operator = issuer.operator_token();
-    let foreign = other.agent_token(Uuid::new_v4(), ProjectId(Uuid::new_v4()));
+    let foreign =
+        other.delegated_agent_token(Uuid::new_v4(), ProjectId(Uuid::new_v4()), Uuid::new_v4());
+    // An agent's ordinary token is not limited to the MCP tools, so the
+    // server does not take it as the token of a connected client.
+    let unscoped = issuer.agent_token(Uuid::new_v4(), ProjectId(Uuid::new_v4()));
 
     for token in [
         user,

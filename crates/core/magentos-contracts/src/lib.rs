@@ -116,6 +116,7 @@ id_type!(RepositoryId);
 id_type!(TaskId);
 id_type!(AgentId);
 id_type!(AgentTokenId);
+id_type!(ConnectedSessionId);
 id_type!(ServiceKeyId);
 id_type!(TenantId);
 id_type!(OrganizationId);

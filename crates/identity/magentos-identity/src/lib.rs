@@ -9,6 +9,7 @@
 pub mod accounts;
 pub mod agents;
 pub mod config;
+pub mod connected;
 pub mod db;
 pub mod device;
 mod error;

@@ -3,7 +3,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, AgentTokenId, Mrn, ProjectId, RunnerHostId, UserId, ValidationError};
+use crate::{
+    AgentId, AgentTokenId, ConnectedSessionId, Mrn, ProjectId, RunnerHostId, UserId,
+    ValidationError,
+};
 
 /// Every agent token starts with this marker.
 pub const AGENT_TOKEN_MARKER: &str = "mag_";
@@ -357,6 +360,43 @@ pub struct AgentTokenResponse {
 pub struct ListAgentTokensResponse {
     /// The agent's tokens.
     pub tokens: Vec<AgentTokenResponse>,
+}
+
+/// A session a connected client (an MCP client, say) holds: it acts as one of
+/// the person's agents until the person ends it, the agent stops, or the
+/// session expires.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ConnectedSessionResponse {
+    /// Stable identifier, used to end the session.
+    pub id: ConnectedSessionId,
+    /// The client's registered identifier.
+    pub client_id: String,
+    /// The name the client gave itself when it registered: the client's own
+    /// word, so show it as text.
+    pub client_name: String,
+    /// The agent the client acts as.
+    pub agent_id: AgentId,
+    /// That agent's name, when the identity service knows it.
+    pub agent_name: Option<String>,
+    /// When the person approved the client.
+    pub created_at: DateTime<Utc>,
+    /// When the client last refreshed its access token.
+    pub last_used_at: DateTime<Utc>,
+    /// When the session ends whatever happens.
+    pub expires_at: DateTime<Utc>,
+    /// When the session was ended; absent in the list, which holds live
+    /// sessions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// A person's live connected sessions, most recently used first.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ListConnectedSessionsResponse {
+    /// The sessions.
+    pub sessions: Vec<ConnectedSessionResponse>,
 }
 
 #[cfg(test)]

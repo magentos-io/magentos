@@ -17,7 +17,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, TokenKind};
+use magentos_auth_token::{AccessClaims, AuthenticateError, InstanceRole, MCP_SCOPE, TokenKind};
 use magentos_contracts::{
     AgentId, AgentPrincipal, ChangeId, OrganizationId, Principal, ProjectId, RepositoryId, TaskId,
     UserId, UserPrincipal,
@@ -122,6 +122,29 @@ pub(crate) fn agent_may_call(method: &Method, route: &str) -> bool {
     )
 }
 
+/// Whether the token of a connected client (scope `io.magentos.mcp`) may call
+/// `route`: only what the MCP server's tools call. Such a token is an
+/// agent's, and `agent_may_call` applies too; this is the narrower list, so
+/// that a token pasted into an MCP client cannot reach secrets, environments,
+/// parcels, runner hosts, or anything else an agent's own token reaches.
+pub(crate) fn mcp_may_call(method: &Method, route: &str) -> bool {
+    let route = route.strip_prefix("/v1").unwrap_or(route);
+    matches!(
+        (method.as_str(), route),
+        ("GET", "/tasks")
+            | ("GET", "/tasks/{task_id}")
+            | ("POST", "/tasks/next")
+            | ("POST", "/tasks/{task_id}/claim")
+            | ("POST", "/tasks/{task_id}/renew")
+            | ("POST", "/tasks/{task_id}/release")
+            | ("POST", "/tasks/{task_id}/changes")
+            | ("POST", "/tasks/{task_id}/verification")
+            | ("POST", "/access/requests")
+            | ("GET", "/changes")
+            | ("GET", "/changes/{change_id}")
+    )
+}
+
 /// Authenticates the request, applies the route policy, and runs the handler
 /// inside a change context attributed to the caller.
 pub(crate) async fn authenticate(
@@ -163,6 +186,9 @@ async fn authorize(
         Principal::Agent(_) | Principal::Worker => Grants::default(),
     };
     let allowed = match principal {
+        Principal::Agent(_) if claims.has_scope(MCP_SCOPE) => {
+            agent_may_call(&parts.method, route) && mcp_may_call(&parts.method, route)
+        }
         Principal::Agent(_) => agent_may_call(&parts.method, route),
         Principal::User(user) if !user.admin => match policy::rule(&parts.method, route) {
             None => false,
@@ -408,7 +434,49 @@ mod tests {
     use magentos_contracts::{Principal, ProjectId};
     use uuid::Uuid;
 
-    use super::{agent_may_call, principal};
+    use super::{agent_may_call, mcp_may_call, principal};
+
+    #[test]
+    fn a_connected_client_reaches_only_what_the_mcp_tools_call() {
+        // The eleven tools of docs/MCP.md.
+        for (method, route) in [
+            (Method::GET, "/v1/tasks"),
+            (Method::GET, "/v1/tasks/{task_id}"),
+            (Method::POST, "/v1/tasks/next"),
+            (Method::POST, "/v1/tasks/{task_id}/claim"),
+            (Method::POST, "/v1/tasks/{task_id}/renew"),
+            (Method::POST, "/v1/tasks/{task_id}/release"),
+            (Method::POST, "/v1/tasks/{task_id}/changes"),
+            (Method::POST, "/v1/tasks/{task_id}/verification"),
+            (Method::POST, "/v1/access/requests"),
+            (Method::GET, "/v1/changes"),
+            (Method::GET, "/v1/changes/{change_id}"),
+        ] {
+            assert!(mcp_may_call(&method, route), "{method} {route}");
+            assert!(
+                agent_may_call(&method, route),
+                "the list is a subset of an agent's: {method} {route}"
+            );
+        }
+        // Routes an agent's own token reaches, and a connected client's does not.
+        for (method, route) in [
+            (Method::GET, "/v1/me"),
+            (Method::GET, "/v1/tasks/{task_id}/secrets"),
+            (Method::GET, "/v1/tasks/{task_id}/environment"),
+            (Method::GET, "/v1/tasks/{task_id}/parcel"),
+            (Method::POST, "/v1/tasks/{task_id}/environment/changes"),
+            (Method::POST, "/v1/tasks/{task_id}/split"),
+            (Method::POST, "/v1/tasks/{task_id}/proposals"),
+            (Method::PUT, "/v1/runner-hosts/{host_id}"),
+            (Method::GET, "/v1/changes/{change_id}/diff"),
+            (Method::GET, "/v1/agents/me/signals"),
+            (Method::POST, "/v1/tasks/{task_id}/reports"),
+        ] {
+            assert!(agent_may_call(&method, route), "{method} {route}");
+            assert!(!mcp_may_call(&method, route), "{method} {route}");
+        }
+        assert!(!mcp_may_call(&Method::DELETE, "/v1/tasks/{task_id}"));
+    }
 
     #[test]
     fn agents_reach_only_their_lease_and_change_routes() {

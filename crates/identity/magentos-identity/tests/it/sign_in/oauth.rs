@@ -15,8 +15,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    MockProvider, VERIFIER, call, challenge, claims, form, get_request, invite, query, refresh,
-    service,
+    MockProvider, OPERATOR_TOKEN, VERIFIER, call, challenge, claims, form, get_request, invite,
+    query, redeem, refresh, service, sign_in_at,
 };
 
 const APP_REDIRECT: &str = "http://127.0.0.1:43999/oauth/callback";
@@ -262,6 +262,8 @@ async fn a_person_signs_a_client_in_as_one_of_their_agents(pool: PgPool) {
     assert_eq!(token["sub"], format!("mrn:io.magentos:agent:{agent}"));
     assert_eq!(token["project"], project.to_string());
     assert_eq!(token["act"]["sub"], format!("mrn:io.magentos:user:{ada}"));
+    // The token is limited to what the MCP server's tools call.
+    assert_eq!(token["scopes"], serde_json::json!(["io.magentos.mcp"]));
     assert!(token.get("instance_role").is_none());
 
     // The session refreshes as the same agent.
@@ -532,6 +534,16 @@ async fn a_request_that_cannot_be_trusted_redirects_nowhere(pool: PgPool) {
         assert!(response.headers().get(header::LOCATION).is_none(), "{path}");
     }
 
+    // Tokens are issued only for the MCP endpoints the deployment runs.
+    let elsewhere =
+        authorize_path(&client_id, APP_REDIRECT).replace("mcp.example.test", "attacker.example");
+    let response = raw(&app, get_request(&elsewhere)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        query(&location(&response), "error").as_deref(),
+        Some("invalid_target")
+    );
+
     // A registered client that asks for something unsupported hears about it.
     let plain = authorize_path(&client_id, APP_REDIRECT).replace("S256", "plain");
     let response = raw(&app, get_request(&plain)).await;
@@ -633,4 +645,181 @@ async fn the_server_describes_itself_to_clients(pool: PgPool) {
             serde_json::json!(["none"])
         );
     }
+}
+
+fn authed(method: &str, path: &str, token: &str, key: Option<&str>) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(key) = key {
+        request = request.header("Idempotency-Key", key);
+    }
+    request.body(Body::empty()).unwrap()
+}
+
+/// Connects a client for `email`, as one agent they own, and signs them in
+/// to the console. Returns the client's session token, the console's access
+/// token, and the agent.
+async fn connect(
+    app: &Router,
+    provider: &MockProvider,
+    pool: &PgPool,
+    client_id: &str,
+    subject: &str,
+    email: &str,
+) -> (String, String, Uuid) {
+    let (consent, cookie) = sign_in(app, provider, client_id, "mock-jit", subject, email).await;
+    let user = user_id(pool, email).await;
+    let (agent, _) = give_agent(pool, user, &format!("{subject}'s agent")).await;
+    let approved = raw(
+        app,
+        decision(
+            &authorization_of(&consent),
+            &cookie.unwrap(),
+            &[("decision", "approve"), ("agent_id", &agent.to_string())],
+        ),
+    )
+    .await;
+    let code = query(&location(&approved), "code").unwrap();
+    let (status, tokens) = redeem_for(app, client_id, &code, VERIFIER).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let back = sign_in_at(app, provider, "mock-jit", subject, email, true).await;
+    let (status, console) = redeem(app, &query(&back, "code").unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{console}");
+    (
+        tokens["refresh_token"].as_str().unwrap().to_owned(),
+        console["access_token"].as_str().unwrap().to_owned(),
+        agent,
+    )
+}
+
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
+async fn a_person_lists_and_ends_the_sessions_of_their_clients(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    let client_id = register(&app, APP_REDIRECT).await;
+    let (session, console, agent) = connect(
+        &app,
+        &provider,
+        &pool,
+        &client_id,
+        "ada-sub",
+        "ada@example.com",
+    )
+    .await;
+    let (_, other_console, _) = connect(
+        &app,
+        &provider,
+        &pool,
+        &client_id,
+        "bo-sub",
+        "bo@example.com",
+    )
+    .await;
+
+    // The person sees their own sessions, and only those.
+    let (status, _, listed) = call(
+        &app,
+        authed("GET", "/identity/v1/oauth/sessions", &console, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let sessions = listed["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1, "{listed}");
+    assert_eq!(sessions[0]["client_id"], client_id);
+    assert_eq!(sessions[0]["client_name"], "Test <b>client</b>");
+    assert_eq!(sessions[0]["agent_id"], agent.to_string());
+    assert_eq!(sessions[0]["agent_name"], "ada-sub's agent");
+    assert!(sessions[0].get("revoked_at").is_none(), "{listed}");
+    let id = sessions[0]["id"].as_str().unwrap().to_owned();
+
+    // Without signing in, there is nothing to list: the operator token is
+    // refused once people sign in through providers.
+    let (status, _, _) = call(
+        &app,
+        authed("GET", "/identity/v1/oauth/sessions", OPERATOR_TOKEN, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Nobody ends another person's session, and it says nothing of it.
+    let path = format!("/identity/v1/oauth/sessions/{id}");
+    let (status, _, body) = call(
+        &app,
+        authed("DELETE", &path, &other_console, Some("other-1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _, _) = call(&app, authed("DELETE", &path, &console, None)).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an Idempotency-Key is required"
+    );
+
+    // The owner ends it; a retry under the same key says the same.
+    let (status, _, ended) = call(&app, authed("DELETE", &path, &console, Some("end-1"))).await;
+    assert_eq!(status, StatusCode::OK, "{ended}");
+    assert!(ended["revoked_at"].is_string(), "{ended}");
+    let (status, _, again) = call(&app, authed("DELETE", &path, &console, Some("end-1"))).await;
+    assert_eq!((status, &again), (StatusCode::OK, &ended));
+    let (status, _, later) = call(&app, authed("DELETE", &path, &console, Some("end-2"))).await;
+    assert_eq!(status, StatusCode::OK, "{later}");
+    assert_eq!(
+        later["revoked_at"], ended["revoked_at"],
+        "ending it again changes nothing"
+    );
+
+    // It is gone from the list, and the client can no longer refresh.
+    let (_, _, listed) = call(
+        &app,
+        authed("GET", "/identity/v1/oauth/sessions", &console, None),
+    )
+    .await;
+    assert!(
+        listed["sessions"].as_array().unwrap().is_empty(),
+        "{listed}"
+    );
+    let (status, body) = refresh(&app, &session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // The other person's session is untouched.
+    let (_, _, theirs) = call(
+        &app,
+        authed("GET", "/identity/v1/oauth/sessions", &other_console, None),
+    )
+    .await;
+    assert_eq!(theirs["sessions"].as_array().unwrap().len(), 1, "{theirs}");
+}
+
+#[sqlx::test(migrator = "magentos_identity::MIGRATOR")]
+async fn a_client_in_use_is_not_forgotten_as_unused(pool: PgPool) {
+    let provider = MockProvider::start().await;
+    let app = service(&pool, &provider, &[]).await;
+    let client_id = register(&app, APP_REDIRECT).await;
+    let (session, _, _) = connect(
+        &app,
+        &provider,
+        &pool,
+        &client_id,
+        "cy-sub",
+        "cy@example.com",
+    )
+    .await;
+
+    // Unused for nearly a month, the client refreshes its session.
+    sqlx::query("UPDATE oauth_clients SET expires_at = now() + interval '1 day'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = refresh(&app, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let days: f64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM expires_at - now()) / 86400)::float8 FROM oauth_clients",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(days > 29.0, "the client's life was renewed: {days}");
 }

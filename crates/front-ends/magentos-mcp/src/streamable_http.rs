@@ -24,7 +24,8 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use magentos_auth_token::{
-    AccessTokenVerifier, HttpKeySource, IDENTITY_PATH, JWKS_PATH, TokenKind, is_access_token,
+    AccessTokenVerifier, HttpKeySource, IDENTITY_PATH, JWKS_PATH, MCP_SCOPE, TokenKind,
+    is_access_token,
 };
 
 use axum::{
@@ -319,7 +320,9 @@ async fn require_agent_token(
         return unauthenticated(&problem, challenge(error));
     };
     match sign_in.verifier.verify(bearer).await {
-        Ok(claims) if claims.kind == TokenKind::Agent => {
+        // Only the token a connected client was given for this server: an
+        // agent's own token, which is not limited to its tools, is not one.
+        Ok(claims) if claims.kind == TokenKind::Agent && claims.has_scope(MCP_SCOPE) => {
             let token = AgentToken(bearer.to_owned());
             request.extensions_mut().insert(token);
             next.run(request).await

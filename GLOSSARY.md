@@ -192,6 +192,13 @@ _Avoid_: Assignment, ACL entry
 **Grant**:
 A role a caller holds on a scope, from a binding or without one (everyone, an administrator of the deployment, a project's owner, an agent's owner).
 
+**Connected client**:
+A program, such as an MCP client, that registered itself with the identity service and that a person let act as one of their agents after signing in on a web page.
+_Avoid_: App, integration
+
+**Delegated agent token**:
+An access token for an agent that carries the person who delegated it, issued to a connected client.
+
 **Agent owner**:
 The person who registered an agent. They alone watch and steer its work, unless they share it with a role binding on it; others need the `*_any` permissions on its project. An agent the operator registered has none.
 _Avoid_: Agent user

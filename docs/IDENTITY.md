@@ -354,6 +354,25 @@ client ── POST /v1/token (code, verifier) ─────▶ the agent's acc
   and `act.sub` the person who delegated it. The API and the MCP server see
   an ordinary agent; audit reads "agent X, delegated by person Y". The
   session token rotates like any other.
+- **Scope.** The agent's tokens a client gets carry the scope
+  `io.magentos.mcp`. The MCP server takes only tokens with it, so an agent's own
+  token is not a connected client's. The API narrows such a token to the routes
+  the MCP tools call (`task_list`, `task_get`, `task_next`, `task_claim`,
+  `task_renew`, `task_release`, `change_propose`, `verification_submit`,
+  `capability_request`, `change_get`, `change_list`; see [MCP.md](MCP.md#tools)):
+  everything else an agent's key reaches, such as secrets, environments,
+  parcels, runner hosts, and `GET /v1/me`, answers `403`. The Git proxy still
+  takes it, as the task's branch is pushed with the token the MCP server
+  uses. `resource` names the MCP endpoint the client asks for; with
+  `MAGENTOS_OAUTH_RESOURCES` set, any other is refused with `invalid_target`.
+- **Listing and ending.** A signed-in person lists the sessions of the
+  clients they approved (`GET /identity/v1/oauth/sessions`: client name, agent,
+  last use, end) and ends one (`DELETE /identity/v1/oauth/sessions/{id}`, with an
+  `Idempotency-Key`; ending it twice changes nothing, and another person's is
+  `404`). The console offers both on the account page. The client's access token
+  lasts until it expires (`MAGENTOS_ACCESS_TOKEN_TTL_SECONDS`); its next refresh
+  fails. The operator and agents have no such sessions: `403`. A client whose
+  session is in use is not forgotten as unused.
 - **Ending.** The session ends when the agent is disabled, deleted, or no
   longer the person's, when the person is disabled, at logout, idle, or at its
   maximum lifetime. A code that comes back after it was spent ends the
@@ -431,6 +450,7 @@ Everything is read from the environment at startup.
 | `MAGENTOS_IDENTITY_PROVIDERS_FILE` | unset | TOML file of the [identity providers](#signing-in); unset, nobody signs in |
 | `MAGENTOS_BOOTSTRAP_ADMIN_EMAILS` | unset | Comma-separated emails of those who administer the deployment once signed in |
 | `MAGENTOS_CONSOLE_URL` | unset | Comma-separated URLs of consoles on another origin, which may receive sign-in codes |
+| `MAGENTOS_OAUTH_RESOURCES` | unset | Comma-separated URLs of the MCP endpoints connected clients may ask tokens for, such as `https://mcp.example.com/mcp`; unset accepts any URL |
 | `MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS` | `1209600` (14 days) | A session unused this long ends |
 | `MAGENTOS_SESSION_MAX_LIFETIME_SECONDS` | `7776000` (90 days) | A session ends this long after sign-in |
 
@@ -447,6 +467,7 @@ prefix unchanged.
 | `GET /identity/v1/providers` | The providers people may sign in through; public |
 | `GET /identity/v1/login/{slug}`, `GET /identity/v1/oidc/callback` | The [sign-in](#signing-in) flow |
 | `POST /identity/v1/device/authorize`, `GET /identity/v1/device`, `POST /identity/v1/device/login/{slug}` | The [device flow](#devices-without-a-browser) |
+| `GET /identity/v1/oauth/sessions`, `DELETE /identity/v1/oauth/sessions/{id}` | A person's [connected sessions](#connected-clients): list and end |
 | `GET /identity/.well-known/oauth-authorization-server` (also `openid-configuration`) | The [connected clients](#connected-clients) metadata |
 | `POST /identity/v1/oauth/register`, `GET /identity/v1/oauth/authorize`, `GET /identity/v1/oauth/login/{slug}`, `GET`/`POST /identity/v1/oauth/consent` | The [connected clients](#connected-clients) flow |
 | `/identity/v1/agents/…`, `/identity/v1/agent-tokens/…` | Agent keys (see above) |

@@ -192,6 +192,13 @@ claude mcp add --transport http magentos https://mcp.magentos.example.com/mcp
 4. The client sends `Authorization: Bearer <access token>` and refreshes it
    when it expires.
 
+The token a client gets is limited to this server: it carries the scope
+`io.magentos.mcp`, and the API answers `403` to it on every route the tools
+below do not call (secrets, environments, parcels, runner hosts, `GET /v1/me`).
+The Git proxy still takes it, for pushing the task's branch. A person sees the
+clients they connected, and ends any of them, under *Connected apps* on the
+console's account page.
+
 `mag_` agent tokens keep working beside it: the server tells them apart by
 their prefix. The server checks an access token itself, against the identity
 service's keys, so that an expired one gets a `401` with a challenge (which is

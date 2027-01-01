@@ -95,6 +95,8 @@ services:
       MAGENTOS_IDENTITY_CLIENT_SECRET: ${MAGENTOS_IDENTITY_CLIENT_SECRET:-}
       MAGENTOS_BOOTSTRAP_ADMIN_EMAILS: ${MAGENTOS_BOOTSTRAP_ADMIN_EMAILS:-}
       MAGENTOS_CONSOLE_URL: ${MAGENTOS_PUBLIC_URL}
+      # The MCP endpoint connected clients may ask tokens for.
+      MAGENTOS_OAUTH_RESOURCES: https://mcp.${MAGENTOS_HOST:?set MAGENTOS_HOST}/mcp
       MAGENTOS_NATS_URL: nats://nats:4222
       RUST_LOG: magentos_identity=info,tower_http=info
     volumes:

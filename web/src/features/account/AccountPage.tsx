@@ -5,6 +5,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Prop } from "@/components/ui/prop";
 import { CATALOG, type Danger } from "@/gen/ops";
 import { useWorkspace } from "@/workspace/context";
+import { ConnectedAppsCard } from "./ConnectedAppsCard";
 import { PreferencesCard } from "./PreferencesCard";
 
 const DANGER: Record<Danger, { label: string; color: string; how: string }> = {
@@ -65,6 +66,7 @@ export function AccountPage() {
       </Card>
 
       {me.principal.kind === "user" && <PreferencesCard />}
+      {me.principal.kind === "user" && <ConnectedAppsCard />}
 
       <Card aria-label="Operations catalog">
         <CardHeader>

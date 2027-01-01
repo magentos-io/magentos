@@ -362,6 +362,15 @@ stateDiagram-v2
   for clients that look under an issuer with a path.
 - **`resource`.** It is recorded on the authorization and validated as a URL,
   but tokens keep the audience `io.magentos`.
+- **Scope.** The delegated token carries `scopes = ["io.magentos.mcp"]`. The MCP
+  server requires it, and the API narrows such a token to the routes the eleven
+  tools call (`mcp_may_call`, a subset of `agent_may_call`). `resource` is
+  checked against `MAGENTOS_OAUTH_RESOURCES` when that is set. The Git proxy
+  is not narrowed: the agent pushes the task's branch with this token.
+- **Connected sessions.** `GET`/`DELETE /identity/v1/oauth/sessions` list and
+  end a person's own; the account page's *Connected apps* card uses them.
+  Refreshing a session keeps its client from expiring as unused.
 - **Not built.** Per-IP rate limiting of registration (it is bounded globally),
-  a console screen to list and end connected sessions, and the `act` claim in
-  the change log's operation text (`sid` and `sub` already identify the agent).
+  an administrator's view of everyone's connected sessions, a CLI command for
+  them, and the `act` claim in the change log's operation text (`sid` and `sub`
+  already identify the agent).

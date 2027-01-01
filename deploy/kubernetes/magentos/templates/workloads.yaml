@@ -38,6 +38,7 @@
   "MAGENTOS_OPERATOR_TOKEN_RECOVERY" "false"
   "MAGENTOS_BOOTSTRAP_ADMIN_EMAILS" $v.identity.bootstrapAdminEmails
   "MAGENTOS_CONSOLE_URL" $v.publicUrl
+  "MAGENTOS_OAUTH_RESOURCES" (printf "https://mcp.%s/mcp" $v.host)
   "MAGENTOS_NATS_URL" $nats
   "RUST_LOG" "magentos_identity=info,tower_http=info")) }}
 {{- $idMounts := list }}

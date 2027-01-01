@@ -110,6 +110,7 @@ async fn tokens_that_are_not_an_agents_or_not_valid_are_refused_with_a_challenge
         user,
         operator,
         foreign,
+        unscoped,
         "eyJhbGciOiJFZERTQSJ9.e30.c2ln".to_owned(),
     ] {
         let response = call(&base, Some(&format!("Bearer {token}"))).await;

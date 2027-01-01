@@ -49,8 +49,16 @@ CREATE INDEX oauth_authorizations_client_id_idx ON oauth_authorizations (client_
 CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON oauth_authorizations
     FOR EACH ROW EXECUTE FUNCTION record_change('id', 'code_hash,browser_hash');
 
+-- A sign-in at a provider answers exactly one of: a client, a device
+-- authorization, or an authorization request of a connected client.
 ALTER TABLE login_attempts
-    ADD COLUMN oauth_authorization_id UUID REFERENCES oauth_authorizations (id) ON DELETE CASCADE;
+    ADD COLUMN oauth_authorization_id UUID REFERENCES oauth_authorizations (id) ON DELETE CASCADE,
+    DROP CONSTRAINT login_attempts_answers_one,
+    ADD CONSTRAINT login_attempts_answers_one CHECK (
+        (client_redirect_uri IS NOT NULL AND client_code_challenge IS NOT NULL)::int
+        + (device_authorization_id IS NOT NULL)::int
+        + (oauth_authorization_id IS NOT NULL)::int = 1
+    );
 
 -- A session opened by a connected client acts as one agent of the person:
 -- its access tokens are the agent's, with the person as `act`.

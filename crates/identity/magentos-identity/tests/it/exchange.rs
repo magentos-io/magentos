@@ -340,8 +340,9 @@ async fn the_import_keeps_every_issued_key_working(pool: PgPool) {
         .unwrap();
     sqlx::query(
         "CREATE TABLE control_plane.agents (
-             id UUID PRIMARY KEY, project_id UUID NOT NULL,
-             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), disabled_at TIMESTAMPTZ)",
+             id UUID PRIMARY KEY, project_id UUID NOT NULL, name TEXT NOT NULL DEFAULT 'agent',
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), disabled_at TIMESTAMPTZ,
+             owner_id UUID)",
     )
     .execute(&pool)
     .await

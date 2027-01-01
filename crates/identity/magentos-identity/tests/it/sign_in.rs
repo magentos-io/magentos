@@ -36,6 +36,8 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use url::Url;
 
+mod oauth;
+
 const ISSUER: &str = "http://127.0.0.1:8080/identity";
 const OPERATOR_TOKEN: &str = "operator-token-of-at-least-32-characters";
 const ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";

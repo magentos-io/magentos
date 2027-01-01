@@ -36,6 +36,14 @@ impl TokenKind {
     }
 }
 
+/// Who delegated the holder of an access token (RFC 8693 `act`): the person
+/// who approved a connected client, as `mrn:io.magentos:user:<uuid>`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Actor {
+    /// Resource name of the person.
+    pub sub: String,
+}
+
 /// Claims of an access token. Unknown claims are ignored, so the identity
 /// service may add one before every service reads it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -69,6 +77,10 @@ pub struct AccessClaims {
     /// A user's role across the deployment; absent means member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_role: Option<InstanceRole>,
+    /// The person an agent token was issued on behalf of, when a browser
+    /// sign-in delegated the agent to a connected client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<Actor>,
     /// What a service may do, such as `io.magentos.analytics.read`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
@@ -122,6 +134,7 @@ mod tests {
             idp: None,
             recovery: false,
             instance_role: None,
+            act: None,
             scopes: Vec::new(),
         }
     }

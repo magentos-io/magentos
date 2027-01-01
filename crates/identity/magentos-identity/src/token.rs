@@ -535,6 +535,7 @@ pub(crate) async fn claims_for(
         idp: None,
         recovery,
         instance_role: None,
+        act: None,
         scopes,
     }))
 }

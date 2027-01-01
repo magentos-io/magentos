@@ -68,6 +68,7 @@ impl SessionHolder {
             idp: Some(self.provider_id),
             recovery: false,
             instance_role: Some(self.instance_role),
+            act: None,
             scopes: Vec::new(),
         }
     }

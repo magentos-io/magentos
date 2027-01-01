@@ -138,6 +138,7 @@ impl TestIssuer {
                 idp: None,
                 recovery: false,
                 instance_role,
+                act: None,
                 scopes,
             })
             .expect("a test token always signs")

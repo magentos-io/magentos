@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_nats::jetstream::{self, AckKind, consumer::pull};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
-use magentos_contracts::{AgentId, EventEnvelope, ProjectId};
+use magentos_contracts::{AgentId, EventEnvelope, ProjectId, UserId};
 use serde::Deserialize;
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -61,6 +61,10 @@ struct AgentPayload {
     id: AgentId,
     project_id: ProjectId,
     disabled_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    owner_id: Option<UserId>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// Applies one event, once. Returns whether it changed anything: `false` for
@@ -95,6 +99,8 @@ pub async fn apply(pool: &PgPool, event: &EventEnvelope) -> Result<bool, ApplyEr
                     agent_id: agent.id,
                     project_id: agent.project_id,
                     disabled_at: agent.disabled_at,
+                    owner_id: agent.owner_id,
+                    name: agent.name,
                 },
             )
             .await?;

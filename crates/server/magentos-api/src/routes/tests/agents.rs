@@ -12,7 +12,7 @@ use magentos_storage::SecretCipher;
 
 use super::{
     TEST_OPERATOR_TOKEN, TEST_ROOT_KEY, agent_token, app, bare_app, get, get_as, offline_app, post,
-    post_as, project_body, seed_owner, seed_repository, send,
+    post_as, project_body, seed_owner, seed_repository, send, test_identity,
 };
 
 /// One route of every `/v1` resource family, with concrete identifiers.
@@ -1750,4 +1750,37 @@ async fn instructions_reach_the_lease_holder_and_a_locked_name_stays_put(pool: P
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// A connected client (an MCP client signed in through the browser) holds the
+/// token of an agent, limited to what the MCP tools call.
+#[sqlx::test(migrator = "magentos_storage::MIGRATOR")]
+async fn a_connected_clients_token_reaches_only_the_mcp_tools(pool: PgPool) {
+    seed_owner(&pool).await;
+    let app = app(pool);
+    let (project_id, _, _) = seed_repository(&app).await;
+    let (agent_id, key) = agent_token(&app, &project_id, "delegated").await;
+    let token = test_identity().delegated_agent_token(
+        Uuid::parse_str(&agent_id).unwrap(),
+        magentos_contracts::ProjectId(Uuid::parse_str(&project_id).unwrap()),
+        Uuid::new_v4(),
+    );
+
+    // The tools' routes work, as the agent.
+    let (status, body) = get_as(&app, &token, "/v1/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = get_as(&app, &token, "/v1/changes").await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // Everything else an agent's own token reaches is refused to it.
+    for path in ["/v1/me", "/v1/limits", "/v1/agents/me/signals"] {
+        let (status, body) = get_as(&app, &token, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        let (status, body) = get_as(&app, &key, path).await;
+        assert_ne!(
+            status,
+            StatusCode::FORBIDDEN,
+            "the agent's own key: {path}: {body}"
+        );
+    }
 }

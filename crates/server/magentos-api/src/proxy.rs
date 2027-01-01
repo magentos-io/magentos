@@ -41,6 +41,33 @@ pub(crate) async fn identity(State(state): State<AppState>, request: Request) ->
         .unwrap_or_else(|| StatusCode::BAD_GATEWAY.into_response())
 }
 
+/// Forwards `/.well-known/oauth-authorization-server/identity` (and its
+/// OpenID Connect name) to the identity service's own metadata document.
+/// OAuth clients look for an issuer with a path, such as `<host>/identity`,
+/// at the well-known path with the issuer's path appended (RFC 8414).
+pub(crate) async fn identity_discovery(
+    State(state): State<AppState>,
+    request: Request,
+) -> Response {
+    let Some(base) = state.identity_url.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let document = request
+        .uri()
+        .path()
+        .trim_start_matches("/.well-known/")
+        .trim_end_matches("/identity")
+        .to_owned();
+    forward_as(
+        &state.identity_http,
+        base,
+        request,
+        Some(&format!("/identity/.well-known/{document}")),
+    )
+    .await
+    .unwrap_or_else(|| StatusCode::BAD_GATEWAY.into_response())
+}
+
 /// Forwards a request under `/analytics` to the analytics service. Without
 /// one, or while it is away, the answer says so: the rest of the API works
 /// without it.
@@ -56,9 +83,19 @@ pub(crate) async fn analytics(State(state): State<AppState>, request: Request) -
 /// Forwards one request, path and query unchanged, or `None` when the
 /// service cannot be reached.
 async fn forward(http: &reqwest::Client, base: &Url, request: Request) -> Option<Response> {
+    forward_as(http, base, request, None).await
+}
+
+/// [`forward`], under `path` instead of the request's own when it is given.
+async fn forward_as(
+    http: &reqwest::Client,
+    base: &Url,
+    request: Request,
+    path: Option<&str>,
+) -> Option<Response> {
     let (parts, body) = request.into_parts();
     let mut url = base.clone();
-    url.set_path(parts.uri.path());
+    url.set_path(path.unwrap_or(parts.uri.path()));
     url.set_query(parts.uri.query());
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return Some(StatusCode::PAYLOAD_TOO_LARGE.into_response());

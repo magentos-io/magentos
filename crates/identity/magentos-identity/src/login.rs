@@ -45,7 +45,7 @@ use uuid::Uuid;
 use crate::{
     accounts::{self, ACCOUNT_COLUMNS, AccountRow},
     agents::{hash_key, random_base62},
-    db, device,
+    db, device, oauth,
     providers::{Provider, Provisioning},
     routes::AppState,
     sessions::{self, SessionHolder, SessionPolicy},
@@ -76,6 +76,9 @@ pub struct SignInPolicy {
     pub bootstrap_admins: Vec<String>,
     /// How long sessions last.
     pub sessions: SessionPolicy,
+    /// The resources (MCP endpoints) a connected client may ask tokens for,
+    /// as exact URLs; empty accepts any URL.
+    pub oauth_resources: Vec<String>,
 }
 
 impl SignInPolicy {
@@ -94,6 +97,7 @@ impl SignInPolicy {
                 idle_timeout: duration(settings.session_idle_timeout),
                 max_lifetime: duration(settings.session_max_lifetime),
             },
+            oauth_resources: settings.oauth_resources.clone(),
         }
     }
 
@@ -238,6 +242,10 @@ pub(crate) enum Target<'a> {
     },
     /// A device authorization, approved for the device to poll.
     Device(Uuid),
+    /// An authorization request of a connected client (see [`crate::oauth`]):
+    /// once the account is resolved, the person chooses an agent and
+    /// approves, in the same browser.
+    OAuth(Uuid),
 }
 
 /// Records a sign-in for `target` and sends the browser to `provider`.
@@ -300,13 +308,14 @@ async fn record_attempt(
     pkce_verifier: &str,
     target: Target<'_>,
 ) -> Result<(), sqlx::Error> {
-    let (redirect_uri, client_state, code_challenge, device) = match target {
+    let (redirect_uri, client_state, code_challenge, device, authorization) = match target {
         Target::Client {
             redirect_uri,
             state,
             code_challenge,
-        } => (Some(redirect_uri), state, Some(code_challenge), None),
-        Target::Device(id) => (None, None, None, Some(id)),
+        } => (Some(redirect_uri), state, Some(code_challenge), None, None),
+        Target::Device(id) => (None, None, None, Some(id), None),
+        Target::OAuth(id) => (None, None, None, None, Some(id)),
     };
     let mut transaction = db::begin_change(pool, START_OPERATION, None).await?;
     // Attempts nobody finished are of no use past their expiry.
@@ -316,8 +325,9 @@ async fn record_attempt(
     sqlx::query(
         "INSERT INTO login_attempts
             (id, state_hash, provider_id, nonce, pkce_verifier, client_redirect_uri,
-             client_state, client_code_challenge, device_authorization_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10))",
+             client_state, client_code_challenge, device_authorization_id, expires_at,
+             oauth_authorization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10), $11)",
     )
     .bind(Uuid::new_v4())
     .bind(state_hash)
@@ -329,6 +339,7 @@ async fn record_attempt(
     .bind(code_challenge)
     .bind(device)
     .bind(ATTEMPT_SECONDS as f64)
+    .bind(authorization)
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await
@@ -342,7 +353,7 @@ async fn claim_attempt(pool: &PgPool, csrf: &str) -> Result<Option<Attempt>, sql
         "UPDATE login_attempts SET completed_at = now()
          WHERE state_hash = $1 AND completed_at IS NULL AND expires_at > now()
          RETURNING id, provider_id, nonce, pkce_verifier, client_redirect_uri, client_state,
-                   device_authorization_id",
+                   device_authorization_id, oauth_authorization_id",
     )
     .bind(hash_key(csrf))
     .fetch_optional(&mut *transaction)
@@ -368,6 +379,7 @@ struct Attempt {
     client_redirect_uri: Option<String>,
     client_state: Option<String>,
     device_authorization_id: Option<Uuid>,
+    oauth_authorization_id: Option<Uuid>,
 }
 
 /// Sends the browser back to the client with `pairs` and its state.
@@ -389,6 +401,9 @@ fn back_to_client(attempt: &Attempt, pairs: &[(&str, &str)]) -> Response {
 
 /// Tells whoever the attempt answers that the sign-in was refused.
 async fn refused(state: &AppState, attempt: &Attempt, description: &str) -> Response {
+    if let Some(authorization) = attempt.oauth_authorization_id {
+        return oauth::refused(state, authorization, description).await;
+    }
     match attempt.device_authorization_id {
         Some(device) => device::refused(&state.pool, device, description).await,
         None => back_to_client(
@@ -453,6 +468,10 @@ pub(crate) async fn callback(
     match complete(&state.pool, &state.sign_in, provider, attempt.id, &identity).await {
         Ok(Ok(Completion::Code(code))) => back_to_client(&attempt, &[("code", &code)]),
         Ok(Ok(Completion::Device)) => device::approved(),
+        Ok(Ok(Completion::OAuth {
+            authorization,
+            browser_secret,
+        })) => oauth::to_consent(&state, authorization, &browser_secret),
         Ok(Err(refusal)) => {
             tracing::info!(%refusal, provider = %provider.slug, "a sign-in was refused");
             refused(&state, &attempt, &refusal.to_string()).await
@@ -510,6 +529,14 @@ pub enum Completion {
     /// The device authorization is approved; the device gets its tokens on
     /// its next poll.
     Device,
+    /// The account of a connected client's authorization is resolved; the
+    /// browser goes on to consent, holding `browser_secret`.
+    OAuth {
+        /// The authorization request.
+        authorization: Uuid,
+        /// The secret the person's browser must present to decide.
+        browser_secret: String,
+    },
 }
 
 /// Finds or creates the account of `identity`, and finishes the attempt:
@@ -524,8 +551,8 @@ pub async fn complete(
 ) -> Result<Result<Completion, SignInRefusal>, sqlx::Error> {
     let mut transaction = db::begin_change(pool, COMPLETE_OPERATION, None).await?;
     // The callback took the attempt; it gets a code once, before it expires.
-    let open: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, device_authorization_id FROM login_attempts
+    let open: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, device_authorization_id, oauth_authorization_id FROM login_attempts
          WHERE id = $1 AND completed_at IS NOT NULL AND code_hash IS NULL
            AND expires_at > now()
          FOR UPDATE",
@@ -533,13 +560,32 @@ pub async fn complete(
     .bind(attempt_id)
     .fetch_optional(&mut *transaction)
     .await?;
-    let Some((_, device)) = open else {
+    let Some((_, device, authorization)) = open else {
         return Ok(Err(SignInRefusal::Expired));
     };
     let user_id = match link(&mut transaction, policy, provider, identity).await? {
         Ok(user_id) => user_id,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if let Some(authorization) = authorization {
+        let browser_secret = random_base62(43);
+        if !oauth::resolve(
+            &mut transaction,
+            authorization,
+            user_id,
+            provider.id,
+            &browser_secret,
+        )
+        .await?
+        {
+            return Ok(Err(SignInRefusal::Expired));
+        }
+        transaction.commit().await?;
+        return Ok(Ok(Completion::OAuth {
+            authorization,
+            browser_secret,
+        }));
+    }
     if let Some(device) = device {
         if !device::approve(&mut transaction, device, user_id, provider.id).await? {
             return Ok(Err(SignInRefusal::Expired));
@@ -789,6 +835,7 @@ pub async fn redeem(
                         user_id: attempt.user_id,
                         provider_id: attempt.provider_id,
                         instance_role: sessions::role(&role),
+                        delegation: None,
                     },
                 ))
             }

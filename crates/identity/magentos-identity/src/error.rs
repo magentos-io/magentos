@@ -11,7 +11,8 @@ use serde_json::json;
 use thiserror::Error;
 
 use crate::{
-    accounts::AccountError, agents::AgentKeyError, db::CommandError, service_keys::ServiceKeyError,
+    accounts::AccountError, agents::AgentKeyError, connected::ConnectedSessionError,
+    db::CommandError, service_keys::ServiceKeyError,
 };
 
 /// Why a management request failed.
@@ -35,6 +36,9 @@ pub enum IdentityError {
     /// An account operation refused.
     #[error(transparent)]
     Account(#[from] AccountError),
+    /// Ending a connected session refused.
+    #[error(transparent)]
+    ConnectedSession(#[from] ConnectedSessionError),
     /// The Idempotency-Key was used for another request.
     #[error("the Idempotency-Key was already used for a different request")]
     KeyReused,
@@ -72,6 +76,9 @@ impl IntoResponse for IdentityError {
             }
             Self::Account(AccountError::EmailTaken) => (StatusCode::CONFLICT, "EMAIL_TAKEN"),
             Self::Account(AccountError::NotFound) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+            Self::ConnectedSession(ConnectedSessionError::NotFound) => {
+                (StatusCode::NOT_FOUND, "NOT_FOUND")
+            }
             Self::KeyReused => (StatusCode::CONFLICT, "IDEMPOTENCY_KEY_REUSED"),
             Self::Database(error) => {
                 tracing::error!(%error, "a database call failed");

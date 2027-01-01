@@ -80,6 +80,33 @@ impl TestIssuer {
         self.sign(TokenKind::Agent, Some(agent), Some(project))
     }
 
+    /// An access token of `agent` that a connected client holds: limited to
+    /// the MCP server's tools, and naming `user` as the person who delegated
+    /// it.
+    pub fn delegated_agent_token(&self, agent: Uuid, project: ProjectId, user: Uuid) -> String {
+        let now = Utc::now().timestamp();
+        self.key
+            .sign(&AccessClaims {
+                iss: TEST_ISSUER.to_owned(),
+                aud: ACCESS_TOKEN_AUDIENCE.to_owned(),
+                sub: AccessClaims::subject(TokenKind::Agent, Some(agent)),
+                iat: now,
+                exp: now + TTL_SECONDS,
+                jti: Uuid::new_v4(),
+                kind: TokenKind::Agent,
+                sid: None,
+                project: Some(project),
+                idp: None,
+                recovery: false,
+                instance_role: None,
+                act: Some(crate::Actor {
+                    sub: AccessClaims::subject(TokenKind::User, Some(user)),
+                }),
+                scopes: vec![crate::MCP_SCOPE.to_owned()],
+            })
+            .expect("a test token always signs")
+    }
+
     /// An access token of `user`, a member who only reads.
     pub fn user_token(&self, user: Uuid) -> String {
         self.sign_as(TokenKind::User, Some(user), None, None)
@@ -138,6 +165,7 @@ impl TestIssuer {
                 idp: None,
                 recovery: false,
                 instance_role,
+                act: None,
                 scopes,
             })
             .expect("a test token always signs")

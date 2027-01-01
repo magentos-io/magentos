@@ -163,7 +163,22 @@ async fn pending(pool: &PgPool, user_code: &str) -> Result<Option<Uuid>, sqlx::E
 
 /// A page of the device flow. It is never cached or framed, and posts only
 /// to the service itself.
-fn page(status: StatusCode, title: &str, body: &str) -> Response {
+pub(crate) fn page(status: StatusCode, title: &str, body: &str) -> Response {
+    page_posting_to(status, title, body, "'self'")
+}
+
+/// [`page`] whose forms may also end in a redirect to `form_action`, a CSP
+/// source list: browsers check the destination of a redirect that follows a
+/// form post.
+pub(crate) fn page_posting_to(
+    status: StatusCode,
+    title: &str,
+    body: &str,
+    form_action: &str,
+) -> Response {
+    let csp = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'"
+    );
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -181,17 +196,14 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::X_FRAME_OPTIONS, "DENY"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-            ),
+            (header::CONTENT_SECURITY_POLICY, csp.as_str()),
         ],
         Html(html),
     )
         .into_response()
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -521,6 +533,7 @@ pub async fn poll(
             user_id,
             provider_id,
             instance_role: sessions::role(&role),
+            delegation: None,
         },
     )))
 }

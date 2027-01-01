@@ -128,7 +128,7 @@ The sections lead to:
 | History › Change log | `g l` | Every write with its actor, transaction, and request, filtered, live, and exported as JSONL |
 | Dead letters | `g d` | The deliveries the worker gave up on, with *Retry*; an administrator's (`io.magentos.delivery.manage`) |
 | Shell | `g x` | A terminal with the `magentos` command line, where the deployment turns it on ([SHELL.md](SHELL.md)) |
-| Your account | `g s` | The session, the user label, the operations catalog, and the token's capabilities; at the sidebar's foot |
+| Your account | `g s` | The session, the user label, *My preferences*, *Connected apps* (the programs you let act as one of your agents, such as an MCP client, each with *End*; a signed-in person's own, see [Connected clients](IDENTITY.md#connected-clients)), the operations catalog, and the token's capabilities; at the sidebar's foot |
 | Setup | palette | The wizard from nothing to a working agent |
 
 ### Addresses, navigation, and what needs you

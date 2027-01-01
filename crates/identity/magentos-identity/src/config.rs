@@ -50,6 +50,9 @@ pub const BOOTSTRAP_ADMINS_VARIABLE: &str = "MAGENTOS_BOOTSTRAP_ADMIN_EMAILS";
 /// Variable holding the comma-separated URLs of web consoles served from
 /// another origin, which may receive sign-in codes.
 pub const CONSOLE_URL_VARIABLE: &str = "MAGENTOS_CONSOLE_URL";
+/// Variable holding the comma-separated URLs of the MCP endpoints that
+/// connected clients may ask tokens for (`resource`); unset accepts any URL.
+pub const OAUTH_RESOURCES_VARIABLE: &str = "MAGENTOS_OAUTH_RESOURCES";
 /// Variable holding how long an unused session lasts.
 pub const SESSION_IDLE_TIMEOUT_VARIABLE: &str = "MAGENTOS_SESSION_IDLE_TIMEOUT_SECONDS";
 /// Variable holding how long a session lasts at most.
@@ -117,6 +120,8 @@ pub struct IdentitySettings {
     pub bootstrap_admins: Vec<String>,
     /// Origins besides the public URL's that may receive sign-in codes.
     pub console_origins: Vec<url::Origin>,
+    /// The resources connected clients may ask tokens for; empty accepts any.
+    pub oauth_resources: Vec<String>,
     /// How long an unused session lasts.
     pub session_idle_timeout: Duration,
     /// How long a session lasts at most.
@@ -229,6 +234,24 @@ impl IdentitySettings {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let oauth_resources = text(OAUTH_RESOURCES_VARIABLE)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(|url| {
+                Url::parse(url)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+                    .map(|url| url.to_string())
+                    .ok_or_else(|| {
+                        invalid(
+                            OAUTH_RESOURCES_VARIABLE,
+                            "must be http or https URLs separated by commas",
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let console_origins = text(CONSOLE_URL_VARIABLE)
             .unwrap_or_default()
             .split(',')
@@ -277,6 +300,7 @@ impl IdentitySettings {
             providers_file: text(PROVIDERS_FILE_VARIABLE).map(PathBuf::from),
             bootstrap_admins,
             console_origins,
+            oauth_resources,
             session_idle_timeout: Duration::from_secs(idle),
             session_max_lifetime: Duration::from_secs(lifetime),
         })

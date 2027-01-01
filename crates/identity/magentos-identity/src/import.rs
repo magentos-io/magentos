@@ -34,6 +34,9 @@ pub struct Imported {
 
 type UserRow = (Uuid, String, DateTime<Utc>);
 
+/// An agent: id, project, when disabled, owner, and name.
+type AgentRow = (Uuid, Uuid, Option<DateTime<Utc>>, Option<Uuid>, String);
+
 type TokenRow = (
     Uuid,
     Uuid,
@@ -53,8 +56,8 @@ pub async fn import_control_plane(
         .max_connections(1)
         .connect(source_url)
         .await?;
-    let agents = sqlx::query_as::<_, (Uuid, Uuid, Option<DateTime<Utc>>)>(
-        "SELECT id, project_id, disabled_at FROM agents ORDER BY created_at, id",
+    let agents = sqlx::query_as::<_, AgentRow>(
+        "SELECT id, project_id, disabled_at, owner_id, name FROM agents ORDER BY created_at, id",
     )
     .fetch_all(&source)
     .await?;
@@ -75,19 +78,21 @@ pub async fn import_control_plane(
 
 async fn copy(
     identity: &PgPool,
-    agents: &[(Uuid, Uuid, Option<DateTime<Utc>>)],
+    agents: &[AgentRow],
     tokens: &[TokenRow],
     users: &[UserRow],
 ) -> Result<Imported, sqlx::Error> {
     let mut transaction = db::begin_change(identity, IMPORT_OPERATION, None).await?;
     let mut imported = Imported::default();
-    for (agent_id, project_id, disabled_at) in agents {
+    for (agent_id, project_id, disabled_at, owner_id, name) in agents {
         agents::record_agent(
             &mut transaction,
             KnownAgent {
                 agent_id: magentos_contracts::AgentId(*agent_id),
                 project_id: magentos_contracts::ProjectId(*project_id),
                 disabled_at: *disabled_at,
+                owner_id: owner_id.map(magentos_contracts::UserId),
+                name: Some(name.clone()),
             },
         )
         .await?;

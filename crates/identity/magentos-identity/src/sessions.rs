@@ -9,9 +9,10 @@
 //! lifetime, on logout, or when its account is disabled.
 
 use chrono::{DateTime, Utc};
-use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, TokenKind};
+use magentos_auth_token::{ACCESS_TOKEN_AUDIENCE, AccessClaims, Actor, MCP_SCOPE, TokenKind};
 use magentos_contracts::{
-    AGENT_TOKEN_PREFIX_LENGTH, AGENT_TOKEN_SECRET_LENGTH, InstanceRole, SESSION_TOKEN_MARKER,
+    AGENT_TOKEN_PREFIX_LENGTH, AGENT_TOKEN_SECRET_LENGTH, InstanceRole, ProjectId,
+    SESSION_TOKEN_MARKER,
 };
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use subtle::ConstantTimeEq;
@@ -38,6 +39,15 @@ pub struct SessionPolicy {
     pub max_lifetime: chrono::Duration,
 }
 
+/// The agent a connected client acts as, for the person of the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Delegation {
+    /// The agent whose tokens the session gets.
+    pub agent_id: Uuid,
+    /// Its project.
+    pub project_id: Uuid,
+}
+
 /// Who a session signs in, as an access token says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionHolder {
@@ -49,12 +59,35 @@ pub struct SessionHolder {
     pub provider_id: Uuid,
     /// What they may do across the deployment.
     pub instance_role: InstanceRole,
+    /// The agent a connected client acts as: the session's tokens are the
+    /// agent's, and name the person as `act`.
+    pub delegation: Option<Delegation>,
 }
 
 impl SessionHolder {
     /// The claims of an access token for this holder.
     pub fn claims(&self, issuer: &str, ttl_seconds: u64) -> AccessClaims {
         let now = Utc::now().timestamp();
+        if let Some(delegation) = self.delegation {
+            return AccessClaims {
+                iss: issuer.to_owned(),
+                aud: ACCESS_TOKEN_AUDIENCE.to_owned(),
+                sub: AccessClaims::subject(TokenKind::Agent, Some(delegation.agent_id)),
+                iat: now,
+                exp: now + i64::try_from(ttl_seconds).unwrap_or(i64::MAX),
+                jti: Uuid::new_v4(),
+                kind: TokenKind::Agent,
+                sid: Some(self.session_id),
+                project: Some(ProjectId(delegation.project_id)),
+                idp: None,
+                recovery: false,
+                instance_role: None,
+                act: Some(Actor {
+                    sub: AccessClaims::subject(TokenKind::User, Some(self.user_id)),
+                }),
+                scopes: vec![MCP_SCOPE.to_owned()],
+            };
+        }
         AccessClaims {
             iss: issuer.to_owned(),
             aud: ACCESS_TOKEN_AUDIENCE.to_owned(),
@@ -68,6 +101,7 @@ impl SessionHolder {
             idp: Some(self.provider_id),
             recovery: false,
             instance_role: Some(self.instance_role),
+            act: None,
             scopes: Vec::new(),
         }
     }
@@ -125,14 +159,58 @@ pub async fn create(
     provider_id: Uuid,
     user_agent: Option<&str>,
 ) -> Result<(String, Uuid), sqlx::Error> {
+    insert(transaction, policy, user_id, provider_id, user_agent, None).await
+}
+
+/// What a connected client's session acts as, and how it came about.
+#[derive(Clone, Copy, Debug)]
+pub struct Grant<'a> {
+    /// The agent whose tokens the session gets.
+    pub agent_id: Uuid,
+    /// The client that holds the session.
+    pub client_id: &'a str,
+    /// The authorization request the person approved.
+    pub authorization_id: Uuid,
+}
+
+/// Starts a session of a connected client, which acts as the agent of
+/// `grant` for `user_id`.
+pub async fn create_delegated(
+    transaction: &mut Transaction<'_, Postgres>,
+    policy: SessionPolicy,
+    user_id: Uuid,
+    provider_id: Uuid,
+    user_agent: Option<&str>,
+    grant: Grant<'_>,
+) -> Result<(String, Uuid), sqlx::Error> {
+    insert(
+        transaction,
+        policy,
+        user_id,
+        provider_id,
+        user_agent,
+        Some((grant.agent_id, grant.client_id, grant.authorization_id)),
+    )
+    .await
+}
+
+async fn insert(
+    transaction: &mut Transaction<'_, Postgres>,
+    policy: SessionPolicy,
+    user_id: Uuid,
+    provider_id: Uuid,
+    user_agent: Option<&str>,
+    delegation: Option<(Uuid, &str, Uuid)>,
+) -> Result<(String, Uuid), sqlx::Error> {
     let (token, prefix, hash) = new_token();
     let session_id = Uuid::new_v4();
     let now = Utc::now();
     let expires_at = now + policy.max_lifetime;
     sqlx::query(
         "INSERT INTO sessions
-            (id, user_id, provider_id, prefix, token_hash, user_agent, idle_expires_at, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            (id, user_id, provider_id, prefix, token_hash, user_agent, idle_expires_at, expires_at,
+             agent_id, oauth_client_id, oauth_authorization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(session_id)
     .bind(user_id)
@@ -142,6 +220,9 @@ pub async fn create(
     .bind(user_agent.map(|agent| agent.chars().take(256).collect::<String>()))
     .bind((now + policy.idle_timeout).min(expires_at))
     .bind(expires_at)
+    .bind(delegation.map(|(agent, _, _)| agent))
+    .bind(delegation.map(|(_, client, _)| client))
+    .bind(delegation.map(|(_, _, authorization)| authorization))
     .execute(&mut **transaction)
     .await?;
     Ok((token, session_id))
@@ -161,6 +242,12 @@ struct SessionRow {
     status: String,
     deleted_at: Option<DateTime<Utc>>,
     instance_role: String,
+    agent_id: Option<Uuid>,
+    oauth_client_id: Option<String>,
+    agent_project_id: Option<Uuid>,
+    agent_owner_id: Option<Uuid>,
+    agent_disabled_at: Option<DateTime<Utc>>,
+    agent_deleted_at: Option<DateTime<Utc>>,
 }
 
 impl SessionRow {
@@ -170,6 +257,18 @@ impl SessionRow {
             || self.expires_at <= now
             || self.status != "active"
             || self.deleted_at.is_some()
+            || !self.agent_usable()
+    }
+
+    /// Whether the agent a connected client acts as is still there, still
+    /// enabled, and still the person's: a session without an agent has
+    /// nothing to lose.
+    fn agent_usable(&self) -> bool {
+        self.agent_id.is_none()
+            || (self.agent_project_id.is_some()
+                && self.agent_owner_id == Some(self.user_id)
+                && self.agent_disabled_at.is_none()
+                && self.agent_deleted_at.is_none())
     }
 
     fn holder(&self) -> SessionHolder {
@@ -178,6 +277,13 @@ impl SessionRow {
             user_id: self.user_id,
             provider_id: self.provider_id,
             instance_role: role(&self.instance_role),
+            delegation: self
+                .agent_id
+                .zip(self.agent_project_id)
+                .map(|(agent_id, project_id)| Delegation {
+                    agent_id,
+                    project_id,
+                }),
         }
     }
 }
@@ -204,8 +310,11 @@ pub async fn refresh(
         "SELECT s.id, s.user_id, s.provider_id, s.token_hash, s.previous_token_hash,
                 s.idle_expires_at, s.expires_at, s.revoked_at,
                 (now() - s.refreshed_at) <= make_interval(secs => $2) AS in_grace,
-                a.status, a.deleted_at, a.instance_role
+                a.status, a.deleted_at, a.instance_role, s.agent_id, s.oauth_client_id,
+                k.project_id AS agent_project_id, k.owner_id AS agent_owner_id,
+                k.disabled_at AS agent_disabled_at, k.deleted_at AS agent_deleted_at
          FROM sessions s JOIN accounts a ON a.user_id = s.user_id
+              LEFT JOIN known_agents k ON k.agent_id = s.agent_id
          WHERE s.prefix = $1 FOR UPDATE OF s",
     )
     .bind(prefix)
@@ -259,6 +368,18 @@ pub async fn refresh(
     .bind(policy.idle_timeout.num_seconds() as f64)
     .execute(&mut *transaction)
     .await?;
+    // A client whose session is in use is not forgotten as unused.
+    if let Some(client_id) = &session.oauth_client_id {
+        sqlx::query(
+            "UPDATE oauth_clients
+             SET last_used_at = now(), expires_at = now() + make_interval(days => $2)
+             WHERE client_id = $1",
+        )
+        .bind(client_id)
+        .bind(crate::oauth::CLIENT_DAYS as i32)
+        .execute(&mut *transaction)
+        .await?;
+    }
     transaction.commit().await?;
     Ok(Ok((Some(next), session.holder())))
 }

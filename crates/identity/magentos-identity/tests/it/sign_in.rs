@@ -36,6 +36,8 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use url::Url;
 
+mod oauth;
+
 const ISSUER: &str = "http://127.0.0.1:8080/identity";
 const OPERATOR_TOKEN: &str = "operator-token-of-at-least-32-characters";
 const ROOT_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -181,6 +183,7 @@ async fn service_with(
             idle_timeout: chrono::Duration::days(14),
             max_lifetime: chrono::Duration::days(90),
         },
+        oauth_resources: vec!["https://mcp.example.test/mcp".to_owned()],
     };
     router(
         AppState::new(

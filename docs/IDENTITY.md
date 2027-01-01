@@ -301,6 +301,69 @@ first sign-in creates their account, so a deployment that has just turned
 sign-in on, and refuses the operator token, has someone to invite the rest. Administrators may do what the operator token did, including
 inviting people and managing agent keys. Each change to an account is sent to the control plane as an event.
 
+## Connected clients
+
+A program such as an MCP client signs a person in through the browser and
+then acts as **one of their agents**. It follows OAuth 2.1 for public clients
+(PKCE with S256 only, no secret), so clients that implement the MCP
+authorization specification need no configuration beyond the server's URL.
+The design is in [ADR 0024](adr/0024-mcp-sign-in-through-the-browser.md) and
+[docs/design/mcp-oauth.md](design/mcp-oauth.md).
+
+```text
+client ── POST /v1/oauth/register ─────────────▶ client_id (mcl_…)
+client ── browser: GET /v1/oauth/authorize ────▶ provider sign-in (the usual flow)
+                                                  account found, invited, or created
+                                                  onboarding: an agent of your own
+                                                  consent: pick an agent, approve
+client ◀─ redirect_uri?code=mic_…&state ──────── (valid one minute)
+client ── POST /v1/token (code, verifier) ─────▶ the agent's access token + session token
+```
+
+- **Registration** (`POST /identity/v1/oauth/register`, RFC 7591) takes
+  `client_name` and `redirect_uris`: `https` addresses, `http` on loopback
+  with any port, or the private scheme of an application; never a fragment.
+  It is open to anyone, so it is bounded: at most 120 registrations an hour and
+  5,000 live clients (`429` beyond), and a client unused for 30 days is
+  forgotten. Only `token_endpoint_auth_method: none` is accepted.
+- **Authorization** (`GET /identity/v1/oauth/authorize`) needs an exact
+  `redirect_uri` the client registered, `response_type=code`, and a
+  `code_challenge` with `code_challenge_method=S256`. `resource` is recorded
+  but does not restrict the token. With one provider, the browser goes
+  straight to it; with several, a page lists them. An unknown client or a
+  redirect it did not register shows an error page and redirects nowhere.
+- **The same sign-in.** The provider callback resolves the account by the
+  rules of [Which account a sign-in reaches](#which-account-a-sign-in-reaches):
+  an invitation, `provisioning = "jit"`, a bootstrap admin, or a refusal. A
+  refusal ends the request with `error=access_denied`; no code exists.
+- **Onboarding.** A person who owns no agent is told to register one in the
+  console and come back; the request stays open for 30 minutes. The identity
+  service only knows the agents it learned from events (`known_agents`,
+  with their owner and name), so it never creates one. Agents recorded
+  before the owner was kept have none until their next event or another
+  `magentos-identity import`.
+- **Consent.** The callback puts a secret in the person's browser (the
+  `magentos_oauth` cookie, `HttpOnly`, `SameSite=Lax`, scoped to
+  `/identity/v1/oauth`), and only that browser may decide. The page names the
+  client and where it sends the person back, lists the agents they own, and
+  approves with a form posted from the page itself. Denying redirects with
+  `error=access_denied`.
+- **Tokens.** Redeeming the code (`grant_type=authorization_code`, with
+  `client_id`, `code_verifier`, and `redirect_uri`) gives an access token
+  *of the agent*: `kind` is `agent`, `sub` the agent, `project` its project,
+  and `act.sub` the person who delegated it. The API and the MCP server see
+  an ordinary agent; audit reads "agent X, delegated by person Y". The
+  session token rotates like any other.
+- **Ending.** The session ends when the agent is disabled, deleted, or no
+  longer the person's, when the person is disabled, at logout, idle, or at its
+  maximum lifetime. A code that comes back after it was spent ends the
+  sessions it opened. Access tokens last `MAGENTOS_ACCESS_TOKEN_TTL_SECONDS`.
+- **Discovery.** `GET /identity/.well-known/oauth-authorization-server`
+  (RFC 8414) lists the endpoints. Clients that look under an issuer with a
+  path ask for `/.well-known/oauth-authorization-server/identity`, which the
+  API forwards, and for `/identity/.well-known/openid-configuration`, which
+  serves the same document.
+
 ## Signing in from the CLI
 
 ```bash
@@ -384,6 +447,8 @@ prefix unchanged.
 | `GET /identity/v1/providers` | The providers people may sign in through; public |
 | `GET /identity/v1/login/{slug}`, `GET /identity/v1/oidc/callback` | The [sign-in](#signing-in) flow |
 | `POST /identity/v1/device/authorize`, `GET /identity/v1/device`, `POST /identity/v1/device/login/{slug}` | The [device flow](#devices-without-a-browser) |
+| `GET /identity/.well-known/oauth-authorization-server` (also `openid-configuration`) | The [connected clients](#connected-clients) metadata |
+| `POST /identity/v1/oauth/register`, `GET /identity/v1/oauth/authorize`, `GET /identity/v1/oauth/login/{slug}`, `GET`/`POST /identity/v1/oauth/consent` | The [connected clients](#connected-clients) flow |
 | `/identity/v1/agents/…`, `/identity/v1/agent-tokens/…` | Agent keys (see above) |
 | `GET /healthz` | `ok` |
 

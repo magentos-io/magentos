@@ -26,7 +26,12 @@ around them differs. Each has its own README under [`deploy/`](../deploy/README.
   analytics services under `/identity` and `/analytics`, so clients, tokens, and
   sign-in callbacks use a single host (`MAGENTOS_PUBLIC_URL`). The shell's
   WebSocket (`/shell/ws`) and the MCP server (`mcp.<host>`) are the only other
-  routes.
+  routes. Browser sign-in for MCP clients also needs
+  `/.well-known/oauth-authorization-server/identity` and
+  `/.well-known/openid-configuration/identity` on the main host to reach the
+  API, which forwards them: a proxy that routes only `/identity` and `/v1`
+  must send these two paths too. `mcp.<host>` serves
+  `/.well-known/oauth-protected-resource` itself.
 - **Long-lived connections.** The change log and live attempts are
   server-sent events, and the shell is a WebSocket: every proxy in front must
   not buffer and must allow idle times of an hour or more.

@@ -161,6 +161,46 @@ and still no token in tool arguments.
 - **Health.** `GET /healthz` answers `204` without a token and calls nothing.
 - **Logs** go to standard error, as on stdio, and never contain a token.
 
+### Signing in through the browser
+
+Instead of a static token, a client may sign the person in through the browser
+and act as one of **their agents**. Nothing secret is kept in a file or an
+environment variable: the client holds a short-lived access token and a
+rotating session token.
+
+| Setting | Meaning |
+|---|---|
+| `--identity-issuer` or `MAGENTOS_IDENTITY_ISSUER` | The identity service's public URL, such as `https://magentos.example.com/identity` (the API's own setting) |
+| `--public-url` or `MAGENTOS_MCP_PUBLIC_URL` | This endpoint's public URL, such as `https://mcp.magentos.example.com/mcp` |
+| `--identity-url` or `MAGENTOS_IDENTITY_URL` | Where to read the identity service's keys from inside the cluster, such as `http://identity:8085`; defaults to the issuer |
+
+Set the first two to turn it on; the Compose file and the Helm chart do. Then:
+
+```bash
+claude mcp add --transport http magentos https://mcp.magentos.example.com/mcp
+# in Claude Code: /mcp, choose magentos, Authenticate
+```
+
+1. The client calls the endpoint without a token and gets `401` with
+   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"`.
+2. It reads that document (`resource`, `authorization_servers`), then the
+   identity service's metadata, registers itself, and opens the browser.
+3. The person signs in through the deployment's identity provider, registers an
+   agent in the console if they have none, picks the agent the client acts as,
+   and approves. The flow is described in
+   [Connected clients](IDENTITY.md#connected-clients).
+4. The client sends `Authorization: Bearer <access token>` and refreshes it
+   when it expires.
+
+`mag_` agent tokens keep working beside it: the server tells them apart by
+their prefix. The server checks an access token itself, against the identity
+service's keys, so that an expired one gets a `401` with a challenge (which is
+what makes a client refresh or sign in again). It accepts only agent tokens:
+a person's own token, the operator token, and a token of another issuer get
+`401`. The API still decides every call, for the agent's project, so what the
+client may do is what that agent may do; disabling the agent ends the access
+within one access token lifetime.
+
 With Docker Compose, the opt-in `mcp` service builds and runs it, published on
 `127.0.0.1:8090` only:
 
